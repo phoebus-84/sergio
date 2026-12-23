@@ -55,6 +55,19 @@ describe("the /library/ static mount", () => {
     await fs.mkdir(join(LIBRARY, "acme", ".hidden"), { recursive: true });
     await fs.writeFile(join(LIBRARY, "acme", ".hidden", "file.txt"), "inside a dot directory");
     await fs.writeFile(join(LIBRARY, "acme", "frame.txt"), "ordinary media");
+    // The engine's own folders: only a frame the editor shows is served from them, by its exact name.
+    const previews = join(LIBRARY, "acme", ".cache", "previews");
+    await fs.mkdir(join(previews, "more"), { recursive: true });
+    await fs.writeFile(join(previews, "frame-000003-r1.jpg"), "a preview");
+    await fs.writeFile(join(previews, "notes.txt"), "dotfile");
+    await fs.writeFile(join(previews, "more", "frame-000003-r1.jpg"), "dotfile");
+    await fs.symlink(join(LIBRARY, ".secret"), join(previews, "frame-000004-r1.jpg"));
+    await fs.symlink("frame-000003-r1.jpg", join(previews, "frame-000005-r1.jpg"));
+    await fs.symlink("frame.txt", join(LIBRARY, "acme", "frame-000006-r1.jpg"));
+    await fs.mkdir(join(LIBRARY, "acme", ".cache", "recovered", "run"), { recursive: true });
+    await fs.writeFile(join(LIBRARY, "acme", ".cache", "recovered", "run", "1.mp4"), "dotfile");
+    await fs.mkdir(join(LIBRARY, "linked"));
+    await fs.symlink(join(LIBRARY, "acme", ".cache"), join(LIBRARY, "linked", ".cache"));
 
     const config = baseConfig();
     gateway = await createGateway(config, resolveToken(config.token));
@@ -78,12 +91,18 @@ describe("the /library/ static mount", () => {
     expect(await res.text()).toBe("ordinary media");
   });
 
-  for (const path of [".secret", "acme/.gateway-token", "acme/.hidden/file.txt"]) {
+  it("serves a frame the editor shows, to a signature as to the token", async () => {
+    const res = await fetch(await signed("acme/.cache/previews/frame-000003-r1.jpg"));
+    expect([res.status, await res.text()]).toEqual([200, "a preview"]);
+  });
+
+  for (const path of [".secret", "acme/.gateway-token", "acme/.hidden/file.txt", "acme/.cache/previews/notes.txt", "acme/.cache/previews/more/frame-000003-r1.jpg", "acme/.cache/previews/frame-000004-r1.jpg",
+    "acme/.cache/previews/frame-000005-r1.jpg", "acme/.cache/recovered/run/1.mp4", "linked/.cache/previews/frame-000003-r1.jpg", "acme/.CACHE/previews/frame-000003-r1.jpg"]) {
     it(`does not serve ${path}, signed or not`, async () => {
       for (const url of [`${baseUrl}/library/${path}`, await signed(path)]) {
         const res = await fetch(url);
         expect(res.status).not.toBe(200);
-        expect(await res.text()).not.toMatch(/dotfile|dot directory/);
+        expect(await res.text()).not.toMatch(/dotfile|dot directory|a preview/);
       }
     });
     it(`does not serve ${path} to the token either`, async () => {

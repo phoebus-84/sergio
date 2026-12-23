@@ -1,9 +1,9 @@
 // What keeps a render honest when more than one process renders a film, when
 // its cut is edited meanwhile, and when its journal cannot be written.
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -107,6 +107,80 @@ describe("rendering a film safely", () => {
     utimesSync(lease(), old, old);
     expect(readRenderLease(root, "tide")).toBeNull();
     expect(await withRenderLease(root, sea, "final", async () => "taken over")).toBe("taken over");
+  });
+
+  describe("where a link leads out of the film", () => {
+    let outside: string;
+    const theirs = () => join(outside, "render.lease.json");
+    /** A folder of someone else's, with a file of the lease's name that says a render is at work; and what it is like. */
+    const fill = (doc: object = {}) => {
+      rmSync(join(root, "tide", ".cut"), { recursive: true, force: true });
+      outside = mkdtempSync(join(tmpdir(), "film-lease-outside-"));
+      writeFileSync(theirs(), JSON.stringify({ token: "t", unit: "tide/010-shore/010-sky", quality: "final", startedAt: new Date().toISOString(), pid: process.pid, host: hostname(), ...doc }));
+    };
+    const asItIs = () => [readdirSync(outside), readFileSync(theirs(), "utf-8"), statSync(theirs()).mtimeMs];
+    const clear = () => { rmSync(join(root, "tide", ".cut"), { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); };
+
+    it("refuses a render whose .cut is a link, and reads, writes and removes nothing through it", async () => {
+      const work = vi.fn(async () => "should not run");
+      for (const pid of [process.pid, 2 ** 22 + 12345]) { // one at work, and one left by a crash
+        fill({ pid });
+        symlinkSync(outside, join(root, "tide", ".cut"));
+        const before = asItIs();
+        await expect(withRenderLease(root, sky, "final", work)).rejects.toMatchObject({ code: "ENGINE_FOLDER" });
+        expect(readRenderLease(root, "tide")).toBeNull();
+        expect(asItIs()).toEqual(before);
+        clear();
+      }
+      expect(work).not.toHaveBeenCalled();
+    });
+
+    it("neither touches nor removes what is there when .cut, or the lease, becomes a link while it renders", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        for (const swapped of [".cut", ".cut/render.lease.json"]) {
+          fill();
+          await withRenderLease(root, sky, "final", async () => {
+            writeFileSync(theirs(), readFileSync(lease())); // even one that says it is this render's
+            const old = new Date(Date.now() - 5_000);
+            utimesSync(theirs(), old, old);
+            const at = join(root, "tide", swapped);
+            rmSync(at, { recursive: true });
+            symlinkSync(swapped === ".cut" ? outside : theirs(), at);
+          }).catch(() => undefined);
+          expect(readdirSync(outside), swapped).toEqual(["render.lease.json"]);
+          clear();
+
+          fill();
+          let before: unknown;
+          await withRenderLease(root, sky, "final", async () => {
+            const at = join(root, "tide", swapped);
+            const old = new Date(Date.now() - 5_000);
+            utimesSync(theirs(), old, old);
+            before = asItIs();
+            rmSync(at, { recursive: true });
+            symlinkSync(swapped === ".cut" ? outside : theirs(), at);
+            vi.advanceTimersByTime(10_000);
+          });
+          expect(asItIs(), swapped).toEqual(before);
+          clear();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("takes a lease that is a link for none: the link goes, and what it leads to stays", async () => {
+      fill();
+      mkdirSync(join(root, "tide", ".cut"));
+      symlinkSync(theirs(), lease());
+      const before = asItIs();
+      expect(readRenderLease(root, "tide")).toBeNull();
+      expect(await withRenderLease(root, sky, "final", async () => "rendered")).toBe("rendered");
+      expect(asItIs()).toEqual(before);
+      expect(existsSync(lease())).toBe(false);
+      clear();
+    });
   });
 
   it.skipIf(!hasFfmpeg)("does not let a render of the cut as it was take the place of one that is current", async () => {

@@ -22,9 +22,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { audioDuration, loudness, silences } from "@av/audio-edit";
 import { workspaceOf, guardWorkspacePath, type Workspace } from "./workspace-target.js";
 import { renderProgressBar } from "./render-progress.js";
@@ -42,6 +42,8 @@ import {
   type MusicPlan,
   type Piece,
 } from "./long-extend-plan.js";
+import { runBy } from "./run-context.js";
+import { putInUnit, withStaging } from "./unit-writes.js";
 
 const FFMPEG = () => process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = () => process.env.FFPROBE_PATH || "ffprobe";
@@ -238,8 +240,8 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate) {
       const started = Date.now();
       const timings: Record<string, number> = {};
-      let workDir: string | null = null;
-      let partial: string | null = null;
+      /** The soundtrack's files, once this call made them: they stay whatever comes of the long version. */
+      const soundtrackMade: string[] = [];
       try {
         const lib = libraryRoot();
         const ws = workspaceOf(lib, { channel: params.channel, series: params.series, episode: params.episode });
@@ -302,227 +304,214 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           };
         };
 
-        // 1–3. The soundtrack: found in the cache, or measured, planned, mixed chunk by chunk and mastered once.
-        const seed = params.seed ?? seedFrom(params.episode);
-        const key = soundtrackKey(ws, entries, seed, durationSeconds);
-        const soundtrackRel = `assets/audio/soundtracks/${key.slice(0, 16)}.m4a`;
-        const metaRel = soundtrackRel.replace(/\.m4a$/, ".json");
-        const partialSoundtrackRel = soundtrackRel.replace(/\.m4a$/, ".partial.m4a");
-        const soundtrack = await place(soundtrackRel);
-        const metaFile = await place(metaRel);
-        await place(partialSoundtrackRel);
-        // The long version's files, named and guarded before anything is mixed.
-        const base = `${label}-${hoursLabel(durationSeconds)}h-${stamp()}`;
-        const outputRels = { video: `output/${base}.mp4`, partial: `output/${base}.partial.mp4`, plan: `output/${base}.plan.json`, report: `output/${base}.report.json` };
-        if (!params.soundtrackOnly && master && masterPath) for (const rel of Object.values(outputRels)) await place(rel);
-        const workRel = `work/extend-${stamp()}-${process.pid}`;
-        await place(`${workRel}/audio.txt`);
-        let meta: SoundtrackMeta | null = null;
-        if (existsSync(soundtrack) && statSync(soundtrack).size > 0 && existsSync(metaFile)) {
-          const cached = JSON.parse(readFileSync(metaFile, "utf8")) as SoundtrackMeta;
-          if (cached.key === key) meta = cached;
-        }
-        const soundtrackReused = meta !== null;
-        const soundtrackShare = params.soundtrackOnly ? 1 : 0.55;
-        if (!meta) {
-          // 1. The pieces: playable stretch and loudness.
+        // Everything FFmpeg writes is made in a hidden folder of the episode, and put in place whole.
+        const by = runBy();
+        return await withStaging(ws.dir, async (staging): Promise<{ content: { type: "text"; text: string }[]; details: Record<string, unknown> }> => {
+          // 1–3. The soundtrack: found in the cache, or measured, planned, mixed chunk by chunk and mastered once.
+          const seed = params.seed ?? seedFrom(params.episode);
+          const key = soundtrackKey(ws, entries, seed, durationSeconds);
+          const soundtrackRel = `assets/audio/soundtracks/${key.slice(0, 16)}.m4a`;
+          const metaRel = soundtrackRel.replace(/\.m4a$/, ".json");
+          const soundtrack = await place(soundtrackRel);
+          const metaFile = await place(metaRel);
+          // The long version's files, named and guarded before anything is mixed.
+          const base = `${label}-${hoursLabel(durationSeconds)}h-${stamp()}`;
+          const outputRels = { video: `output/${base}.mp4`, plan: `output/${base}.plan.json`, report: `output/${base}.report.json` };
+          if (!params.soundtrackOnly && master && masterPath) for (const rel of Object.values(outputRels)) await place(rel);
+          let meta: SoundtrackMeta | null = null;
+          if (existsSync(soundtrack) && statSync(soundtrack).size > 0 && existsSync(metaFile)) {
+            const cached = JSON.parse(readFileSync(metaFile, "utf8")) as SoundtrackMeta;
+            if (cached.key === key) meta = cached;
+          }
+          const soundtrackReused = meta !== null;
+          const soundtrackShare = params.soundtrackOnly ? 1 : 0.55;
+          if (!meta) {
+            // 1. The pieces: playable stretch and loudness.
+            let t0 = Date.now();
+            progress("Measuring music", 0);
+            const pieces = await pool(limit, entries.map((e) => () => measurePiece(ws, e)));
+            timings.measureSeconds = (Date.now() - t0) / 1000;
+
+            // 2. The plan.
+            const plan: MusicPlan = planMusic(pieces, durationSeconds, seed);
+
+            // 3. The mix, chunk by chunk, in parallel.
+            t0 = Date.now();
+            let done = 0;
+            progress("Mixing music", 0.05 * soundtrackShare);
+            const measured = await pool(
+              limit,
+              plan.chunks.map((chunk) => async () => {
+                const { inputs, graph } = chunkGraph(plan, chunk, (source) => join(ws.dir, source), HEADROOM_DB);
+                const graphFile = join(staging, `chunk-${chunk.index}.graph`);
+                writeFileSync(graphFile, graph);
+                const out = join(staging, `chunk-${String(chunk.index).padStart(4, "0")}.flac`);
+                const stderr = await run(
+                  FFMPEG(),
+                  ["-hide_banner", "-nostats", "-y", ...inputs, "-/filter_complex", graphFile, "-map", "[mix]", "-c:a", "flac", "-sample_fmt", "s32", "-ar", String(SAMPLE_RATE), "-ac", "2", out],
+                  { signal },
+                );
+                done += 1;
+                progress("Mixing music", soundtrackShare * (0.05 + 0.6 * (done / plan.chunks.length)));
+                return { out, seconds: (chunk.endSample - chunk.startSample) / SAMPLE_RATE, ...ebur128Summary(stderr) };
+              }),
+            );
+            timings.mixSeconds = (Date.now() - t0) / 1000;
+
+            // Mastered and encoded once, on its own: the long version only copies it.
+            t0 = Date.now();
+            const mix = combineLoudness(measured);
+            const chain = masterChain(mix, durationSeconds);
+            const audioList = join(staging, "audio.txt");
+            writeFileSync(audioList, measured.map((m) => concatLine(m.out)).join("\n") + "\n");
+            const mastered = join(staging, "soundtrack.m4a");
+            await run(
+              FFMPEG(),
+              [
+                "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
+                "-f", "concat", "-safe", "0", "-i", audioList,
+                "-af", chain.filter, "-c:a", MASTER.codec, "-b:a", MASTER.bitrate, "-ar", String(SAMPLE_RATE), "-ac", "2",
+                "-t", String(durationSeconds), "-f", "mp4", mastered,
+              ],
+              { signal, onStdout: progressOf("Mastering music", soundtrackShare * 0.65, soundtrackShare * 0.35) },
+            );
+            timings.masterAudioSeconds = (Date.now() - t0) / 1000;
+            meta = { key, seed, durationSeconds, pieces, plan, mix, chain, limit };
+            // Kept as soon as it is whole: a long version stopped after it finds it made.
+            await putInUnit(lib, ws.dir, [{ path: soundtrack, temporary: mastered }, { path: metaFile, content: JSON.stringify(meta, null, 1) }], { by });
+            soundtrackMade.push(soundtrackRel, metaRel);
+          }
+          const { pieces, plan, mix, chain } = meta;
+
+          if (params.soundtrackOnly || !master || !masterPath) {
+            timings.totalSeconds = (Date.now() - started) / 1000;
+            const text =
+              `✅ soundtrack ${soundtrackReused ? "already cached" : "ready"}: ${soundtrackRel} — ${hoursLabel(durationSeconds)} h, ` +
+              `${plan.clips.length} clips from ${pieces.length} pieces, seed ${seed}` +
+              (soundtrackReused ? "" : `; took ${clock(timings.totalSeconds * 1000)}`) +
+              `\nThe long version with the same music, seed and length will only copy it.`;
+            return { content: [{ type: "text" as const, text }], details: { soundtrack: soundtrackRel, key, reused: soundtrackReused, timings } };
+          }
+
+          // 4. Mux: the video looped and the soundtrack, both stream-copied, written once.
           let t0 = Date.now();
-          progress("Measuring music", 0);
-          const pieces = await pool(limit, entries.map((e) => () => measurePiece(ws, e)));
-          timings.measureSeconds = (Date.now() - t0) / 1000;
-
-          // 2. The plan.
-          const plan: MusicPlan = planMusic(pieces, durationSeconds, seed);
-
-          // 3. The mix, chunk by chunk, in parallel.
-          t0 = Date.now();
-          workDir = await place(workRel);
-          mkdirSync(workDir, { recursive: true });
-          let done = 0;
-          progress("Mixing music", 0.05 * soundtrackShare);
-          const measured = await pool(
-            limit,
-            plan.chunks.map((chunk) => async () => {
-              const { inputs, graph } = chunkGraph(plan, chunk, (source) => join(ws.dir, source), HEADROOM_DB);
-              const graphFile = await place(`${workRel}/chunk-${chunk.index}.graph`);
-              writeFileSync(graphFile, graph);
-              const out = await place(`${workRel}/chunk-${String(chunk.index).padStart(4, "0")}.flac`);
-              const stderr = await run(
-                FFMPEG(),
-                ["-hide_banner", "-nostats", "-y", ...inputs, "-/filter_complex", graphFile, "-map", "[mix]", "-c:a", "flac", "-sample_fmt", "s32", "-ar", String(SAMPLE_RATE), "-ac", "2", out],
-                { signal },
-              );
-              done += 1;
-              progress("Mixing music", soundtrackShare * (0.05 + 0.6 * (done / plan.chunks.length)));
-              return { out, seconds: (chunk.endSample - chunk.startSample) / SAMPLE_RATE, ...ebur128Summary(stderr) };
-            }),
-          );
-          timings.mixSeconds = (Date.now() - t0) / 1000;
-
-          // Mastered and encoded once, on its own: the long version only copies it.
-          t0 = Date.now();
-          const mix = combineLoudness(measured);
-          const chain = masterChain(mix, durationSeconds);
-          const audioList = await place(`${workRel}/audio.txt`);
-          writeFileSync(audioList, measured.map((m) => concatLine(m.out)).join("\n") + "\n");
-          partial = await place(partialSoundtrackRel);
-          mkdirSync(dirname(partial), { recursive: true });
+          const loops = Math.ceil(durationSeconds / master.duration);
+          const videoList = join(staging, "video.txt");
+          writeFileSync(videoList, Array.from({ length: loops }, () => concatLine(join(ws.dir, masterPath!))).join("\n") + "\n");
+          const output = join(staging, `${base}.mp4`);
+          progress("Muxing", 0.55);
           await run(
             FFMPEG(),
             [
               "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
-              "-f", "concat", "-safe", "0", "-i", audioList,
-              "-af", chain.filter, "-c:a", MASTER.codec, "-b:a", MASTER.bitrate, "-ar", String(SAMPLE_RATE), "-ac", "2",
-              "-t", String(durationSeconds), "-f", "mp4", partial,
+              "-f", "concat", "-safe", "0", "-i", videoList,
+              "-i", soundtrack,
+              "-map", "0:v:0", "-map", "1:a:0",
+              "-c", "copy",
+              "-t", String(durationSeconds), "-f", "mp4", output,
             ],
-            { signal, onStdout: progressOf("Mastering music", soundtrackShare * 0.65, soundtrackShare * 0.35) },
+            { signal, onStdout: progressOf("Muxing", 0.55, 0.4) },
           );
-          renameSync(partial, await place(soundtrackRel));
-          partial = null;
-          timings.masterAudioSeconds = (Date.now() - t0) / 1000;
-          meta = { key, seed, durationSeconds, pieces, plan, mix, chain, limit };
-          writeFileSync(await place(metaRel), JSON.stringify(meta, null, 1));
-        }
-        const { pieces, plan, mix, chain } = meta;
+          timings.muxSeconds = (Date.now() - t0) / 1000;
 
-        if (params.soundtrackOnly || !master || !masterPath) {
+          // 5. Verify: the duration of the file and of its streams, and the loudness that reached it.
+          t0 = Date.now();
+          const result = await probe(output);
+          const streamDurations = result.streams.map((s) => Number(s.duration)).filter(Number.isFinite);
+          const off = Math.max(Math.abs(result.duration - durationSeconds), ...streamDurations.map((d) => Math.abs(d - durationSeconds)));
+          const segments = Array.from({ length: Math.ceil(durationSeconds / CHUNK_SECONDS) }, (_, k) => ({
+            from: k * CHUNK_SECONDS,
+            seconds: Math.min(CHUNK_SECONDS, durationSeconds - k * CHUNK_SECONDS),
+          }));
+          let verified = 0;
+          const final = combineLoudness(
+            await pool(
+              limit,
+              segments.map((s) => async () => {
+                const stderr = await run(FFMPEG(), ["-hide_banner", "-nostats", "-ss", String(s.from), "-t", String(s.seconds), "-i", output, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], { signal });
+                verified += 1;
+                progress("Verifying", 0.95 + 0.05 * (verified / segments.length));
+                return { seconds: s.seconds, ...ebur128Summary(stderr) };
+              }),
+            ),
+          );
+          timings.verifySeconds = (Date.now() - t0) / 1000;
           timings.totalSeconds = (Date.now() - started) / 1000;
-          const text =
-            `✅ soundtrack ${soundtrackReused ? "already cached" : "ready"}: ${soundtrackRel} — ${hoursLabel(durationSeconds)} h, ` +
-            `${plan.clips.length} clips from ${pieces.length} pieces, seed ${seed}` +
-            (soundtrackReused ? "" : `; took ${clock(timings.totalSeconds * 1000)}`) +
-            `\nThe long version with the same music, seed and length will only copy it.`;
-          return { content: [{ type: "text" as const, text }], details: { soundtrack: soundtrackRel, key, reused: soundtrackReused, timings } };
-        }
 
-        // 4. Mux: the video looped and the soundtrack, both stream-copied, written once.
-        let t0 = Date.now();
-        const loops = Math.ceil(durationSeconds / master.duration);
-        workDir ??= await place(workRel);
-        mkdirSync(workDir, { recursive: true });
-        const videoList = await place(`${workRel}/video.txt`);
-        writeFileSync(videoList, Array.from({ length: loops }, () => concatLine(join(ws.dir, masterPath!))).join("\n") + "\n");
-        partial = await place(outputRels.partial);
-        mkdirSync(dirname(partial), { recursive: true });
-        progress("Muxing", 0.55);
-        await run(
-          FFMPEG(),
-          [
-            "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
-            "-f", "concat", "-safe", "0", "-i", videoList,
-            "-i", soundtrack,
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-c", "copy",
-            "-t", String(durationSeconds), "-f", "mp4", partial,
-          ],
-          { signal, onStdout: progressOf("Muxing", 0.55, 0.4) },
-        );
-        const output = await place(outputRels.video);
-        renameSync(partial, output);
-        partial = null;
-        timings.muxSeconds = (Date.now() - t0) / 1000;
+          const sizeBytes = statSync(output).size;
+          const concerns = [
+            ...(off > 0.1 ? [`duration is ${result.duration.toFixed(3)} s, ${off.toFixed(3)} s from ${durationSeconds} s`] : []),
+            ...(Math.abs(final.integrated - MASTER.lufs) > 1 ? [`loudness ${final.integrated.toFixed(1)} LUFS, target ${MASTER.lufs}`] : []),
+            ...(final.truePeak > MASTER.truePeak ? [`true peak ${final.truePeak.toFixed(1)} dBTP, above ${MASTER.truePeak}`] : []),
+          ];
 
-        // 5. Verify: the duration of the file and of its streams, and the loudness that reached it.
-        t0 = Date.now();
-        const result = await probe(output);
-        const streamDurations = result.streams.map((s) => Number(s.duration)).filter(Number.isFinite);
-        const off = Math.max(Math.abs(result.duration - durationSeconds), ...streamDurations.map((d) => Math.abs(d - durationSeconds)));
-        const segments = Array.from({ length: Math.ceil(durationSeconds / CHUNK_SECONDS) }, (_, k) => ({
-          from: k * CHUNK_SECONDS,
-          seconds: Math.min(CHUNK_SECONDS, durationSeconds - k * CHUNK_SECONDS),
-        }));
-        let verified = 0;
-        const final = combineLoudness(
-          await pool(
-            limit,
-            segments.map((s) => async () => {
-              const stderr = await run(FFMPEG(), ["-hide_banner", "-nostats", "-ss", String(s.from), "-t", String(s.seconds), "-i", output, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], { signal });
-              verified += 1;
-              progress("Verifying", 0.95 + 0.05 * (verified / segments.length));
-              return { seconds: s.seconds, ...ebur128Summary(stderr) };
-            }),
-          ),
-        );
-        timings.verifySeconds = (Date.now() - t0) / 1000;
-        timings.totalSeconds = (Date.now() - started) / 1000;
+          const episodeRef = `${params.channel}/${params.series}/${params.episode}`;
+          const planText = JSON.stringify(
+              {
+                apiVersion: "studio.video/v1alpha1",
+                kind: "MusicBedPlan",
+                episode: episodeRef,
+                seed,
+                durationSeconds,
+                rule: "music only, no sound effects or ambiences",
+                generator: `pva_extend_episode (ffmpeg, ${CHUNK_SECONDS} s chunks placed by absolute sample; pieces levelled to ${PIECE_TARGET_LUFS} LUFS; master: gain to ${MASTER.lufs} LUFS, limiter if needed, fade-in ${MASTER.fadeIn} s / fade-out ${MASTER.fadeOut} s)`,
+                master: { path: masterPath, durationSeconds: master.duration, loops },
+                pieces: Object.fromEntries(pieces.map((p) => [p.id, { source: p.source, region: p.region, measuredLufs: p.measuredLufs, targetLufs: PIECE_TARGET_LUFS, occurrences: plan.occurrences[p.id] }])),
+                materialSeconds: Math.round(pieces.reduce((s, p) => s + p.region[1] - p.region[0], 0) * 10) / 10,
+                clips: plan.clips,
+                chunks: plan.chunks.map((c) => ({ index: c.index, startSample: c.startSample, endSample: c.endSample, clips: c.clips.length })),
+              },
+              null,
+              1,
+            );
+          const report = {
+            apiVersion: "studio.video/v1alpha1",
+            kind: "LongVersionReport",
+            episode: episodeRef,
+            file: `output/${base}.mp4`,
+            durationSeconds: result.duration,
+            requestedSeconds: durationSeconds,
+            sizeBytes,
+            video: { master: masterPath, loops, codec: "copy" },
+            audio: { soundtrack: soundtrackRel, soundtrackReused, mixLufs: mix.integrated, mixTruePeak: mix.truePeak, masterGainDb: chain.gainDb, limiter: chain.limiter, integratedLufs: final.integrated, truePeakDbtp: final.truePeak, codec: `${MASTER.codec} ${MASTER.bitrate}` },
+            clips: plan.clips.length,
+            chunks: plan.chunks.length,
+            parallelism: limit,
+            timings,
+            concerns,
+            createdAt: new Date().toISOString(),
+          };
+          await putInUnit(lib, ws.dir, [
+            { path: await place(outputRels.video), temporary: output }, { path: await place(outputRels.plan), content: planText },
+            { path: await place(outputRels.report), content: JSON.stringify(report, null, 2) },
+          ], { by });
 
-        const sizeBytes = statSync(output).size;
-        const concerns = [
-          ...(off > 0.1 ? [`duration is ${result.duration.toFixed(3)} s, ${off.toFixed(3)} s from ${durationSeconds} s`] : []),
-          ...(Math.abs(final.integrated - MASTER.lufs) > 1 ? [`loudness ${final.integrated.toFixed(1)} LUFS, target ${MASTER.lufs}`] : []),
-          ...(final.truePeak > MASTER.truePeak ? [`true peak ${final.truePeak.toFixed(1)} dBTP, above ${MASTER.truePeak}`] : []),
-        ];
-
-        const episodeRef = `${params.channel}/${params.series}/${params.episode}`;
-        writeFileSync(
-          await place(outputRels.plan),
-          JSON.stringify(
-            {
-              apiVersion: "studio.video/v1alpha1",
-              kind: "MusicBedPlan",
-              episode: episodeRef,
-              seed,
-              durationSeconds,
-              rule: "music only, no sound effects or ambiences",
-              generator: `pva_extend_episode (ffmpeg, ${CHUNK_SECONDS} s chunks placed by absolute sample; pieces levelled to ${PIECE_TARGET_LUFS} LUFS; master: gain to ${MASTER.lufs} LUFS, limiter if needed, fade-in ${MASTER.fadeIn} s / fade-out ${MASTER.fadeOut} s)`,
-              master: { path: masterPath, durationSeconds: master.duration, loops },
-              pieces: Object.fromEntries(pieces.map((p) => [p.id, { source: p.source, region: p.region, measuredLufs: p.measuredLufs, targetLufs: PIECE_TARGET_LUFS, occurrences: plan.occurrences[p.id] }])),
-              materialSeconds: Math.round(pieces.reduce((s, p) => s + p.region[1] - p.region[0], 0) * 10) / 10,
-              clips: plan.clips,
-              chunks: plan.chunks.map((c) => ({ index: c.index, startSample: c.startSample, endSample: c.endSample, clips: c.clips.length })),
-            },
-            null,
-            1,
-          ),
-        );
-        const report = {
-          apiVersion: "studio.video/v1alpha1",
-          kind: "LongVersionReport",
-          episode: episodeRef,
-          file: `output/${base}.mp4`,
-          durationSeconds: result.duration,
-          requestedSeconds: durationSeconds,
-          sizeBytes,
-          video: { master: masterPath, loops, codec: "copy" },
-          audio: { soundtrack: soundtrackRel, soundtrackReused, mixLufs: mix.integrated, mixTruePeak: mix.truePeak, masterGainDb: chain.gainDb, limiter: chain.limiter, integratedLufs: final.integrated, truePeakDbtp: final.truePeak, codec: `${MASTER.codec} ${MASTER.bitrate}` },
-          clips: plan.clips.length,
-          chunks: plan.chunks.length,
-          parallelism: limit,
-          timings,
-          concerns,
-          createdAt: new Date().toISOString(),
-        };
-        writeFileSync(await place(outputRels.report), JSON.stringify(report, null, 2));
-
-        const counts = Object.entries(plan.occurrences).map(([k, v]) => `${k}×${v}`).join(", ");
-        const lines = [
-          `${concerns.length === 0 ? "✅" : "⚠️"} output/${base}.mp4 — ${result.duration.toFixed(2)} s (${hoursLabel(durationSeconds)} h), ${(sizeBytes / 1024 ** 3).toFixed(2)} GB; ` +
-            `${final.integrated.toFixed(1)} LUFS, true peak ${final.truePeak.toFixed(1)} dBTP`,
-          `video: ${masterPath} looped ${loops}× by stream copy; music: ${plan.clips.length} clips from ${pieces.length} pieces (${counts}), seed ${seed}`,
-          `took ${clock(timings.totalSeconds * 1000)}: ` +
-            (soundtrackReused
-              ? `soundtrack from the cache (${soundtrackRel}), `
-              : `measure ${clock(timings.measureSeconds! * 1000)}, mix ${clock(timings.mixSeconds! * 1000)} (${plan.chunks.length} chunks, ${limit} at once), ` +
-                `master ${clock(timings.masterAudioSeconds! * 1000)}, `) +
-            `mux ${clock(timings.muxSeconds * 1000)}, verify ${clock(timings.verifySeconds * 1000)}`,
-          `plan and report: output/${base}.plan.json, output/${base}.report.json (current.json unchanged)`,
-          ...concerns.map((c) => `- ${c}`),
-        ];
-        return { content: [{ type: "text" as const, text: lines.join("\n") }], details: report as unknown as Record<string, unknown> };
+          const counts = Object.entries(plan.occurrences).map(([k, v]) => `${k}×${v}`).join(", ");
+          const lines = [
+            `${concerns.length === 0 ? "✅" : "⚠️"} output/${base}.mp4 — ${result.duration.toFixed(2)} s (${hoursLabel(durationSeconds)} h), ${(sizeBytes / 1024 ** 3).toFixed(2)} GB; ` +
+              `${final.integrated.toFixed(1)} LUFS, true peak ${final.truePeak.toFixed(1)} dBTP`,
+            `video: ${masterPath} looped ${loops}× by stream copy; music: ${plan.clips.length} clips from ${pieces.length} pieces (${counts}), seed ${seed}`,
+            `took ${clock(timings.totalSeconds * 1000)}: ` +
+              (soundtrackReused
+                ? `soundtrack from the cache (${soundtrackRel}), `
+                : `measure ${clock(timings.measureSeconds! * 1000)}, mix ${clock(timings.mixSeconds! * 1000)} (${plan.chunks.length} chunks, ${limit} at once), ` +
+                  `master ${clock(timings.masterAudioSeconds! * 1000)}, `) +
+              `mux ${clock(timings.muxSeconds * 1000)}, verify ${clock(timings.verifySeconds * 1000)}`,
+            `plan and report: output/${base}.plan.json, output/${base}.report.json (current.json unchanged)`,
+            ...concerns.map((c) => `- ${c}`),
+          ];
+          return { content: [{ type: "text" as const, text: lines.join("\n") }], details: report as unknown as Record<string, unknown> };
+        });
       } catch (error) {
         return {
-          content: [{ type: "text" as const, text: `❌ ${error instanceof Error ? error.message : String(error)}` }],
-          details: {} as Record<string, unknown>,
+          content: [{
+            type: "text" as const,
+            text: `❌ ${error instanceof Error ? error.message : String(error)}` +
+              (soundtrackMade.length > 0 ? `\nThe soundtrack was made before it and is kept: ${soundtrackMade.join(", ")}. The same music, seed and length find it there, and only copy it.` : ""),
+          }],
+          details: { ...(soundtrackMade.length > 0 ? { soundtrack: soundtrackMade[0] } : {}) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
-      } finally {
-        if (partial) rmSync(partial, { force: true });
-        if (workDir) {
-          rmSync(workDir, { recursive: true, force: true });
-          // work/ was made for this run: leave no empty directory behind.
-          const parent = join(workDir, "..");
-          if (existsSync(parent) && readdirSync(parent).length === 0) rmSync(parent, { recursive: true, force: true });
-        }
       }
     },
   });

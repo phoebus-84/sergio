@@ -65,7 +65,7 @@ export interface ToolRunData {
   origin: Origin;
   /** `completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that. */
   outcome: "completed" | "failed" | "cancelled";
-  /** The run's id. */
+  /** The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only. */
   correlationId: string;
   /** The parameters as they were sent: the prompt a person typed. */
   params: Record<string, unknown>;
@@ -73,6 +73,23 @@ export interface ToolRunData {
   cancelRequestedAt?: string;
   /** Why it did not complete; absent when it did. */
   error?: string;
+  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
+  files?: number;
+  /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
+  partial?: string[];
+  /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none. */
+  recovered?: string[];
+  /** What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none. */
+  lost?: LostFile[];
+}
+
+export interface LostFile {
+  /** The path it was to have in the unit, or what it is. */
+  file: string;
+  /** The provider's id of the request that made it: what to ask for it again by. */
+  requestId?: string;
+  /** Where the provider has it, for as long as it keeps it: scheme, host and path, never a query or a fragment. Absent when the address was signed. */
+  address?: string;
 }
 
 export interface JournalEvent {
@@ -84,7 +101,7 @@ export interface JournalEvent {
   actor: Actor;
   "type": EventType;
   data: EventData;
-  /** The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway, the `X-Correlation-Id` of the request that asked, or the one made for it. */
+  /** The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway's file routes, the `X-Correlation-Id` of the request that asked, or the one made for it; on the lines of a tool's run (its files', its spends', its `tool-run`), the run's id, or the one made for the agent's call (ADR-0088). */
   correlationId?: string;
   /** Optional causation ID — the event that directly caused this one. */
   causationId?: string;

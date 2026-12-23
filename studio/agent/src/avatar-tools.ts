@@ -31,7 +31,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { execFile } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
   createFalClient,
@@ -42,10 +42,12 @@ import {
   type H3MaxLipSyncResolution,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
@@ -375,12 +377,10 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
 
       const output = result.outputs.find((o) => o.contentType.startsWith("video/")) ?? result.outputs[0];
       if (!output) throw new Error("MiniMax H3 Max lip-sync completed without a video output");
-      const download = await fetch(output.url, { signal });
-      if (!download.ok) throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
-      const data = Buffer.from(await download.arrayBuffer());
+      const data = await fetchOwed(output.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
 
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
       const provenance = {
         version: 1,
         provider: "fal.ai",
@@ -408,7 +408,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         outputSha256: createHash("sha256").update(data).digest("hex"),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: outputPath, content: data }, { path: provenancePath, content: jsonText(provenance) }]);
 
       return {
         content: [{

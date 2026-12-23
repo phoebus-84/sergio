@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
   type Cut, type CutClip as RenderClip, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
@@ -25,7 +25,6 @@ import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
-import { withCutLock } from "./cut-lock.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
 import { auditCutRender } from "./render-audit.js";
@@ -33,8 +32,13 @@ import { withRenderLease } from "./render-lease.js";
 import {
   FilmError, childUnit, existingUnitDir, filmUnit, levelOf, libraryRelative, readManifest, unitDir, unitLabel, type UnitRef,
 } from "./units.js";
+import { makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
+import { cacheOutput, newStepId, OutputRefused, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 
 export type { RenderQuality };
+
+/** Where the frames an editor shows are, in a unit: a cache of its own. The library's mount serves them, by their names alone. */
+export const PREVIEWS: readonly string[] = [".cache", "previews"];
 
 /** Where a unit's pieces are kept between renders. Never content: the name is reserved. */
 export const WORK_DIR = ".cut";
@@ -368,8 +372,18 @@ export interface RenderUnitOptions {
   force?: boolean;
   /** Who asked, for the journal. */
   actor?: "pi" | "human" | "gateway" | "runtime" | "system";
+  /** The run it is part of, and whose request it was; by `actor`, and a run of its own, by default. */
+  by?: ChangeBy;
   signal?: AbortSignal;
   onProgress?: (progress: RenderProgress & { unit: string }) => void;
+}
+
+/** Who the files of a render are written for, and the one step they are, with those of the units below. */
+function byOf(options: Pick<RenderUnitOptions, "actor" | "by">): ChangeBy & { correlationId: string } {
+  return {
+    ...options.by, origin: options.by?.origin ?? (options.actor === "human" ? "human" : "agent"), writer: options.by?.writer ?? options.actor ?? "pi",
+    correlationId: options.by?.correlationId ?? newStepId(),
+  };
 }
 
 export interface UnitRender {
@@ -415,7 +429,7 @@ function asUnitRender(root: string, ref: UnitRef, pointer: RenderPointer, cascad
 export async function renderUnit(root: string, ref: UnitRef, options: RenderUnitOptions = {}): Promise<UnitRender> {
   existingUnitDir(root, ref);
   // One render of a film at a time, whoever asks: see render-lease.ts.
-  return withRenderLease(root, ref, options.quality ?? "final", () => renderHeld(root, ref, options));
+  return withRenderLease(root, ref, options.quality ?? "final", () => renderHeld(root, ref, { ...options, by: byOf(options) }));
 }
 
 /** Render a unit and what is under it. The caller holds the film's render lease. */
@@ -456,130 +470,146 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
 
   const outputDir = join(dir, "output");
   const renderId = `${options.range ? "range" : quality}-${Date.now()}-${resolved.fingerprint.slice(0, 8)}`;
-  const output = join(outputDir, `${renderId}.mp4`);
-  let result: RenderCutResult;
-  try {
-    result = await renderCut(resolved.cut, {
-      output,
-      workDir: join(dir, WORK_DIR),
+  const by = byOf(options);
+  // Made in a hidden folder of the unit and read back there; put in output/ whole, what it replaces kept (ADR-0088).
+  return withStaging(dir, async (staging) => {
+    const output = join(outputDir, `${renderId}.mp4`);
+    const made = join(staging, `${renderId}.mp4`);
+    let result: RenderCutResult;
+    // The renderer makes, writes and clears its pieces there: never through a link.
+    for (const folder of ["pieces", "scratch"]) await makeEngineFolder(dir, WORK_DIR, folder);
+    try {
+      result = await renderCut(resolved.cut, {
+        output: made,
+        workDir: join(dir, WORK_DIR),
+        quality,
+        // The mix is kept for a final render: the unit above reads it instead of the AAC.
+        keepMix: quality === "final" && !options.range,
+        resolveFile: resolved.resolveFile,
+        ...(options.range ? { range: options.range } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.onProgress ? { onProgress: (progress) => options.onProgress!({ ...progress, unit: unitLabel(ref) }) } : {}),
+      });
+    } catch (error) {
+      if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
+      throw error;
+    }
+
+    // A still of the render's middle, to stand for it wherever the unit is listed. Missing one is no failure.
+    const still = join(staging, `${renderId}.jpg`);
+    await extractStill(made, result.durationSeconds / 2, still, { width: 640 }).catch(() => undefined);
+
+    // The file is read back before it can become the unit's render: is it what the renderer says it made?
+    const audited = await auditCutRender(made, result, levelOf(ref), { range: options.range !== undefined, ...(options.signal ? { signal: options.signal } : {}) });
+    // Cancelled while it was read back: like a render cancelled while it was made, it leaves nothing behind.
+    if (options.signal?.aborted) throw new FilmError("the render was cancelled", "cancelled");
+    const files: Output[] = [{ path: output, temporary: made }];
+    if (existsSync(still)) files.push({ path: join(outputDir, `${renderId}.jpg`), temporary: still });
+    const mix = result.mix ? join(outputDir, `${renderId}.mix.wav`) : null;
+    if (result.mix) files.push({ path: mix!, temporary: result.mix });
+    result = { ...result, output, mix };
+
+    const createdAt = new Date().toISOString();
+    const reportPath = join(outputDir, `${renderId}.report.json`);
+    files.push({ path: join(outputDir, `${renderId}.cut.json`), content: serialize(timeline) }, { path: reportPath, content: serialize({
+      apiVersion: "studio.video/v1alpha1",
+      kind: "CutRender",
+      unit: ref,
+      renderId,
       quality,
-      // The mix is kept for a final render: the unit above reads it instead of the AAC.
-      keepMix: quality === "final" && !options.range,
-      resolveFile: resolved.resolveFile,
       ...(options.range ? { range: options.range } : {}),
-      ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.onProgress ? { onProgress: (progress) => options.onProgress!({ ...progress, unit: unitLabel(ref) }) } : {}),
-    });
-  } catch (error) {
-    if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
-    throw error;
-  }
+      createdAt,
+      cut: { path: CUT_TIMELINE_PATH, revision: timeline.revision, hash: `sha256:${stored.hash}` },
+      fingerprint: resolved.fingerprint,
+      children: resolved.children.map((child) => ({ unit: child.unit, renderId: child.renderId, quality: child.quality })),
+      result: {
+        ...result,
+        output: `${renderId}.mp4`,
+        mix: result.mix ? `${renderId}.mix.wav` : null,
+        inputs: result.inputs.map((input) => ({ ...input, file: libraryRelative(root, input.file) })),
+      },
+      audit: audited.audit,
+      defects: audited.defects,
+    }) });
+    await placeOutputs(dir, files, by, { rescue: true });
+    // A render that failed its audit is kept, with its report, to be looked at. It moves no pointer and nothing is rendered from it.
+    if (audited.blocking.length > 0) {
+      const count = `${audited.blocking.length} finding${audited.blocking.length === 1 ? "" : "s"}`;
+      throw new FilmError(
+        `the render ${renderId} of ${unitLabel(ref)} failed its audit (${count}) and is not the unit's render: ${audited.blocking.map((f) => f.message).slice(0, 3).join("; ")}`,
+        "render-audit",
+        audited.blocking.map((f) => ({ code: f.code, path: `output/${renderId}.mp4`, message: f.message })),
+      );
+    }
 
-  // A still of the render's middle, to stand for it wherever the unit is listed. Missing one is no failure.
-  await extractStill(output, result.durationSeconds / 2, join(outputDir, `${renderId}.jpg`), { width: 640 }).catch(() => undefined);
-
-  // The file is read back before it can become the unit's render: is it what the renderer says it made?
-  const audited = await auditCutRender(output, result, levelOf(ref), { range: options.range !== undefined, ...(options.signal ? { signal: options.signal } : {}) });
-  // Cancelled while it was read back: like a render cancelled while it was made, it leaves nothing behind.
-  if (options.signal?.aborted) {
-    for (const made of [output, join(outputDir, `${renderId}.jpg`), ...(result.mix ? [result.mix] : [])]) rmSync(made, { force: true });
-    throw new FilmError("the render was cancelled", "cancelled");
-  }
-
-  const createdAt = new Date().toISOString();
-  const reportPath = join(outputDir, `${renderId}.report.json`);
-  writeAtomically(join(outputDir, `${renderId}.cut.json`), serialize(timeline));
-  writeAtomically(reportPath, serialize({
-    apiVersion: "studio.video/v1alpha1",
-    kind: "CutRender",
-    unit: ref,
-    renderId,
-    quality,
-    ...(options.range ? { range: options.range } : {}),
-    createdAt,
-    cut: { path: CUT_TIMELINE_PATH, revision: timeline.revision, hash: `sha256:${stored.hash}` },
-    fingerprint: resolved.fingerprint,
-    children: resolved.children.map((child) => ({ unit: child.unit, renderId: child.renderId, quality: child.quality })),
-    result: {
-      ...result,
-      output: `${renderId}.mp4`,
-      mix: result.mix ? `${renderId}.mix.wav` : null,
-      inputs: result.inputs.map((input) => ({ ...input, file: libraryRelative(root, input.file) })),
-    },
-    audit: audited.audit,
-    defects: audited.defects,
-  }));
-  // A render that failed its audit is kept, with its report, to be looked at. It moves no pointer and nothing is rendered from it.
-  if (audited.blocking.length > 0) {
-    const count = `${audited.blocking.length} finding${audited.blocking.length === 1 ? "" : "s"}`;
-    throw new FilmError(
-      `the render ${renderId} of ${unitLabel(ref)} failed its audit (${count}) and is not the unit's render: ${audited.blocking.map((f) => f.message).slice(0, 3).join("; ")}`,
-      "render-audit",
-      audited.blocking.map((f) => ({ code: f.code, path: `output/${renderId}.mp4`, message: f.message })),
-    );
-  }
-
-  // A range is a look at part of the cut: the unit's render stays what it was.
-  const warnings: CutProblem[] = [...resolved.problems, ...(result.warnings as CutProblem[]), ...audited.warnings];
-  let current = !options.range;
-  if (current) {
-    const pointer: RenderPointer = {
-      renderId, path: `${renderId}.mp4`, quality, fingerprint: resolved.fingerprint,
-      frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), createdAt,
-      ...(result.mix ? { mix: `${renderId}.mix.wav` } : {}),
-    };
-    // The cut may have been edited while this rendered, and rendered again since.
-    // A render of the cut as it was does not take the place of one that is still current.
-    const pointerPath = join(outputDir, POINTER[quality]);
-    current = withCutLock(pointerPath, unitLabel(ref), (stillHeld) => {
-      const now = readCut(root, ref);
-      if (now.hash !== stored.hash) {
-        const present = readPointer(root, ref, quality);
-        if (present && present.renderId !== renderId && isFresh(root, ref, present)) {
-          warnings.push({
-            code: "render-superseded", path: "$", severity: "warning",
-            message: `the cut of ${unitLabel(ref)} changed while this was rendering (revision ${timeline.revision} → ${now.cut?.revision ?? "?"}) and ${present.renderId} already renders it as it is now: ${renderId} is kept, but is not the unit's render`,
-          });
-          return false;
+    // A range is a look at part of the cut: the unit's render stays what it was.
+    const warnings: CutProblem[] = [...resolved.problems, ...(result.warnings as CutProblem[]), ...audited.warnings];
+    let current = !options.range;
+    if (current) {
+      const pointer: RenderPointer = {
+        renderId, path: `${renderId}.mp4`, quality, fingerprint: resolved.fingerprint,
+        frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), createdAt,
+        ...(result.mix ? { mix: `${renderId}.mix.wav` } : {}),
+      };
+      // The cut may have been edited while this rendered, and rendered again since.
+      // A render of the cut as it was does not take the place of one that is still current.
+      const pointerPath = join(outputDir, POINTER[quality]);
+      // Written over the pointer that was read, or looked at again.
+      for (let tries = 0; ; tries++) {
+        const there = existsSync(pointerPath) ? readFileSync(pointerPath) : null;
+        const now = readCut(root, ref);
+        if (now.hash !== stored.hash) {
+          const present = readPointer(root, ref, quality);
+          if (present && present.renderId !== renderId && isFresh(root, ref, present)) {
+            warnings.push({
+              code: "render-superseded", path: "$", severity: "warning",
+              message: `the cut of ${unitLabel(ref)} changed while this was rendering (revision ${timeline.revision} → ${now.cut?.revision ?? "?"}) and ${present.renderId} already renders it as it is now: ${renderId} is kept, but is not the unit's render`,
+            });
+            current = false;
+            break;
+          }
+        }
+        try {
+          await placeOutputs(dir, [{ path: pointerPath, content: serialize(pointer), expected: there ? sha256(there).slice(0, 16) : null }], by);
+          break;
+        } catch (error) {
+          if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || tries === 9) throw error;
         }
       }
-      stillHeld();
-      writeAtomically(pointerPath, serialize(pointer));
-      return true;
-    });
-    if (current && quality === "final") {
-      const event: RenderJournalEvent = {
-        type: "deliverable-current-changed", actor: options.actor ?? "pi", episode: ref,
-        data: { renderId, path: `output/${renderId}.mp4`, quality, frames: result.frames, cutRevision: timeline.revision },
-      };
-      // `appendJournalEvent` answers null when the line could not be written, and throws when the event
-      // itself is wrong. Neither undoes a render that is made and pointed at; neither goes unsaid.
-      let recorded: unknown = null;
-      let refused: string | null = null;
-      try {
-        recorded = await appendJournalEvent(dir, event);
-      } catch (error) {
-        refused = error instanceof Error ? error.message : String(error);
-      }
-      if (refused !== null) {
-        warnings.push({
-          code: "journal-refused", path: "$", severity: "warning",
-          message: `${renderId} is the render of ${unitLabel(ref)}, but the journal refused its record: ${refused}`,
-        });
-      } else if (recorded === null) {
-        // What is missing is the journal's line. It is kept beside the render and written the next time the unit is rendered.
-        writeAtomically(join(outputDir, `${renderId}${PENDING_JOURNAL}`), serialize(event));
-        warnings.push({
-          code: "journal-not-written", path: "$", severity: "warning",
-          message: `${renderId} is the render of ${unitLabel(ref)}, but the journal could not be written: its line is kept in output/${renderId}${PENDING_JOURNAL} and is written at the next render`,
-        });
+      if (current && quality === "final") {
+        const event: RenderJournalEvent = {
+          type: "deliverable-current-changed", actor: options.actor ?? "pi", episode: ref, correlationId: by.correlationId,
+          data: { renderId, path: `output/${renderId}.mp4`, quality, frames: result.frames, cutRevision: timeline.revision },
+        };
+        // `appendJournalEvent` answers null when the line could not be written, and throws when the event
+        // itself is wrong. Neither undoes a render that is made and pointed at; neither goes unsaid.
+        let recorded: unknown = null;
+        let refused: string | null = null;
+        try {
+          recorded = await appendJournalEvent(dir, event);
+        } catch (error) {
+          refused = error instanceof Error ? error.message : String(error);
+        }
+        if (refused !== null) {
+          warnings.push({
+            code: "journal-refused", path: "$", severity: "warning",
+            message: `${renderId} is the render of ${unitLabel(ref)}, but the journal refused its record: ${refused}`,
+          });
+        } else if (recorded === null) {
+          // What is missing is the journal's line. It is kept beside the render and written the next time the unit is rendered.
+          writeAtomically(join(outputDir, `${renderId}${PENDING_JOURNAL}`), serialize(event));
+          warnings.push({
+            code: "journal-not-written", path: "$", severity: "warning",
+            message: `${renderId} is the render of ${unitLabel(ref)}, but the journal could not be written: its line is kept in output/${renderId}${PENDING_JOURNAL} and is written at the next render`,
+          });
+        }
       }
     }
-  }
-  return {
-    unit: ref, renderId, quality, path: libraryRelative(root, output), reportPath: libraryRelative(root, reportPath),
-    reused: false, current, frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), result, warnings, cascaded,
-  };
+    return {
+      unit: ref, renderId, quality, path: libraryRelative(root, output), reportPath: libraryRelative(root, reportPath),
+      reused: false, current, frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), result, warnings, cascaded,
+    };
+  });
 }
 
 const PENDING_JOURNAL = ".journal-pending.json";
@@ -588,6 +618,7 @@ interface RenderJournalEvent {
   type: "deliverable-current-changed";
   actor: NonNullable<RenderUnitOptions["actor"]>;
   episode: UnitRef;
+  correlationId?: string;
   data: Record<string, unknown>;
 }
 
@@ -616,9 +647,17 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
   return settled;
 }
 
-/** One frame of a unit's cut as an image under artifacts/frames/: what the timeline shows at an instant. */
+/**
+ * One frame of a unit's cut as an image under artifacts/frames/: what the
+ * timeline shows at an instant. Made for someone to keep and judge, it is in
+ * the history as what any tool makes. As a `preview`, what an editor shows
+ * while a cut is looked at, it is a cache: drawn again from the cut whenever
+ * it is asked, at no cost, read by nothing else, and so written over with
+ * nothing kept and no line, in the unit's cache (PREVIEWS), which no listing
+ * shows and no watcher says (ADR-0088). WORK_DIR is outside the history for the same reason.
+ */
 export async function renderUnitFrame(
-  root: string, ref: UnitRef, frame: number, options: { width?: number; quality?: RenderQuality } = {},
+  root: string, ref: UnitRef, frame: number, options: { width?: number; quality?: RenderQuality; by?: ChangeBy; preview?: boolean } = {},
 ): Promise<{ path: string; frame: number }> {
   const dir = existingUnitDir(root, ref);
   const stored = readCut(root, ref);
@@ -627,9 +666,14 @@ export async function renderUnitFrame(
   const errors = resolved.problems.filter((p) => p.severity === "error");
   if (errors.length > 0) throw new FilmError(`${unitLabel(ref)} cannot be shown: ${errors[0]!.message}`, "blocked", resolved.problems);
   const at = Math.max(0, Math.min(cutDuration(stored.cut) - 1, Math.round(frame)));
-  const output = join(dir, "artifacts", "frames", `frame-${String(at).padStart(6, "0")}-r${stored.cut.revision}.jpg`);
+  const output = join(dir, ...(options.preview ? PREVIEWS : ["artifacts", "frames"]), `frame-${String(at).padStart(6, "0")}-r${stored.cut.revision}.jpg`);
   try {
-    await renderCutFrame(resolved.cut, at, output, { resolveFile: resolved.resolveFile, ...(options.width ? { width: options.width } : {}) });
+    await withStaging(dir, async (staging) => {
+      const made = join(staging, basename(output));
+      await renderCutFrame(resolved.cut, at, made, { resolveFile: resolved.resolveFile, ...(options.width ? { width: options.width } : {}) });
+      if (options.preview) await cacheOutput(dir, made, ...PREVIEWS);
+      else await placeOutputs(dir, [{ path: output, temporary: made }], options.by);
+    });
   } catch (error) {
     if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
     throw error;

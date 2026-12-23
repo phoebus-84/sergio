@@ -23,6 +23,8 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
 import { estimateRented, leastCap, leaseSpend, leaseSpends, recordSpeed, RENTED_FLOOR_SECONDS, RENTED_MAX_SECONDS, RENTED_STOP_SECONDS, RentedApprovalNeeded, suggestedCap, suggestedCapSeconds, rentedTimeLimit, runRented } from "../src/rented.js";
+import { answeringFor } from "../src/paid-work.js";
+import { putInUnit } from "../src/unit-writes.js";
 import { placeBlender, rentedBlenderEstimate, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
 // imported here, not in a test: its first load takes seconds
 import { listRented, stopLease } from "../src/rented-admin.js";
@@ -474,6 +476,20 @@ describe("Blender on a rented machine", () => {
     expect(budget.rentedMachines).toHaveLength(1);
     expect(budget.rentedMachines[0]!.detail).toMatchObject({ job: "blender-mixed", units: 240, unitName: "frames" });
     expect(budget.spentMicros).toBe(Math.round((batch.rented!.seconds * 0.72 / 3600) * 1e6));
+  });
+
+  it("what it drew is kept and said when what comes after fails, each job's; one that was put in the unit is not", async () => {
+    const where = await placeBlender(root, "cloud-gpu");
+    const unit = episodePath(root, "chan", "ser", "ep1");
+    const failed = await answeringFor(async () => {
+      await runBlenderBatch(where, [job(1, "eevee"), job(2, "eevee"), job(3, "eevee", true)], { libraryRoot: root, unit: UNIT, approvedUsd: 1 });
+      writeFileSync(join(root, "out-2", "animation.mp4"), "the second");
+      await putInUnit(root, unit, [{ path: join(unit, "assets/shot.mp4"), temporary: join(root, "out-2", "animation.mp4") }]);
+      throw new Error("its sheet could not be read");
+    }).then(() => "", (error: Error) => error.message);
+    const kept = [...failed.matchAll(/animation\.mp4, made for render on cloud-gpu, is kept at ([^\s;]+)/g)].map(([, at]) => readFileSync(at!, "utf-8"));
+    expect(kept, failed).toEqual(["mp4"]);
+    expect(readFileSync(join(unit, "assets/shot.mp4"), "utf-8")).toBe("the second");
   });
 
   it("a shot is estimated from its own length (seconds × fps, or its clips), not a fixed 48 frames", async () => {

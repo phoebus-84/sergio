@@ -11,9 +11,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
+import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { decideEditTimeline, SeriesRulesError, type TimelineDecision } from "./episode-render.js";
 import { EDIT_TIMELINE_PATH, type BuildOptions } from "./edit-timeline-builder.js";
@@ -90,15 +92,15 @@ function inputsOf(episodeDir: string, options: BuildOptions, decision: TimelineD
   return { timeline, kits, renderer, rules, scale: SHEET_SCALE, inputsHash: sheetInputsHash({ timeline, kits, renderer, rules, scale: SHEET_SCALE }) };
 }
 
-let temporaries = 0;
-
 /**
- * Render the layout sheet of the timeline a render would use, and replace
- * artifacts/layout-sheet/ with it whole. Refuses a timeline that breaks its
+ * Render the layout sheet of the timeline a render would use, and put it in
+ * artifacts/layout-sheet/ in place of the one there, whose files are kept
+ * (ADR-0088). Its review goes: a new sheet starts unreviewed, and one put
+ * back is to be read again. It is the engine's record, not in the history. Refuses a timeline that breaks its
  * series' rules, writing nothing; a failure leaves the previous sheet as it
  * was. Writes nothing else: a rebuilt timeline is written by the render.
  */
-export async function makeLayoutSheet(episodeDir: string, options: BuildOptions): Promise<LayoutSheet> {
+export async function makeLayoutSheet(episodeDir: string, options: BuildOptions & { by?: ChangeBy }): Promise<LayoutSheet> {
   const decision = decideEditTimeline(episodeDir, options);
   const errors = decision.validation?.findings.filter((f) => f.severity === "error") ?? [];
   if (errors.length > 0) {
@@ -114,20 +116,15 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions)
   }
   const { picks, warnings } = sheetInstants(decision.timeline as never, { instants: inputs.rules.instants });
 
-  const artifacts = join(episodeDir, "artifacts");
-  mkdirSync(artifacts, { recursive: true });
-  const suffix = `${process.pid}.${temporaries++}`;
-  const temp = join(artifacts, `.layout-sheet.${suffix}.tmp`);
-  const old = join(artifacts, `.layout-sheet.${suffix}.old`);
   const final = join(episodeDir, LAYOUT_SHEET_DIR);
-  let report: LayoutSheetReport;
-  try {
+  return withStaging(episodeDir, async (staging) => {
+    const temp = join(staging, "sheet");
     // Stills come from the render cache when what draws them is unchanged.
     const result = await renderLayoutSheet({
       timeline: decision.timeline, assetRoot: episodeDir, sharedRoots: sharedRootsOf(episodeDir), picks, outDir: temp, scale: SHEET_SCALE,
       kits: libraryKitsOf(episodeDir, options), cacheDir: join(episodeDir, ".cache", "remotion"),
     });
-    report = {
+    const report: LayoutSheetReport = {
       createdAt: new Date().toISOString(),
       timeline: { path: EDIT_TIMELINE_PATH, hash: inputs.timeline },
       ...(decision.rebuilt ? { rebuilt: decision.rebuilt } : {}),
@@ -140,22 +137,16 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions)
       sheet: { ...result.sheet, path: relative(temp, result.sheet.path).split(sep).join("/") },
       warnings,
     };
-    writeFileSync(join(temp, "sheet.json"), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-    if (existsSync(final)) renameSync(final, old);
-    renameSync(temp, final);
-  } catch (error) {
-    rmSync(temp, { recursive: true, force: true });
-    // Between the two renames: put the previous sheet back.
-    if (!existsSync(final) && existsSync(old)) renameSync(old, final);
-    throw error;
-  }
-  // The new sheet is in place: failing to remove the old one is no failure.
-  try {
-    rmSync(old, { recursive: true, force: true });
-  } catch {
-    /* a leftover .layout-sheet.*.old, harmless */
-  }
-  return { report, reportPath: join(final, "sheet.json"), sheetPath: join(final, report.sheet.path) };
+    const files = [report.sheet.path, ...report.frames.map((frame) => frame.path)];
+    const stills = join(final, "frames");
+    const gone = (existsSync(stills) ? readdirSync(stills) : []).filter((name) => !files.includes(`frames/${name}`)).map((name) => join(stills, name));
+    // The report last: until it is in place the files are not the ones it names, and there is no sheet to speak of.
+    await placeOutputs(episodeDir, [
+      ...files.map((name) => ({ path: join(final, name), temporary: join(temp, name) })), { path: join(final, "sheet.json"), content: `${JSON.stringify(report, null, 2)}\n` },
+    ], options.by, { remove: gone });
+    rmSync(join(episodeDir, SHEET_REVIEW_PATH), { force: true });
+    return { report, reportPath: join(final, "sheet.json"), sheetPath: join(final, report.sheet.path) };
+  });
 }
 
 const isObject = (value: unknown): value is Record<string, any> => typeof value === "object" && value !== null && !Array.isArray(value);

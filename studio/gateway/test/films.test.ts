@@ -4,8 +4,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleCut, createFilm, createScene, createShot, cutPath, editCut, filmUnit, readCut, sceneUnit, shotUnit } from "@studio/film";
@@ -43,6 +43,77 @@ async function film() {
   await app.ready();
   return { app, root, events };
 }
+
+describe("nothing a request asks goes through a link of a unit's own folders", () => {
+  const cut = (root: string) => editCut(root, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 12 } }]);
+  const outsideOf = async (root: string) => {
+    const outside = `${root}-outside`;
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "precious.txt"), "theirs");
+    return outside;
+  };
+
+  it.skipIf(!hasFfmpeg)("a frame asked where .making, .cache or .cache/previews is a link: refused, and the folder it leads to is as it was", async () => {
+    const { app, root } = await film();
+    cut(root);
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    const outside = await outsideOf(root);
+    for (const at of [".making", ".cache", ".cache/previews"]) {
+      await mkdir(join(sky, at, ".."), { recursive: true });
+      await symlink(outside, join(sky, at));
+      const res = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/frame", payload: { frame: 3, width: 160 } });
+      expect(res.statusCode, `${at}: ${res.body}`).toBe(409);
+      expect(res.json()).toMatchObject({ error: "ENGINE_FOLDER" });
+      expect(readdirSync(outside), at).toEqual(["precious.txt"]);
+      await rm(join(sky, at.split("/")[0]!), { recursive: true });
+    }
+    await rm(outside, { recursive: true });
+    await app.close();
+  });
+
+  it.skipIf(!hasFfmpeg)("a render whose cache is a link is refused, and draws nothing through it", async () => {
+    const { app, root, events } = await film();
+    cut(root);
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    const outside = await outsideOf(root);
+    for (const at of [".cut", ".cut/pieces", ".cut/scratch"]) {
+      await rm(join(sky, ".cut"), { recursive: true, force: true });
+      await mkdir(join(sky, at, ".."), { recursive: true });
+      await symlink(outside, join(sky, at));
+      const from = events.length;
+      await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/render", payload: { quality: "preview", force: true } });
+      await expect.poll(() => events.slice(from).some((e) => e.type === "render.failed" || e.type === "render.completed"), { timeout: 60_000, interval: 50 }).toBe(true);
+      expect(readdirSync(outside), at).toEqual(["precious.txt"]);
+      expect(events.slice(from).at(-1), at).toMatchObject({ type: "render.failed", data: { code: "ENGINE_FOLDER", message: expect.stringMatching(/^tide\/.*not a folder of its own/) } });
+    }
+    await rm(outside, { recursive: true });
+    await app.close();
+  });
+
+  it.skipIf(!hasFfmpeg)("a render whose output leads out lands nowhere but the unit's recovered files, whatever id was sent", async () => {
+    const { app, root, events } = await film();
+    cut(root);
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    const outside = await outsideOf(root);
+    await rm(join(sky, "output"), { recursive: true, force: true });
+    await symlink(outside, join(sky, "output"));
+    for (const id of ["../../../zz-escaped", "run_01KCAW2Q0000000000000000G1"]) {
+      const from = events.length;
+      const started = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/render", headers: { "x-correlation-id": id }, payload: { quality: "preview" } });
+      expect(started.statusCode, started.body).toBe(202);
+      await expect.poll(() => events.slice(from).some((e) => e.type === "render.failed" || e.type === "render.completed"), { timeout: 60_000, interval: 50 }).toBe(true);
+      expect(events.slice(from).map((e) => e.type)).toContain("render.failed");
+    }
+    expect(readdirSync(outside)).toEqual(["precious.txt"]);
+    expect(readdirSync(join(root, "..")).filter((name) => name.includes("zz-escaped"))).toEqual([]);
+    expect(existsSync(join(root, "_recovered"))).toBe(false);
+    const runs = readdirSync(join(sky, ".cache/recovered"));
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run).toMatch(/^step_[0-9a-f-]{36}$/);
+    await rm(outside, { recursive: true });
+    await app.close();
+  });
+});
 
 describe("a film in the library listing", () => {
   it("is listed beside the channels, its scenes in running order and its shots in cutting order", async () => {
@@ -223,7 +294,12 @@ describe("film routes", () => {
     editCut(root, filmUnit("tide"), [{ op: "add-clip", track: "v1", clip: { id: "010-shore", source: { unit: "010-shore" }, duration: 24 } }]);
 
     const frame = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/frame", payload: { frame: 3, width: 160 } });
-    expect(frame.json()).toMatchObject({ frame: 3, url: "/library/tide/scenes/010-shore/shots/010-sky/artifacts/frames/frame-000003-r1.jpg" });
+    expect(frame.json()).toMatchObject({ frame: 3, url: "/library/tide/scenes/010-shore/shots/010-sky/.cache/previews/frame-000003-r1.jpg" });
+    // A cache of what the cut says: asked again it is written over, with no line and nothing kept (ADR-0088).
+    await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/frame", payload: { frame: 3, width: 320 } });
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    expect(existsSync(join(sky, ".cache/previews/frame-000003-r1.jpg"))).toBe(true);
+    expect([existsSync(join(sky, ".revisions")), readFileSync(join(sky, "journal/events.jsonl"), "utf-8")]).toEqual([false, expect.not.stringContaining("frames/")]);
 
     expect((await app.inject({ method: "POST", url: "/api/films/tide/units/020-lamp/_/cut/render", payload: {} })).statusCode).toBe(409);
     const started = await app.inject({ method: "POST", url: "/api/films/tide/units/_/_/cut/render", payload: { quality: "final" } });

@@ -126,6 +126,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt([".revisions", "notes.md", "x.meta.json"])).toBe("revisions");
       expect(engineRecordAt(["series", "s1", ".revisions"])).toBe("revisions");
       expect(engineRecordAt([".locks", "YnVkZ2V0.lock"])).toBe("locks");
+      expect(engineRecordAt([".making", "a1", "clip.mp4"])).toBe("staging");
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
       expect(engineRecordAt(["journal"])).toBeNull();
       expect(engineRecordAt(["templates", "look", "1.0.0", "series-template.json"])).toBeNull();
@@ -214,6 +215,36 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         await refused(await fetch(`${base}${prefix}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: store, kind: "directory" }) }), store);
         await expect(fs.stat(at(...EPISODE, ".revisions"))).rejects.toThrow();
         untouched();
+      });
+
+      it("answers 409 for a store of earlier contents that is a link, and reads and writes nothing through it", async () => {
+        const file = `${toEpisode}notes.md`;
+        await fs.writeFile(at(...EPISODE, "notes.md"), "mine");
+        await fs.mkdir(at("elsewhere"), { recursive: true });
+        await fs.symlink(at("elsewhere"), at(...EPISODE, ".revisions"));
+        const asked = [
+          fetch(`${base}${prefix}/files`, { method: "PUT", headers: json("operator"), body: JSON.stringify({ path: file, content: "new" }) }),
+          fetch(`${base}${prefix}/files?path=${encodeURIComponent(file)}`, { method: "DELETE", headers: auth() }),
+          fetch(`${base}${prefix}/revisions?path=${encodeURIComponent(file)}`, { headers: auth() }),
+          fetch(`${base}${prefix}/revisions/restore`, { method: "POST", headers: json("operator"), body: JSON.stringify({ path: file, id: "2026-01-01T00-00-00-000Z__0123456789abcdef" }) }),
+        ];
+        for (const res of await Promise.all(asked)) expect([res.status, (await res.json()).error]).toEqual([409, "ENGINE_FOLDER"]);
+        expect(readFileSync(at(...EPISODE, "notes.md"), "utf-8")).toBe("mine");
+        expect(await fs.readdir(at("elsewhere"))).toEqual([]);
+        await fs.rm(at("elsewhere"), { recursive: true });
+      });
+
+      it("neither lists nor changes what a tool at work is making", async () => {
+        const making = `${toEpisode}.making/a1`;
+        await fs.mkdir(at(...EPISODE, ".making", "a1"), { recursive: true });
+        await fs.writeFile(at(...EPISODE, ".making", "a1", "clip.mp4"), "half");
+        await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json("operator"), body: JSON.stringify({ path: `${making}/clip.mp4`, content: "" }) }), `${making}/clip.mp4`);
+        for (const path of [`${toEpisode}.making`, making]) {
+          await refused(await fetch(`${base}${prefix}/files?path=${encodeURIComponent(path)}&recursive=true`, { method: "DELETE", headers: auth() }));
+        }
+        const listed = await (await fetch(`${base}${prefix}/files?recursive=true&showIgnored=true`, { headers: auth() })).text();
+        expect(listed).not.toContain(".making");
+        expect(readFileSync(at(...EPISODE, ".making", "a1", "clip.mp4"), "utf-8")).toBe("half");
       });
 
       it("refuses an upload onto the journal, and writes none of the files sent with it", async () => {

@@ -25,6 +25,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
@@ -42,12 +43,17 @@ export async function revisionOfFile(file) {
  * routes pass `storeKey`). One that would leave the store is refused rather
  * than joined: a `..` in it put a file's history among the level's own files
  * (#241).
+ *
+ * Looked at each time it is used, every name of it from the level down: null
+ * when it is not there, unless `make` asks for it, and EngineFolderRefused
+ * when one is a link, wherever it leads (engine-folder.mjs).
  */
-function storeFor(levelDir, relPath) {
+async function storeFor(levelDir, relPath, { make = false } = {}) {
   const store = path.resolve(levelDir, REVISIONS_DIR);
   const dir = path.resolve(store, relPath);
   if (!dir.startsWith(store + path.sep)) throw new RangeError(`Not a file's path inside the level: ${relPath}`);
-  return dir;
+  const names = [REVISIONS_DIR, ...path.relative(store, dir).split(path.sep)];
+  return make ? makeEngineFolder(levelDir, ...names) : engineFolder(levelDir, ...names);
 }
 
 /** A filename-safe, chronologically sortable revision id. */
@@ -59,11 +65,13 @@ function makeId(when, revision) {
  * Snapshot a file's current content before it is overwritten or deleted,
  * whatever its size and type (ADR-0084).
  *
- * Copied on disk, never read into memory: a reflink where the file system
- * has one, which costs no space until one of the two changes, and a streamed
- * copy where it does not. The copy is what is hashed, so an id says the bytes
- * that were kept; it has its id only once whole, and a copy that fails
- * throws, for the caller not to change a file it could not keep.
+ * Kept as bytes of its own, never as another name of the file: a program
+ * that has the file open, or another name for it, writes through either, and
+ * what is kept must not change. A reflink where the file system has them,
+ * which costs nothing; else a copy, never read into memory: the disk then
+ * holds both. What is kept is what is hashed, so an id says the bytes that
+ * were kept; it has its id only once whole, and a file that cannot be kept
+ * throws, for the caller not to change it.
  *
  * Returns null when there is nothing to snapshot, which is the normal case for
  * a file being created for the first time.
@@ -79,8 +87,7 @@ export async function recordRevision(places, absPath, reason = "edit") {
   }
   if (!stat.isFile()) return null;
 
-  const store = storeFor(levelDir, relPath);
-  await fs.mkdir(store, { recursive: true });
+  const store = await storeFor(levelDir, relPath, { make: true });
 
   const copy = temporaryFor(path.join(store, "keeping"));
   try {
@@ -96,12 +103,12 @@ export async function recordRevision(places, absPath, reason = "edit") {
       reason,
     };
 
-    // An identical snapshot already present means the file has not changed.
-    const known = await Promise.all([id, `${id}.meta.json`].map((name) => fs.access(path.join(store, name)).then(() => true, () => false)));
-    if (known.every(Boolean)) return meta;
-
+    // One of this id there already holds the same bytes, or is damaged and is mended.
     await fs.rename(copy, path.join(store, id));
-    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
+    // Its record is made where nothing is, a link to nothing among them: never written through one.
+    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2), { flag: "wx" }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
     return meta;
   } finally {
     await fs.rm(copy, { force: true }).catch(() => undefined);
@@ -114,7 +121,8 @@ export async function recordRevision(places, absPath, reason = "edit") {
  * lock, where any there is was left.
  */
 export async function removeHalfKept(places, gone) {
-  const store = storeFor(places[0].levelDir, places[0].key);
+  const store = await storeFor(places[0].levelDir, places[0].key);
+  if (!store) return;
   const left = (await fs.readdir(store).catch(() => [])).filter(isWriteTemporary);
   if (left.length > 0) await gone();
   for (const name of left) await fs.rm(path.join(store, name), { force: true });
@@ -133,13 +141,9 @@ async function listRevisionsAt(
   levelDir,
   relPath,
 ) {
-  const store = storeFor(levelDir, relPath);
-  let entries;
-  try {
-    entries = await fs.readdir(store);
-  } catch {
-    return [];
-  }
+  const store = await storeFor(levelDir, relPath);
+  if (!store) return [];
+  const entries = (await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name);
 
   const metas = [];
   for (const entry of entries) {
@@ -164,9 +168,62 @@ export async function revisionFile(
   // `id` comes from a caller; keep it to a single path segment.
   if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
   for (const { levelDir, key } of places) {
-    const file = path.join(storeFor(levelDir, key), id);
-    const stat = await fs.stat(file).catch(() => null);
+    const store = await storeFor(levelDir, key);
+    if (!store) continue;
+    const file = path.join(store, id);
+    const stat = await fs.lstat(file).catch(() => null);
     if (stat?.isFile()) return { file, size: stat.size };
   }
   return null;
+}
+
+/**
+ * The revision a kept content's id says, when its bytes are not those any
+ * more: null when they are. Asked before they are put back.
+ */
+export async function damagedRevision(file, id) {
+  const said = /__([0-9a-f]{16})$/.exec(id)?.[1];
+  if (said === undefined) return null; // an id that says none
+  return (await revisionOfFile(file)) === said ? null : said;
+}
+
+// ── What the kept contents take ─────────────────────────────────────────────
+
+const META = ".meta.json";
+
+/**
+ * How much a level's store holds: per file, how many earlier contents, their
+ * bytes, and the dates of the oldest and the newest; and all of them. Only
+ * read: nothing here removes any (ADR-0088). The dates are the contents' own
+ * (when each was written, as its id says), not when each was replaced. Bytes
+ * are the contents' sizes: a file system that shares blocks between copies
+ * may have less on disk. A content whose record alone was kept is not counted.
+ * No link in the store is followed, and a store that is one is refused
+ * (EngineFolderRefused): what it leads to is not the level's.
+ */
+export async function keptVersions(levelDir) {
+  const store = await engineFolder(levelDir, REVISIONS_DIR);
+  const files = [];
+  const walk = async (dir, names) => {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+      throw error;
+    });
+    const kept = [];
+    const there = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+    for (const entry of entries) {
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
+      else if (entry.isFile() && there.has(`${entry.name}${META}`)) {
+        const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
+        const meta = await fs.readFile(path.join(dir, `${entry.name}${META}`), "utf-8").then(JSON.parse).catch(() => null);
+        if (stat && typeof meta?.createdAt === "string") kept.push({ bytes: stat.size, at: meta.createdAt });
+      }
+    }
+    if (kept.length === 0) return;
+    const dates = kept.map((one) => one.at).sort();
+    files.push({ path: names.join("/"), count: kept.length, bytes: kept.reduce((sum, one) => sum + one.bytes, 0), oldest: dates[0], newest: dates.at(-1) });
+  };
+  if (store) await walk(store, []);
+  files.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+  return { count: files.reduce((sum, one) => sum + one.count, 0), bytes: files.reduce((sum, one) => sum + one.bytes, 0), files };
 }

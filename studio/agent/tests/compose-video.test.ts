@@ -144,7 +144,7 @@ describe("pva_compose_video", () => {
     expect(ended instanceof Error ? ended.message : ended.content[0].text).toMatch(/cancelled/);
     expect(renders).toHaveLength(1);
     expect(existsSync(at("output/current.json"))).toBe(false);
-    expect(readdirSync(at("output")).filter((f) => f.endsWith(".mp4") || f.endsWith(".report.json"))).toEqual([]);
+    expect(existsSync(at("output"))).toBe(false);
   });
 
   it("renders the timeline as it stands when nothing changed", async () => {

@@ -2,8 +2,9 @@
 // a scratch library, with fake tools behind the real host and the real list.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import fsp, { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -281,13 +282,91 @@ describe("what is kept", () => {
     const params = { soundId: "tide", durationSeconds: 2 };
     const done = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_nonverbal_audio", params)).body.id);
     expect(lineOf(done.id, ...EP)).toEqual([expect.objectContaining({
+      // The event's own id, where the lines of the files it made carry it (ADR-0088).
+      correlationId: done.id,
       actor: "human", episodeRef: { channel: "kitchen", series: "basics", episode: "ep-one" },
-      data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params },
+      data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params, files: 0 },
     })]);
     const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio")).body.id);
     expect(lineOf(failed.id, ...EP).map((line) => line.data)).toEqual([
-      { tool: "pva_edit_audio", origin: "human", outcome: "failed", correlationId: failed.id, params: {}, error: "no recipe in kitchen" },
+      { tool: "pva_edit_audio", origin: "human", outcome: "failed", correlationId: failed.id, params: {}, error: "no recipe in kitchen", files: 0 },
     ]);
+  });
+
+  it("the line and the answer say where a run kept what it could not put in place", async () => {
+    const at = join(library, ...EP);
+    mkdirSync(join(dir, "out"), { recursive: true });
+    symlinkSync(join(dir, "out"), join(at, "linked"));
+    const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 2, under: "linked" })).body.id);
+    const { data } = lineOf(failed.id, ...EP)[0]! as { data: { recovered: string[] } };
+    expect(data).toMatchObject({ outcome: "failed", files: 0, recovered: [1, 2].map((n) => `${EP.join("/")}/.cache/recovered/${failed.id}/${n}.txt`) });
+    for (const path of data.recovered) {
+      expect(failed.error).toContain(path);
+      expect(existsSync(join(library, path))).toBe(true);
+    }
+    const listed = await gateway.app.inject({ method: "GET", url: `${EPISODE}/files?recursive=true`, headers: operator });
+    expect(listed.body).not.toContain("recovered");
+    expect((await gateway.app.inject({ method: "GET", url: `/library/${data.recovered[0]}`, headers: operator })).statusCode).toBe(404);
+    expect(readdirSync(join(dir, "out"))).toEqual([]);
+    rmSync(join(at, "linked"));
+  });
+
+  it("a run reads as running until its line is in the journal, whoever asks and whenever", async () => {
+    const { body } = await run(EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "held" });
+    // Asked over and over from its start: the first answer that says it has ended finds its line.
+    let state = "running";
+    while (state === "running") {
+      state = (await ask("GET", `${EPISODE}/tool-runs/${body.id}`)).body.state;
+      if (state === "running") await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(lineOf(body.id, ...EP)).toHaveLength(1);
+  });
+
+  it("while its line is being written it is still running, takes nothing more, and no other run of its tool starts", async () => {
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    let reached!: () => void;
+    const writing = new Promise<void>((resolve) => { reached = resolve; });
+    const real = fsp.appendFile;
+    const open = fsp.open;
+    const isJournal = (at: unknown) => String(at).endsWith("events.jsonl");
+    fsp.appendFile = (async (at: string, ...rest: unknown[]) => { if (isJournal(at)) { reached(); await held; } return (real as any)(at, ...rest); }) as typeof fsp.appendFile;
+    fsp.open = (async (at: string, flags: string, ...rest: unknown[]) => { if (isJournal(at) && /[aw+]/.test(String(flags))) { reached(); await held; } return (open as any)(at, flags, ...rest); }) as typeof fsp.open;
+    syncBuiltinESMExports();
+    try {
+      const { body } = await run(EPISODE, "pva_edit_audio");
+      await writing;
+      const during = (await ask("GET", `${EPISODE}/tool-runs/${body.id}`)).body;
+      expect([during.state, during.endedAt, during.error, lineOf(body.id, ...EP)]).toEqual(["running", null, null, []]);
+      expect((await run(EPISODE, "pva_edit_audio")).status).toBe(409);
+      letGo();
+      expect(await ended(EPISODE, body.id)).toMatchObject({ state: "failed", error: "no recipe in kitchen" });
+      expect(lineOf(body.id, ...EP)).toHaveLength(1);
+    } finally {
+      letGo();
+      Object.assign(fsp, { appendFile: real, open });
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("what a run lost is on its line, with what there is to fetch it again", async () => {
+    const done = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { loses: true })).body.id);
+    expect(lineOf(done.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", lost: [{ file: "c1.mp4", requestId: "req-1", address: "https://cdn.example/c1.mp4" }, { file: "c2.mp4" }] });
+    // An address that is signed is a secret for as long as it lasts, and the journal is kept.
+    expect(JSON.stringify([lineOf(done.id, ...EP), done])).not.toContain("5ecre7");
+    expect(done.error).toMatch(/c1\.mp4 is NOT kept/);
+  });
+
+  it("the line says how many files the run changed, and names those a run that failed leaves", async () => {
+    const made = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 3 })).body.id);
+    expect(lineOf(made.id, ...EP)[0]!.data).toMatchObject({ outcome: "completed", files: 3 });
+    expect(lineOf(made.id, ...EP)[0]!.data).not.toHaveProperty("partial");
+    const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 30, breaks: true })).body.id);
+    const { data } = lineOf(failed.id, ...EP)[0]! as { data: { files: number; partial: string[]; error: string } };
+    expect(data).toMatchObject({ outcome: "failed", files: 30 });
+    expect(data.partial).toEqual(Array.from({ length: 20 }, (_, i) => `${failed.id}/${i}.txt`));
+    const step = await gateway.app.inject({ method: "GET", url: `${EPISODE}/journal?correlationId=${failed.id}&limit=200`, headers: operator });
+    expect(step.json().events).toHaveLength(31);
   });
 
   it("a film's history shows it, and offers nothing to put back", async () => {

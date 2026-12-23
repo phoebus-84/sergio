@@ -29,11 +29,11 @@ const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).diges
 
 /** While true, no file can be renamed into place: a record that cannot be written. */
 let noRename = false;
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  return { ...actual, renameSync: (from: string, to: string) => {
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, rename: async (from: string, to: string) => {
     if (noRename && to.endsWith(".provenance.json")) throw new Error("EROFS: read-only file system");
-    return actual.renameSync(from, to);
+    return actual.rename(from, to);
   } };
 });
 
@@ -195,7 +195,7 @@ describe("a picture says what made it", () => {
       output: { path: "assets/images/s1.jpg", sha256: sha(PNG) }, size: { width: 1, height: 1 },
       completedAt: expect.any(String),
     });
-    expect(journal().at(-1)!.data).toMatchObject({ basis: "estimate", cost: { currency: "USD", micros: 25_000 } });
+    expect(journal().filter((e) => e.type.startsWith("spend-")).at(-1)!.data).toMatchObject({ basis: "estimate", cost: { currency: "USD", micros: 25_000 } });
     expect(out.details.provenancePath).toMatch(/s1\.provenance\.json$/);
   });
 
@@ -270,7 +270,7 @@ describe("a picture says what made it", () => {
     expect(out.content[0]!.text).toMatch(/s1\.jpg .*has no record.*EROFS.*was made and is on the ledger/s);
     expect(out.details).toMatchObject({ provenancePath: null, recordProblem: expect.stringMatching(/EROFS/) });
     expect(readdirSync(join(dir, "assets", "images"))).toEqual(["s1.jpg"]);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled", "spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled", "spend-reserved", "spend-settled"]);
   });
 
   it("a record whose path is taken by a folder says that it could not be cleared either", async () => {
@@ -313,9 +313,9 @@ describe("stopping", () => {
     const stop = new AbortController();
     hang("https://fal.run/", () => queueMicrotask(() => stop.abort()));
     await expect(draw({}, stop.signal)).rejects.toThrow(/cancelled: stopped waiting for fal.*may have made the picture and billed it.*stays on the ledger/s);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(journal()[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 25_000 } });
-    expect(readdirSync(join(dir, "assets", "images"))).toEqual([]);
+    expect(existsSync(join(dir, "assets"))).toBe(false);
   });
 
   it("pictures cancelled in flight cannot be used to draw past the budget", async () => {
@@ -339,20 +339,20 @@ describe("stopping", () => {
       const body = () => new ReadableStream({ pull(c) { stop.abort(); c.error(new DOMException("aborted", "AbortError")); } });
       vi.stubGlobal("fetch", vi.fn(async () => new Response(body(), { status })));
       await expect(draw({}, stop.signal)).rejects.toThrow(says);
-      expect(journal().map((e) => e.type)).toEqual(["spend-reserved", ending]);
+      expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", ending]);
     });
 
   it("one given up while the finished picture comes down keeps its price too", async () => {
     const stop = new AbortController();
     hang("https://cdn.example/", () => queueMicrotask(() => stop.abort()));
     await expect(draw({}, stop.signal)).rejects.toThrow(/its estimated price stays on the ledger/);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 
   it("one cancelled before it began sends nothing", async () => {
     await expect(draw({}, AbortSignal.abort())).rejects.toThrow(/cancelled before anything was sent/);
     expect(sent).toEqual([]);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
   });
 
   it.each([["a preset voice", {}], ["a clone", { voice: "clone:01234567-89ab-cdef-0123-456789abcdef" }]])("local speech with %s stops waiting for the worker, and writes nothing", async (_what, voice) => {

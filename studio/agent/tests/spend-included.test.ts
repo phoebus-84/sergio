@@ -79,7 +79,7 @@ describe("pva_generate_image through the operator's subscription", () => {
   it("is recorded as a call that cost nothing, named as the subscription's", async () => {
     await generate();
     expect(existsSync(join(dir, "assets", "images", "s1.png"))).toBe(true);
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({
       capability: "image.generate", provider: "openai-codex", purpose: "image s1",
@@ -102,7 +102,7 @@ describe("pva_generate_image through the operator's subscription", () => {
   it("leaves nothing open when the picture could not be made", async () => {
     failNext = new Error("the plan's image quota is used up");
     await expect(generate()).rejects.toThrow(/quota/);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     expect((await readBudget(dir)).open).toEqual([]);
   });
 

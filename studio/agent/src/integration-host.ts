@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import {
   checkIntegration,
-  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService, type PriceRequest,
+  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService, type FileService, type PriceRequest,
   type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
 } from "@av/integration";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
@@ -40,6 +40,9 @@ import { readEnv } from "./config.js";
 import { approvalAnswer } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
+import { fetchOwed } from "./paid-work.js";
+import { runBy } from "./run-context.js";
+import { keptElsewhere, putInUnit, withStaging } from "./unit-writes.js";
 
 /** The parameters the studio adds for each kind of unit, and which of them are required. */
 const UNIT_PARAMS = new Map<UnitKind, { params: Record<string, unknown>; keys: string[]; required: string[] }>(
@@ -84,6 +87,7 @@ export function integrationPrice(request: PriceRequest): PaidPrice {
 /** Money on the unit's ledger: paidCall, for the unit the call names and no other. */
 export function moneyService(libraryRoot: string, workspace: () => Workspace, toolName: string): MoneyService {
   return {
+    fetch: fetchOwed,
     async paid(request, perform) {
       const target = { libraryRoot, ...episodeOf(workspace(), toolName) };
       return paidCall(target, { ...integrationPrice(request), purpose: request.purpose }, async (spend) => {
@@ -111,6 +115,24 @@ export function pathService(libraryRoot: string, workspace: () => Workspace): Pa
     async read(relative: string): Promise<Buffer> {
       return readCheckedFile(workspace().dir, await inside(relative));
     },
+  };
+}
+
+/** Files put in the unit as every tool's are: kept, placed and journaled, one step a call (ADR-0088). */
+export function fileService(libraryRoot: string, workspace: () => Workspace): FileService {
+  const by = runBy();
+  return {
+    async put(files) {
+      const inside = pathService(libraryRoot, workspace).inside;
+      const outputs = [];
+      try {
+        for (const file of files) outputs.push({ ...file, path: await inside(file.path) });
+      } catch (error) {
+        throw await keptElsewhere(workspace().dir, files, by, error);
+      }
+      await putInUnit(libraryRoot, workspace().dir, outputs, { by });
+    },
+    making: (work) => withStaging(workspace().dir, work),
   };
 }
 
@@ -147,7 +169,7 @@ export function callFor(
   // Only from the parameters of its kind: a unit with a budget is never resolved to a source.
   const workspace = (): Workspace => (ws ??= workspaceOf(libraryRoot, names as unknown as WorkspaceParams));
   const unitServices: UnitServices = {
-    ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace),
+    ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace), files: fileService(libraryRoot, workspace),
     rented: rentedService(libraryRoot, workspace, call.signal ? { signal: call.signal } : {}),
   };
   base.services = unitServices;

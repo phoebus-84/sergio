@@ -22,8 +22,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { DIRECTIONS } from "@av/face";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, SHOT_FRAMINGS, rigShot, shotSettings, type ShotCamera, type ShotFraming } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -31,9 +30,9 @@ import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLi
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
-import { writePlace } from "./trust-guards.js";
 import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
+import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -122,22 +121,24 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
       say(`Filming ${filmedShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
-      const work = mkdtempSync(join(tmpdir(), "rig-shot-"));
-      try {
+      // In the unit's own staging, which the run has before a machine is started: what is drawn there is owed until it is put in place.
+      return withStaging(dir, async (work) => {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-        copyFileSync(mediaPath, await writePlace(LIBRARY_ROOT, dir, videoFull));
-        const bytes = readFileSync(videoFull);
+        const bytes = readFileSync(mediaPath);
+        const outputs: Output[] = [{ path: videoFull, temporary: mediaPath }];
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // The take, as long as the shot, beside it; and how the mouth followed it.
         const speech = line ? `${params.shotId}.speech.wav` : null;
-        if (line) await speechTrack([{ audio: line.built.audio, at: 0 }], report.seconds, join(videoDir, speech!), signal);
+        if (line) {
+          await speechTrack([{ audio: line.built.audio, at: 0 }], report.seconds, join(work, "speech.wav"), signal);
+          outputs.push({ path: join(videoDir, speech!), temporary: join(work, "speech.wav") }, { path: line.built.path, content: line.built.text });
+        }
         const sync = line && report.face ? syncOf(line, report.face.areas, report.fps, 0) : null;
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify({
+        const provenance = {
           version: 1, tool: RIG_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           ...(cast ? { cast } : {}),
           rig: rigShown, rigSha256: sha256(readFileSync(rigFull)),
@@ -145,7 +146,8 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
           settings, ...report,
           ...(face ? { face: { dir: face.shown, ...(line ? { says: line.take, timeline: line.timeline, timelineSha256: line.timelineSha256, speech, sync } : {}) } } : {}),
           ...(machine ? { machine } : {}), madeAt: new Date().toISOString(),
-        }, null, 2)}\n`);
+        };
+        await putInUnit(LIBRARY_ROOT, dir, [...outputs, { path: provenancePath, content: jsonText(provenance) }]);
         const moved = report.travel < 0.1 ? "on the spot" : `travelling ${report.travel} of its height${report.follow ? ", the camera with it" : ", past a camera that stays"}`;
         return {
           content: [{
@@ -165,9 +167,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
           }],
           details: { outputPath: videoFull, provenancePath, report } as unknown as Record<string, unknown>,
         };
-      } finally {
-        rmSync(work, { recursive: true, force: true });
-      }
+      });
     },
   });
 }

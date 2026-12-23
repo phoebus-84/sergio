@@ -10,7 +10,7 @@ export interface GatewayError {
   error: GatewayErrorCode;
   /** What is wrong and, where there is one, what to do instead: a sentence a client can show. */
   message: string;
-  /** The request's `X-Correlation-Id` when it sent one, else one the gateway made: what its log says the error under. */
+  /** The request's `X-Correlation-Id` when it sent one (of the shape the engine's own ids have: any other is refused, 400), else one the gateway made: what its log says the error under. */
   correlationId: string;
   /** What there is to say beside the message, by the error: a document's `problems` (each with its path), the `path` asked, the revisions of a conflict, a limit, the unit being rendered (`rendering`). Never a secret, never a path of the machine. */
   details?: Record<string, unknown>;

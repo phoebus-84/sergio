@@ -104,7 +104,7 @@ describe("pva_generate_flux3_max_video", () => {
     const provenance = JSON.parse(readFileSync(join(clipDir(), "clip.provenance.json"), "utf-8"));
     expect(provenance).toMatchObject({ mode: "text-to-video", providerRequestId: "req-flux", billingUnits: 10, seed: 11 });
     // 5 s × 2 billing seconds × $0.02125
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(journal()[0]!.data).toMatchObject({ capability: "video.generate", estimate: { currency: "USD", micros: 212_500 } });
     expect(result.details).toMatchObject({ seed: 11 });
   });
@@ -163,7 +163,7 @@ describe("pva_generate_flux3_max_video", () => {
       return Response.json({ detail: "bad prompt" }, { status: 422 });
     });
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     expect(existsSync(join(clipDir(), "clip.mp4"))).toBe(false);
   });
 });

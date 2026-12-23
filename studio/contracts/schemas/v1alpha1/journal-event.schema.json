@@ -91,7 +91,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["change", "path", "kind", "previous", "origin"],
-      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed through the gateway's file routes of the level that is the unit's folder. Paths are relative to the unit's folder and forward-slashed.",
+      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Paths are relative to the unit's folder and forward-slashed.",
       "properties": {
         "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored"] },
         "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
@@ -135,14 +135,29 @@
         "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
         "origin": { "$ref": "#/$defs/Origin" },
         "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that." },
-        "correlationId": { "type": "string", "minLength": 1, "description": "The run's id." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only." },
         "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
         "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
-        "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." }
+        "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." },
+        "files": { "type": "integer", "minimum": 0, "description": "How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted." },
+        "partial": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none." },
+        "recovered": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none." },
+        "lost": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/LostFile" }, "description": "What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none." }
       },
       "if": { "properties": { "outcome": { "const": "completed" } }, "required": ["outcome"] },
-      "then": { "properties": { "error": false } },
+      "then": { "properties": { "error": false, "partial": false } },
       "else": { "required": ["error"], "properties": { "error": {} } }
+    },
+    "LostFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file"],
+      "description": "A file that could be kept nowhere, or was never fetched. With neither an address nor a request, it is lost for good.",
+      "properties": {
+        "file": { "type": "string", "minLength": 1, "description": "The path it was to have in the unit, or what it is." },
+        "requestId": { "type": "string", "minLength": 1, "description": "The provider's id of the request that made it: what to ask for it again by." },
+        "address": { "type": "string", "minLength": 1, "description": "Where the provider has it, for as long as it keeps it: scheme, host and path, never a query or a fragment. Absent when the address was signed." }
+      }
     },
     "JournalEvent": {
       "type": "object",
@@ -178,7 +193,7 @@
         "correlationId": {
           "type": "string",
           "minLength": 1,
-          "description": "The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway, the `X-Correlation-Id` of the request that asked, or the one made for it."
+          "description": "The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway's file routes, the `X-Correlation-Id` of the request that asked, or the one made for it; on the lines of a tool's run (its files', its spends', its `tool-run`), the run's id, or the one made for the agent's call (ADR-0088)."
         },
         "causationId": {
           "type": "string",

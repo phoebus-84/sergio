@@ -17,11 +17,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, speechSynthesisUsd, synthesizeSpeech } from "@av/elevenlabs";
 import { paidCall, pricedInUsd, type PaidCallTarget, type PaidPrice } from "./spend.js";
 import { writePlace } from "./trust-guards.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
 
 export const ELEVENLABS_PROVIDER = "elevenlabs";
 export const ELEVENLABS_SPEECH_PROFILE = "elevenlabs-speech-synthesis";
@@ -100,8 +100,6 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     },
   );
 
-  mkdirSync(await writePlace(r.dir, r.dir, narrationDir), { recursive: true });
-  writeFileSync(await writePlace(r.dir, r.dir, audioPath), speech.wav);
   const durationSeconds = Math.round(speech.durationSeconds * 1000) / 1000;
   const receipt = {
     provider: ELEVENLABS_PROVIDER,
@@ -122,6 +120,6 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     words: speech.words.map((w) => ({ text: w.text, start: Math.round(w.start * 1000) / 1000, end: Math.round(w.end * 1000) / 1000 })),
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(await writePlace(r.dir, r.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
+  await putInUnit(r.dir, r.dir, [{ path: audioPath, content: speech.wav }, { path: receiptPath, content: jsonText(receipt) }]);
   return { audioPath, receiptPath, durationSeconds, wordCount: speech.words.length, estimatedCostUsd, receipt };
 }

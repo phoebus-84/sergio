@@ -113,6 +113,10 @@ the list is `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, and
   with no gateway running they fail, while every other tool works without one.
 - **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
   before it is made. See [Budget](#budget).
+- **Kept versions:** `pva_kept_versions`: how much the earlier versions of a
+  unit's files take on disk, per file. What a tool, a person or the agent
+  replaces is kept in the unit's `.revisions/`, and nothing removes it by
+  itself ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)).
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,

@@ -24,7 +24,7 @@
         "correlationId": {
           "type": "string",
           "minLength": 1,
-          "description": "The request's `X-Correlation-Id` when it sent one, else one the gateway made: what its log says the error under."
+          "description": "The request's `X-Correlation-Id` when it sent one (of the shape the engine's own ids have: any other is refused, 400), else one the gateway made: what its log says the error under."
         },
         "details": {
           "type": "object",

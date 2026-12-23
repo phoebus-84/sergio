@@ -94,6 +94,17 @@ async function gateway() {
   return { app, root, film, episode, large, revisionOf, entries, newest, ask, upload };
 }
 
+it("an upload whose names are one file is refused before any is written", async () => {
+  const { app, film, entries } = await gateway();
+  const twice = await app.inject({
+    method: "POST", url: `${FILM}/upload`, headers: { "content-type": "multipart/form-data; boundary=x" },
+    payload: `${["a.txt", "a.txt"].map((name, i) => `--x\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n${i}\r\n`).join("")}--x--\r\n`,
+  });
+  expect([twice.statusCode, twice.json().details], twice.body).toEqual([400, { path: "a.txt", other: "a.txt" }]);
+  expect(existsSync(join(film, "a.txt"))).toBe(false);
+  expect((await entries()).filter((entry) => entry.event.type === "file-changed")).toEqual([]);
+});
+
 describe("a file of any size keeps its earlier content (ADR-0084)", () => {
   it("a large file replaced: the entry offers its undo, and the undo puts it back", async () => {
     const { app, large, revisionOf, newest, ask } = await gateway();
@@ -146,12 +157,19 @@ describe("an upload over a file keeps what it replaces (ADR-0084)", () => {
     expect(await readFile(join(film, "still.png"), "utf-8")).toBe("PNG two");
   });
 
-  it("offers none for a file that was not there, and says that nothing was", async () => {
-    const { newest, upload } = await gateway();
+  it("offers to take away a file that was not there, and says that nothing was; and to bring it back (ADR-0088)", async () => {
+    const { film, newest, upload, ask } = await gateway();
     await upload({ "still.png": "PNG" });
     const entry = await newest();
     expect(entry.event.data).toMatchObject({ change: "uploaded", previous: null, fromNothing: true });
-    expect(entry.undo).toBeNull();
+    expect(entry.undo).toEqual({ kind: "delete", method: "DELETE", path: `${FILM}/files?path=still.png&expectedRevision=${hash(Buffer.from("PNG"))}`, body: null });
+    await ask(entry.undo);
+    expect(existsSync(join(film, "still.png"))).toBe(false);
+    await ask((await newest()).undo);
+    expect(await readFile(join(film, "still.png"), "utf-8")).toBe("PNG");
+    // Changed since: the file made there is no longer the one the entry left.
+    await writeFile(join(film, "still.png"), "drawn over by hand");
+    await ask(entry.undo, 409);
   });
 });
 
@@ -211,7 +229,7 @@ describe("an episode's journal says how to undo, as a film's does (ADR-0084)", (
     }
     const { events, undo } = await page();
     expect(undo).toHaveLength(events.length);
-    expect(undo[0]).toBeNull();
+    expect(undo[0]).toMatchObject({ kind: "delete", path: expect.stringContaining(`${EPISODE}/files?path=brief.md`) });
     expect(undo[1]).toMatchObject({ kind: "restore", path: `${EPISODE}/revisions/restore`, body: { id: events[1]!.data.previous } });
     await ask(undo[1]!);
     expect(await readFile(join(episode, "brief.md"), "utf-8")).toBe("one\n");
@@ -322,7 +340,7 @@ describe("the lines of one step share a correlation id (ADR-0084)", () => {
     const { app, film, entries, upload } = await gateway();
     await writeFile(join(film, "a.png"), "a1");
     await writeFile(join(film, "b.png"), "b1");
-    await upload({ "a.png": "a2", "b.png": "b2" }, { "x-correlation-id": "step-1" });
+    await upload({ "a.png": "a2", "b.png": "b2" }, { "x-correlation-id": "step_00000000-0000-4000-8000-000000000001" });
     const text = async () => [await readFile(join(film, "a.png"), "utf-8"), await readFile(join(film, "b.png"), "utf-8")];
     /** Undo a step as the contract says: each of its entries' undo, newest first, under one new id. */
     const undoStep = async (id: string, as: string) => {
@@ -333,18 +351,18 @@ describe("the lines of one step share a correlation id (ADR-0084)", () => {
         expect(res.statusCode, res.body).toBe(200);
       }
     };
-    await undoStep("step-1", "step-2");
+    await undoStep("step_00000000-0000-4000-8000-000000000001", "step_00000000-0000-4000-8000-000000000002");
     expect(await text()).toEqual(["a1", "b1"]);
-    await undoStep("step-2", "step-3");
+    await undoStep("step_00000000-0000-4000-8000-000000000002", "step_00000000-0000-4000-8000-000000000003");
     expect(await text()).toEqual(["a2", "b2"]);
   });
 
-  it("carries an id made for a request that sent none, and none that is too long to keep", async () => {
+  it("carries an id made for a request that sent none, or one that is not of the shape the engine's have", async () => {
     const { newest, upload } = await gateway();
     await upload({ "a.png": "a" });
     expect((await newest()).event.correlationId).toMatch(/^[0-9a-f-]{36}$/);
     await upload({ "a.png": "b" }, { "x-correlation-id": "x".repeat(129) });
-    expect((await newest()).event).not.toHaveProperty("correlationId");
+    expect((await newest()).event.correlationId).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
 
@@ -371,7 +389,7 @@ describe("a tool's run in the history (ADR-0084, ADR-0085)", () => {
         });
         expect(await journalEdit(root, unit, {
           type: "tool-run", data: { tool: "pva_x", origin: context.origin, outcome: "completed", correlationId: context.correlationId, params: {} },
-        })).toBe(true);
+        }, undefined, context.correlationId)).toBe(true);
       }
       // Oldest first from the unit's own route, a film's spelled as a unit's too.
       const res = await app.inject({ url: `/api/channels/${unit.channel}/series/${unit.series}/episodes/${unit.episode}/journal` });
@@ -380,7 +398,7 @@ describe("a tool's run in the history (ADR-0084, ADR-0085)", () => {
       expect(validateJournalAnswer(JOURNAL_ROUTES["GET /api/channels/:channel/series/:series/episodes/:episode/journal"], page)).toEqual([]);
       expect(page.malformed).toBe(0);
       expect(page.undo).toHaveLength(page.events.length);
-      const said = page.events.map((event, i) => [event.type, event.actor, event.data.origin, event.correlationId ?? event.data.correlationId, page.undo[i]?.kind ?? null]);
+      const said = page.events.map((event, i) => [event.type, event.actor, event.data.origin, event.correlationId, page.undo[i]?.kind ?? null]);
       expect(said.slice(-4)).toEqual([
         ["file-changed", "human", "human", "run_1", "restore"], ["tool-run", "human", "human", "run_1", null],
         ["file-changed", "pi", "agent", "run_2", "restore"], ["tool-run", "gateway", "agent", "run_2", null],

@@ -13,7 +13,7 @@ import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MachineError, type Lease, type StopReport } from "@av/machines";
 import { settleSpend, toMicros, type EpisodeRef } from "@studio/contracts/src/budget.mjs";
-import { runActor } from "./run-context.js";
+import { runActor, runStep } from "./run-context.js";
 
 /** Machines stopped whose cost is not yet settled in every ledger their lease named (stopAndSettle). */
 export const UNSETTLED_RELATIVE = join(".render", "unsettled");
@@ -108,7 +108,7 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     if (inside.startsWith("..") || isAbsolute(inside)) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
     const share = spend.share ?? 1;
     const result = await settleSpend(ledgerDir, {
-      episode: spend.episode, actor: runActor(), reserveId: spend.reserveId,
+      episode: spend.episode, actor: runActor(), correlationId: runStep(), reserveId: spend.reserveId,
       cost: { currency: "USD", micros: toMicros(report.cost * share) }, basis: "provider", providerRequestId: lease.id,
       detail: {
         type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(report.seconds * 10) / 10,
