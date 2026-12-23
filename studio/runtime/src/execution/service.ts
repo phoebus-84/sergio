@@ -2073,12 +2073,6 @@ export class ExecutionService {
     // rather than as held, and asked again under it.
     const first = await read();
     if ("answer" in first) return first.answer;
-    if (input.sayWhat && origin === "human" && decision !== "requested" && input.reviewOf === undefined) {
-      return err({
-        code: "INPUT_INVALID",
-        message: `reviewOf is required: send the one the status or the takes' listing gave for "${stageId}", so that the decision is about what was seen. Nothing was recorded`,
-      });
-    }
 
     // Under the stage's own lock, so a decision cannot interleave with a
     // re-run of the stage it is about. A live lease means the stage is
@@ -2112,6 +2106,15 @@ export class ExecutionService {
         outputs = await hashArtifacts(episodeDir, reviewed);
       } catch (e) {
         return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+
+      // Asked once there is something to name (ADR-0099): a stage whose files
+      // are gone, or that recorded none, has said above why it is not decided on.
+      if (input.sayWhat && origin === "human" && decision !== "requested" && input.reviewOf === undefined) {
+        return err({
+          code: "INPUT_INVALID",
+          message: `reviewOf is required: send the one the status or the takes' listing gave for "${stageId}", so that the decision is about what was seen. Nothing was recorded`,
+        });
       }
 
       // #215: what the caller was shown, against what would be signed. A
