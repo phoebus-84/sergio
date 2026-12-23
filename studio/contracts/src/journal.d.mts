@@ -25,6 +25,7 @@ export type JournalEventType =
   | "cut-changed"
   | "file-changed"
   | "manifest-changed"
+  | "unit-created"
   | "tool-run"
   | "turn-unrecorded";
 

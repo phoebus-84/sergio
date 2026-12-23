@@ -7,7 +7,8 @@
 
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { journalChange } from "@studio/contracts/src/file-history.mjs";
 import { channelPath, seriesPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import type { StudioConfig } from "../src/config.js";
 import { resolveConfig } from "../src/config.js";
@@ -16,6 +17,7 @@ import {
   createEpisodeWorkspace,
   createSeriesWorkspace,
 } from "../src/workspace-authoring.js";
+import { runBy } from "../src/run-context.js";
 import { styleAfterCreate } from "../src/style-tools.js";
 import { gatewayRefusal } from "./gateway-refusal.js";
 
@@ -146,6 +148,13 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       );
       return withFileMutationQueue(mutationPath, async () => {
         const result = await createEpisodeWorkspace(params);
+        // Made by this call, not found there: the first line of its history says so (ADR-0098).
+        if (result.createdFiles.includes(relative(config.libraryRoot, mutationPath))) {
+          const by = runBy();
+          await journalChange(config.libraryRoot, { channel: params.channel, series: params.series, episode: params.slug }, {
+            type: "unit-created", data: { kind: "episode", title: params.title.trim(), origin: by.origin },
+          }, { writer: by.writer, correlationId: by.correlationId });
+        }
         const styled = await styleAfterCreate(config.libraryRoot, { unit: { channel: params.channel, series: params.series, episode: params.slug } });
         return {
           content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],

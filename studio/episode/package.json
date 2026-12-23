@@ -37,7 +37,8 @@
     "@av/remotion-composer": "workspace:*",
     "@studio/contracts": "workspace:*",
     "@studio/series": "workspace:*",
-    "js-yaml": "^5.2.2"
+    "js-yaml": "^5.2.2",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

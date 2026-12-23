@@ -5,3 +5,6 @@ export declare function unitTitle(manifest: unknown): string | null;
 
 /** The name a client shows for a unit: its title, else its slug. */
 export declare function unitName(unit: { slug: string; title: string | null | undefined }): string;
+
+/** The name made of a title: lowercase words joined by single hyphens, at most 64 characters; empty when the title gives none. */
+export declare function slugFromTitle(title: string): string;
