@@ -217,6 +217,9 @@ its own tool with `machine`, never through a job.
   runs only when the call carries `approvedLocalShell: true`: without it the answer says
   what would run here; show it to the operator and ask. A setting may choose `local`,
   never approve it.
+- **What it reads is declared**: while the channel or film keeps a picture as a reference
+  only, no job that would read it starts, and one that runs on this machine is refused when a
+  text it takes is none of its `inputs`, or it has none: name what it reads there.
 - **No executor and no setting**: nothing runs; the answer is `plan` — every executor with
   time and cost (this installation's measured runs, else the shipped estimates, a rented
   machine at its cap), cheapest and fastest, plus fixed workstations not measured yet.

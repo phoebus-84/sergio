@@ -65,10 +65,24 @@ of, and the refusal says which record to mend. Refused, each in one sentence tha
   asks a model. It is looked for from every unit the call names, wherever it names it: at its top,
   in one item of a list, by its folder. A folder is looked into whole; a list of files (a concat
   list, a playlist) and a numbered name (`x%03d.png`) are looked at file by file; past 20,000
-  files, or where a list names what cannot be looked at, the call is refused. What may name one all the same is a short list, each with why (`LET_THROUGH`). A
+  files, or where a list names what cannot be looked at, the call is refused (a job's is left to
+  its own door, below). What may name one all the same is a short list, each with why (`LET_THROUGH`). A
   test reads the parameters from the tools' own definitions and tries them all, so a tool added
   is held with no line written; another calls tools through the registration, and fails when the
   door is taken from it;
+- **a job** (`pva_run_job`), at the files it will read. A job hands its texts to globs and to a
+  shell, and there is always one more way to spell a name, so the door on its parameters is only
+  the first and cheap refusal. The one that holds (`job-references.ts`) comes when the names have
+  become files, before a plan, a reservation or a run: each file a unit is sent, each of the
+  kit's, and each a list among them names, is tried by its real path and its bytes. There is no
+  bound on how many: an episode of 21,000 frames runs, and only what the job will read of it is
+  tried. On another machine a unit has those files and no other. **On this machine a job is
+  refused when what it reads cannot be said before it runs**, while its channel or film keeps a
+  reference-only picture: when the call gives it a text that is none of its declared `inputs`, or
+  when it declares no input. The same holds for the texts of a final step, which always runs here,
+  and one that reads the folder its results land in is held to what is there. No job is let
+  through by name: each the studio ships declares what it reads, and a kit's does so by its
+  `inputs`, or by making a text that is no file an enum or a number;
 - a character's release, whose files a production shows;
 - a preview that would nest an older render, made before the record was: the shot's cut, and the
   one that render was made of, are looked at too.
@@ -155,8 +169,10 @@ model, not a guard. A gateway that should have neither names its own list.
   records take 0.1 s, a fifth of the clips being the size of a record and so read; read per
   file they would take 6.7 s.
 - **This is a door, not a sandbox.** It stands around the studio's own tools. What a file a tool
-  reads names in its turn (a Blender script, a job's own declaration) is not looked into, but for
-  a list of files.
+  reads names in its turn (a Blender script, a configuration a job is sent) is not looked into,
+  but for a list of files. Nor is a path written inside a job's own command or its kit's script,
+  which here has the whole disk: the operator is shown a library's declaration, and approves it,
+  before any of it runs on this machine (ADR-0060).
 - **The host's own tools do not pass the door.** Claude Code, Codex and Pi have a write, an edit
   and a shell of their own. With them an agent can copy a picture, forge a record or delete one.
   Where the host asks first, its write and its edit are refused research's records, sources' and

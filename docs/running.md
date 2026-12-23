@@ -256,7 +256,9 @@ those of the levels above it; of two with one id, the nearest.
 - **`reference-only` is never material.** Footage, a cut, a timeline, the media
   a channel reuses, and a model that would make something out of the picture
   itself (a frame to animate, a picture to edit) all refuse it, by its record or
-  by its bytes anywhere in the project. It may guide a picture's style or
+  by its bytes anywhere in the project. A declared job is tried at the files it
+  will read; while the project keeps such a picture, one that runs on this
+  machine must name all it reads in its `inputs`. It may guide a picture's style or
   subject, and that picture's record says which it was and which level has it.
   Name it by its id in `referenceIds`: the unit's own, or its series' or
   channel's, in a film its scene's or the film's, with no copy made. (A rig
