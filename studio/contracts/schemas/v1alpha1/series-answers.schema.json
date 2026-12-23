@@ -304,7 +304,7 @@
         "retry-limit",
         "budget"
       ],
-      "description": "Why a stage waits for a person, in the words of a stage's status (production-answers' StageReasonCode). `review`: its work waits for a review (`awaiting_review`); with `source` `files` and the stage `sheet` it is a layout sheet to sign, by the layout sheet's own route. `attendance`: only a person may take it, and nothing else holds it. `holder`: a person has claimed it for themselves and has not closed the claim. `retry-limit`: it failed as many times as it may, and only a person grants another attempt. `budget`: the episode's budget refuses it, and only a person raises it."
+      "description": "Why a stage waits for a person, the same whoever asks, in the words of a stage's status (production-answers' StageReasonCode). `review`: its work waits for a review (`awaiting_review`); with `source` `files` and the stage `sheet` it is a layout sheet to sign, by the layout sheet's own route. `attendance`: only a person may take it, and no other stage comes first; it may be stale, or at its retry limit or over its budget too, which `stage` says to a person and not to the agent. `holder`: a person has claimed it for themselves and has not closed the claim. `retry-limit`: one the agent takes failed as many times as it may, and only a person grants another attempt. `budget`: the episode's budget refuses one the agent takes, and only a person raises it."
     },
     "WaitingCursor": {
       "type": "string",

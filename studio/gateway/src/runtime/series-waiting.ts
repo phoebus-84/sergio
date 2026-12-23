@@ -26,19 +26,24 @@ import { listedEpisodes } from "../workspace/listed.js";
 import { readEvents, reviewRecordsOf, standingRejectionsOf, type ParsedEvent, type UnitReviewRecord } from "./reviews.js";
 
 /**
- * Why a stage waits for a person, or null when it does not: for the agent, for
- * a stage before it, for a program at work, or for nothing. Read from its
- * status alone, whoever asks: a stage only a person may take reads `runnable`
- * to the operator and `blocked` to the agent, and waits for a person either way.
+ * Why a stage waits for a person, or null when it does not: read from the
+ * episode's status alone, by its reason codes, and the same whoever asks. A
+ * stage only a person may take is `attendance` whatever else holds it that a
+ * person clears (its retry limit, its budget): the agent is told no more of
+ * it than that, and `stage` says the rest to a person. One that waits for
+ * another stage first (not done, stale, or its review not given) does not wait
+ * for a person yet: that other one does, or the agent has it.
  */
-export function waitingKind(stage: Report): WaitingKind | null {
-  if (stage.state === "awaiting_review") return "review";
-  const code = stage.stateReasonCode;
+export function waitingKind(stage: Report, stages: readonly Report[]): WaitingKind | null {
+  const { state, stateReasonCode: code, attended } = stage;
+  if (state === "awaiting_review") return "review";
+  if (state === "completed" || state === "pending") return null;
   // Only a person claims a stage that declares `autopilot: false`, unless they took it for the agent.
-  if (stage.state === "running") return stage.attended && !stage.lease.forAgent ? "holder" : null;
-  if (stage.state !== "runnable" && stage.state !== "blocked" && stage.state !== "failed") return null;
-  if (code === "attendance" || code === "retry-limit" || code === "budget") return code;
-  return stage.attended && code === undefined ? "attendance" : null;
+  if (state === "running") return attended && !stage.lease.forAgent ? "holder" : null;
+  if (code === "stale-upstream" || code === "dependencies" || code === "review") return null;
+  if (!attended) return code === "retry-limit" || code === "budget" ? code : null;
+  // The agent is told of the attendance before the review of the stage it follows.
+  return stage.dependsOn.some((id) => stages.find((each) => each.stageId === id)?.state === "awaiting_review") ? null : "attendance";
 }
 
 const at = (event: ParsedEvent | undefined): string | null => (typeof event?.at === "string" && event.at !== "" ? event.at : null);
@@ -139,7 +144,7 @@ async function waitingIn(
   if (!status.ok) throw new Error(status.error.message);
   const all = status.value.stages.map((stage) => stage.stageId);
   const waits = status.value.stages.flatMap((stage) => {
-    const kind = waitingKind(stage);
+    const kind = waitingKind(stage, status.value.stages);
     return kind ? [{ stage, kind }] : [];
   });
   if (waits.length === 0) return { all, waiting: [] };
