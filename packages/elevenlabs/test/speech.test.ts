@@ -77,6 +77,14 @@ describe("synthesizeSpeech", () => {
     expect(result).toMatchObject({ modelId: profile.defaultModel, outputFormat: profile.outputFormat, requestId: "req-abc", characters: TEXT.length });
   });
 
+  it("sends neither the key nor the text on to where a redirect says", async () => {
+    // Another host by its name: a header fetch does not know for a key goes on to it.
+    const elsewhere = baseUrl.replace("127.0.0.1", "localhost");
+    handlers.push((_req, _body, res) => { res.writeHead(307, { location: `${elsewhere}/elsewhere` }); res.end(); }, json(200, ANSWER));
+    expect(await failure(speak())).toMatchObject({ code: "bad-request", status: 307 });
+    expect(requests).toHaveLength(1);
+  });
+
   it("sends the language, the seed, the model and the caller's settings over the defaults", async () => {
     handlers.push(json(200, ANSWER));
     await speak({ languageCode: "it", seed: 7, modelId: "eleven_other", voiceSettings: { stability: 1, style: 0.2 } });
