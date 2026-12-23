@@ -10,7 +10,7 @@
 | Tier | **reusable** — usable outside this project |
 | Capabilities | — |
 | Requires | nothing beyond Node |
-| In profiles | `full`, `studio`, `headless`, `render` |
+| In profiles | `full`, `studio`, `headless`, `blender`, `render` |
 
 ## Using it outside this project
 
