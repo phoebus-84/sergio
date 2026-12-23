@@ -1,0 +1,98 @@
+# ADR-0101: What a provider's answer names is fetched only as public, and a key stays with its host
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0100](0100-what-the-archives-are-asked-goes-only-where-the-provider-says)
+(the guard, `packages/public-fetch`) and
+[ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit) (what a
+provider made is owed). Supersedes nothing.
+
+## Context
+
+A provider that makes a picture, a clip or a place in three dimensions answers
+with addresses: of the file it made, of where to ask how a job is going, of
+where to put a person's file. Those addresses are the provider's word. They were
+taken as they came, and the key went with some of them.
+
+ADR-0100 settled the same matter for the archives. The machine that asks is a
+person's, or a server, inside a network of its own, and what an outside answer
+names must not decide what is asked there, nor who is given a key.
+
+## Decision
+
+1. **A file a provider made is fetched only over `https`, from a public address,
+   each redirect checked, up to a size.** By `fetchPublic`: the hosts are not
+   listed, because fal and Atlas put files on storage hosts that nothing in the
+   code or its fixtures names with certainty.
+
+   | What | Limit | Why |
+   | --- | --- | --- |
+   | `fetchOwed` (every tool, and an integration's `money.fetch`) | 2 GiB | an archive's download has it; a minute of video at 100 Mbit/s, more than models give, is 750 MB |
+   | `@av/fal-media`'s `HttpDownloader`, which `tools/generate-h3-from-motion-plan.mjs` uses too | 2 GiB | the same |
+   | `@av/worldlabs-atlas`'s `fetchBytes` | 2 GiB | twice what Atlas takes as an upload |
+   | a sample a Strudel piece asks for, with `network: true` | 256 MiB | some 25 minutes of sound |
+
+2. **fal's key goes to fal alone.** The addresses a job is followed at
+   (`status_url`, `response_url`, `result_url`) are asked only at the origin of
+   the queue or of the API the client was made for; any other is refused before
+   the key is sent, naming the host and the job. No redirect is followed.
+3. **Atlas's key goes to its API root alone.** It did already: every address that
+   carries it is made from the root, and no redirect is followed. A test holds it.
+4. **A person's file is sent only to a public address over `https`**, without the
+   key, and is not sent on by a redirect. The storage host is the provider's to
+   choose, so it is not listed.
+5. **RunPod's key goes to `api.runpod.io` alone**, whatever a machines file or a
+   lease says, and follows no redirect. A file's `api` can name another version
+   of the API on that host, no longer another host.
+6. **A job's download** is asked over `https` at every hop, five at most, up to
+   100 GiB: a model's weights come in files of tens of GB.
+7. **What the scene composer gives ffmpeg is a file**: each input is opened with
+   `-protocol_whitelist file,crypto,data`. Nothing calls `composeVideo` but its
+   own command line, and the package does not export it; it is held all the same.
+8. **A transport or a `fetch` given to a client takes the guard's place**, and has
+   to hold addresses itself. Only tests give one.
+
+**Left as a person configured it.** These are local or private by design, and
+are not to be brought under this rule:
+
+- a ComfyUI server's address (`packages/comfyui`), on this machine or a person's;
+- `AVG_GATEWAY_URL`, the gateway;
+- `AVG_TTS_WORKER_URL`, the speech worker;
+- the S3 endpoint of the media store (`studio/runtime/src/media-remote.ts`);
+- `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes.
+
+## Consequences
+
+- A provider that gives a file's address over `http`, or follows a job on a host
+  the client was not made for, is refused with the host's name. The job is made
+  and paid for by then: what is said of it names the request, or the address, to
+  have it again with (ADR-0088).
+- **No proxy is used.** An engine that reaches the internet only through one
+  cannot fetch a provider's file. The person sees the tool's own words and why:
+  "Failed to download …: fetch failed: getaddrinfo ENOTFOUND" and the host, at
+  once, or "Connect Timeout Error" after ten seconds, with how to have the file
+  again. Node's own `fetch` uses no proxy either unless `NODE_USE_ENV_PROXY` is
+  set, so this is new only there.
+- Where names resolve to addresses that are not public (some VPNs), a provider's
+  file is not reached, as an archive is not.
+- A machines file that names RunPod's API on another host is refused when it is
+  read. A lease recorded there cannot be stopped from here: it is stopped in
+  RunPod.
+- A sample that could not be asked is a problem of the piece, `refused-request`,
+  with its reason; before, the piece waited for it until its time was up.
+- For a series' episode nothing differs: the same tools fetch for an episode and
+  for a film's shot.
+
+**Left open.**
+
+- `packages/infographics/src/InfographicVideo.tsx` loads `image.src` in a browser,
+  which this guard does not see.
+- A job's `sha256` is required on a rented machine and optional elsewhere. Whether
+  to require it everywhere is the owner's to decide.
+- A job's `git clone` checks `https` on the address it is given, and leaves
+  redirects to git.
+- curl before 8.4 holds a download's size only when the server says it; there the
+  shell's `ulimit` holds it, where the shell has one.
+- No provider was asked for this change. The hosts are those of the code and its
+  fixtures.
