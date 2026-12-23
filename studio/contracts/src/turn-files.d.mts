@@ -44,6 +44,6 @@ export declare function openTurns(root: string, unit: EpisodeRef): Promise<strin
 export declare function besideTurns(history: FileHistory, held: { check(): Promise<void> }, files: readonly string[]): Promise<(revision?: string) => Promise<void>>;
 
 /** Before a change made for a person that does not go through file-history.mjs, of files or folders by their whole paths. */
-export declare function settleTurns(root: string, files: readonly string[], options?: { warn?: (message: string) => void }): Promise<void>;
+export declare function settleTurns(root: string, files: readonly string[], options?: { warn?: (message: string) => void; waitMs?: number }): Promise<void>;
 /** After it: they are as they are by that change, not by the agent. */
-export declare function noteTurns(root: string, files: readonly string[]): Promise<void>;
+export declare function noteTurns(root: string, files: readonly string[], options?: { waitMs?: number }): Promise<void>;

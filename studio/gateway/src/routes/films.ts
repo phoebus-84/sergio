@@ -34,6 +34,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
+import { noteRendered } from "../journal/person-writes.js";
 import { journalEdit, originOf } from "../journal/edits.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 
@@ -640,9 +641,10 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
           publish("render.progress", ref, { ...job.progress, quality });
         }
       },
-    }).then((render: UnitRender) => {
+    }).then(async (render: UnitRender) => {
       const flatten = (r: UnitRender): { unit: string; renderId: string; reused: boolean }[] =>
         [...r.cascaded.flatMap(flatten), { unit: unitKey(r.unit), renderId: r.renderId, reused: r.reused }];
+      if (originOf(request) === "human") await noteRendered(root, render);
       publish("render.completed", ref, {
         quality, renderId: render.renderId, path: render.path, current: render.current, reused: render.reused,
         frames: render.frames, durationSeconds: render.durationSeconds,

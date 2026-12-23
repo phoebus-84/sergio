@@ -9,6 +9,7 @@ import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claud
 import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
+import { registerPersonWrites } from "./journal/person-writes.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "./routes/editor.js";
 import { registerReviewRoutes } from "./routes/reviews.js";
@@ -253,6 +254,8 @@ export async function createGateway(
     }
     await authMiddleware(request, reply);
   });
+  // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
+  registerPersonWrites(app, libraryRoot);
 
   // ── Global error handler ─────────────────────────────────────────────────
   registerErrorHandler(app, { libraryRoots: [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])] });

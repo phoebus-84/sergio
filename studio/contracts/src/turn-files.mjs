@@ -644,19 +644,18 @@ async function placesOf(root, files) {
  * agent did to them until then; after it, `noteTurns` takes them as they are,
  * so that the change is never said to be the agent's.
  */
-export async function settleTurns(root, files, { warn } = {}) {
-  const places = await openOver(root, files);
-  if (places.length > 0) await withLibraryLocks(root, places.map(({ lock }) => lock), (held) => settleAt(root, places.map(({ real }) => real), held, warn));
+export async function settleTurns(root, files, { warn, waitMs } = {}) {
+  await underLocks(root, files, waitMs, (held, reals) => settleAt(root, reals, held, warn));
 }
 
-export async function noteTurns(root, files) {
-  const places = await openOver(root, files);
-  if (places.length > 0) await withLibraryLocks(root, places.map(({ lock }) => lock), () => noteAt(root, places.map(({ real }) => real)));
+export async function noteTurns(root, files, { waitMs } = {}) {
+  await underLocks(root, files, waitMs, (_held, reals) => noteAt(root, reals));
 }
 
-/** Those of `files` a turn is open over: with none, nothing is locked. */
-async function openOver(root, files) {
-  const places = await placesOf(root, files);
-  const open = await Promise.all(places.map(({ real }) => turnsOver(root, real)));
-  return places.filter((_, i) => open[i].length > 0);
+/** Run `work` on those of `files` a turn is open over, as they really are, under their locks; with none, nothing is locked. */
+async function underLocks(root, files, waitMs, work) {
+  const places = await Promise.all((await placesOf(root, files)).map(async (place) => ((await turnsOver(root, place.real)).length > 0 ? [place] : [])));
+  const open = places.flat();
+  if (open.length === 0) return;
+  await withLibraryLocks(root, open.map(({ lock }) => lock), (held) => work(held, open.map(({ real }) => real)), waitMs === undefined ? {} : { waitMs });
 }

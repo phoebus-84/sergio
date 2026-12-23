@@ -494,7 +494,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return refuseChange(reply, result);
-    noteCutWrites(root, request, [target], request.log);
+    await noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileCreated = { path: body.path, kind: "file", revision: result.revision };
     return reply.status(201).send(answer);
@@ -550,11 +550,11 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome !== "written") {
       if (result.outcome === "busy" && result.written) {
         const written = result.written.map((file) => file.path);
-        noteCutWrites(root, request, files.filter(({ rel }) => written.includes(rel)).map(({ abs }) => abs), request.log);
+        await noteCutWrites(root, request, files.filter(({ rel }) => written.includes(rel)).map(({ abs }) => abs), request.log);
       }
       return refuseChange(reply, result);
     }
-    noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
+    await noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
     const answer: FilesUploaded = { level, uploaded: result.files.map(({ path: file, size }) => ({ path: file, size })) };
     return reply.status(201).send(answer);
   });
@@ -589,7 +589,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome !== "moved") return refuseChange(reply, result);
     // A cut moved in, or a folder holding one (a unit's artifacts/, a unit).
-    noteCutWrites(root, request, result.directory ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
+    await noteCutWrites(root, request, result.directory ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
   });
@@ -624,7 +624,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "exists") return notAFile(reply, relative);
     if (result.outcome !== "written") return refuseChange(reply, result, body.expectedRevision);
-    noteCutWrites(root, request, [target], request.log);
+    await noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileWritten = { path: relative, revision: result.revision, previousRevision: result.previous?.id ?? null };
     return reply.header("X-Content-Revision", result.revision).send(answer);
@@ -703,7 +703,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "unknown") return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
     if (result.outcome !== "restored") return refuseChange(reply, result, expectedRevision);
-    noteCutWrites(root, request, [target], request.log);
+    await noteCutWrites(root, request, [target], request.log);
 
     // The pre-restore content is itself kept, so this is undoable.
     const answer: RevisionRestored = { path: relative, restored: id, previous: result.previous?.id ?? null };
