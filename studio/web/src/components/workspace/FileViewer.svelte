@@ -8,6 +8,7 @@
    * adding a case here and declaring the type, not rewriting the workspace.
    */
   import { files } from "$lib/files-store.svelte.ts";
+  import { whyNotKept } from "$lib/kept-version.ts";
   import { viewerComponent, needsBytes, resolveViewer } from "$lib/viewer-registry";
   import { isEditableViewer } from "@studio/contracts/src/presentation.mjs";
   import DiffViewer from "../viewers/DiffViewer.svelte";
@@ -143,7 +144,7 @@
                 disabled={!rev.contentAvailable}
                 title={rev.contentAvailable
                   ? "Preview this version"
-                  : "Too large to keep a copy; metadata only"}
+                  : whyNotKept(rev)}
               >
                 <span class="fv-when">{formatWhen(rev.createdAt)}</span>
                 <span class="fv-meta">{formatSize(rev.size)}</span>
