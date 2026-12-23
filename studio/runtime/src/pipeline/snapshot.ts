@@ -4,6 +4,7 @@
 
 import type { ResolvedPipeline } from "./types.js";
 import type { ResolvedSettings } from "../settings/types.js";
+import type { ModelBinding, ModelRefusal } from "@studio/contracts/src/model-choice.mjs";
 
 // ── Snapshot types ──────────────────────────────────────────────────────────
 
@@ -23,10 +24,14 @@ export interface SourceSnapshotRef {
 export interface ProviderBinding {
   /** The capability requested. */
   capability: string;
-  /** The provider selected to fulfill it. */
-  provider: string;
+  /** The provider selected to fulfill it; null when none is, and `refused` says why. */
+  provider: string | null;
   /** Provider-specific configuration. */
   config?: Record<string, unknown>;
+  /** The kind of work asked of a model, the one chosen for it and by which rule (ADR-0096). A snapshot made before has none. */
+  binding?: ModelBinding;
+  /** Why no model is chosen for a kind of work the pipeline asks. */
+  refused?: ModelRefusal & { role: string };
 }
 
 /** The frozen production contract for a single episode. */

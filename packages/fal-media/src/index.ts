@@ -92,6 +92,8 @@ export {
   H3_MAX_TURBO_PRICES_PER_SECOND_USD,
   H3_MAX_LIP_SYNC,
   h3MaxLipSyncPriceUsd,
+  minimaxH3ImageToVideo,
+  minimaxH3MaxTurboImageToVideo,
   minimaxH3MaxLipSync,
   TRIPO_H31,
   tripoH31PriceUsd,

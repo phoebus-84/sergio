@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Capability } from "./vocabulary";
+import type { Capability } from "./vocabulary.js";
 
 export type ModelProvider = "fal" | "comfyui" | "codex" | "local" | "elevenlabs" | "atlas";
 
@@ -244,6 +244,8 @@ export interface ModelList {
   /** Every kind of work a tool asks a model for, whatever the question was. */
   roles: ModelRole[];
   unusable: UnusableModel[];
+  /** Only when a channel or a film and a role are asked for: which model would be chosen there now. */
+  choice?: ModelChoice;
 }
 
 export interface ModelQuery {
@@ -256,6 +258,10 @@ export interface ModelQuery {
   output?: MediaKind;
   /** Only those that satisfy this kind of work. */
   role?: RoleId;
+  /** With channel and role: the series, or the film's scene, whose choice is asked. _ for the film itself. */
+  series?: string;
+  /** With series: the episode, or the film's shot. _ for the scene, or the film, itself. */
+  episode?: string;
 }
 
 export type Place = "cloud" | "this-machine" | "own-server" | "rented";
@@ -293,4 +299,68 @@ export interface ModelRole {
   makes: RoleMade[];
   /** Only in the list: the tools that ask for it. No declaration of a role has it. */
   askedBy?: RoleAsked[];
+}
+
+export type ModelRule = "call" | "tool" | "unit" | "pipeline" | "default";
+
+export interface ModelBinding {
+  /** What was asked for. */
+  role: RoleId;
+  rule: ModelRule;
+  /** Where it is said: the call's parameter, the file by its path in the library, the pipeline's id, the tool. */
+  from?: string;
+  provider: ModelProvider;
+  /** The profile's id. Of a model no profile declares, its provider and the name it was asked by. Absent when it is not known. */
+  model?: string;
+  /** Whether model is a profile of the list. */
+  declared: boolean;
+  /** What is not known of it, or does not agree, and why. */
+  note?: string;
+  /** Where it ran; before it has, where it can. */
+  where?: Place[];
+}
+
+export interface ModelRefusal {
+  /** none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing. */
+  code: "none" | "unreadable" | "not-found" | "does-not-fit" | "not-this-tool" | "not-here";
+  reason: string;
+  rule?: ModelRule;
+  from?: string;
+  model?: string;
+}
+
+export interface ModelHere {
+  model: string;
+  /** null: not known, as nothing was asked to find out. */
+  usable: true | false | null;
+  why?: string;
+}
+
+export interface ModelChoice {
+  role: RoleId;
+  unit: {
+    channel: string;
+    series?: string;
+    episode?: string;
+  };
+  /** null when it is refused. */
+  binding: ModelBinding | null;
+  refused: ModelRefusal | null;
+  /** Whether the model chosen can be used here now; null when it is not known. Absent when none is chosen. */
+  usable?: true | false | null;
+  /** Why it cannot, or why it is not known. */
+  why?: string;
+  /** The others whose types fit the work. No advice to use one: that it fits does not say that it was tried. */
+  wouldDo: ModelHere[];
+  /** The tools that ask for this work, and what each makes of the choice. */
+  tools: ChoiceTool[];
+}
+
+export interface ChoiceTool {
+  tool: string;
+  when: string;
+  /** Whether a call of it that names no model uses the one chosen; null when that depends on what else the call says, which `said` names: it is refused otherwise. */
+  uses: boolean | null;
+  /** What it does with the choice, in a sentence. */
+  said: string;
 }

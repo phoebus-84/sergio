@@ -223,6 +223,36 @@ longer kept wherever a history is read:
 - `keptVersions` of `src/file-revisions.mjs` is gone: `unitSpace` of `src/unit-space.mjs`
   measures a unit and every unit below it.
 
+**0.25.0** (ADR-0096) lets a `CapabilityBinding` and a `ProviderJob` name every capability of
+the vocabulary, by reference: they had a list of eight of their own. It adds how a
+model is chosen for a kind of work and the record of it
+([below](#how-a-model-is-chosen)): an optional `binding` in an `ImageProvenance`, in
+a take's `Voice` and in a `WordTiming`'s `Alignment`, `asks` on a pipeline's stage
+and `models` on a pipeline. The lines that close a spend say the model too: `data.binding`
+of `spend-settled` and `spend-released` (`withSpend`'s `binding`). A record made before
+has none and still holds.
+
+**What a reader at an earlier version refuses.** These schemas are closed, so a
+validator of an earlier version refuses a document that has the new key, and a
+client that validates what it reads must move with the engine:
+
+- an `ImageProvenance` with `binding`: every picture made from now on;
+- a `Voice` with `binding`, in a take and so in the narration that holds it: every
+  take whose speech says it;
+- a `WordTiming` whose `alignment` has `binding`: every timing an aligner measures;
+- a `ModelList` with `choice`: only the answer to a question with a channel and a
+  role; and a `ModelQuery` with `series` or `episode`;
+- a `CapabilityBinding` or a `ProviderJob` of a capability outside the eight.
+
+A pipeline's manifest and a journal's line are open: an earlier reader takes them, and
+an earlier engine does not follow a manifest's `models`.
+
+**Refused, that was not.** An `image.provider` in a unit's `pipeline.yaml` that cannot be
+a model's name is refused, where it was sent to fal as one: with a space, a `?`, a leading
+`@`, a part that begins as a key does (`hf-`, `sk-`), or, with no dash in it, more
+than 24 letters and digits, or 16 with two digits among them. A client that writes the
+file writes a name that can be one.
+
 **0.27.0** (ADR-0099) has the review of an episode's spec, a channel's sources and a unit's
 pins (`source-answers.schema.json`), and an episode's footage (`footage-answers.schema.json`).
 **What breaks for a client**, the schemas being closed:
@@ -428,6 +458,24 @@ not and what the model goes `without`; `rolesOf(profile)` is every role it fits.
 made, not that what comes back is good. `ModelRole` is held with
 `validateModelProfile`. In a `ModelList`, a role has `askedBy`, the tools that ask
 for it, and a model the `roles` it fits; no declaration has either.
+
+## How a model is chosen
+
+`src/model-choice.mjs` (ADR-0096, contracts 0.25.0) is the one place a model is
+chosen. `chooseModel` is given a role and what was said for it, and takes the first
+of `MODEL_RULES` that says one: the `call`, the `tool` when it is one model's, the
+`unit` or what it belongs to, its `pipeline`, the studio's `default`. It answers a
+`ModelBinding` (what was asked, the model, who runs it and where, by which rule and
+from where) or a `ModelRefusal`: what was chosen and cannot be taken is refused with
+why and with what would do, and **the next is never taken in its place**. It reads
+no file: who calls it gives the models, and what is known of the machine. A model no
+profile declares, and one only the voice worker knows (`WORKERS`), are bound with
+`declared: false` and a `note` that says why. `modelsIn(doc)` reads the `models` of a
+unit's `pipeline.yaml`, or of a pipeline, and says what in it is not a choice.
+`src/nameable.mjs` says which value read from a file may be said back in an answer: one
+with the shape of an id, and not of a key.
+`ModelChoice` is a window's one read of it all, in a `ModelList` asked with a unit
+and a role.
 
 ## The space a unit takes
 

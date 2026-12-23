@@ -3,10 +3,11 @@
 // ---------------------------------------------------------------------------
 // Each tool that asks a model says so beside itself (`ToolRoles`: when it
 // does, and the role's id), and an integration's tool in its description
-// (`modelRoles`). Here they are gathered under the tools' names. Nothing is
-// chosen by them yet: every tool picks its model as it did. The roles are the
-// contracts' (model-roles.json); tests/model-roles.test.ts holds each to one
-// there is, and the model a tool uses to the role it asks for.
+// (`modelRoles`). Here they are gathered under the tools' names. The model for
+// a role is chosen in model-choice.ts, and `picks` says what each tool makes
+// of the choice. The roles are the contracts' (model-roles.json);
+// tests/model-roles.test.ts holds each to one there is, and the model a tool
+// uses to the role it asks for.
 // ---------------------------------------------------------------------------
 
 import type { Integration } from "@av/integration";
@@ -21,6 +22,7 @@ import { IMAGE_ROLES } from "./image-request.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
 import { LOCATION_ROLES } from "./location-tools.js";
 import { MODEL_TOOL_ROLES } from "./model-tools.js";
+import type { Runs } from "./model-runs.js";
 import { MOTION_ROLES } from "./motion-tools.js";
 import { RIG_ROLES } from "./rig-tools.js";
 
@@ -33,11 +35,25 @@ export interface AskedRole {
   held?: string;
 }
 
+/**
+ * Which model a tool uses (ADR-0096).
+ *
+ * choice: the one its call names, by the parameter `by` where it has one,
+ *   else the unit's, its pipeline's or the default, of those it `runs`.
+ *   `needs`: what a call must say besides for the one chosen to be used, when
+ *   it may be refused with it; null when nothing.
+ * call: only the one its call names, by `by`.
+ * own: always its own, whatever is chosen: a tool named after a model.
+ */
+export type Picks = { how: "choice"; by?: string; runs: Runs; needs?: (model: Parameters<Runs>[0]) => string | null } | { how: "call"; by: string } | { how: "own" };
+
 /** The kinds of work a tool asks a model for, by when it does. */
 export interface ToolRoles {
   asks: Readonly<Record<string, AskedRole>>;
   /** Parameters that name a file, or are open, and give the model nothing: each with what it is. */
   besides?: Readonly<Record<string, string>>;
+  /** Absent, as in an integration's tool: its own. */
+  picks?: Picks;
 }
 
 /** Every tool that asks a model for work, whoever wrote it. */

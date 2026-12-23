@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { ModelBinding } from "./model-profile.js";
+
 export type ContentHash = string;
 
 export type LocalId = string;
@@ -23,6 +25,8 @@ export interface Voice {
   settings?: Record<string, unknown>;
   /** An instruction sent separately from the text, e.g. Qwen's composed direction. */
   direction?: string;
+  /** The model that spoke and why it, from the take's synthesis record (ADR-0096). Absent when none was kept. */
+  binding?: ModelBinding;
 }
 
 export interface FileRef {

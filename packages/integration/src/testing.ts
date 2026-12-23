@@ -334,6 +334,7 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
       keys: fakeKeys(options),
       paths,
       files: fakeFiles(paths, unit),
+      models: { own: (when, model) => ({ when, model }) },
       rented: fakeRented(unit, options, ledger, libraryLedger, machines, room, options.signal),
       money: {
         async fetch(address: string, signal?: AbortSignal): Promise<Buffer> {

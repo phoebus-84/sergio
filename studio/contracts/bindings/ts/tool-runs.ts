@@ -4,9 +4,9 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { UnitKey } from "./agent-session";
-import type { Origin } from "./journal-event";
-import type { GatewayError } from "./gateway-error";
+import type { UnitKey } from "./agent-session.js";
+import type { Origin } from "./journal-event.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
 

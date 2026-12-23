@@ -19,9 +19,12 @@ capabilities:
 
 # Narration
 
-Synthesize narration audio from the script using the local Qwen3-TTS worker
-(MLX on Apple Silicon, or the explicitly selected Torch CPU/CUDA/ROCm backend).
-The selected profile, not the agent, decides the checkpoint and runtime.
+Synthesize narration audio from the script with the model chosen for the unit's
+speech (`speech-from-text`, or `speech-like-a-transcribed-sample` for an enrolled
+voice): `pva_list_models { role, channel, series, episode }` says who. Unless
+somebody chose another, that is the local voice worker (MLX on Apple Silicon, or
+the explicitly selected Torch CPU/CUDA/ROCm backend), as below. The selected
+profile, not the agent, decides the checkpoint and runtime.
 
 ## Process
 
@@ -37,8 +40,8 @@ The selected profile, not the agent, decides the checkpoint and runtime.
 
 When the operator explicitly asks for ComfyUI in a per-take workflow,
 `pva_synthesize_speech` accepts `provider: "comfyui-qwen"` with the same
-workspace and scene identifiers. Without it, the local worker remains the
-provider; never switch on failure. Use the requested preset or a reference
+workspace and scene identifiers. Without it, whom the unit chose speaks, else
+the local worker; never switch on failure. Use the requested preset or a reference
 clone, optionally cleaned first with `cleanReference`. A reference or saved
 voice also requires `voiceConsentPath`: an operator-created, matching consent
 record (see `docs/running.md`, "Speech from a ComfyUI server"). Never create

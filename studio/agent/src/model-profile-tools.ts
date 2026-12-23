@@ -9,10 +9,10 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { MEDIA_KINDS, MODEL_PROVIDERS, type MediaKind, type ModelList, type ModelPrice, type ModelProfile, type ModelProvider } from "@studio/contracts/src/model-profile.mjs";
+import { MEDIA_KINDS, MODEL_PROVIDERS, type MediaKind, type ModelChoice, type ModelList, type ModelPrice, type ModelProfile, type ModelProvider } from "@studio/contracts/src/model-profile.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { libraryRootNow } from "./integration-host.js";
-import { listModels } from "./model-profiles.js";
+import { readModels } from "./model-profiles.js";
 
 export const LIST_MODELS_TOOL = "pva_list_models";
 
@@ -49,8 +49,22 @@ const roleLines = (roles: ModelList["roles"], models: ModelList["models"]): stri
     `- ${id}: ${description} ${models.filter((m) => m.roles?.includes(id)).length} of these fit. Asked by ${[...new Set(askedBy.map(({ tool }) => tool))].join(", ") || "no tool"}.`),
 ];
 
-export function describeModels({ models, roles, unusable }: ModelList): string {
+/** The model a unit's work would be done by now, and why; what else would do; what each tool makes of it. */
+function choiceLines({ role, unit, binding, refused, usable, why, wouldDo, tools }: ModelChoice): string[] {
+  const where = [unit.channel, unit.series, unit.episode].filter(Boolean).join("/");
+  const by = { call: "the call", tool: "the tool", unit: "the unit says so", pipeline: "its pipeline says so", default: "the studio's default" };
   return [
+    binding ? `In ${where}, ${role} is done by ${binding.model ?? "the voice worker"}: ${by[binding.rule]}${binding.from ? ` (${binding.from})` : ""}.${binding.note ? ` ${binding.note}.` : ""}` : `In ${where}, nobody does ${role} unasked: ${refused!.reason}.`,
+    ...(binding && usable !== true ? [`  ${usable === false ? "⚠️ it cannot be used here now" : "not known whether it can be used now"}: ${why}`] : []),
+    ...(binding ? [`  would do too: ${wouldDo.map((one) => `${one.model}${one.usable === false ? ` (not here: ${one.why})` : ""}`).join(", ") || "no other"}`] : []),
+    ...tools.map((one) => `  ${one.tool}, ${one.when}: ${one.said}`),
+    "",
+  ];
+}
+
+export function describeModels({ models, roles, unusable, choice }: ModelList): string {
+  return [
+    ...(choice ? choiceLines(choice) : []),
     `${models.length} model${models.length === 1 ? "" : "s"}. ? marks what may be left out.`,
     ...models.map(modelLines),
     ...unusable.map(({ id, origin, file, problems }) => `- ${id} (${file ?? origin}): ❌ unusable — ${problems.join("; ")}`),
@@ -65,18 +79,22 @@ export function registerModelProfileTools(pi: ExtensionAPI): void {
     description:
       "List the models the studio knows, whoever runs them (fal.ai, ComfyUI, the ChatGPT plan, the local voice, ElevenLabs, World Labs Atlas): what each takes and makes, " +
       "what it costs and where it runs. Filter by provider, by what it takes, by what it makes, or by role: a kind of work a tool asks a model for, as clip-from-first-frame. That a model fits a role says that its types do, and is no advice to use it for that work. Give `id` for one in full, with its parameters, limits and files. " +
-      "With `channel`, that channel's or film's own ComfyUI workflows too. It reads the studio's declarations and asks no provider: that a model is here does not say that its key or server " +
+      "With `channel`, that channel's or film's own ComfyUI workflows too. With `channel` and `role` (and `series`, `episode`: a film's scene and shot), it says first which model would do that work in that unit now, by whose choice, what else would do, and which tools follow the choice. It reads the studio's declarations and asks no provider: that a model is here does not say that its key or server " +
       "is (pva_capability_status), what a call costs (pva_estimate_cost), or that it was ever tried in this kind of production: the skills say which tool to use for what.",
     parameters: Type.Object({
       channel: Type.Optional(Type.String({ description: "A channel's or a film's slug: also its own ComfyUI workflows" })),
       provider: Type.Optional(StringEnum(MODEL_PROVIDERS as unknown as [ModelProvider, ...ModelProvider[]], { description: "Only this provider's" })),
+      series: Type.Optional(Type.String({ description: "With channel and role: the series, or the film's scene (_ for the film itself), whose choice is asked" })),
+      episode: Type.Optional(Type.String({ description: "With series: the episode, or the film's shot (_ for the scene, or the film, itself)" })),
       input: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that take this" })),
       output: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that make this" })),
       role: Type.Optional(StringEnum(MODEL_ROLES.map(({ id }) => id) as [string, ...string[]], { description: "Only those whose types fit this kind of work" })),
       id: Type.Optional(Type.String({ description: "Only this one, in full, by the id the list gives" })),
     }),
-    async execute(_toolCallId, { id, channel, provider, input, output, role }) {
-      const found = listModels(libraryRootNow(), {
+    async execute(_toolCallId, { id, channel, series, episode, provider, input, output, role }) {
+      if ((series !== undefined && (channel === undefined || role === undefined)) || (episode !== undefined && series === undefined)) throw new Error("series and episode say in which unit a role's model is asked for: give them with channel and role");
+      const found = await readModels(libraryRootNow(), {
+        ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}),
         ...(channel !== undefined ? { channel } : {}), ...(provider !== undefined ? { provider } : {}), ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...(role !== undefined ? { role } : {}),
       });
       if (id === undefined) return { content: [{ type: "text" as const, text: describeModels(found) }], details: found };

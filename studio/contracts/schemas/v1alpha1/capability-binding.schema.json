@@ -25,19 +25,7 @@
           "type": "string",
           "const": "CapabilityBinding"
         },
-        "capability": {
-          "type": "string",
-          "enum": [
-            "image.generate",
-            "image.edit",
-            "speech.synthesize",
-            "speech.align",
-            "graphics.render",
-            "terminal.record",
-            "video.compose",
-            "media.probe"
-          ]
-        },
+        "capability": { "$ref": "https://video.studio/schemas/v1alpha1/vocabulary.schema.json#/$defs/Capability" },
         "provider": {
           "type": "string",
           "minLength": 1,

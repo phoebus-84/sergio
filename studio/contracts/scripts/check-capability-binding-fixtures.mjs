@@ -20,6 +20,8 @@ const schema = JSON.parse(
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 addFormats(ajv);
+const vocabulary = JSON.parse(readFileSync(resolve(root, "schemas/v1alpha1/vocabulary.schema.json"), "utf-8"));
+ajv.addSchema(vocabulary);
 ajv.addSchema(schema);
 const validate = ajv.getSchema(`${schema.$id}#/$defs/CapabilityBinding`);
 if (!validate) throw new Error("CapabilityBinding schema definition was not registered");
@@ -52,7 +54,7 @@ const tts = loaded[1];
 
 // Capabilities from canonical vocabulary
 for (const [label, binding] of [["fal", fal], ["tts", tts]]) {
-  if (!schema.$defs.CapabilityBinding.properties.capability.enum.includes(binding.capability)) {
+  if (!vocabulary.$defs.Capability.enum.includes(binding.capability)) {
     failures += 1;
     console.error(`FAIL ${label} capability "${binding.capability}" not in canonical vocabulary`);
   }

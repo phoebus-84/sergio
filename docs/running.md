@@ -121,7 +121,9 @@ start ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.
 - **Models:** `pva_list_models`: the models there are, whoever runs them, by
   provider, by what they take, by what they make and by the kind of work they fit
   ([ADR-0091](adr/0091-a-model-is-a-profile.md),
-  [ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)).
+  [ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)). Asked
+  with a unit and a kind of work, which one would do it there now and why. See
+  [Which model does a kind of work](#which-model-does-a-kind-of-work).
 - **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
   before it is made. See [Budget](#budget).
 - **Kept versions:** `pva_kept_versions`: what a unit, a film with its scenes and
@@ -172,9 +174,46 @@ start ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.
   saved in `<library>/.reports/` — for the operator to read and post; it never
   posts on its own.
 
+### Which model does a kind of work
+
+A tool asks for a kind of work (`still-from-prompt`, `speech-from-text`,
+`rig-for-a-model`…: `pva_list_models` lists them), and the model that does it is
+the first that is said
+([ADR-0096](adr/0096-a-model-is-resolved-by-its-role-and-the-choice-is-recorded.md)):
+
+1. the call's, by its own parameter (`provider`, `model`, `engine`, `quality`, a
+   workflow's name);
+2. the tool's, when it is one model's: `pva_generate_minimax_h3_video`,
+   `pva_generate_flux3_max_video` and `pva_generate_wan_video` always use their own;
+3. the unit's: `models` in the `pipeline.yaml` of the episode, else of its series,
+   else of its channel; in a film, of the shot, its scene, the film;
+4. its pipeline's, under `models` in the manifest;
+5. the studio's default, in `studio/pipelines/model-defaults.json`. Some kinds of
+   work have none: nothing does them until a unit or a call names a model.
+
+```yaml
+# <channel>/pipeline.yaml: ids as pva_list_models gives them
+models:
+  still-from-references: codex:gpt-6.1-sol
+  speech-from-text: elevenlabs:text-to-speech
+```
+
+`local:worker` is the voice worker, with whichever model it holds. A model that is
+not there, does other work, cannot be used by the tool or has no key here is refused,
+with what would do in its place; nothing is used instead of it. So is a
+`pipeline.yaml`, or a pipeline of the library's, that cannot be read or does not
+parse, and a kind of work that is misspelt. A call that says only `provider` still
+follows the unit's choice when it is one of that provider's. `pva_list_models { role, channel, series,
+episode }`, and `GET /api/models` with the same, say which model a unit would use now,
+by whose word, and which tools follow the choice. What is made keeps it, as `binding`
+in the record beside it; the journal's line that closes a paid call has it too, so a
+call that failed says which model it asked. A name in `models` that is no kind of
+work, and stops none, is said by every tool that asks a model for the unit and by its
+estimate, with the model the call uses.
+
 `pva_generate_image` and each picture of `pva_generate_images` take, besides
 the prompt, who draws and with what. All of it is optional, and without it the
-series' `image.provider` decides, as before:
+unit's `models` decide, or `image.provider` in its series' or its channel's file:
 
 | Input | fal | openai-codex |
 |---|---|---|

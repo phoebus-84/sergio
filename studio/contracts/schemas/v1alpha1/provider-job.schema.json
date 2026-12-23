@@ -45,19 +45,7 @@
           "type": "string",
           "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$"
         },
-        "capability": {
-          "type": "string",
-          "enum": [
-            "image.generate",
-            "image.edit",
-            "speech.synthesize",
-            "speech.align",
-            "graphics.render",
-            "terminal.record",
-            "video.compose",
-            "media.probe"
-          ]
-        },
+        "capability": { "$ref": "https://video.studio/schemas/v1alpha1/vocabulary.schema.json#/$defs/Capability" },
         "provider": {
           "type": "string",
           "minLength": 1,

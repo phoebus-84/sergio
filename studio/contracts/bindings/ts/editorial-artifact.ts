@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ArtifactId, RevisionNumber, ContentHash, PortableRelativePath, Timestamp, Provenance } from "./identity";
+import type { ArtifactId, RevisionNumber, ContentHash, PortableRelativePath, Timestamp, Provenance } from "./identity.js";
 
 export type ArtifactType = "brief" | "adapted-story" | "script" | "tts-script" | "art-direction" | "narration-script" | "tape" | "scene-plan" | "edit-timeline";
 

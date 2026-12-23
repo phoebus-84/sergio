@@ -48,6 +48,8 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
+import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
+import { falId, runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
@@ -56,7 +58,11 @@ export const AVATAR_PROFILE = minimaxH3MaxLipSync;
 export const AVATAR_ROLES: ToolRoles = {
   asks: { "from a picture and a recording": { role: "picture-that-speaks", files: { imagePath: "source", audioPath: "speech" } } },
   besides: { likenessConsentPath: "the record of the person's consent" },
+  picks: { how: "choice", runs: runsOnly(falId(AVATAR_PROFILE)) },
 };
+/** The model for a unit's talking picture: what is chosen there, refused when it is not the one this tool can ask. */
+export const avatarModel = (libraryRoot: string, unit: { channel: string; series?: string; episode?: string }): Chosen =>
+  modelFor(libraryRoot, { role: "picture-that-speaks", unit: unitOf(unit), runs: runsOnly(falId(AVATAR_PROFILE)) });
 export const AVATAR_RESOLUTIONS = Object.keys(H3_MAX_LIP_SYNC.pricesPerSecondUsd) as [H3MaxLipSyncResolution, ...H3MaxLipSyncResolution[]];
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -234,6 +240,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       checkAvatar(params);
+      const chosen = avatarModel(LIBRARY_ROOT, params);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       // The photo: in the episode, or in a channel source.
@@ -304,7 +311,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       if (imageProblem) throw new Error(`${imageLabel}: ${imageProblem}`);
 
       const config = await resolveConfig();
-      if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
+      if (!config.falKeyRef) throw notHere(LIBRARY_ROOT, chosen, "FAL_KEY env var not set", unitOf(params));
 
       // Sent to the provider: read as checked (#280).
       const imageBytes = await readCheckedFile(imageUnit, imageFull);
@@ -353,6 +360,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
           {
             ...price,
             purpose: `avatar ${params.shotId}`,
+            binding: chosen.binding,
           },
           async (spend) => {
             try {
@@ -393,6 +401,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         model: "MiniMax H3 Max lip-sync image-to-video",
         endpointId: profile.endpointId,
         profileId: result.profileId,
+        binding: chosen.binding,
         schemaFingerprint: result.schemaFingerprint,
         providerRequestId: result.providerRequestId,
         idempotencyKey: result.idempotencyKey,

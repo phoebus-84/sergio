@@ -46,6 +46,13 @@
         "description": { "type": "string" },
         "type": { "type": "string", "enum": ["editorial", "capability"] },
         "capability": { "type": "string", "minLength": 1 },
+        "asks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "description": "The kinds of work the stage has a model do, by their roles' ids (ADR-0092). It names no model: which one does each is chosen by role (ADR-0096)."
+        },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/ContractRef" } },
         "outputs": { "type": "array", "items": { "$ref": "#/$defs/ContractRef" } },
         "gates": { "$ref": "#/$defs/StageGates" },
@@ -96,6 +103,12 @@
             "description": { "type": "string" },
             "extends": { "$ref": "#/$defs/PipelineExtends" },
             "capabilities": { "type": "array", "items": { "$ref": "#/$defs/CapabilityDecl" } },
+            "models": {
+              "type": "object",
+              "propertyNames": { "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+              "additionalProperties": { "type": "string", "pattern": "^[a-z]+:\\S+$" },
+              "description": "The model this pipeline has do a kind of work, by role, in place of the studio's default. A unit's own pipeline.yaml goes before it (ADR-0096)."
+            },
             "stages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/PipelineStage" } }
           }
         }

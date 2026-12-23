@@ -28,6 +28,8 @@ export interface PipelineStage {
   description?: string;
   "type": "editorial" | "capability";
   capability?: string;
+  /** The kinds of work the stage has a model do, by their roles' ids (ADR-0092). It names no model: which one does each is chosen by role (ADR-0096). */
+  asks?: string[];
   inputs?: ContractRef[];
   outputs?: ContractRef[];
   gates?: StageGates;
@@ -52,6 +54,8 @@ export interface PipelineManifest {
     description?: string;
     "extends"?: PipelineExtends;
     capabilities?: CapabilityDecl[];
+    /** The model this pipeline has do a kind of work, by role, in place of the studio's default. A unit's own pipeline.yaml goes before it (ADR-0096). */
+    models?: Record<string, string>;
     stages: PipelineStage[];
   };
 }

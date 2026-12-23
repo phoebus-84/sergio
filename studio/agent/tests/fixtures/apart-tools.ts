@@ -10,6 +10,8 @@ import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { runsApart, type Apart } from "../../src/apart.js";
 import { readEnv } from "../../src/config.js";
+import { modelFor, passedOver, unitOf } from "../../src/model-choice.js";
+import { sayingPassedOver } from "../../src/models-asked.js";
 import { owe } from "../../src/paid-work.js";
 import { runBy, runContext, stepPerCall } from "../../src/run-context.js";
 import { paidCall } from "../../src/spend.js";
@@ -28,8 +30,11 @@ const NODE = process.execPath;
 const STAYS = "require('fs').appendFileSync(process.argv[1], process.pid + '\\n'); setTimeout(() => {}, 120000)";
 
 export default function (api: never): void {
-  const pi = stepPerCall(api) as { registerTool(tool: unknown): void };
   const library = process.env.AVG_LIBRARY_ROOT!;
+  // One of them asks a model, as an integration's tool that runs apart may (ADR-0096).
+  const pi = sayingPassedOver(stepPerCall(api) as object, {
+    roles: () => ({ pva_synthesize_sound: { asks: { "from the prompt": { role: "still-from-prompt" } }, picks: { how: "choice" } } }), passedOver: (params) => passedOver(library, params), estimate: "none",
+  }) as { registerTool(tool: unknown): void };
   const said = join(library, "..", "said");
   mkdirSync(said, { recursive: true });
   const say = (file: string, line: string | number | undefined) => appendFileSync(join(said, file), `${line}\n`);
@@ -67,6 +72,11 @@ export default function (api: never): void {
         return { value: null, cost: { currency: "USD", micros } };
       });
       return { content: text("paid") };
+    },
+    /** Chooses its model, and answers; or goes on to pay, as `text` says. */
+    async asks({ text: then, ...ref }, unit, signal, onUpdate) {
+      modelFor(library, { role: "still-from-prompt", unit: unitOf(ref) });
+      return then === "pays" ? does.pays!({ ...ref }, unit, signal, onUpdate) : { content: text("asked") };
     },
     /** The same money, by the contracts' own door. */
     async reserves(ref) {

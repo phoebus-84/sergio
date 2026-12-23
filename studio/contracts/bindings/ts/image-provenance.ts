@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { ModelBinding } from "./model-profile.js";
+
 export type Sha256 = string;
 
 export type Path = string;
@@ -70,6 +72,8 @@ export interface ImageProvenance {
   provider: string;
   /** The model asked; for openai-codex the routing model, as the plan does not name the one that draws. */
   model: string;
+  /** Which kind of work was asked for, the model chosen for it and by which rule (ADR-0096). Absent in a record made before there were bindings. */
+  binding?: ModelBinding;
   /** The prompt as sent. */
   prompt: string;
   /** What the provider says it drew instead, when it says. */

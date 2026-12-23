@@ -1,0 +1,9 @@
+{
+  "names": [
+    "flux", "nano.?banana", "minimax", "\\bwan\\b", "\\bwan[-_ ]?2", "tripo", "hyper3d", "meshy", "hunyuan", "ace.?step", "z.image.turbo",
+    "qwen", "demucs", "gpt-(?:image|\\d)", "eleven_\\w", "forced-alignment",
+    "images2PosedRGBD", "posedImages2Splats", "splats2Mesh", "atlasGenerate", "atlasTextToImage"
+  ],
+  "others": ["\\bveo", "\\bkling", "\\bsora\\b", "seedance", "seedream", "\\bimagen\\b", "recraft", "ideogram", "stable-?diffusion", "\\bsdxl", "\\bltx", "lyria"],
+  "shapes": ["\\bfal-ai/[\\w-]", "[\\w.-]+/[\\w./-]*(?:text|image|video|audio|speech|reference|model|motion)-to-\\w+"]
+}

@@ -9,7 +9,8 @@ import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
-  getProfile,
+  flux3MaxImageToVideo,
+  flux3MaxTextToVideo,
   FalHttpError,
   FalValidationError,
 } from "@av/fal-media";
@@ -20,13 +21,16 @@ import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { putInUnit } from "./unit-writes.js";
+import { modelFor, notHere, unitOf } from "./model-choice.js";
+import { falId } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 
-export const FLUX3_MAX_TEXT_PROFILE_ID = "blackforestlabs/flux-3-max/text-to-video@v1";
-export const FLUX3_MAX_IMAGE_PROFILE_ID = "blackforestlabs/flux-3-max/image-to-video@v1";
-export const FLUX3_MAX_TEXT_ENDPOINT_ID = "blackforestlabs/flux-3-max/text-to-video";
-export const FLUX3_MAX_IMAGE_ENDPOINT_ID = "blackforestlabs/flux-3-max/image-to-video";
+export const FLUX3_MAX_TEXT_PROFILE_ID = flux3MaxTextToVideo.profileId;
+export const FLUX3_MAX_IMAGE_PROFILE_ID = flux3MaxImageToVideo.profileId;
+export const FLUX3_MAX_TEXT_ENDPOINT_ID = flux3MaxTextToVideo.endpointId;
+export const FLUX3_MAX_IMAGE_ENDPOINT_ID = flux3MaxImageToVideo.endpointId;
+export const FLUX3_MAX_TOOL = "pva_generate_flux3_max_video";
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const HEARTBEAT_MS = 15_000;
 const MAX_WAIT_MS = 900_000;
@@ -73,6 +77,7 @@ export const FLUX3_MAX_ROLES: ToolRoles = {
     "from an opening picture": { role: "clip-from-first-frame", files: { imagePath: "first-frame" } },
     "with a closing picture": { role: "clip-between-frames", files: { imagePath: "first-frame", endImagePath: "last-frame" } },
   },
+  picks: { how: "own" },
 };
 
 /** Get the price actually assigned to this API key; account discounts apply. */
@@ -90,6 +95,12 @@ export async function flux3MaxLivePrice(apiKey: string, endpointId: string, sign
   }
   return { unitPrice: price.unit_price, unit: price.unit, currency: price.currency };
 }
+
+/** The model of a FLUX 3 clip, for its record: the tool's own, by whether it starts from a picture. */
+export const flux3Model = (libraryRoot: string, params: { imagePath?: string | undefined; endImagePath?: string | undefined; channel?: string; series?: string; episode?: string }) => modelFor(libraryRoot, {
+  role: params.imagePath === undefined ? "clip-from-prompt" : params.endImagePath ? "clip-between-frames" : "clip-from-first-frame", unit: unitOf(params),
+  own: { tool: FLUX3_MAX_TOOL, model: falId(params.imagePath === undefined ? flux3MaxTextToVideo : flux3MaxImageToVideo) },
+});
 
 export async function generateFlux3MaxVideo(
   params: Flux3MaxGenerateParams,
@@ -118,12 +129,11 @@ export async function generateFlux3MaxVideo(
   await writePlace(libraryRoot, dir, provenancePath);
 
   const config = await resolveConfig();
-  if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
   const imageMode = params.imagePath !== undefined;
+  const profile = imageMode ? flux3MaxImageToVideo : flux3MaxTextToVideo;
+  const chosen = flux3Model(libraryRoot, params);
+  if (!config.falKeyRef) throw notHere(libraryRoot, chosen, "FAL_KEY env var not set", unitOf(params));
   if (params.endImagePath && !imageMode) throw new Error("endImagePath requires imagePath");
-  const profileId = imageMode ? FLUX3_MAX_IMAGE_PROFILE_ID : FLUX3_MAX_TEXT_PROFILE_ID;
-  const profile = getProfile(profileId);
-  if (!profile) throw new Error(`FLUX 3 Max profile is not installed in @av/fal-media: ${profileId}`);
 
   const resolveImage = async (relativePath: string): Promise<string> => {
     const guard = await guardEpisodePath(libraryRoot, params.channel, params.series, params.episode, relativePath);
@@ -185,6 +195,7 @@ export async function generateFlux3MaxVideo(
           provider: "fal",
           model: profile.profileId,
           purpose: `clip ${params.name}`,
+          binding: chosen.binding,
           estimate: {
             estimate: { currency: livePrice.currency, micros: toMicros(estimatedCost) },
             priced: true,
@@ -225,6 +236,7 @@ export async function generateFlux3MaxVideo(
       model: "FLUX 3 Max",
       endpointId: profile.endpointId,
       profileId: result.profileId,
+      binding: chosen.binding,
       schemaFingerprint: result.schemaFingerprint,
       providerRequestId: result.providerRequestId,
       idempotencyKey: result.idempotencyKey,
@@ -257,7 +269,7 @@ export async function generateFlux3MaxVideo(
 
 export function registerFlux3MaxTools(pi: ExtensionAPI): void {
   pi.registerTool({
-    name: "pva_generate_flux3_max_video",
+    name: FLUX3_MAX_TOOL,
     label: "Generate FLUX 3 Max Video",
     description: "Generate a 5–20 second 720p text-to-video or image-to-video clip with FLUX 3 Max through fal.ai. Pass imagePath for image-to-video. Retrieves this API key's live per-second price, reserves it on the episode spend ledger, and saves the MP4 plus provenance under assets/video/flux-3-max/. Check pva_budget_status first.",
     parameters: Type.Object({

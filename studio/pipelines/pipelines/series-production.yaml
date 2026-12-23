@@ -8,7 +8,7 @@
 # (ADR-0001).
 pipeline:
   id: series-production
-  version: "1.1.0"
+  version: "1.2.0"
   description: "A series episode from its template: the spec, its pictures and narration takes, the timeline its template's compiler makes, the series rules checked, the layout sheet read, the render."
   capabilities:
     - id: video.compose
@@ -35,6 +35,7 @@ pipeline:
       name: "Pictures"
       type: editorial
       description: "Provide every picture the spec names, as assets/images/<assetId>.<png|jpg|jpeg|webp>"
+      asks: [still-from-prompt, still-from-references]
       inputs:
         - contract: episode-spec.json
           version: "1.0.0"
@@ -53,6 +54,7 @@ pipeline:
       name: "Narration Takes"
       type: editorial
       description: "Provide the narration takes (artifacts/narration/takes.json) and each take's word timing; the takes must say the spec's narration"
+      asks: [speech-from-text, speech-like-a-transcribed-sample, words-timed]
       inputs:
         - contract: episode-spec.json
           version: "1.0.0"

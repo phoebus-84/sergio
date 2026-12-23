@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ChannelSource, EpisodeSource, SourceRef, RelativePath } from "./source-pin";
+import type { ChannelSource, EpisodeSource, SourceRef, RelativePath } from "./source-pin.js";
 
 export type SourceState = string;
 

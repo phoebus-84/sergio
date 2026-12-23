@@ -45,6 +45,7 @@ interface YamlStage {
   name: string;
   description?: string;
   capability?: string;
+  asks?: string[];
   inputs?: { contract: string; version: string }[];
   outputs?: { contract: string; version: string }[];
   gates?: {
@@ -88,6 +89,7 @@ function toStageDef(yaml: YamlStage, pipelineCaps: YamlPipeline["pipeline"]["cap
     name: yaml.name,
     type: (yaml.type === "editorial" || yaml.type === "capability") ? yaml.type as "editorial" | "capability" : "editorial",
     capabilities: toCapabilityRequest(yaml.capability, pipelineCaps),
+    ...(yaml.asks ? { asks: [...yaml.asks] } : {}),
     dependsOn: yaml.depends_on ?? [],
     produces: toArtifactRefs(yaml.outputs),
     consumes: toArtifactRefs(yaml.inputs),

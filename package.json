@@ -64,7 +64,7 @@
     "integrations:generate": "node tools/gen-integrations.mjs",
     "check:library-names": "node tools/check-library-names.mjs",
     "check:contracts": "npm run check --workspace @studio/contracts",
-    "check:pipelines": "node studio/pipelines/lint/validate-pipeline.js studio/pipelines/pipelines",
+    "check:pipelines": "node studio/pipelines/lint/validate-pipeline.js studio/pipelines/pipelines && node --import tsx tools/check-model-choices.mjs",
     "check": "npm run check:paths && npm run check:boundaries && npm run check:integrations && npm run check:contracts && npm run check:pipelines && npm run docs:check && npm run typecheck && npm test",
     "test:tools": "node --test tools/test/*.test.mjs",
     "test": "npm run test:tools && node tools/run-all.mjs test",

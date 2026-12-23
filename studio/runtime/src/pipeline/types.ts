@@ -48,6 +48,8 @@ export interface StageDefinition {
   type: "editorial" | "capability";
   /** Capabilities this stage requests. */
   capabilities: CapabilityRequest[];
+  /** The kinds of work it has a model do, by their roles' ids (ADR-0096). Absent when it says none. */
+  asks?: string[];
   /** Stage IDs this stage depends on (DAG edges). */
   dependsOn: string[];
   /** Artifacts this stage produces. */

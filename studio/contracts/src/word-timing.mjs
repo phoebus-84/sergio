@@ -19,6 +19,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/word-timing.schema.json" with { type: "json" };
+import { addModelSchemas } from "./model-profile.mjs";
 import { jsonPath } from "./edit-timeline.mjs";
 
 /** A word may start this much before the previous one ends (aligner rounding). */
@@ -39,7 +40,7 @@ function schemaValidator() {
   if (!compiled) {
     const ajv = new Ajv2020({ allErrors: true, strict: true });
     addFormats(ajv);
-    ajv.addSchema(schema);
+    addModelSchemas(ajv).addSchema(schema);
     compiled = ajv.getSchema(`${schema.$id}#/$defs/WordTiming`);
   }
   return compiled;

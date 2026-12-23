@@ -7,7 +7,8 @@
 // only the route the series resolves matters to it.
 // ---------------------------------------------------------------------------
 
-import { CODEX_PROVIDER, resolveImageProvider } from "./image-provider.js";
+import { CODEX_PROVIDER, resolveImageProvider, type ImageProvider } from "./image-provider.js";
+import { ModelRefused } from "./model-choice.js";
 import { AVATAR_SPEECH_TOOL, avatarTerms } from "./avatar-tools.js";
 import { MODEL_TOOL, modelTerms } from "./model-tools.js";
 import { RIG_TOOL, rigTerms } from "./rig-tools.js";
@@ -125,8 +126,14 @@ export async function imageGenerationStatus(options: {
   if (!SLUG.test(options.series.channel) || !SLUG.test(options.series.series)) {
     throw new Error("channel and series must be slugs");
   }
-  const provider = resolveImageProvider(options.libraryRoot, options.series.channel, options.series.series);
   const label = `${options.series.channel}/${options.series.series}`;
+  let provider: ImageProvider;
+  try {
+    provider = resolveImageProvider(options.libraryRoot, options.series.channel, options.series.series);
+  } catch (error) {
+    if (!(error instanceof ModelRefused)) throw error;
+    return { available: false, detail: `${label} has nobody to draw: ${error.message}` };
+  }
   return provider.kind === "codex"
     ? { available: codexReady, detail: `${label} uses ${CODEX_PROVIDER}/${provider.model}: ${codex}` }
     : { available: options.falConfigured, detail: `${label} uses fal ${provider.model}: ${fal}` };
