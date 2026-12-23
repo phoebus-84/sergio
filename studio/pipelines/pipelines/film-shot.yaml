@@ -2,7 +2,7 @@
 # A person chooses the take. film-shot-auto asks nobody; film-shot-directed asks at every step.
 pipeline:
   id: film-shot
-  version: "1.0.0"
+  version: "1.1.0"
   description: "One shot of a film: its plan, its takes — footage, stock, generated or programmed — its cut and its render. A person chooses the take."
   capabilities:
     - id: video.compose
@@ -29,6 +29,7 @@ pipeline:
       name: "Takes"
       type: editorial
       description: "Make or bring in the shot's takes under assets/, with their provenance, look at each, and record the candidates and the one proposed for the cut."
+      asks: [still-from-prompt, still-from-references, clip-from-prompt, clip-from-first-frame, clip-between-frames]
       inputs:
         - contract: shot-plan.md
           version: "1.0.0"

@@ -98,6 +98,29 @@ pipeline:
 
 **Rule**: Once published in a released manifest version, stage IDs, contract IDs, and capability IDs **must not** be renamed. Add new IDs and deprecate old ones with a `deprecated: true` flag.
 
+## Kinds of work and models
+
+A stage never names a model. When a model does some of its work, the stage says
+which kinds, by their roles' ids (`studio/contracts/src/model-roles.json`), in
+`asks`. Which model does each is chosen for the unit
+([ADR-0096](../../../docs/adr/0096-a-model-is-resolved-by-its-role-and-the-choice-is-recorded.md)).
+A pipeline that needs another model than the studio's default says it under `models`,
+by role; a unit's own `pipeline.yaml` goes before it.
+
+```yaml
+pipeline:
+  models:
+    still-from-references: codex:<model>
+  stages:
+    - id: illustrations
+      type: capability
+      capability: image.generate
+      asks: [still-from-prompt, still-from-references]
+```
+
+The defaults are in `studio/pipelines/model-defaults.json`: every role is there, null
+where nothing is chosen until somebody does. `npm run check:pipelines` holds all of it.
+
 ## Contract References
 
 Every pipeline stage must declare all inputs and outputs as typed contract references. Each reference includes:

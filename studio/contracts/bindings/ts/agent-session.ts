@@ -4,8 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ModelId, EffortLevel, RunChoice, DefaultModel, ChoiceTakesHold } from "./gateway-info";
-import type { GatewayError } from "./gateway-error";
+import type { ModelId, EffortLevel, RunChoice, DefaultModel, ChoiceTakesHold } from "./gateway-info.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export type EntryId = string;
 

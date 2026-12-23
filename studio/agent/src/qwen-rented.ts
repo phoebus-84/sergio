@@ -27,12 +27,13 @@
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
+import { VOICE_MODELS, VOICE_PACKAGE } from "./voice-package.js";
 import { writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
@@ -47,12 +48,9 @@ export const ASSUMED_QWEN_START_SECONDS = 180;
 export const ASSUMED_QWEN_SECONDS_PER_AUDIO_SECOND = 0.8;
 export const QWEN_SIZES = ["1.7B", "0.6B"] as const;
 export type QwenSize = (typeof QWEN_SIZES)[number];
+export const DEFAULT_QWEN_SIZE: QwenSize = "1.7B";
 
-const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const VOICE_PACKAGE = join(REPO_ROOT, "packages", "voice");
 const RUNNER = join(VOICE_PACKAGE, "rented", "qwen_tts_batch.py");
-/** The folder of the voice worker's model data: its pinned checkpoints, and what each kind takes. */
-export const VOICE_MODELS = join(VOICE_PACKAGE, "src", "qwen_tts_worker", "models");
 const CATALOG = join(VOICE_MODELS, "torch-catalog.json");
 const PYPROJECT = join(VOICE_PACKAGE, "pyproject.toml");
 const SCENE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -206,6 +204,8 @@ export interface QwenBatchOptions {
   replace?: boolean;
   /** The cap the operator approved: without it, or under the estimate, nothing starts (the door throws RENTED_APPROVAL_NEEDED). */
   approvedUsd?: number;
+  /** For a line's record: which model was chosen for it, now that the machine has said the one it used. */
+  binding?: (line: QwenLine, repository: string) => ModelBinding;
 }
 
 export interface QwenTake {
@@ -260,7 +260,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
     const there = checked.flatMap((c) => [`${c.line.sceneId}.wav`, `${c.line.sceneId}.synthesis.json`].filter((f) => existsSync(join(narrationDir, f))));
     if (there.length > 0) throw new Error(`the batch was not started: artifacts/narration already has ${there.join(", ")}; narration is never overwritten: use other sceneIds, or say replace: true when the operator asked for it`);
   }
-  const size = o.size ?? "1.7B";
+  const size = o.size ?? DEFAULT_QWEN_SIZE;
   const pins = qwenPins(size);
   const modes = [...new Set(checked.map((c) => c.mode))];
   const repos = modes.map((m) => pins[m]);
@@ -282,6 +282,8 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
   if (clones.length > 0) log(`${clones.length} clone(s): the reference recording is sent to the rented machine ${machine.name} for this run (consent records checked against its hash; they carry no field about third-party processing)`);
   log(`Qwen3-TTS ${size} on the rented ${o.rented.describe(estimate, "s of speech")}; ${checked.length} line(s), ${modes.join(" + ")}`);
 
+  // Said before the machine is rented: which model speaks each line, and why it.
+  for (const c of checked) o.binding?.(c.line, pins[c.mode].split("@")[0]!);
   const outcome = await o.rented.run({
     ...work, unitName: "s of speech", ...(o.approvedUsd !== undefined ? { approvedUsd: o.approvedUsd } : {}),
     recipe: "qwen-tts", fingerprint: fingerprint([...repos, pins.qwenTts]),
@@ -329,6 +331,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
           provider: QWEN_RENTED_PROVIDER,
           method: c.mode === "voice" ? "custom-voice" : "voice-clone",
           model: { repository: model.repo, revision: model.revision, size },
+          ...(o.binding ? { binding: o.binding(c.line, model.repo) } : {}),
           qwenTts: pins.qwenTts,
           ...(c.mode === "voice" ? { speaker: c.line.voice, ...(c.line.instruct ? { instruct: c.line.instruct } : {}) }
             : { reference: { path: c.line.referenceAudioPath, sha256: c.reference!.sha256, textSha256: sha256(c.line.referenceText!) }, consent: c.consent }),

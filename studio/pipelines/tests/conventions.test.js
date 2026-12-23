@@ -13,10 +13,11 @@
 
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join } from 'node:path';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import yaml from 'js-yaml';
 
@@ -325,6 +326,45 @@ describe('Schema compliance', () => {
     assert.ok(doc, 'Schema should parse as YAML');
     assert.equal(doc.$schema, 'https://json-schema.org/draft/2020-12/schema');
     assert.equal(doc.title, 'Skill Frontmatter');
+  });
+});
+
+// ============================================================================
+// Kinds of work and models (ADR-0096)
+// ============================================================================
+
+describe('Pipelines say kinds of work, and models only by them', () => {
+  const { exitCode, stderr } = lintPipeline('invalid/pipeline-models.yaml');
+
+  it('refuses a kind of work there is not, in asks and in models', () => {
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /\[unknown-role\][^[]*asks "still-from-promt"/);
+    assert.match(stderr, /\[unknown-role\][^[]*no kind of work "a-kind-of-work"/);
+  });
+  it('refuses a stage a model does that asks no kind of work, and one that names a model', () => {
+    assert.match(stderr, /\[stage-asks-no-role\][^[]*needs image\.generate[^[]*still-from-prompt/);
+    assert.match(stderr, /\[names-a-model\][^[]*names a model \("FLUX"\)/);
+  });
+  it('and holds the studio\'s defaults: every kind of work, each a model\'s id or null', () => {
+    const doc = JSON.parse(readFileSync(resolve(ROOT, 'model-defaults.json'), 'utf-8'));
+    const run = (value) => {
+      const dir = mkdtempSync(join(tmpdir(), 'pipelines-defaults-'));
+      try {
+        mkdirSync(join(dir, 'pipelines'));
+        writeFileSync(join(dir, 'model-defaults.json'), JSON.stringify(value));
+        const { status, stderr: said } = spawnSync('node', [resolve(ROOT, 'lint/validate-pipeline.js'), join(dir, 'pipelines')], { encoding: 'utf-8' });
+        return [status, said];
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    assert.deepEqual(run(doc), [0, '']);
+    const { 'words-timed': _gone, ...missing } = doc;
+    for (const [value, code] of [[missing, 'missing-default'], [{ ...doc, 'words-timd': null }, 'unknown-role'], [{ ...doc, 'words-timed': 'someone' }, 'bad-model']]) {
+      const [status, said] = run(value);
+      assert.equal(status, 1);
+      assert.match(said, new RegExp(`\\[${code}\\]`));
+    }
   });
 });
 

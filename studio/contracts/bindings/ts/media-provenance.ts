@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ContentHash } from "./identity";
+import type { ContentHash } from "./identity.js";
 
 export interface MediaProvenance {
   apiVersion: "studio.video/v1alpha1";

@@ -20,6 +20,8 @@ const schema = JSON.parse(
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 addFormats(ajv);
+const vocabulary = JSON.parse(readFileSync(resolve(root, "schemas/v1alpha1/vocabulary.schema.json"), "utf-8"));
+ajv.addSchema(vocabulary);
 ajv.addSchema(schema);
 const validate = ajv.getSchema(`${schema.$id}#/$defs/ProviderJob`);
 if (!validate) throw new Error("ProviderJob schema definition was not registered");

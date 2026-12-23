@@ -4,8 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { UnitKey } from "./agent-session";
-import type { GatewayError } from "./gateway-error";
+import type { UnitKey } from "./agent-session.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export type SpaceKey = UnitKey;
 

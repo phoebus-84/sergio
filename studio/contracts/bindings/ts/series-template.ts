@@ -4,9 +4,9 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Slug, RevisionNumber, ContentHash, PortableRelativePath } from "./identity";
-import type { ThemePin } from "./channel-theme";
-import type { GateReview } from "./gate-review";
+import type { Slug, RevisionNumber, ContentHash, PortableRelativePath } from "./identity.js";
+import type { ThemePin } from "./channel-theme.js";
+import type { GateReview } from "./gate-review.js";
 
 export type TemplateVersion = string;
 

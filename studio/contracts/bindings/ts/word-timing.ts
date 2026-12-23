@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { ModelBinding } from "./model-profile.js";
+
 export type ContentHash = string;
 
 export type Seconds = number;
@@ -31,6 +33,8 @@ export interface Alignment {
   model?: string;
   /** forced: aligned against known text; asr: transcribed and snapped to the text; derived: carried through an audio edit from the timings of the takes it was cut from (avg-8hs.5). */
   method: "forced" | "asr" | "derived";
+  /** The model that was asked to align and why it (ADR-0096). Absent when none was asked, and in a timing made before there were bindings. */
+  binding?: ModelBinding;
   createdAt: string;
 }
 

@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { UnitKey } from "./agent-session";
+import type { UnitKey } from "./agent-session.js";
 
 export type MediaId = string;
 

@@ -79,7 +79,7 @@ describe("the series-production pipeline", () => {
   it("resolves, every input produced by an earlier stage", async () => {
     const pipeline = await builtin("series-production");
     expect(pipeline.stages.map((s) => s.definition.id)).toEqual(["spec", "pictures", "takes", "timeline", "check", "sheet", "render"]);
-    expect(pipeline.version).toBe("1.1.0");
+    expect(pipeline.version).toBe("1.2.0");
   });
 
   it("is performed by the studio at timeline, check, sheet and render; spec, pictures and takes are a person's or Pi's", async () => {

@@ -34,18 +34,23 @@ import type { Integration, PriceRequest } from "@av/integration";
 import { findMachine, isRented, LOCAL } from "@av/machines";
 import { formatMoney } from "@studio/contracts/src/budget.mjs";
 import type { CostEstimate, EstimatedCall, RefusedPart } from "@studio/contracts/src/cost-estimate.mjs";
-import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarPrice, checkAvatar, measure } from "./avatar-tools.js";
-import { checkRentedSpeech, checkSpeech, checkSpeechPlace, h3Price, SPEECH_PROVIDERS, speechMachine, type SpeechAsk } from "./capability-tools.js";
+import { voiceCleaner } from "./audio-tools.js";
+import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarModel, avatarPrice, checkAvatar, measure } from "./avatar-tools.js";
+import { checkRentedSpeech, checkSpeech, checkSpeechPlace, h3Model, h3Price, SPEECH_PROVIDERS, speechMachine, type SpeechAsk } from "./capability-tools.js";
 import { COMFYUI_PROVIDER } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechPrice } from "./elevenlabs-speech.js";
 import { chooseExecutor } from "./executors.js";
 import { checkBatch, checkPicture, type PictureAsk } from "./image-request.js";
+import { FLUX3_MAX_TOOL, flux3Model } from "./flux3-max-tools.js";
 import { integrationPrice } from "./integration-host.js";
 import { studioMachines } from "./machines.js";
-import { checkModel, MODEL_TOOL, modelPrice } from "./model-tools.js";
-import { checkClipName, MOTION_TOOL, motionPrice } from "./motion-tools.js";
-import { QWEN_RENTED_PROVIDER } from "./qwen-rented.js";
-import { checkRig, RIG_TOOL, rigPrice, type RigAsk } from "./rig-tools.js";
+import { LOCATION_ROLES, placeModelOf } from "./location-tools.js";
+import { checkModel, MODEL_TOOL, modelMaker, modelPrice } from "./model-tools.js";
+import { checkClipName, MOTION_TOOL, motionModel, motionPrice } from "./motion-tools.js";
+import { DEFAULT_QWEN_SIZE, QWEN_RENTED_PROVIDER, qwenPins, type QwenSize } from "./qwen-rented.js";
+import { unitOf as unitNamed } from "./model-choice.js";
+import { alignerFor, speakerFor, spokenBy, type VoiceAsk } from "./speech-model.js";
+import { checkRig, RIG_TOOL, rigEngine, rigPrice, type RigAsk } from "./rig-tools.js";
 import { includedProfile, type PricedCall } from "./spend.js";
 import { guardEpisodePath } from "./trust-guards.js";
 import { episodeOf, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
@@ -119,9 +124,14 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     if (calls.length === 0) return { answer: "would-be-refused", reason: `every picture of it: ${refused.map((r) => r.reason).join("; ")}`, calls: [], refused };
     return { ...costOf(calls), ...(refused.length > 0 ? { refused } : {}) };
   },
-  pva_generate_minimax_h3_video: (p: Parameters<typeof h3Price>[0]) => costOf([h3Price(p).call]),
+  pva_generate_minimax_h3_video: (p: Parameters<typeof h3Price>[0] & Partial<WorkspaceParams> & { lastFramePath?: string }, root) => {
+    const { call } = h3Price(p);
+    h3Model(root, p);
+    return costOf([call]);
+  },
   [AVATAR_SPEECH_TOOL]: async (p: WorkspaceParams & { shotId?: string; audioPath?: string; likenessConsentPath?: string; resolution?: H3MaxLipSyncResolution }, root) => {
     checkAvatar(p);
+    avatarModel(root, p);
     if (p.series === undefined || p.episode === undefined || p.audioPath === undefined) return notKnown("it is priced by the second of the audio the person says: name the episode and audioPath");
     const audio = await guardEpisodePath(root, p.channel, p.series, p.episode, p.audioPath);
     if (!audio.allowed) throw new Error(audio.reason ?? `Audio path rejected: ${p.audioPath}`);
@@ -132,37 +142,45 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     if (problem) throw new Error(`${p.audioPath}: ${problem}`);
     return costOf([avatarPrice(p.resolution ?? H3_MAX_LIP_SYNC.defaultResolution, durationSeconds)]);
   },
-  [MODEL_TOOL]: (p: { modelId?: string; texture?: TripoTexture; faceLimit?: number; detailedGeometry?: boolean; quad?: boolean }) => {
+  [MODEL_TOOL]: (p: { modelId?: string; texture?: TripoTexture; faceLimit?: number; detailedGeometry?: boolean; quad?: boolean } & Partial<WorkspaceParams>, root) => {
     checkModel(p);
+    modelMaker(root, p);
     return costOf([modelPrice(p)]);
   },
-  [RIG_TOOL]: (p: RigAsk) => {
-    checkRig(p);
-    return costOf([rigPrice(p.engine)]);
+  [RIG_TOOL]: (p: RigAsk & Partial<WorkspaceParams>, root) => {
+    const { engine } = rigEngine(root, p);
+    checkRig(p, engine);
+    return costOf([rigPrice(engine)]);
   },
-  [MOTION_TOOL]: (p: { name?: string }) => {
+  [MOTION_TOOL]: (p: { name?: string } & Partial<WorkspaceParams>, root) => {
+    motionModel(root, p);
     if (p.name !== undefined) checkClipName(p.name);
     return costOf([motionPrice()]);
   },
   pva_synthesize_speech: (p: SpeechAsk & Partial<WorkspaceParams> & { provider?: string; model?: string }, root) => {
-    const provider = p.provider ?? SPEECH_PROVIDERS[0];
+    let speaker = speakerFor(root, unitNamed(p), p);
+    const { provider } = speaker;
     checkSpeechPlace(p, provider);
     if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && p.machine !== undefined)) {
       if (p.channel === undefined) return notKnown("where it is spoken is the channel's or series' setting: name the unit");
       const machine = speechMachine(root, { channel: p.channel, ...(p.series !== undefined ? { series: p.series } : {}) }, p.machine, provider);
       if (machine && isRented(machine)) {
         checkRentedSpeech(p);
+        const pins = qwenPins((p.modelSize as QwenSize | undefined) ?? DEFAULT_QWEN_SIZE);
+        for (const line of (p.lines ?? [p]) as VoiceAsk[]) spokenBy(root, unitNamed(p), line, speaker, pins[line.referenceAudioPath === undefined ? "voice" : "clone"].split("@")[0]);
         return notKnown(rentedReason(machine.name));
       }
+      if (provider === QWEN_RENTED_PROVIDER) speaker = speakerFor(root, unitNamed(p), { ...p, provider: SPEECH_PROVIDERS[0] });
     }
     checkSpeech(p, provider === QWEN_RENTED_PROVIDER ? SPEECH_PROVIDERS[0] : provider);
+    spokenBy(root, unitNamed(p), p, speaker);
     if (provider === ELEVENLABS_PROVIDER) {
       if (p.source !== undefined) episodeOf(workspaceOf(root, p as WorkspaceParams), "speech with ElevenLabs");
       return p.text === undefined ? notKnown("it is priced by the character: say the text") : costOf([elevenLabsSpeechPrice(p.text, p.model)]);
     }
     return nothing(provider === COMFYUI_PROVIDER ? "it runs on the operator's own ComfyUI server" : "it runs on this machine, in the local voice worker");
   },
-  pva_align_take: (p: { provider?: string }) => p.provider === ELEVENLABS_PROVIDER
+  pva_align_take: (p: { provider?: string } & Partial<WorkspaceParams>, root) => alignerFor(root, unitNamed(p), p.provider).provider === ELEVENLABS_PROVIDER
     ? notKnown("ElevenLabs is paid by the minute of the take, which the tool measures when it aligns it. The other providers are free")
     : nothing(HERE),
   pva_blender_render: unlessRented("blender"),
@@ -263,6 +281,10 @@ export async function estimateCost(name: string, params: Params, deps: EstimateD
 /** The price of a call; throws the tool's own sentence when it would refuse it. */
 async function priceOf(name: string, asked: Params, deps: EstimateDeps): Promise<Found> {
   if (Object.hasOwn(PRICED_TOOLS, name)) return PRICED_TOOLS[name]!(asked, deps.libraryRoot);
+  // What it costs is not known here, and which model it uses is: said, or why the tool would refuse it.
+  if (Object.hasOwn(LOCATION_ROLES, name) && typeof asked.film === "string") placeModelOf(deps.libraryRoot, name, asked as { film: string; quality?: string });
+  if (name === FLUX3_MAX_TOOL) flux3Model(deps.libraryRoot, asked);
+  if (name === "pva_clean_voice") voiceCleaner(deps.libraryRoot, asked);
   if (Object.hasOwn(UNKNOWN_COST_TOOLS, name)) return notKnown(UNKNOWN_COST_TOOLS[name]!);
   if (FREE_TOOLS.includes(name)) return nothing(HERE);
   const tool = deps.integrations.flatMap((i) => i.tools).find((t) => t.name === name);

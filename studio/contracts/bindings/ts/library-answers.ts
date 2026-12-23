@@ -4,9 +4,9 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { GatewayError } from "./gateway-error";
-import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";
-import type { AppliedStyle } from "./film-units";
+import type { GatewayError } from "./gateway-error.js";
+import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film.js";
+import type { AppliedStyle } from "./film-units.js";
 
 export type Name = string;
 

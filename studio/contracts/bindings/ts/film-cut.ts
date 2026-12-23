@@ -4,8 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Transition } from "./cut-timeline";
-import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus, CutDrift } from "./library-answers";
+import type { Transition } from "./cut-timeline.js";
+import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus, CutDrift } from "./library-answers.js";
 
 export type CutRevisionExpected = number;
 

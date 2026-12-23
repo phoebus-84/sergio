@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { AssetId, PortableRelativePath, Timestamp, ProviderIdentity, Money, Provenance } from "./identity";
+import type { AssetId, PortableRelativePath, Timestamp, ProviderIdentity, Money, Provenance } from "./identity.js";
 
 export type AssetKind = "image" | "audio" | "video";
 

@@ -18,6 +18,10 @@
       "import": "./dist/test/fixtures/index.js",
       "types": "./dist/test/fixtures/index.d.ts"
     },
+    "./models": {
+      "import": "./dist/src/pipeline/models.js",
+      "types": "./dist/src/pipeline/models.d.ts"
+    },
     "./cli": "./dist/src/cli.js"
   },
   "bin": {

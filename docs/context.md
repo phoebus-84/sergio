@@ -152,6 +152,10 @@ _Avoid_: Model entry, endpoint, preset
 A kind of work a model is asked for, typed: what it is given and what it must make, as a clip from words and a first frame. It refines a capability and names no model. That a model fits one is computed from its profile, and is no leave to use it (ADR-0092).
 _Avoid_: Mode, task, operation; a film crew's role; an input's role in a profile, which is what one input is for
 
+**Model Binding**:
+The record of which model did a piece of work, or is to do it: the role asked for, the model, who runs it and where, and by whose word it was chosen (the call's, the tool's, the unit's, its pipeline's or the default). Kept beside what was made and in the run's record (ADR-0096).
+_Avoid_: Provider setting, model config, fallback
+
 **Capability**:
 A provider-neutral production operation required by a stage, such as speech synthesis, illustration generation, deterministic graphics rendering, or video composition.
 _Avoid_: Tool name, provider, model endpoint

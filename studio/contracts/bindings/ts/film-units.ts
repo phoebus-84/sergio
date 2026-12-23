@@ -4,9 +4,9 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { StyleScaffold } from "./style";
-import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest, ApproachInForce } from "./library-answers";
-import type { GatewayError } from "./gateway-error";
+import type { StyleScaffold } from "./style.js";
+import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest, ApproachInForce } from "./library-answers.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export type LibraryFile = string;
 

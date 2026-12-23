@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ChannelId, SeriesId, EpisodeId, ArtifactId, AttemptId, Slug, RevisionNumber, ContentHash, PortableRelativePath, Timestamp, RevisionRef, MediaHash, SourceUri } from "./identity";
+import type { ChannelId, SeriesId, EpisodeId, ArtifactId, AttemptId, Slug, RevisionNumber, ContentHash, PortableRelativePath, Timestamp, RevisionRef, MediaHash, SourceUri } from "./identity.js";
 
 export type ResourceVersion = "studio.video/v1alpha1";
 

@@ -32,7 +32,8 @@
         "model": { "type": "string", "minLength": 1 },
         "voiceId": { "type": "string", "minLength": 1 },
         "settings": { "type": "object", "description": "Provider parameters, recorded as sent." },
-        "direction": { "type": "string", "minLength": 1, "description": "An instruction sent separately from the text, e.g. Qwen's composed direction." }
+        "direction": { "type": "string", "minLength": 1, "description": "An instruction sent separately from the text, e.g. Qwen's composed direction." },
+        "binding": { "$ref": "https://schemas.studio.video/v1alpha1/model-profile.schema.json#/$defs/ModelBinding", "description": "The model that spoke and why it, from the take's synthesis record (ADR-0096). Absent when none was kept." }
       }
     },
     "FileRef": {

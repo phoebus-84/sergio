@@ -258,6 +258,18 @@ describe("on disk", () => {
       assert.deepEqual(await kinds(), ["spend-reserved", "spend-settled:estimate"]);
     });
 
+    it("says the model the call was for on the line that closes it, whatever came of it, and not on the one that opens it", async () => {
+      const binding = { role: "still-from-prompt", rule: "default", provider: "fal", model: "fal:one@v1", declared: true };
+      const bound = { ...reservation(), binding };
+      await withSpend(dir, bound, async () => ({ value: 1 }));
+      await assert.rejects(withSpend(dir, bound, async (call) => { call.sending(); throw new Error("cut off"); }));
+      await assert.rejects(withSpend(dir, bound, async (call) => { call.refused(); throw new Error("no"); }));
+      await withSpend(dir, reservation(), async () => ({ value: 1 }));
+      const lines = await journal();
+      assert.deepEqual(lines.filter((e) => e.type !== "spend-reserved").map((e) => [e.type, e.data.binding]), [["spend-settled", binding], ["spend-settled", binding], ["spend-released", binding], ["spend-settled", undefined]]);
+      assert.ok(lines.filter((e) => e.type === "spend-reserved").every((e) => !("binding" in e.data)));
+    });
+
     it("releases a call that failed before it was sent", async () => {
       await assert.rejects(withSpend(dir, reservation(), async () => { throw new Error("bad input"); }), /bad input/);
       assert.deepEqual(await kinds(), ["spend-reserved", "spend-released"]);
