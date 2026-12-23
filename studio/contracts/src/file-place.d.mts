@@ -32,7 +32,7 @@ export interface CaseProbeFs {
  * folder that folds it): an entry of the folder that has an ASCII letter is
  * looked up with its ASCII letters in the other case; failing one, the folder's own name; failing that, a
  * file made for it beside the others, named as a save's temporary file is so
- * the watcher does not say it, and removed. Null when nothing could tell.
+ * the watcher does not say it, and removed. Null when nothing could tell; throws when a plan of freeing space it is part of was cut short.
  */
 export declare function probeCaseFolding(dir: string, look?: CaseProbeFs): Promise<boolean | null>;
 /** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */

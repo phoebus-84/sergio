@@ -75,6 +75,11 @@ export const reading = (options, work) => within(options, async () => {
 /** Why nothing more is asked here, once a call was not answered or was stopped; else null. */
 export const failed = () => asking.getStore()?.failed ?? null;
 
+/** Throw that, if there is one: before anything is kept beyond the plan or the run, which a call cut short must not answer for. */
+export const goOn = () => {
+  if (failed()) throw failed();
+};
+
 /** Say what the folder `dir` is called here, `""` for the library. */
 export const called = (dir, name) => void asking.getStore()?.names.set(dir, name);
 

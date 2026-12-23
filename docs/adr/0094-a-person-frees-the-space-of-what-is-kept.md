@@ -128,7 +128,8 @@ disk, what they remove too, goes through one gate, one for the process:
   files, the largest measured, is listed in 0.17 to 0.24 s; the rest is left to a disk that slept and
   has to turn. A long file is read a piece at a time, and waited for as long as pieces come;
 - once one was not answered, that plan or run asks nothing more: what took the silence for an absence
-  on the way decides nothing;
+  on the way decides nothing, and nothing is kept of it for the rest of the process (whether a folder
+  folds case is remembered for every route, and only when the disk answered);
 - what is known not to answer is not asked again while its call is out, so that asking again takes
   no thread more; and while all three are held so, a new plan is refused at once, with the disk named;
 - a dry run ends when its client goes away, as when the gateway stops. A drop goes on without its

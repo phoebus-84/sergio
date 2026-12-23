@@ -59,11 +59,16 @@ const hasLetter = (name) => /[A-Za-z]/.test(name);
  * folder that folds it): an entry of the folder that has an ASCII letter is
  * looked up with its ASCII letters in the other case; failing one, the folder's own name; failing that, a
  * file made for it beside the others, named as a save's temporary file is so
- * the watcher does not say it, and removed. Null when nothing could tell.
+ * the watcher does not say it, and removed. Null when nothing could tell. A
+ * disk that did not answer a plan of freeing space, or a plan that was stopped,
+ * says neither: it throws (disk.mjs).
  */
 export async function probeCaseFolding(dir, look = fs) {
   const same = async (a, b) => {
-    const [x, y] = await Promise.all([look.lstat(a), look.lstat(b).catch(() => null)]);
+    const [x, y] = await Promise.all([look.lstat(a), look.lstat(b).catch((error) => {
+      if (error.code === "ENOENT") return null; // it is not there: nothing else says so
+      throw error;
+    })]);
     return y !== null && x.ino === y.ino && x.dev === y.dev;
   };
   try {
@@ -72,6 +77,7 @@ export async function probeCaseFolding(dir, look = fs) {
     const own = path.basename(dir);
     if (hasLetter(own) && path.dirname(dir) !== dir) return await same(dir, path.join(path.dirname(dir), swapCase(own)));
   } catch {
+    fs.goOn();
     return null;
   }
   const made = temporaryFor(path.join(dir, "case-probe"));
@@ -79,12 +85,14 @@ export async function probeCaseFolding(dir, look = fs) {
     await look.writeFile(made, "", { flag: "wx" });
     return await same(made, path.join(dir, swapCase(path.basename(made))));
   } catch {
+    fs.goOn();
     return null;
   } finally {
     await look.rm(made, { force: true }).catch(() => undefined);
   }
 }
 
+/** For the life of the process, and for every route: only what the disk answered is ever put here. */
 const folding = new Map();
 
 /** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */
@@ -92,6 +100,7 @@ export async function foldsCaseAt(dir) {
   const known = folding.get(dir);
   if (known !== undefined) return known;
   const answer = await probeCaseFolding(dir);
+  fs.goOn();
   if (answer !== null) folding.set(dir, answer);
   return answer ?? false;
 }

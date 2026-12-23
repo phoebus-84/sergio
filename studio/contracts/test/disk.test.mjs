@@ -1,59 +1,131 @@
 // Every call on a disk of a plan and of a drop goes through the one gate
 // (disk.mjs, ADR-0094): by the source of the modules they are made of, and by
 // what they call as they run.
+//
+// What the test of the source cannot see: what a package does with a name it is
+// given (it only holds which are imported), a function of node:fs handed about
+// under another name or reached by a computed one, and what a caller hands in
+// (`parseYaml`, `removeMediaIndex`). The test that runs a plan and a drop sees
+// the second, on the ways they take there.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fsp from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import fs, { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import * as disk from "../src/disk.mjs";
 import { NotAnswering } from "../src/disk-gate.mjs";
+import { recordTouched } from "../src/file-place.mjs";
+import { freeSpace } from "../src/unit-space.mjs";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
-/** Modules the step imports, by any way round, that ask the disk themselves; each with why a plan or a drop may. */
+/**
+ * Modules the step imports, by any way round, that ask the disk themselves: why
+ * a plan or a drop may, and each call they make, with how many times it is
+ * written. One more is looked at here before it is there.
+ */
 const APART = {
-  "disk.mjs": "the wrapper",
-  "file-locks.mjs": "only the library's own .locks/: a lock is renewed and let go whatever another disk does",
-  "lock-file.mjs": "the same",
+  "disk.mjs": ["the wrapper", "close createReadStream×2 open read readdir"],
+  "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
+  "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
-  "layout.mjs": "projectKind, for a caller that cannot wait",
-  "sheet-reviews.mjs": "of journal.mjs, which only its appendJournalEvent is used of",
-  "gate-review.mjs": "of journal.mjs",
-  "series-references.mjs": "of journal.mjs",
+  "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
+  "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of", "readFileSync"],
+  "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
+  "series-references.mjs": ["of journal.mjs", "existsSync×5 readFileSync×4 realpathSync×2 statSync"],
 };
 /** What of layout.mjs reads the disk at once: of the step's modules, only file-place.mjs's inUnitJournal, which the step does not call, may. */
 const AT_ONCE = ["projectKind", "unitLevel", "episodePath", "seriesPath", "seriesContainerPath", "episodesContainerPath", "workspacePath"];
+/** The packages the step's modules import: none asks the disk for them. */
+const PACKAGES = ["ajv-formats", "ajv/dist/2020.js"];
+
+const FS = /["'](?:node:)?fs(?:\/promises)?["']/;
+/** The calls of node:fs in a source, by `fs.` or by an imported name: `lstat×2 rm`. */
+function callsOf(text) {
+  const named = [...text.matchAll(/import \{([^}]*)\} from (["'](?:node:)?fs(?:\/promises)?["'])/g)].flatMap(([, names]) => names.split(",").map((one) => one.trim().split(" as ").at(-1)).filter(Boolean));
+  const counts = new Map();
+  const code = text.replace(/^\s*(\/\/|\/?\*).*$/gm, "");
+  for (const [, name] of code.matchAll(new RegExp(`(?:\\bfs\\.(?:promises\\.)?(\\w+)\\()${named.length > 0 ? `|(?<![.\\w])(${named.join("|")})\\(` : ""}`, "g")).map(([all, own, imported]) => [all, own ?? imported])) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name}×${n}` : name)).join(" ");
+}
 
 test("no module of the step asks the disk but through the gate", () => {
-  const seen = new Set(), found = [];
+  const seen = new Set(), packages = new Set(), found = [];
   const look = (name) => {
     if (seen.has(name)) return;
     seen.add(name);
-    const lines = readFileSync(path.join(SRC, name), "utf-8").split("\n");
+    const lines = readFileSync(path.join(SRC, name), "utf-8").split("\n").map((line) => line.replace(/^\s*(\/\/|\/?\*).*/, ""));
     const text = lines.join("\n");
-    for (const [, , from] of text.matchAll(/^(import|export)\b[^;]*?from "(\.\/[^"]+)"/gm)) look(from.slice(2));
-    if (name in APART) return;
-    const own = /["'](?:node:)?fs(?:\/promises)?["']/.test(text);
+    for (const [, from] of [...text.matchAll(/^(?:import\s*|(?:import|export)\b[\w\s{},*$]*\bfrom\s*)["']([^"']+)["']/gm), ...text.matchAll(/\bimport\(\s*["']([^"']+)["']/g)]) {
+      if (from.startsWith(".")) {
+        if (!from.endsWith(".json")) look(path.posix.normalize(from));
+      }
+      else if (/^(node:)?(child_process|worker_threads|cluster)$/.test(from)) found.push(`${name}: ${from} asks the disk where nothing here sees it`);
+      else if (!from.startsWith("node:")) packages.add(from);
+    }
+    for (const [all] of text.matchAll(/\bimport\(\s*[^"'\s][^)]*\)/g)) found.push(`${name}: ${all} imports what cannot be told`);
+    if (name in APART) {
+      assert.equal(callsOf(text), APART[name][1], `what ${name} asks the disk itself (${APART[name][0]})`);
+      return;
+    }
+    const own = FS.test(text);
     for (const [i, line] of lines.entries()) {
-      const code = line.replace(/^\s*(\/\/|\/?\*).*/, "");
-      if (/["'](?:node:)?fs(?:\/promises)?["']/.test(code) || (own && /\bfs\.\w+\(/.test(code)) || /\w+Sync\b/.test(code)) found.push(`${name}:${i + 1}: ${line.trim()}`);
+      if (FS.test(line) || (own && /\bfs\.\w+\(/.test(line)) || /\w+Sync\b/.test(line)) found.push(`${name}:${i + 1}: ${line.trim()}`);
     }
     // What is not in the wrapper is no function: a `catch` would take that for the disk's answer.
     for (const [, called] of text.matchAll(/\bfs\.(\w+)/g)) if (!(called in disk)) found.push(`${name}: disk.mjs has no ${called}`);
-    const layout = /import \{([^}]*)\} from "\.\/layout\.mjs"/.exec(text)?.[1].split(",").map((one) => one.trim()) ?? [];
+    const layout = /import \{([^}]*)\} from ["']\.\/layout\.mjs["']/.exec(text)?.[1].split(",").map((one) => one.trim()) ?? [];
     for (const one of layout) if (AT_ONCE.includes(one) && name !== "file-place.mjs") found.push(`${name}: ${one} of layout.mjs reads the disk at once`);
   };
   look("unit-space.mjs");
   look("kept-pointers.mjs");
   assert.deepEqual(found, []);
+  assert.deepEqual([...packages].sort(), PACKAGES);
   for (const name of ["file-revisions.mjs", "file-place.mjs", "path-guard.mjs", "engine-folder.mjs", "journal.mjs", "recovered.mjs"]) assert.ok(seen.has(name), name);
   for (const name of Object.keys(APART)) assert.ok(seen.has(name), `${name} is not of the step any more`);
 });
+
+for (const [how, options, reason] of [
+  ["is not answered", () => ({ answerMs: 50 }), { code: "LINK_NOT_TOLD" }],
+  ["is cut short as the client leaves", (gone) => ({ signal: gone.signal }), { name: "AbortError" }],
+]) {
+  test(`on a disk that folds case, a plan whose look for that ${how} leaves nothing behind: the engine's records are still guarded by any spelling`, async (t) => {
+    const root = await library(t);
+    const unit = path.join(root, "lessons/series/physics/episodes/tides");
+    await fsp.mkdir(path.join(unit, "journal"), { recursive: true });
+    await fsp.writeFile(path.join(unit, "journal/events.jsonl"), "");
+    await fsp.mkdir(path.join(unit, ".revisions/a.md"), { recursive: true });
+    await fsp.writeFile(path.join(unit, ".revisions/a.md/2026-01-01T00-00-00-000Z__0123456789abcdef"), "x");
+    // As macOS: a name that is not there is looked for in the other case. The first such look in the unit is the one cut short.
+    const { lstat, readdir } = fs.promises;
+    const gone = new AbortController();
+    let answer = null;
+    t.after(() => { fs.promises.lstat = lstat; });
+    fs.promises.lstat = async (at, ...rest) => {
+      try {
+        return await lstat(at, ...rest);
+      } catch (error) {
+        const own = (await readdir(path.dirname(at)).catch(() => [])).find((name) => name.toLowerCase() === path.basename(at).toLowerCase());
+        if (error.code !== "ENOENT" || own === undefined) throw error;
+        if (answer === null && path.dirname(at) === unit) {
+          await new Promise((resolve) => {
+            answer = resolve;
+            if (options(gone).signal) gone.abort();
+          });
+        }
+        return lstat(path.join(path.dirname(at), own), ...rest);
+      }
+    };
+    await assert.rejects(freeSpace(root, { channel: "lessons", series: "physics", episode: "tides" }, { dryRun: true, keepLast: 1 }, { parseYaml: JSON.parse, ...options(gone) }), reason);
+    assert.ok(answer, "the look was made");
+    answer();
+    assert.equal((await recordTouched(unit, path.join(unit, "JOURNAL/EVENTS.JSONL"), "JOURNAL/EVENTS.JSONL"))?.record, "journal");
+  });
+}
 
 const library = async (t) => {
   const root = await fsp.mkdtemp(path.join(tmpdir(), "disk-"));
