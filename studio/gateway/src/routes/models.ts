@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import type { ModelList, ModelQuery } from "../contracts/types.js";
 import { refuse } from "../errors/index.js";
+import { guardNamedUnits } from "@studio/contracts/src/unit-address.mjs";
 import { channelNotFound } from "../workspace/service.js";
 
 export function registerModelRoutes(app: FastifyInstance, { root }: { root: string }): void {
@@ -32,6 +33,7 @@ export function registerModelRoutes(app: FastifyInstance, { root }: { root: stri
       return refuse(reply, 400, "BAD_REQUEST", "The models are asked for by channel, provider, input, output and role, each once.", { problems: found.map(({ path, message }) => ({ path, message })) });
     }
     const { channel } = query as ModelQuery;
+    await guardNamedUnits(root, { channel });
     if (channel !== undefined && !statSync(join(root, channel), { throwIfNoEntry: false })?.isDirectory()) {
       const missing = channelNotFound(channel);
       return refuse(reply, missing.statusCode, missing.code, missing.message, missing.details);

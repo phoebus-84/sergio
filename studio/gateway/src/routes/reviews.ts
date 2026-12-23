@@ -14,6 +14,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
+import { readsInLibrary } from "../workspace/unit-address.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
@@ -67,7 +68,9 @@ function messageOf(stored: unknown): unknown {
 class NotAThread extends Error {}
 
 /** A thread's file, as it holds it and as the contract has it; NotAThread when it holds none. */
-async function readThread(filePath: string): Promise<{ stored: StoredThread; thread: ReviewThread }> {
+async function readThread(root: string, filePath: string): Promise<{ stored: StoredThread; thread: ReviewThread }> {
+  // A link out of the library is no thread of it: not there, for a reader and for whoever writes it back.
+  if (!(await readsInLibrary(root, filePath))) throw Object.assign(new NotAThread("the thread is a link out of the library"), { code: "ENOENT" });
   const stored = JSON.parse(await fs.readFile(filePath, "utf-8")) as StoredThread;
   const thread = served(stored);
   if (!thread) throw new NotAThread(`${path.basename(filePath)} is not a review thread`);
@@ -147,7 +150,7 @@ export function registerReviewRoutes(
         return refuse(reply, 500, ErrorCode.INTERNAL, "The episode's reviews could not be listed.");
       }
       for (const file of files) {
-        if (!file.endsWith(".json") || seen.has(file)) continue;
+        if (!file.endsWith(".json") || seen.has(file) || !(await readsInLibrary(root, path.join(dir, file)))) continue;
         try {
           // The episode's reviews/ also holds other records: a file that is
           // not a thread is not one of the list (#187).
@@ -188,7 +191,7 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
     try {
-      const { thread: answer } = await readThread(filePath);
+      const { thread: answer } = await readThread(root, filePath);
       return reply.send(answer);
     } catch (e: any) {
       if (e.code === "ENOENT") {
@@ -309,7 +312,7 @@ export function registerReviewRoutes(
 
     let thread: StoredThread;
     try {
-      thread = (await readThread(filePath)).stored;
+      thread = (await readThread(root, filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
@@ -380,7 +383,7 @@ export function registerReviewRoutes(
 
     let thread: StoredThread;
     try {
-      thread = (await readThread(filePath)).stored;
+      thread = (await readThread(root, filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
@@ -438,7 +441,7 @@ export function registerReviewRoutes(
 
     let thread: StoredThread;
     try {
-      thread = (await readThread(filePath)).stored;
+      thread = (await readThread(root, filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
       request.log.error({ err: e }, "review thread could not be read");

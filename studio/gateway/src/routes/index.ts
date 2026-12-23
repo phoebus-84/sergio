@@ -4,6 +4,7 @@ import type { WorkspaceService } from "../workspace/service.js";
 import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
 import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
+import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { canonicalizeRoots } from "../lib/roots.js";
 import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
@@ -169,6 +170,10 @@ export function registerRoutes(
       if (!body.episode) {
         return refuse(reply, 400, ErrorCode.BAD_REQUEST, "episode is required, as <channel>/<series>/<episode>: Pi sessions are per episode.");
       }
+
+      // The session's folder is made of these names: a unit of the library, as one in the path is.
+      const [channel, series, episode] = String(body.episode).split("/");
+      await guardUnitNames(libraryRoot, { channel, series, episode });
 
       try {
         const session = await piManager.session(body.episode);

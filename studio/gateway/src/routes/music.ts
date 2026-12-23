@@ -19,6 +19,7 @@ import { existsSync, statSync } from "node:fs";
 import { byOf } from "../journal/edits.js";
 import { MusicError, checkMusic, listMusic, musicReadiness, renderMusic, type MusicCheckRequest, type MusicRequest } from "@studio/episode";
 import { levelRoot, resolveInside, type Level } from "./workspace-files.js";
+import { readsInLibrary } from "../workspace/unit-address.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 
 export interface MusicRoutesOptions {
@@ -45,10 +46,10 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
   const { root, level, prefix } = options;
 
   /** The workspace the request names, or null with the reply sent. */
-  const workspaceOf = (request: FastifyRequest, reply: FastifyReply, within: unknown): string | null => {
+  const workspaceOf = async (request: FastifyRequest, reply: FastifyReply, within: unknown): Promise<string | null> => {
     const levelDir = levelRoot(root, level, request.params as { channel: string; series?: string; episode?: string });
     const dir = typeof within === "string" && within !== "" ? resolveInside(levelDir, within) : levelDir;
-    if (!dir) {
+    if (!dir || !(await readsInLibrary(root, dir))) {
       void refuse(reply, 403, "forbidden", "within leads out of the workspace", { within: String(within) });
       return null;
     }
@@ -63,7 +64,7 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     schema: { description: `The pieces of music (music/*.strudel) at the ${level} level and what was rendered from each; whether this machine can render.`, tags: ["music"] } as any,
   }, async (request, reply) => {
     const { within } = request.query as { within?: string };
-    const dir = workspaceOf(request, reply, within);
+    const dir = await workspaceOf(request, reply, within);
     if (!dir) return reply;
     return { within: within ?? "", readiness: musicReadiness(), ...listMusic(dir) };
   });
@@ -72,7 +73,7 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     schema: { description: "Evaluate a piece without a sound: { path | code, from?, cycles?, events?, only?, mute?, within? }. Its parts, events, sounds and problems.", tags: ["music"] } as any,
   }, async (request, reply) => {
     const { within, ...check } = (request.body ?? {}) as MusicCheckRequest & { within?: string };
-    const dir = workspaceOf(request, reply, within);
+    const dir = await workspaceOf(request, reply, within);
     if (!dir) return reply;
     try {
       return await checkMusic(dir, check);
@@ -88,7 +89,7 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     } as any,
   }, async (request, reply) => {
     const { within, ...render } = (request.body ?? {}) as MusicRequest & { within?: string };
-    const dir = workspaceOf(request, reply, within);
+    const dir = await workspaceOf(request, reply, within);
     if (!dir) return reply;
     if (rendering.has(dir)) {
       return refuse(reply, 409, "render-in-progress", "a piece of this workspace is being rendered: wait for it");

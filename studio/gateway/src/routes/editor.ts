@@ -31,6 +31,7 @@ import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
+import { readsInLibrary } from "../workspace/unit-address.js";
 import type { EpisodeFileWritten, FileText, FolderListing, LevelFileWritten } from "@studio/contracts/bindings/ts/level-files.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -91,7 +92,9 @@ async function resolveArtifactPath(
   episode: string,
   artifactPath: string,
 ): Promise<string | null> {
-  return resolveInside(levelDirOf(root, channel, series, episode), artifactPath);
+  const target = resolveInside(levelDirOf(root, channel, series, episode), artifactPath);
+  // By its text, then by where it leads: a link out of the library was read through.
+  return target && (await readsInLibrary(root, target)) ? target : null;
 }
 
 /**
