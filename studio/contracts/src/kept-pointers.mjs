@@ -43,7 +43,7 @@
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { createReadStream, readdirSync } from "node:fs";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { LOCKS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
@@ -145,6 +145,9 @@ async function releasesOf(file, character, parseYaml) {
   return folders;
 }
 
+/** How long folders are listed before the thread is given back, in milliseconds. */
+const LOOK_MS = 8;
+
 const gone = (error) => error.code === "ENOENT" || error.code === "ENOTDIR";
 
 /** Which folder at the library's top a real path is in; null for one outside, and for the library itself. */
@@ -155,32 +158,50 @@ export const topOf = (library, real) => (real !== library && isWithin(library, r
  * (names at the library's top): themselves, and each that has a link, of any
  * kind and at any depth, into one of these, or into one that has. Every other
  * one is looked through for links alone, and nothing of it is read.
+ *
+ * A folder is listed at once, not waited for: a library has tens of thousands,
+ * and each wait costs ten times the listing. The thread is given back every
+ * LOOK_MS.
  */
 export async function projectsAbout(root, about, signal) {
   const library = await realPathOf(path.resolve(root));
   const into = new Map();
+  let from = performance.now();
   for (const project of await fs.readdir(library)) {
     if (project.startsWith(".")) continue;
     const tops = new Set();
     const [outer, inner] = CONTAINERS[projectKind(root, project)];
-    const walk = async (names, at) => {
-      signal?.throwIfAborted();
-      const entries = await fs.readdir(at, { withFileTypes: true }).catch((error) => {
-        if (gone(error)) return [];
-        throw new RecordUnreadable(names.join("/"), "cannot be read", { cause: error });
-      });
-      for (const entry of entries) {
-        const named = [...names, entry.name];
-        if (NOT_READ.has(entry.name) && !isLevel(named, outer, inner)) continue;
-        const to = path.join(at, entry.name);
-        if (entry.isDirectory()) await walk(named, to);
-        else if (entry.isSymbolicLink()) tops.add(topOf(library, await realPathOf(to)));
+    const walk = async (top) => {
+      const left = [{ names: [project], at: top }];
+      while (left.length > 0) {
+        const { names, at } = left.pop();
+        if (performance.now() - from > LOOK_MS) {
+          await new Promise((resolve) => setImmediate(resolve));
+          signal?.throwIfAborted();
+          from = performance.now();
+        }
+        let entries;
+        try {
+          entries = readdirSync(at, { withFileTypes: true });
+        } catch (error) {
+          if (gone(error)) continue;
+          throw new RecordUnreadable(names.join("/"), "cannot be read", { cause: error });
+        }
+        for (const entry of entries) {
+          const isFolder = entry.isDirectory();
+          if (!isFolder && !entry.isSymbolicLink()) continue;
+          const named = [...names, entry.name];
+          if (NOT_READ.has(entry.name) && !isLevel(named, outer, inner)) continue;
+          const to = path.join(at, entry.name);
+          if (isFolder) left.push({ names: named, at: to });
+          else tops.add(topOf(library, await realPathOf(to)));
+        }
       }
     };
     const at = path.join(library, project);
     const real = await realPathOf(at);
     if (real !== at) tops.add(topOf(library, real));
-    await walk([project], real);
+    await walk(real);
     into.set(project, tops);
   }
   const all = new Set(about);

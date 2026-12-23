@@ -674,7 +674,7 @@ test("a folder of a release that cannot be read stops the drop: what its links l
   let reads = 0;
   // Readable as links are looked for, and not when the release is.
   fsp.readdir = async (dir, ...rest) => {
-    if (String(dir).endsWith("doll/1/skins") && (reads += 1) === 2) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    if (String(dir).endsWith("doll/1/skins") && (reads += 1) === 1) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
     return real(dir, ...rest);
   };
   syncBuiltinESMExports();
@@ -881,4 +881,27 @@ test("a research source's record stays whichever folder research/ or research/so
     assert.deepEqual([freed.keptVersions.files.filter((one) => one.path === file), why(freed).history], [[], 1], link);
     await rm(path.join(at.dirOf(FILM), ".revisions"), { recursive: true });
   }
+});
+
+test("looking the library through for links costs less than the rest of the plan, and holds nobody for long", async (t) => {
+  const at = await library(t);
+  await at.write(FILM, "a.md", "1", "2", "3");
+  for (let i = 0; i < 400; i++) await at.put(FILM, `notes/${i}.json`, JSON.stringify({ pad: "x".repeat(2000), i }));
+  for (let c = 0; c < 10; c++) for (let e = 0; e < 60; e++) for (const dir of ["assets/images", "artifacts", "journal"]) await mkdir(path.join(at.root, `c${c}/series/s/episodes/e${e}/${dir}`), { recursive: true });
+  const { projectsAbout } = await import("../src/kept-pointers.mjs");
+  const middle = async (work) => {
+    const took = [];
+    for (let i = 0; i < 7; i++) { const from = performance.now(); await work(); took.push(performance.now() - from); }
+    return took.sort((a, b) => a - b)[3];
+  };
+  await at.plan(FILM); // warm
+  const plan = await middle(() => at.plan(FILM));
+  const looking = await middle(() => projectsAbout(at.root, ["tide"]));
+  // The plan with the looking left out, of the same run.
+  assert.ok(plan / (plan - looking) < 2, `the plan takes ${plan / (plan - looking)} times what it would without looking`);
+  let turns = 0;
+  const beside = setInterval(() => { turns += 1; }, 1);
+  await projectsAbout(at.root, ["tide"]);
+  clearInterval(beside);
+  assert.ok(turns >= 1, "nothing else had a turn while it looked");
 });

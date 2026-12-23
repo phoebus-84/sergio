@@ -160,13 +160,25 @@ told by its name; any other file in those folders is counted in nothing, left, a
 - A dropped version's record, some 300 bytes, is never removed.
 - Every JSON and YAML file of a channel is read when a drop is planned that would take any
   version. What was found is not looked for again while the run goes.
+- **What lives on another disk is not freed by this step.** A unit whose folder is a link out of
+  the library, a film, or a whole channel that is one, keeps every version it has: the read says
+  what they take, and the plan names the unit (`UNIT_ELSEWHERE` when it is the one asked,
+  `skipped` below a film). A person who wants that space moves the folder into the library, or
+  waits for a step that holds the locks and reads the records of where it is.
 - While a disk that something in a channel or a film links to is off, none of its kept versions
   can be freed: records can be on it. Previews and the index can go all the same.
 - What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
   the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
   8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a
-  panel that opens, not to be polled. Looking the library through for links adds
-  0.3 s for 100,000 files in 20 channels, on a warm disk.
+  panel that opens, not to be polled.
+- What looking the library through for links costs, on four cores and a warm disk, through a
+  gateway, in a library of 20 channels and films with 5,000 units and 50,000 files, for a film of
+  250 units and 1,000 versions, with 0, 10 or 200 links that lead elsewhere: the read takes 1.0 s
+  as before, the dry run 1.9 to 2.0 s where it took 1.6 to 1.8 s, dropping 750 versions 5.1 to 5.8 s
+  where it took 4.9 to 5.2 s. `/health`, 0.7 s at rest in such a library, is no slower beside any.
+  A test holds the looking to less than the rest of the plan. Links **into** the film cost what
+  they add to read: with 200, from all the other channels, their 15,000 records are read too, and
+  the dry run took 14 s and the drop 9 s.
 - A library copied to another disk has new ctimes: its versions count as kept on that day, and go
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free
