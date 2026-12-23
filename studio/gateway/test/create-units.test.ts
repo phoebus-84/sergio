@@ -221,20 +221,18 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
   it("refuses name-taken, and keeps every file of another writer making the same unit at the same time", async () => {
     const root = library();
     const dir = join(root, "tide");
-    // Another writer (as the runtime's init would) fills the folder the moment it appears.
-    io.afterFolder = (made) => {
-      if (made !== dir) return;
+    // Another writer (as the runtime's init would) makes the unit while this one is being built.
+    io.afterFolder = () => {
       io.afterFolder = null;
-      mkdirSync(join(dir, "brand"));
+      mkdirSync(join(dir, "brand"), { recursive: true });
       writeFileSync(join(dir, "brand", "logo-notes.md"), "someone else's\n");
       writeFileSync(join(dir, "channel.md"), "---\ntitle: init\n---\n", { flag: "wx" });
     };
     const error = await refusal(createChannel(root, { slug: "tide", title: "Tide" }));
-    // The folder stays, the other writer's: the refusal says so.
-    expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide", left: ["tide"] }]);
+    // Nothing of this one was ever in the other's folder: there is nothing to say of what stayed.
+    expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide" }]);
     expect(error.message).not.toContain(root);
-    expect(error.message).toMatch(/tide stayed/);
-    expect(snapshot(dir)).toEqual({ "brand/": "", "brand/logo-notes.md": "someone else's\n", "channel.md": "---\ntitle: init\n---\n" });
+    expect(snapshot(root)).toEqual({ "tide/": "", "tide/brand/": "", "tide/brand/logo-notes.md": "someone else's\n", "tide/channel.md": "---\ntitle: init\n---\n" });
   });
 
   it("keeps another writer's series made in a channel's new series/ while its own series failed", async () => {
@@ -257,12 +255,12 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     expect(snapshot(join(root, "lessons"))).toEqual({ "series/": "", "series/chemistry/": "", "series/chemistry/series.json": "{}\n" });
   });
 
-  it("says what stayed of a unit whose write failed when another writer put things in it, and claims no more", async () => {
+  it("leaves another writer's unit as it is when its own write fails, and nothing of its own beside it", async () => {
     const root = library();
     const dir = join(root, "lessons");
-    io.afterFolder = (made) => {
-      if (made !== dir) return;
+    io.afterFolder = () => {
       io.afterFolder = null;
+      mkdirSync(dir);
       writeFileSync(join(dir, "notes.md"), "someone else's\n");
     };
     let writes = 0;
@@ -270,10 +268,8 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
       if (++writes === 2) throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "open", path: target });
     };
     const error = await refusal(createChannel(root, { slug: "lessons", title: "Lessons" }));
-    expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons", left: ["lessons"] }]);
-    expect(error.message).not.toMatch(/nothing of it was kept/);
-    expect(error.message).toMatch(/lessons stayed/);
-    expect(error.message).not.toContain(root);
-    expect(snapshot(dir)).toEqual({ "notes.md": "someone else's\n" });
+    expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons" }]);
+    expect(error.message).toMatch(/EIO at lessons.README\.md\): nothing of it was kept/);
+    expect(snapshot(root)).toEqual({ "lessons/": "", "lessons/notes.md": "someone else's\n" });
   });
 });

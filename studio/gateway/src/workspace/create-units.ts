@@ -11,21 +11,23 @@
 // unit made here is one every other route takes. A pipeline is read by the
 // runtime's own reading of a declaration before it is written.
 //
-// The unit's folder is made exclusively, and every file and folder in it is
-// made exclusively too: another writer making the same unit at the same time
-// is found, and refused `name-taken`. Creation never removes what it did not
-// write: on a failure, the files this call wrote are removed, then the
-// folders it made, each only when empty. No error leaving here names a
-// place on the machine.
+// A unit is built whole in a hidden folder beside its place and given its
+// name in one rename (makeUnit): another writer making the same unit at the
+// same time has the name or does not, and neither writes in the other's nor
+// takes it back (ADR-0098). Creation never removes what it did not write: what
+// a caller takes back later (a style that cannot be applied) is the files this
+// call wrote, then the folders it made, each only when empty. No error leaving
+// here names a place on the machine.
 // ---------------------------------------------------------------------------
 
 import { constants, existsSync, lstatSync } from "node:fs";
-import { mkdir, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
   channelPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, pipelineDeclaredIn } from "@studio/runtime";
 import { listedProject, listedSeries } from "./listed.js";
@@ -244,41 +246,59 @@ export class Written {
   }
 }
 
+/** What a rename onto a name something else took fails with, by system. */
+const TAKEN = new Set(["ENOTEMPTY", "EEXIST", "ENOTDIR", "EISDIR", "EPERM", "EACCES"]);
+
 /**
- * Make the unit's folder, exclusively, and what is in it, each exclusively.
- * When anything of it is there already, another writer is making the same
- * unit: what this call wrote is taken back and the name is refused.
+ * Make a unit, whole or not at all: built in a folder of this call's own,
+ * hidden beside its place, and given its name in one rename. Two that make the
+ * same unit at once never write in each other's: the one whose name is there
+ * first has it, and the other finds that out before anyone saw what it made.
+ * The name is free, or has an empty folder that someone is about to fill, who
+ * then finds the unit in it, whole.
  */
 export async function makeUnit(
   root: string, dir: string, kind: MadeKind, unit: string, holder: () => NameHolder,
   files: [string, string][], folders: readonly string[],
 ): Promise<Written> {
-  const written = new Written(root);
-  /** A folder of the unit, and those on the way to it, unless this call made it already. */
+  const building = temporaryFor(dir);
+  const made = new Written(root);
+  /** A folder of the unit, and those on the way to it, unless it was made already. */
   const folder = async (at: string): Promise<void> => {
-    if (at === dir || written.folders.includes(at)) return;
-    await folder(path.dirname(at));
-    if (!(await written.folder(at))) throw new Taken();
+    if (made.folders.includes(at)) return;
+    if (at !== building) await folder(path.dirname(at));
+    await made.folder(at);
   };
+  const inPlace = (at: string) => path.join(dir, path.relative(building, at));
   try {
-    if (!(await written.folder(dir))) throw new Taken();
+    await folder(building);
     for (const [relative, content] of files) {
-      const target = path.join(dir, relative);
+      const target = path.join(building, relative);
       await folder(path.dirname(target));
-      if (!(await written.file(target, content))) throw new Taken();
+      await made.file(target, content);
     }
-    for (const each of folders) await folder(path.join(dir, each));
+    for (const each of folders) await folder(path.join(building, each));
+    try {
+      await rename(building, dir);
+    } catch (error) {
+      if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
+      throw error;
+    }
   } catch (error) {
-    const left = await written.undo();
-    if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
-    const relative = (error as NodeJS.ErrnoException)?.path ? path.relative(root, (error as NodeJS.ErrnoException).path!) : unit;
-    const kept = left.length > 0 ? stayed(left) : ": nothing of it was kept";
-    throw new UnitCreationError(`${unit} could not be written (${(error as NodeJS.ErrnoException)?.code ?? "error"} at ${relative})${kept}`, "write-failed", { unit, ...(left.length > 0 ? { left } : {}) });
+    // Its name is this call's alone: nothing in it is another's.
+    await rm(building, { recursive: true, force: true });
+    if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    const { code = "error", path: at } = error as NodeJS.ErrnoException;
+    const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
+    throw new UnitCreationError(`${unit} could not be written (${code} at ${where}): nothing of it was kept`, "write-failed", { unit });
   }
+  const written = new Written(root);
+  written.files.push(...made.files.map(inPlace));
+  written.folders.push(...made.folders.map(inPlace));
   return written;
 }
 
-/** Something else wrote what this call was making. */
+/** Something else has the name. */
 class Taken extends Error {}
 
 /**
