@@ -18,7 +18,7 @@ import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mj
 import { SERIES_TEMPLATE_FILES, validateEpisodeSpec, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { THEME_FILE, themeReleasePath, validateChannelTheme, type ChannelTheme } from "@studio/contracts/src/channel-themes.mjs";
-import { PINS_DIR, sourceDir, validateSourcePin } from "@studio/contracts/src/source-pins.mjs";
+import { linkedSource, sourceLink, PINS_DIR, sourceDir, validateSourcePin } from "@studio/contracts/src/source-pins.mjs";
 import { releaseCodeOf } from "./release-code.js";
 import { kitDirOf, readKitRelease } from "./kit-code.js";
 import { isApplicationKit } from "@av/remotion-composer";
@@ -176,6 +176,7 @@ export function sharedRootsOf(episodeDir: string): string[] {
         if (validateSourcePin(pinDoc).length > 0 || `${pinDoc.id}.json` !== name) continue;
         const source = pinDoc.source;
         if (source?.kind !== "episode" && source?.kind !== "channel-source") continue;
+        if (sourceLink(dirname(channelDir), basename(channelDir), source)) continue;
         const srcDir = sourceDir(dirname(channelDir), basename(channelDir), source);
         if (existsSync(srcDir)) roots.push(srcDir);
       } catch { /* loading the episode reports it */ }
@@ -487,6 +488,8 @@ function load(episodeDir: string, episodeRef: { channel: string; series: string;
     // An episode or a channel source (avg-dcf.2): the parts that follow the studio's contracts are compile material.
     if (pinDoc.source.kind !== "episode" && pinDoc.source.kind !== "channel-source") continue;
     const id = pinDoc.id as string;
+    const link = sourceLink(dirname(channelDir), basename(channelDir), pinDoc.source);
+    if (link) stop("bad-pin", pinKey, `pin "${id}" cannot be read: ${linkedSource(link)}`);
     const srcDir = sourceDir(dirname(channelDir), basename(channelDir), pinDoc.source);
     const files = pinDoc.files as Record<string, { hash: string }>;
     /** A file of the source, held to the pin's inventory. */
@@ -496,7 +499,15 @@ function load(episodeDir: string, episodeRef: { channel: string; series: string;
       const key = relative(episodeDir, file).split(sep).join("/");
       const entry = files[path];
       if (!entry) stop("pin-mismatch", where, `${path} of the pinned source is not in pin "${id}": renew the pin (vpr pin)`);
-      const got = how(file, srcDir, () => stop("pin-mismatch", key, `${key} is missing: renew the pin (vpr pin) or restore it`));
+      let got: T;
+      try {
+        got = how(file, srcDir, () => stop("pin-mismatch", key, `${key} is missing: renew the pin (vpr pin) or restore it`));
+      } catch (error) {
+        if (error instanceof Stop) throw error;
+        // One file that cannot be read is its pin's problem, never the whole episode's.
+        const { code } = error as NodeJS.ErrnoException;
+        return stop("bad-pin", key, `pin "${id}": ${key} cannot be read (${code === "ERR_FS_FILE_TOO_LARGE" ? "it is over 2 GiB, which no episode is compiled from" : code ?? "unknown"})`);
+      }
       if (inputs[key] !== entry!.hash) stop("pin-mismatch", key, `${key} changed since pin "${id}" inventoried it: renew the pin (vpr pin)`);
       return got;
     };
