@@ -27,11 +27,8 @@ import type {
   OutputFormat,
   Transport,
 } from "./types.js";
+import { DEFAULT_API_MODEL, DEFAULT_ROUTING_MODEL } from "./model-profiles.js";
 
-/** Routing model for the subscription transport. */
-const DEFAULT_ROUTING_MODEL = "gpt-6.1-sol";
-/** Image model for the API transport. */
-const DEFAULT_API_MODEL = "gpt-image-2";
 const DEFAULT_API_BASE_URL = "https://api.openai.com";
 const DEFAULT_TIMEOUT_MS = 180_000;
 const DEFAULT_MAX_RETRIES = 2;

@@ -1,0 +1,244 @@
+{
+  "integrations/wan/src/index.ts": {
+    "Wan": 8,
+    "assets/video/wan": 3,
+    "wan": 3,
+    "wan/v2.2-a14b/image-to-video/turbo@v1": 1
+  },
+  "packages/comfyui-speech/src/speech.ts": {
+    "FB_Qwen3TTSCustomVoice": 1,
+    "FB_Qwen3TTSLoadSpeaker": 2,
+    "Qwen3-TTS": 2
+  },
+  "packages/elevenlabs/src/alignment.ts": {
+    "v1/forced-alignment": 1
+  },
+  "packages/elevenlabs/src/speech.ts": {
+    "v1/text-to-speech": 1
+  },
+  "packages/fal-media/src/fake-provider.ts": {
+    "fal-ai/flux/dev": 1,
+    "fal-ai/flux/schnell": 1,
+    "fal-ai/stable-diffusion-v3": 1
+  },
+  "packages/fal-media/src/server.ts": {
+    "fal-ai/flux/dev@v1": 1,
+    "fal-ai/nano-banana-pro@v1": 1
+  },
+  "packages/voice/evaluation/capture_legacy_baseline.py": {
+    "qwen3-tts-1.7b-customvoice-8bit": 1
+  },
+  "packages/voice/evaluation/generate_candidate.py": {
+    "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit": 1,
+    "qwen3-tts-1.7b-customvoice-8bit": 1
+  },
+  "packages/voice/rented/qwen_tts_batch.py": {
+    "Qwen3-TTS": 2,
+    "qwen": 1,
+    "qwen-refs": 1,
+    "qwen_tts_batch.py": 1
+  },
+  "packages/voice/src/qwen_tts_worker/__init__.py": {
+    "Qwen3-TTS": 1
+  },
+  "packages/voice/src/qwen_tts_worker/alignment.py": {
+    "Qwen3-ForcedAligner": 1,
+    "forced-alignment": 1
+  },
+  "packages/voice/src/qwen_tts_worker/app.py": {
+    "Qwen": 1,
+    "Qwen3-TTS": 1
+  },
+  "packages/voice/src/qwen_tts_worker/backends.py": {
+    "Qwen": 4,
+    "qwen-tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/cli/__init__.py": {
+    "Qwen3-TTS": 2,
+    "qwen3_tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/config.py": {
+    "Forced-alignment": 1,
+    "mlx-community/Qwen3-ForcedAligner-0.6B-8bit": 1
+  },
+  "packages/voice/src/qwen_tts_worker/direction.py": {
+    "Qwen3-TTS": 1,
+    "qwen3_tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/model_lifecycle.py": {
+    "qwen-model-identity-v2": 1
+  },
+  "packages/voice/src/qwen_tts_worker/models/catalog.py": {
+    "Qwen3-TTS": 1,
+    "qwen3-tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/models/diagnostics.py": {
+    "Qwen3-TTS": 1,
+    "qwen-torch": 3
+  },
+  "packages/voice/src/qwen_tts_worker/models/registry.py": {
+    "Qwen": 1,
+    "Qwen3-TTS": 1,
+    "qwen3_tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/routes/models.py": {
+    "Qwen3-TTS": 1
+  },
+  "packages/voice/src/qwen_tts_worker/routes/synthesis.py": {
+    "Qwen": 1,
+    "Qwen3-TTS": 4,
+    "qwen-tts": 1,
+    "qwen3-tts-1.7b-customvoice-8bit": 1,
+    "qwen3_tts": 1
+  },
+  "packages/voice/src/qwen_tts_worker/signal_validation.py": {
+    "qwen-pcm24k-v1": 1
+  },
+  "packages/voice/src/qwen_tts_worker/user_cli.py": {
+    "Qwen3-TTS": 1,
+    "qwen-tts": 1,
+    "qwen_tts": 1
+  },
+  "studio/agent/src/avatar-tools.ts": {
+    "H3": 4,
+    "MiniMax": 4
+  },
+  "studio/agent/src/capability-status.ts": {
+    "FLUX": 1,
+    "H3": 2,
+    "H3.1": 1,
+    "MiniMax": 2,
+    "Qwen3-TTS": 1,
+    "Tripo": 1,
+    "Wan": 1,
+    "pva_generate_flux3_max_video": 1,
+    "pva_generate_minimax_h3_video": 1,
+    "video-generation-flux3-max": 2,
+    "video-generation-wan": 2
+  },
+  "studio/agent/src/capability-tools.ts": {
+    "FLUX": 2,
+    "H3": 7,
+    "MiniMax": 7,
+    "Nano Banana": 1,
+    "Qwen": 9,
+    "Qwen3-ForcedAligner": 1,
+    "Qwen3-TTS": 5,
+    "comfyui-qwen": 8,
+    "elevenlabs-forced-alignment": 1,
+    "fal-ai/flux/dev": 1,
+    "forced-alignment": 1,
+    "gpt-image": 1,
+    "minimax-concat.txt": 1,
+    "minimax/h3-max-turbo/image-to-video@v1": 1,
+    "minimax/h3/image-to-video@v1": 1,
+    "pva_generate_minimax_h3_video": 1,
+    "qwen": 5,
+    "qwen-local": 8,
+    "qwen3-tts-local": 1
+  },
+  "studio/agent/src/comfyui-speech.ts": {
+    "Demucs": 1,
+    "Qwen3-TTS": 1,
+    "comfyui-qwen": 1,
+    "qwen3-tts": 2,
+    "qwen3-tts-1.7B-voicedesign": 1
+  },
+  "studio/agent/src/elevenlabs-speech.ts": {
+    "v1/text-to-speech": 1
+  },
+  "studio/agent/src/flux3-max-tools.ts": {
+    "FLUX": 10,
+    "assets/video/flux-3-max": 4,
+    "blackforestlabs/flux-3-max/image-to-video": 1,
+    "blackforestlabs/flux-3-max/image-to-video@v1": 1,
+    "blackforestlabs/flux-3-max/text-to-video": 1,
+    "blackforestlabs/flux-3-max/text-to-video@v1": 1,
+    "flux-3-max": 1,
+    "pva_generate_flux3_max_video": 1
+  },
+  "studio/agent/src/image-provider.ts": {
+    "fal-ai/flux/dev": 1,
+    "gpt-6.1-sol": 1
+  },
+  "studio/agent/src/image-request.ts": {
+    "FLUX": 2,
+    "Nano Banana": 1,
+    "fal-ai/flux/schnell": 1,
+    "nano-banana": 1
+  },
+  "studio/agent/src/location-tools.ts": {
+    "atlasGenerate": 4,
+    "atlasGenerate.perView": 1,
+    "atlasTextToImage": 1,
+    "images2PosedRGBD": 4,
+    "posedImages2Splats": 11,
+    "posedImages2Splats.draft": 1,
+    "posedImages2Splats.refined": 1,
+    "splats2Mesh": 6
+  },
+  "studio/agent/src/model-tools.ts": {
+    "H3.1": 4,
+    "Tripo": 4,
+    "tripo3d/h3.1": 1
+  },
+  "studio/agent/src/motion-tools.ts": {
+    "Hunyuan": 5,
+    "Hyper3D": 2,
+    "hyper3d": 2
+  },
+  "studio/agent/src/pipeline-tools.ts": {
+    "pva_generate_flux3_max_video": 1,
+    "pva_generate_minimax_h3_video": 1
+  },
+  "studio/agent/src/qwen-rented.ts": {
+    "PVA_QWEN_TTS_RUNNER": 1,
+    "Qwen": 1,
+    "Qwen3-TTS": 2,
+    "qwen": 1,
+    "qwen-tts": 10,
+    "qwen-tts-audio-second": 1,
+    "qwen-venv": 1,
+    "qwen-venv/bin/pip": 3,
+    "qwen-venv/bin/python": 4,
+    "qwen_tts_batch.py": 3,
+    "studio/agent/src/qwen-rented.ts": 1
+  },
+  "studio/agent/src/rig-tools.ts": {
+    "Hyper3D": 1,
+    "Meshy": 2,
+    "hyper3d": 18,
+    "meshy": 10,
+    "meshyrig": 1
+  },
+  "studio/agent/src/tts-client.ts": {
+    "Qwen": 1
+  },
+  "studio/contracts/scripts/check-provider-job-fixtures.mjs": {
+    "qwen3-tts": 2
+  },
+  "studio/contracts/src/narration-takes.mjs": {
+    "qwen3-tts-local": 1
+  },
+  "studio/episode/src/take-align.ts": {
+    "forced-alignment": 1,
+    "qwen-local": 7
+  },
+  "studio/gateway/src/health/provider-keys.ts": {
+    "https://fal.run/fal-ai/flux/dev": 1
+  },
+  "studio/web/src/lib/asset-fixtures.ts": {
+    "flux-dev-v1": 5
+  },
+  "studio/web/src/lib/asset-groups.ts": {
+    "Qwen3-TTS": 1
+  },
+  "studio/web/src/lib/episode-store.svelte.ts": {
+    "Qwen3-TTS": 1
+  },
+  "tools/generate-h3-from-motion-plan.mjs": {
+    "H3": 1,
+    "MiniMax": 2,
+    "minimax/h3/image-to-video@v1": 1
+  }
+}

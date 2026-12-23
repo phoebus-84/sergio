@@ -1333,6 +1333,27 @@ A unit's session page (below) names the same `choice`, `defaultModel` and
 `takesHold` in its `agent`, and its live `session.runs` what that session
 runs.
 
+### The models there are (authenticated)
+
+| Route | Query | Answer |
+|---|---|---|
+| `GET /api/models` | `channel`, `provider`, `input`, `output`, each optional, each once | `200 ModelList`: `{ models, unusable }` |
+
+What `pva_list_models` answers, by the same function (ADR-0091): every model the
+studio's packages declare, whoever runs it, with what it takes and makes, its
+parameters as a JSON Schema, its price and where it runs. `provider` is `fal`,
+`comfyui`, `codex`, `local`, `elevenlabs` or `atlas`; `input` and `output` are a
+kind of medium (`text`, `image`, `video`, `audio`, `model3d`, `motion`, `splat`,
+`posed-frames`, `word-timing`). `channel` is a channel's or a film's slug, and
+adds its own ComfyUI workflows, which hide the library's and the built-in ones of
+the same name. A workflow that cannot be used is in `unusable`, with why.
+
+No provider is asked: a model in the list may lack its key, its server or its
+files. What a call costs is `pva_estimate_cost`'s to say. The answer and the
+query are in `model-profile.schema.json`, held with `validateModelProfile`.
+Refused: `400 BAD_REQUEST` for a query it does not take (with
+`details.problems`), `404 CHANNEL_NOT_FOUND`.
+
 ### A tool the operator runs (authenticated)
 
 From a client the operator does what the agent does, by the same tools: the

@@ -1,0 +1,1009 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/model-profile.schema.json",
+  "title": "What a model is, whoever runs it, and the list of those the studio can reach (ADR-0091)",
+  "description": "One shape for what the providers' packages declare. An answer, not a record: no `apiVersion` or `kind`. It names no unit, no stage and no pipeline.",
+  "$defs": {
+    "ModelProvider": {
+      "type": "string",
+      "enum": [
+        "fal",
+        "comfyui",
+        "codex",
+        "local",
+        "elevenlabs",
+        "atlas"
+      ],
+      "description": "Who runs it. comfyui: a ComfyUI server of the operator's, or one on a rented machine. codex: an OpenAI ChatGPT plan. local: the voice worker on this machine. atlas: World Labs."
+    },
+    "MediaKind": {
+      "type": "string",
+      "enum": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "model3d",
+        "motion",
+        "splat",
+        "posed-frames",
+        "word-timing"
+      ],
+      "description": "motion: a skeleton that moves, with no body of its own to keep. splat: a Gaussian splat. posed-frames: pictures with their camera and their depth. word-timing: when each word is said."
+    },
+    "Bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "From `min` to `max`, both included; the one that is absent is not declared.",
+      "minProperties": 1,
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    },
+    "ModelRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ],
+      "description": "What is run.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "endpoint",
+            "workflow",
+            "checkpoint",
+            "model"
+          ],
+          "description": "endpoint: an address of the provider's API. workflow: a ComfyUI graph. checkpoint: weights in a repository. model: a model the provider knows by name."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "As the provider, or the catalogue, names it."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The version of the request it is spoken to with, or the repository's revision."
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Of a workflow, whose it is: built-in, library, or the slug of the channel or film."
+        },
+        "hides": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Of a workflow, whose workflow of the same name it takes the place of."
+        }
+      }
+    },
+    "ModelInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "required"
+      ],
+      "description": "A text or a medium it is given.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name the provider's request, the workflow or the package's call gives it."
+        },
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "role": {
+          "enum": [
+            "first-frame",
+            "last-frame",
+            "reference",
+            "source",
+            "mask",
+            "speech",
+            "voice-sample"
+          ],
+          "description": "What it is for, where the declaration says so. source: what is changed, or made into something else. speech: a sound a person is made to say. voice-sample: a recording a voice is learned from."
+        },
+        "default": {
+          "type": "string",
+          "description": "Of a text, what is sent when none is given."
+        },
+        "count": {
+          "$ref": "#/$defs/Bounds",
+          "description": "How many of them, for an input that is a list."
+        },
+        "seconds": {
+          "$ref": "#/$defs/Bounds",
+          "description": "How long each may be."
+        },
+        "characters": {
+          "$ref": "#/$defs/Bounds",
+          "description": "Of a text, how long it may be."
+        },
+        "aspectRatio": {
+          "$ref": "#/$defs/Bounds",
+          "description": "Width over height."
+        },
+        "formats": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The files it takes, by extension."
+        },
+        "limitsAt": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "description": "The only places that hold it to its limits, when the model runs in others too, which hold it to none. Absent: everywhere it runs."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "description": "What it makes.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What this file is among several: preview, cleaned-reference."
+        },
+        "count": {
+          "$ref": "#/$defs/Bounds",
+          "description": "How many one call can make."
+        },
+        "seconds": {
+          "$ref": "#/$defs/Bounds",
+          "description": "How long it can be."
+        },
+        "sizes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The sizes it can be asked for, as the provider names them."
+        },
+        "aspects": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The shapes it can be asked for, as the provider names them."
+        },
+        "formats": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The files it comes as, by extension."
+        }
+      }
+    },
+    "ModelParameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "properties",
+        "additionalProperties"
+      ],
+      "description": "What it can be told beside its inputs, as a JSON Schema. A name is an input or a parameter, never both.",
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
+        "required": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": {
+          "type": "boolean",
+          "description": "true: it may take more than is said here."
+        }
+      }
+    },
+    "AmountTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parameter",
+        "amounts"
+      ],
+      "description": "An amount for each value of a parameter.",
+      "properties": {
+        "parameter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amounts": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    },
+    "RequestRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per",
+        "amount"
+      ],
+      "properties": {
+        "per": {
+          "const": "request"
+        },
+        "amount": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/AmountTable"
+            }
+          ]
+        },
+        "extras": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "when",
+              "add"
+            ],
+            "properties": {
+              "when": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                }
+              },
+              "add": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        "times": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The parameter that says how many outputs are made, each at this price."
+        }
+      }
+    },
+    "SecondRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per",
+        "amount",
+        "seconds"
+      ],
+      "properties": {
+        "per": {
+          "const": "second"
+        },
+        "amount": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "$ref": "#/$defs/AmountTable"
+            }
+          ]
+        },
+        "seconds": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "parameter"
+              ],
+              "properties": {
+                "parameter": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "measured",
+                "least"
+              ],
+              "properties": {
+                "measured": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "least": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              }
+            }
+          ]
+        },
+        "longer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "overSeconds",
+            "multiplier"
+          ],
+          "properties": {
+            "overSeconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "multiplier": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "beyond": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parameter",
+            "free",
+            "add"
+          ],
+          "properties": {
+            "parameter": {
+              "type": "string",
+              "minLength": 1
+            },
+            "free": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "add": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      }
+    },
+    "MegapixelRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per",
+        "amount",
+        "size"
+      ],
+      "properties": {
+        "per": {
+          "const": "megapixel"
+        },
+        "amount": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "size": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parameter",
+            "pixels"
+          ],
+          "properties": {
+            "parameter": {
+              "type": "string",
+              "minLength": 1
+            },
+            "pixels": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                ],
+                "items": false,
+                "minItems": 2
+              }
+            }
+          }
+        },
+        "times": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "TokenRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "per"
+      ],
+      "properties": {
+        "per": {
+          "const": "token"
+        },
+        "reserve": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "RulePrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "rule",
+        "currency",
+        "source",
+        "usual"
+      ],
+      "description": "A rule over the call's parameters (ADR-0089).",
+      "properties": {
+        "basis": {
+          "const": "rule"
+        },
+        "rule": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RequestRule"
+            },
+            {
+              "$ref": "#/$defs/SecondRule"
+            },
+            {
+              "$ref": "#/$defs/MegapixelRule"
+            },
+            {
+              "$ref": "#/$defs/TokenRule"
+            }
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "readOn",
+            "from"
+          ],
+          "properties": {
+            "readOn": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The day the price was read there; null: nobody has read it, and `unverified` says so."
+            },
+            "from": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "unverified": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What of the rule nobody has verified."
+        },
+        "usual": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the call with every default costs; null when it is not known."
+        }
+      }
+    },
+    "RatePrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "amount",
+        "currency",
+        "per",
+        "from"
+      ],
+      "description": "One amount for each of something.",
+      "properties": {
+        "basis": {
+          "const": "rate"
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "per": {
+          "enum": [
+            "thousand-characters",
+            "minute",
+            "run",
+            "view"
+          ]
+        },
+        "from": {
+          "enum": [
+            "published",
+            "operator"
+          ],
+          "description": "published: the provider's own, written in the engine. operator: the account's, from the library's settings."
+        },
+        "estimate": {
+          "const": true,
+          "description": "The provider does not report what a call cost: the ledger is settled at this."
+        }
+      }
+    },
+    "MachinePrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis"
+      ],
+      "description": "Nothing but the machine's time: free on the operator's own, by the hour on a rented one.",
+      "properties": {
+        "basis": {
+          "const": "machine-time"
+        },
+        "secondsPerRun": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "A first guess of what one run takes on a rented GPU."
+        },
+        "gpuMemoryGb": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The GPU memory it wants."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "SubscriptionPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis"
+      ],
+      "description": "The operator's plan covers it.",
+      "properties": {
+        "basis": {
+          "const": "subscription"
+        }
+      }
+    },
+    "UnknownPrice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "reason"
+      ],
+      "properties": {
+        "basis": {
+          "const": "not-known"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelPrice": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RulePrice"
+        },
+        {
+          "$ref": "#/$defs/RatePrice"
+        },
+        {
+          "$ref": "#/$defs/MachinePrice"
+        },
+        {
+          "$ref": "#/$defs/SubscriptionPrice"
+        },
+        {
+          "$ref": "#/$defs/UnknownPrice"
+        }
+      ],
+      "description": "How it is paid for. What a given call costs is pva_estimate_cost's to say."
+    },
+    "ModelFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its name, as what loads it reads it, or its path in the repository."
+        },
+        "folder": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where it goes under ComfyUI's models/."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "ModelPack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "description": "A pack of custom nodes for ComfyUI.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "places"
+      ],
+      "description": "Where it runs, and what must be installed there.",
+      "properties": {
+        "places": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "uniqueItems": true
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ModelFile"
+          },
+          "description": "The weights it needs there."
+        },
+        "packs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ModelPack"
+          }
+        },
+        "pip": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The Python packages it needs beyond ComfyUI's and the packs' own."
+        },
+        "diskBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "About how much disk it takes, installed."
+        }
+      }
+    },
+    "ModelDeprecation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message"
+      ],
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "replacedBy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id of the profile to use in its place."
+        },
+        "sunsetDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the provider ends it."
+        }
+      }
+    },
+    "ModelProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "provider",
+        "runs",
+        "inputs",
+        "outputs",
+        "parameters",
+        "price",
+        "where"
+      ],
+      "description": "A model the studio can reach, as its provider's package declares it: what it takes, what it makes, what it costs, where it runs. It says nothing of what a stage should use it for.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(fal|comfyui|codex|local|elevenlabs|atlas):\\S+$",
+          "description": "The provider and the name of the declaration: `fal:<profile id>`, `comfyui:<workflow>`."
+        },
+        "provider": {
+          "$ref": "#/$defs/ModelProvider"
+        },
+        "runs": {
+          "$ref": "#/$defs/ModelRun"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelInput"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ModelOutput"
+          }
+        },
+        "parameters": {
+          "$ref": "#/$defs/ModelParameters"
+        },
+        "price": {
+          "$ref": "#/$defs/ModelPrice"
+        },
+        "where": {
+          "$ref": "#/$defs/ModelPlace"
+        },
+        "verifiedOn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When, and on what, it last ran well for real; absent: the declaration does not say it ever did."
+        },
+        "deprecation": {
+          "$ref": "#/$defs/ModelDeprecation"
+        },
+        "notFound": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on",
+            "message"
+          ],
+          "description": "The provider answered that there is no such model.",
+          "properties": {
+            "on": {
+              "type": "string",
+              "format": "date"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "UnusableModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "origin",
+        "problems"
+      ],
+      "description": "A declaration that cannot be used, with why: a workflow of the operator's with an error in it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^[^/\\\\]",
+          "description": "The file that declares it, by its path in the library."
+        },
+        "problems": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "ModelList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "models",
+        "unusable"
+      ],
+      "description": "What pva_list_models and GET /api/models answer.",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelProfile"
+          }
+        },
+        "unusable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnusableModel"
+          }
+        }
+      }
+    },
+    "ModelQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What is asked of the list, by the tool and in the route's query. Each narrows it.",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "description": "A channel's or a film's slug: its own ComfyUI workflows too, which go before the library's and the built-in ones."
+        },
+        "provider": {
+          "$ref": "#/$defs/ModelProvider"
+        },
+        "input": {
+          "$ref": "#/$defs/MediaKind",
+          "description": "Only those that take this."
+        },
+        "output": {
+          "$ref": "#/$defs/MediaKind",
+          "description": "Only those that make this."
+        }
+      }
+    },
+    "Place": {
+      "type": "string",
+      "enum": [
+        "cloud",
+        "this-machine",
+        "own-server",
+        "rented"
+      ],
+      "description": "cloud: the provider's machines. this-machine: where the engine runs. own-server: the operator's ComfyUI. rented: a machine the studio rents and installs."
+    }
+  }
+}

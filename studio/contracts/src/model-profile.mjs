@@ -1,0 +1,70 @@
+// ---------------------------------------------------------------------------
+// A model is a profile (ADR-0091)
+// ---------------------------------------------------------------------------
+// One shape for a model, whoever runs it: what it takes, what it makes, what
+// it can be told, what it costs, where it runs. The providers' packages
+// declare in files of their own and know nothing of this; the agent's
+// workspace gathers what they export and its tests hold each to this schema.
+// Reads no file.
+// ---------------------------------------------------------------------------
+
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import schema from "../schemas/v1alpha1/model-profile.schema.json" with { type: "json" };
+
+export const MODEL_PROVIDERS = Object.freeze([...schema.$defs.ModelProvider.enum]);
+export const MEDIA_KINDS = Object.freeze([...schema.$defs.MediaKind.enum]);
+
+/** Every definition a document can be held to. */
+export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery"]);
+
+const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
+addFormats(ajv);
+ajv.addSchema(schema);
+
+/** `/models/0/id` as `$.models[0].id`. */
+const pathOf = (pointer) => `$${pointer
+  .split("/")
+  .slice(1)
+  .map((key) => key.replace(/~1/g, "/").replace(/~0/g, "~"))
+  .map((key) => (/^\d+$/.test(key) ? `[${key}]` : `.${key}`))
+  .join("")}`;
+
+/** What the schema cannot say of one profile: that its parts agree. */
+function disagreements(profile, at) {
+  const problems = [];
+  const say = (code, path, message) => problems.push({ code, path: `${at}${path}`, message });
+  if (!profile.id.startsWith(`${profile.provider}:`)) say("provider", ".id", `is not of provider ${profile.provider}`);
+  const names = profile.inputs.map((input) => input.name);
+  profile.inputs.forEach(({ name }, i) => {
+    if (names.indexOf(name) !== i) say("named-twice", `.inputs[${i}].name`, `"${name}" is an input already`);
+    if (Object.hasOwn(profile.parameters.properties, name)) say("named-twice", `.inputs[${i}].name`, `"${name}" is a parameter too`);
+  });
+  for (const name of profile.parameters.required ?? []) {
+    if (!Object.hasOwn(profile.parameters.properties, name)) say("no-parameter", ".parameters.required", `"${name}" is not a parameter`);
+  }
+  if (!ajv.validateSchema(profile.parameters)) say("json-schema", ".parameters", `is not a JSON Schema: ${ajv.errorsText()}`);
+  return problems;
+}
+
+/**
+ * Problems of a document, as `{code, path, message}`; none when it is the
+ * `definition` named (one of MODEL_DEFINITIONS). `code` is the rule broken.
+ */
+export function validateModelProfile(definition, doc) {
+  if (!MODEL_DEFINITIONS.includes(definition)) throw new Error(`"${definition}" is not a definition of a model: one of ${MODEL_DEFINITIONS.join(", ")}`);
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
+  if (!validate(doc)) {
+    return validate.errors.map((e) => {
+      const field = e.keyword === "required" ? e.params.missingProperty : e.keyword === "additionalProperties" ? e.params.additionalProperty : null;
+      return { code: e.keyword, path: `${pathOf(e.instancePath)}${field ? `.${field}` : ""}`, message: e.message ?? e.keyword };
+    });
+  }
+  if (definition === "ModelQuery") return [];
+  if (definition === "ModelProfile") return disagreements(doc, "$");
+  const ids = doc.models.map((model) => model.id);
+  return doc.models.flatMap((model, i) => [
+    ...disagreements(model, `$.models[${i}]`),
+    ...(ids.indexOf(model.id) === i ? [] : [{ code: "named-twice", path: `$.models[${i}].id`, message: `"${model.id}" is in the list already` }]),
+  ]);
+}

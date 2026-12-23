@@ -35,8 +35,8 @@
 // template — and the probe checks the server lists the file it gets.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ComfyUiPrompt } from "./client.js";
 import { PLACEHOLDER, placeholdersOf, type GraphTemplate, type WorkflowValue } from "./templates.js";
@@ -219,6 +219,7 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
     if (isObject(d) && d.type === "model" && !modelInputs.has(name)) error(`inputs.${name} is a model, and no requires.models entry reads it: name the loader's node and input there`);
   }
   for (const [name, ids] of Object.entries({ ...(w.optionalNodes ?? {}), ...(w.bypassNodes ?? {}) })) {
+    if (typeof ids !== "string" && !Array.isArray(ids)) { error(`optionalNodes and bypassNodes: ${name} names a node, or a list of nodes`); continue; }
     for (const id of typeof ids === "string" ? [ids] : ids) if (!prompt[id]) error(`node ${id}, named for ${name}, is not in the graph`);
   }
 
@@ -362,27 +363,63 @@ export interface WorkflowEntry {
   shadows?: { origin: string; path: string };
 }
 
-export function readWorkflowFile(path: string, origin: string): WorkflowEntry {
+/** Why a file cannot be read, without the system's words, which name its place on the machine; the file itself when it can. */
+function fileOf(path: string, within?: string): { bytes: Buffer } | { problem: string } {
+  try {
+    const real = realpathSync(path);
+    if (within !== undefined && !insideOf(realpathSync(within), real)) return { problem: "it is a link that leads outside: its file is not read" };
+    if (!statSync(real).isFile()) return { problem: "it is not a file" };
+    return { bytes: readFileSync(real) };
+  } catch (e) {
+    return { problem: (e as NodeJS.ErrnoException).code === "ENOENT" ? "it is a link to a file that is not there" : "it cannot be read" };
+  }
+}
+
+function insideOf(folder: string, path: string): boolean {
+  const rel = relative(folder, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * One file, read and checked. Never throws, whatever the file is: what is
+ * wrong is in `problems`, in words of its own, with nothing of a file that is
+ * not JSON. With `within`, a link that leads out of that folder is not read.
+ */
+export function readWorkflowFile(path: string, origin: string, within?: string): WorkflowEntry {
   const name = basename(path).replace(/\.json$/i, "");
-  const bytes = readFileSync(path);
+  const file = fileOf(path, within);
+  const bytes = "bytes" in file ? file.bytes : Buffer.alloc(0);
   const entry: WorkflowEntry = { name, origin, path, sha256: createHash("sha256").update(bytes).digest("hex"), problems: [] };
-  if (!WORKFLOW_NAME.test(name)) entry.problems.push({ level: "error", message: `"${name}" is not a workflow name: lowercase letters, digits, . _ and -` });
+  const error = (message: string) => { entry.problems.push({ level: "error", message }); return entry; };
+  if (!WORKFLOW_NAME.test(name)) error(`"${name}" is not a workflow name: lowercase letters, digits, . _ and -`);
+  if ("problem" in file) return error(file.problem);
   let value: unknown;
   try {
     value = JSON.parse(bytes.toString("utf-8"));
   } catch (e) {
-    entry.problems.push({ level: "error", message: `not JSON: ${e instanceof Error ? e.message : String(e)}` });
-    return entry;
+    // The parser quotes the text it stopped at: only where is said.
+    const at = /at position (\d+)/.exec(e instanceof Error ? e.message : "")?.[1];
+    return error(`not JSON${at ? `: it stops being so at character ${at}` : ""}`);
   }
-  entry.problems.push(...checkWorkflow(value));
+  try {
+    entry.problems.push(...checkWorkflow(value));
+  } catch {
+    return error("a part of its declaration is not of the kind it must be: compare it with a built-in workflow");
+  }
   if (!entry.problems.some((p) => p.level === "error")) entry.workflow = value as DeclaredWorkflow;
   return entry;
 }
 
 /** The workflow files of a folder (none when it does not exist), by name. */
-export function readWorkflowDir(dir: string, origin: string): WorkflowEntry[] {
+export function readWorkflowDir(dir: string, origin: string, within?: string): WorkflowEntry[] {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
-  return readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".json") && !f.startsWith(".")).sort().map((f) => readWorkflowFile(join(dir, f), origin));
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return [{ name: "*", origin, path: dir, sha256: createHash("sha256").digest("hex"), problems: [{ level: "error", message: "the folder cannot be read" }] }];
+  }
+  return files.filter((f) => f.toLowerCase().endsWith(".json") && !f.startsWith(".")).sort().map((f) => readWorkflowFile(join(dir, f), origin, within));
 }
 
 /** The workflows this package ships. */
@@ -393,16 +430,17 @@ export const BUILT_IN = "built-in";
 /**
  * Every workflow of the folders given, in order: a later folder's workflow
  * hides an earlier one of the same name, and says so. The built-in ones come
- * first unless `builtIn` is false.
+ * first unless `builtIn` is false. A link that leads out of a folder's `within`
+ * is an entry with a problem, its file unread.
  */
-export function listWorkflows(folders: { dir: string; origin: string }[], options: { builtIn?: boolean } = {}): WorkflowEntry[] {
-  const all = [
+export function listWorkflows(folders: { dir: string; origin: string; within?: string }[], options: { builtIn?: boolean } = {}): WorkflowEntry[] {
+  const all: typeof folders = [
     ...(options.builtIn === false ? [] : [{ dir: BUILT_IN_WORKFLOWS_DIR, origin: BUILT_IN }]),
     ...folders,
   ];
   const byName = new Map<string, WorkflowEntry>();
   for (const folder of all) {
-    for (const entry of readWorkflowDir(folder.dir, folder.origin)) {
+    for (const entry of readWorkflowDir(folder.dir, folder.origin, folder.within)) {
       const hidden = byName.get(entry.name);
       byName.set(entry.name, hidden ? { ...entry, shadows: { origin: hidden.origin, path: hidden.path } } : entry);
     }

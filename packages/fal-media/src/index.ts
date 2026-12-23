@@ -27,7 +27,12 @@ export type {
   PriceRule,
   RuleAmount,
   DeprecationInfo,
+  NotFoundInfo,
   ProfileOperation,
+  MediaKind,
+  Bounds,
+  InputDeclaration,
+  OutputDeclaration,
 } from "./types.js";
 
 // Errors
@@ -103,6 +108,9 @@ export {
   readStockClips,
 } from "./profiles.js";
 export type { Hyper3dClipCategory, StockClip } from "./profiles.js";
+
+// The profiles in the shape every provider's models are read in
+export { modelProfileOf, modelProfiles } from "./model-profiles.js";
 
 // What a request costs
 export { priceOf, requirePrice } from "./pricing.js";

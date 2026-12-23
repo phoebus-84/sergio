@@ -27,6 +27,8 @@ export const QWEN_NODE_SPEAKERS = ["Aiden", "Dylan", "Eric", "Ono_anna", "Ryan",
 export const QWEN_NODE_LANGUAGES = ["Auto", "Chinese", "English", "Japanese", "Korean", "French", "German", "Spanish", "Portuguese", "Russian", "Italian"] as const;
 /** The nodes' own sampling defaults, sent when the caller names none. */
 export const DEFAULT_SAMPLING = { temperature: 0.9, repetitionPenalty: 1.05 } as const;
+/** What the sampling is held to. */
+export const SAMPLING_LIMITS = { temperature: { min: 0.1, max: 2 }, repetitionPenalty: { min: 1, max: 2 } } as const;
 /** How much of a reference cleanAndClone learns from when the caller does not say: the nodes work best on 5–15 s of one voice. */
 export const DEFAULT_REFERENCE_SECONDS = 15;
 
@@ -101,14 +103,19 @@ export interface SpeechResult extends SavedAudio {
 
 interface Common { values: Record<string, WorkflowValue>; seed: number; id: string; timeoutMs: number }
 
+function holdSampling(name: keyof typeof SAMPLING_LIMITS, value: number): void {
+  const { min, max } = SAMPLING_LIMITS[name];
+  if (!(value >= min && value <= max)) throw new ComfyUiError("bad-request", `${name} ${value} is outside [${min}, ${max}]`);
+}
+
 function common(o: SpeechOptions): Common {
   if (o.text.trim() === "") throw new ComfyUiError("bad-request", "the text is empty");
   const language = QWEN_NODE_LANGUAGES.find((l) => l.toLowerCase() === (o.language ?? "auto").toLowerCase());
   if (!language) throw new ComfyUiError("bad-request", `the Qwen3-TTS nodes do not speak "${o.language}"; one of ${QWEN_NODE_LANGUAGES.join(", ")}`);
   const temperature = o.temperature ?? DEFAULT_SAMPLING.temperature;
-  if (!(temperature >= 0.1 && temperature <= 2)) throw new ComfyUiError("bad-request", `temperature ${temperature} is outside [0.1, 2]`);
+  holdSampling("temperature", temperature);
   const repetitionPenalty = o.repetitionPenalty ?? DEFAULT_SAMPLING.repetitionPenalty;
-  if (!(repetitionPenalty >= 1 && repetitionPenalty <= 2)) throw new ComfyUiError("bad-request", `repetitionPenalty ${repetitionPenalty} is outside [1, 2]`);
+  holdSampling("repetitionPenalty", repetitionPenalty);
   if (o.seed !== undefined && !(Number.isInteger(o.seed) && o.seed >= 0)) throw new ComfyUiError("bad-request", `seed ${o.seed} is not a non-negative integer`);
   const seed = o.seed ?? Math.floor(Math.random() * MAX_SEED);
   const settings = { ...DEFAULT_NODE_SETTINGS, ...o.settings };

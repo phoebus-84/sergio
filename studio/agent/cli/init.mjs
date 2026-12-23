@@ -47,6 +47,7 @@ export const READ_ONLY_TOOLS = [
   "pva_pick_different_media",
   "pva_voices",
   "pva_comfyui_workflows",
+  "pva_list_models",
   // Writes a draft in <library>/.reports and posts nothing.
   "pva_report_issue",
 ];

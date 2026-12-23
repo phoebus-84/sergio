@@ -36,6 +36,7 @@ import { registerMeaningTools } from "../src/meaning-tools.js";
 import { registerCharacterTools } from "../src/character-tools.js";
 import { registerStyleTools } from "../src/style-tools.js";
 import { registerModelTools } from "../src/model-tools.js";
+import { registerModelProfileTools } from "../src/model-profile-tools.js";
 import { registerRigTools } from "../src/rig-tools.js";
 import { registerRigSheetTools } from "../src/rig-sheet-tools.js";
 import { registerMotionTools } from "../src/motion-tools.js";
@@ -362,6 +363,7 @@ export default function (api: ExtensionAPI): void {
   registerCharacterTools(studio);
   registerStyleTools(studio);
   registerModelTools(studio);
+  registerModelProfileTools(studio);
   registerRigTools(studio);
   registerRigSheetTools(studio);
   registerMotionTools(studio);

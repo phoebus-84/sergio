@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
@@ -50,6 +51,13 @@ def test_catalog_has_only_real_profile_combinations_and_verified_critical_files(
             "model.safetensors", "config.json", "speech_tokenizer/model.safetensors"
         }
         assert all(len(x.sha256) == 64 and x.size_bytes > 0 for x in spec.verified_files)
+
+
+def test_the_catalogue_offers_what_it_did_when_it_was_python() -> None:
+    """The fixture was written by the Python catalogue, before its entries moved to mlx-catalog.json."""
+    before = json.loads((Path(__file__).parent / "fixtures" / "mlx-catalog-before.json").read_text(encoding="utf-8"))
+    now = [{**asdict(spec), "directory_name": spec.directory_name} for spec in MODEL_SPECS]
+    assert json.loads(json.dumps(now)) == before
 
 
 def test_disk_preflight_and_unknown_profile(tmp_path: Path) -> None:

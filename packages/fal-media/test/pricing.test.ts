@@ -112,7 +112,7 @@ describe("H3 reference to video", () => {
 describe("a rule is checked when the profile is defined", () => {
   const source = { readOn: "2026-12-22", from: "this test" };
   const define = (pricing: unknown) => defineProfile({
-    profileId: "a/model@v1", endpointId: "a/model", operation: "text-to-image", contractVersion: "v1", parameterSchema: [], capabilities: fluxDevV1.capabilities,
+    profileId: "a/model@v1", endpointId: "a/model", operation: "text-to-image", contractVersion: "v1", parameterSchema: [], inputs: {}, outputs: [{ kind: "image" }], capabilities: fluxDevV1.capabilities,
     pricing: pricing as PriceDeclaration,
   });
   const megapixel = (pixels: unknown) => ({ per: "megapixel", amount: 1, size: { parameter: "size", pixels } });

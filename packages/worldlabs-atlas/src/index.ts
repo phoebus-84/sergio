@@ -21,7 +21,7 @@ export { AtlasClient, createAtlasClient, DEFAULT_MAX_WAIT_MS } from "./client.js
 export type { AtlasClientOptions, AtlasEvent, RunOptions, SubmitOptions, WaitOptions } from "./client.js";
 
 export {
-  AUTH_HEADER, IDEMPOTENCY_HEADER, MESH_CAMERAS, MESH_TEXTURES, SPLAT_FRAME_LIMITS, TEXT_TO_IMAGE_ASPECTS, WAIT_CAP_SECONDS, WIRE, atlasGenerateBody, atlasTextToImageBody,
+  AUTH_HEADER, IDEMPOTENCY_HEADER, MESH_CAMERAS, MESH_TEXTURES, POSED_PICTURES, SPLAT_FRAME_LIMITS, TEXT_TO_IMAGE_ASPECTS, WAIT_CAP_SECONDS, WIRE, atlasGenerateBody, atlasTextToImageBody,
   collectFiles, frameCamera, images2PosedRGBDBody, paths, posedFrame, posedImages2SplatsBody, readCamera, readGeneratedFrames, readMesh, readOperation, readPosedFrames,
   readSplat, splats2MeshBody, wireAsset, wireCamera,
 } from "./wire.js";
@@ -37,6 +37,8 @@ export type { AtlasCamera, Mat4, OrbitPath, PushPath, Vec3 } from "./cameras.js"
 
 export { CREDITS_PER_USD, FAILED_RUNS_FREE, PRICE_KEYS, PUBLISHED_CREDITS, creditsToUsd, describePrices, estimate, priceKeyOf } from "./pricing.js";
 export type { AtlasEstimate, OperatorCredits, PriceKey } from "./pricing.js";
+
+export { modelProfiles } from "./model-profiles.js";
 
 export { PROVIDER, provenanceOf, sha256, withoutSignatures } from "./provenance.js";
 export type { AtlasProvenance } from "./provenance.js";

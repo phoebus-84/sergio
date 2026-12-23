@@ -1,0 +1,284 @@
+{
+  "backends": {
+    "mlx": {
+      "catalog": "mlx-catalog.json",
+      "description": "for Apple Silicon (MLX)",
+      "places": [
+        "this-machine"
+      ]
+    },
+    "torch": {
+      "catalog": "torch-catalog.json",
+      "description": "for a CPU, CUDA or ROCm (PyTorch)",
+      "places": [
+        "this-machine",
+        "rented"
+      ]
+    }
+  },
+  "outputs": [
+    {
+      "kind": "audio",
+      "role": "speech",
+      "formats": [
+        "wav"
+      ]
+    }
+  ],
+  "profiles": {
+    "custom_voice": {
+      "description": "speech in one of the model's own voices",
+      "places": [
+        "this-machine",
+        "rented"
+      ],
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true,
+          "characters": {
+            "min": 1,
+            "max": 5000
+          },
+          "limitsAt": [
+            "this-machine"
+          ],
+          "description": "What to say."
+        },
+        {
+          "name": "instruct",
+          "kind": "text",
+          "required": false,
+          "characters": {
+            "max": 768
+          },
+          "limitsAt": [
+            "this-machine"
+          ],
+          "description": "How to say it."
+        }
+      ],
+      "parameters": {
+        "voice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "default": "serena",
+          "description": "One of the model's voices. The default is this machine's."
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "chinese",
+            "english",
+            "german",
+            "italian",
+            "portuguese",
+            "spanish",
+            "japanese",
+            "korean",
+            "french",
+            "russian",
+            "beijing_dialect",
+            "sichuan_dialect"
+          ],
+          "default": "auto"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 42,
+          "description": "The default is this machine's."
+        },
+        "temperature": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2,
+          "default": 0.7,
+          "description": "Only on this machine. How much a take varies."
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 50,
+          "description": "Only on this machine."
+        },
+        "top_p": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "Only on this machine."
+        },
+        "repetition_penalty": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1.05,
+          "description": "Only on this machine."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 1200,
+          "description": "Only on this machine. How long the speech can come to be."
+        },
+        "speed": {
+          "type": "number",
+          "const": 1,
+          "default": 1,
+          "description": "Only on this machine. No other speed is taken."
+        }
+      }
+    },
+    "base": {
+      "description": "speech in the voice of a recording, with its owner's consent",
+      "places": [
+        "this-machine",
+        "rented"
+      ],
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true,
+          "characters": {
+            "min": 1,
+            "max": 5000
+          },
+          "limitsAt": [
+            "this-machine"
+          ],
+          "description": "What to say."
+        },
+        {
+          "name": "reference_audio_path",
+          "kind": "audio",
+          "required": true,
+          "role": "voice-sample",
+          "seconds": {
+            "min": 3,
+            "max": 30
+          },
+          "limitsAt": [
+            "this-machine"
+          ]
+        },
+        {
+          "name": "reference_text",
+          "kind": "text",
+          "required": true,
+          "characters": {
+            "min": 1,
+            "max": 2000
+          },
+          "limitsAt": [
+            "this-machine"
+          ],
+          "description": "Exactly what the recording says."
+        }
+      ],
+      "parameters": {
+        "language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "chinese",
+            "english",
+            "german",
+            "italian",
+            "portuguese",
+            "spanish",
+            "japanese",
+            "korean",
+            "french",
+            "russian"
+          ],
+          "default": "english"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 42,
+          "description": "The default is this machine's."
+        },
+        "temperature": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2,
+          "default": 0.7,
+          "description": "Only on this machine. How much a take varies."
+        },
+        "top_k": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 50,
+          "description": "Only on this machine."
+        },
+        "top_p": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "Only on this machine."
+        },
+        "repetition_penalty": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1.5,
+          "description": "Only on this machine."
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192,
+          "default": 1200,
+          "description": "Only on this machine. How long the speech can come to be."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Only on this machine. What the voice learned is called."
+        },
+        "consent": {
+          "type": "object",
+          "description": "The record of the owner's consent."
+        }
+      },
+      "required": [
+        "consent"
+      ]
+    },
+    "voice_design": {
+      "description": "speech in a voice made from a description; it can be installed, and the worker does not speak with it yet",
+      "places": [
+        "this-machine"
+      ],
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true,
+          "description": "What to say."
+        },
+        {
+          "name": "voice_description",
+          "kind": "text",
+          "required": true,
+          "description": "Who speaks, and how."
+        }
+      ],
+      "parameters": {},
+      "moreParameters": true
+    }
+  }
+}

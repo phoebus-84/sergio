@@ -54,6 +54,7 @@ ADR-0090).
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
+| `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; and the list of them, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
@@ -176,6 +177,10 @@ move with the engine:
   for its last turn to be recorded or its own to be prepared;
 - `EngineRecord` has `turns`: a unit's `.cache/turns/`, where the baseline is, and
   its `journal/turns/`. The mark of an open turn is among the library's `locks`.
+
+**0.20.0** (ADR-0091) adds what a model is, whoever runs it
+(`model-profile.schema.json`; [below](#what-a-model-is)). It only adds: no journal
+line and no event changes.
 
 ## A signed address of a library file
 
@@ -343,6 +348,23 @@ and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's
 `details` to one of `MEANING_DEFINITIONS`; the agent's tests hold the tools to
 them. They are answers, not records: no `apiVersion` or `kind`. Every path is
 relative to the project, the film's or the channel's folder; `unit` is who asked.
+
+## What a model is
+
+`src/model-profile.mjs` (ADR-0091, contracts 0.20.0) holds a model to one shape
+whoever runs it (`ModelProfile`), the answer of `pva_list_models` and
+`GET /api/models` (`ModelList`: the models, and the declarations that cannot be
+used, with why) and what they are asked (`ModelQuery`).
+`validateModelProfile(definition, doc)` holds a document to one of
+`MODEL_DEFINITIONS`, and to what the schema cannot say: a name is an input or a
+parameter and never both, the parameters are a JSON Schema, an id is its
+provider's and is in the list once. A profile also says what is less than sure:
+`limitsAt`, the only places that hold an input to its limits when the model runs
+in others too; `estimate` on a rate the ledger settles at because the provider
+reports no cost; `notFound`, the day the provider answered that there is no such
+model. A declaration in `unusable` that is a file of the library's is named by
+its path there (`file`). The providers' packages declare the models
+and know nothing of this; `studio/agent/src/model-profiles.ts` gathers them.
 
 ## A tool the operator runs
 

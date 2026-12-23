@@ -32,3 +32,4 @@ export {
   speakWithSpeaker,
 } from "./speech.js";
 export type { CleanVoiceOptions, CleanVoiceResult, Reference, ReferenceOptions, SavedAudio, SpeechOptions, SpeechProbe, SpeechResult } from "./speech.js";
+export { modelProfiles } from "./model-profiles.js";

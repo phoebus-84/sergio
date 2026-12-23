@@ -99,4 +99,6 @@ export type {
   ToolRunResult,
   ToolRuns,
 } from "@studio/contracts/bindings/ts/tool-runs.ts";
+// The models the studio can reach (ADR-0091), generated from model-profile.schema.json.
+export type { ModelList, ModelProfile, ModelQuery } from "@studio/contracts/bindings/ts/model-profile.ts";
 export type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
