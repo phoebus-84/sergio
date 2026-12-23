@@ -166,7 +166,10 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
     // A dot name gets here only as a preview, which `servedFile` let through by its exact name.
-    return reply.sendFile(file.relative, file.realRoot, { maxAge: 0, dotfiles: isPreview(segments) ? "allow" : "deny" });
+    // @fastify/static takes an address, and decodes it: the path checked is given encoded, so that
+    // the file sent is the one checked, and not the one its name decoded again would be (`50%.png`, `a%2eb`).
+    const address = file.relative.split(path.sep).map(encodeURIComponent).join("/");
+    return reply.sendFile(address, file.realRoot, { maxAge: 0, dotfiles: isPreview(segments) ? "allow" : "deny" });
   };
 
   app.get("/library/*", {
