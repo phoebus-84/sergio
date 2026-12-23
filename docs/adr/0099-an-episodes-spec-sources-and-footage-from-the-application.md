@@ -56,6 +56,12 @@ routes. For an episode of a series three things had no way.
 
 ### Sources and pins
 
+*A source here is a folder of a channel, `sources/<name>/`: material made once, that an
+episode pins and is compiled from. A `ResearchSource`
+([ADR-0095](0095-research-has-a-shape.md)) is a record of what a text cites, one file in a
+level's `research/sources/`, and nothing is made of it. No route or tool lists one as the
+other.*
+
 - **One list, one set of functions.** The list is `listSources` (`@studio/episode`), which
   `pva_sources` calls too. A pin is made, renewed and removed by the runtime's `addPin`,
   `renewPin` and `removePin`, which `vpr pin` calls for the first two.
@@ -130,7 +136,8 @@ each was read whole, and a source with a file over 2 GiB could not be pinned at 
 
 ### Footage
 
-A film's log is an episode's by its unit alone. It is a file of the unit's
+A picture the channel or the film keeps as a reference only is no footage of either
+(ADR-0095). A film's log is an episode's by its unit alone. It is a file of the unit's
 (`footage/catalog.json`) beside the media, sheets and proxies it names; what
 `studio/film/src/footage.ts` asked of a film was its folder. The `scene` and `shot` of a
 clip are words compared and shown, never a place, and are exempted from the guard of names
@@ -168,6 +175,18 @@ alike. The body that brings files into an episode is held to
   - a client of one's own that approves or rejects with the operator's key sends it, or is
     refused.
 - `…/reject` with a note of spaces alone is `400`.
+- A stage whose files are gone, are empty or were never recorded cannot be decided on, as
+  before, and says so (`blocked`, with which file): there is nothing to name. The way out is
+  to put the file back, or to run the stage again. No stage that can be decided on is
+  without a `reviewOf`: the takes give it where the status does not.
+- **An episode already pinned to a source that is a link stops when the engine is
+  updated.** The stage that reads it fails, naming the pin and the link; a renewal is `409
+  linked-source`. The way out is to put the folder itself in `sources/`, where the link is:
+  the pin holds again, with nothing to renew when its files are the ones pinned. Or to take
+  the pin away.
+- **A spec's decision has no button yet.** It is made by the routes and by `vpr`: the web
+  app offers no action on a stage that follows its files. A client that adds one sends the
+  stage's `review.reviewOf`, not `reviewOf`, which such a stage does not have.
 
 ## Consequences
 

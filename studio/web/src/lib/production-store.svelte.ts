@@ -193,8 +193,10 @@ function describeOutcome(outcome: StageOutcomeView): string {
  */
 export function actionsFor(state: string, source: "journal" | "files" = "journal"): Array<"run" | "approve" | "reject"> {
   // A series episode's stages follow its files (avg-qwc): Pi's tools make
-  // them and the operator approves its sheet in the Storyboard. Run, approve
-  // and reject go through the journal, which would refuse every one.
+  // them and the operator approves its sheet in the Storyboard. Its spec can
+  // be approved or sent back by the same routes as any stage (ADR-0099), and
+  // this page does not offer it yet: a button for it sends the stage's
+  // `review.reviewOf`, not `reviewOf`. The other stages are not decided on.
   if (source === "files") return [];
   switch (state) {
     // Runnable now; completed and failed are reruns, which the service

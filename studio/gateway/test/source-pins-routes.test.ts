@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { sourceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
 import { fileLockAsked, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
@@ -119,6 +120,17 @@ describe("GET a channel's sources", () => {
     s.put("kitchen/sources/flour/takes/two.wav", "two");
     const moved = (await s.ask("GET", "/api/channels/kitchen/sources")).body.sources;
     expect([moved[0].hash === body.sources[0].hash, moved[1].hash === body.sources[1].hash]).toEqual([true, false]);
+  });
+
+  it("lists no research source, nor research a source to pin: one word, two things (ADR-0095)", async () => {
+    const s = await studio();
+    s.put(`kitchen/${sourceRecordPath("mill-book")}`, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "ResearchSource", id: "mill-book", type: "book", title: "The mill", addedAt: "2026-01-10T10:00:00Z", addedBy: "human" }));
+    const pinned = (await s.ask("GET", "/api/channels/kitchen/sources")).body.sources.map(({ name }: { name: string }) => name);
+    const researched = (await s.ask("GET", "/api/channels/kitchen/research/sources")).body;
+    expect(pinned).toEqual(["bare", "flour"]);
+    expect(JSON.stringify(researched)).toContain("mill-book");
+    expect(JSON.stringify(researched)).not.toContain("flour");
+    expect(await s.ask("PUT", `${UNIT}/pins/book`, { source: { kind: "channel-source", name: "mill-book" }, usedBy: ["narration"] })).toMatchObject({ status: 404, body: { error: "unknown-source" } });
   });
 
   it("is refused for a channel that is not there", async () => {
@@ -229,6 +241,15 @@ describe("a source that is not what it seems", () => {
     expect((await s.pins())[0]).toMatchObject({ id: "flour", sourceHash: null, problem: expect.stringContaining("is a link") });
     expect(await s.ask("POST", `${UNIT}/pins/flour/renew`)).toMatchObject({ status: 409, body: { error: "linked-source" } });
     expect((await s.pins()).map(({ id }) => id)).toEqual(["flour"]);
+    // The way out: the pin is taken away, or the folder put back where the link is.
+    rmSync(join(s.root, "kitchen/sources/flour"));
+    renameSync(join(s.root, "flour-far"), join(s.root, "kitchen/sources/flour"));
+    expect((await s.pins())[0]).toMatchObject({ id: "flour", moved: false });
+    expect((await s.pins())[0]!.problem).toBeUndefined();
+    renameSync(join(s.root, "kitchen/sources/flour"), join(s.root, "flour-far"));
+    symlinkSync(join(s.root, "flour-far"), join(s.root, "kitchen/sources/flour"));
+    expect((await s.ask("DELETE", `${UNIT}/pins/flour`)).status).toBe(200);
+    expect(await s.pins()).toEqual([]);
   });
 });
 
