@@ -2,7 +2,7 @@
   "description": "Edit a picture with FLUX.2 [klein] 4B: the picture is given as a reference latent and the prompt says what to change. Distilled: four steps at CFG 1. The output keeps the reference's size after scaling it to about one megapixel.",
   "kind": "image-edit",
   "inputs": {
-    "image": { "type": "image", "description": "The picture to edit" },
+    "image": { "type": "image", "role": "source", "description": "The picture to edit" },
     "prompt": { "type": "text", "description": "What to change, and what to keep" },
     "megapixels": { "type": "number", "default": 1, "min": 0.25, "max": 4, "description": "The reference is scaled to about this many megapixels" },
     "steps": { "type": "integer", "default": 4, "min": 1, "max": 50 },

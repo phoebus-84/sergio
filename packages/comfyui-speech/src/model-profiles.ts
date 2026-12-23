@@ -8,13 +8,13 @@ import { DEFAULT_NODE_SETTINGS } from "./config.js";
 import { DEFAULT_REFERENCE_SECONDS, DEFAULT_SAMPLING, MAX_VOICE_DESCRIPTION, QWEN_NODE_LANGUAGES, QWEN_NODE_SPEAKERS, SAMPLING_LIMITS } from "./speech.js";
 import { loadWorkflow, WORKFLOW_NAMES, type WorkflowName } from "./workflows.js";
 
-interface Input { name: string; kind: "text" | "audio"; required: boolean; role?: "source" | "voice-sample"; characters?: { min: number; max: number }; description: string }
+interface Input { name: string; kind: "text" | "audio"; required: boolean; role?: "source" | "voice-sample" | "transcript" | "voice-description" | "manner"; characters?: { min: number; max: number }; description: string }
 type Settings = Record<string, Record<string, unknown>>;
 
 const TEXT: Input = { name: "text", kind: "text", required: true, description: "The sentence to say." };
 const REFERENCE: readonly Input[] = [
   { name: "referenceAudio", kind: "audio", required: true, role: "voice-sample", description: "A recording of the voice to learn." },
-  { name: "referenceText", kind: "text", required: false, description: "Exactly what the recording says; without it only its timbre is used." },
+  { name: "referenceText", kind: "text", required: false, role: "transcript", description: "Exactly what the recording says; without it only its timbre is used." },
 ];
 const SPEECH: Settings = {
   language: { type: "string", enum: [...QWEN_NODE_LANGUAGES], default: "Auto" },
@@ -31,7 +31,7 @@ const SAVE: Settings = { saveVoiceAs: { type: "string", description: "Also keep 
 
 const TAKES: Readonly<Record<WorkflowName, { inputs: readonly Input[]; settings: Settings; required?: readonly string[] }>> = {
   speaker: {
-    inputs: [TEXT, { name: "instruct", kind: "text", required: false, description: "How to say it." }],
+    inputs: [TEXT, { name: "instruct", kind: "text", required: false, role: "manner", description: "How to say it." }],
     settings: { speaker: { type: "string", enum: [...QWEN_NODE_SPEAKERS] }, ...SPEECH, ...SIZE },
     required: ["speaker"],
   },
@@ -57,7 +57,7 @@ const TAKES: Readonly<Record<WorkflowName, { inputs: readonly Input[]; settings:
     },
   },
   design: {
-    inputs: [TEXT, { name: "voiceDescription", kind: "text", required: true, characters: { min: 1, max: MAX_VOICE_DESCRIPTION }, description: "Who speaks, and how: age, timbre, accent, manner." }],
+    inputs: [TEXT, { name: "voiceDescription", kind: "text", required: true, role: "voice-description", characters: { min: 1, max: MAX_VOICE_DESCRIPTION }, description: "Who speaks, and how: age, timbre, accent, manner." }],
     settings: { ...SAVE, ...SPEECH, model: { ...SIZE.model, description: "The size of the model that learns the voice, when it is kept." } },
   },
 };
