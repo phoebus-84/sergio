@@ -84,9 +84,13 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   placed for a person's request by a writer that names nobody, as a stage's performers do, is the
   person's: the ledger says who asked.
 - **A writer that cannot report claims nothing**, and what is last changed while it runs is
-  said with `origin: "unknown"`: it may be the writer's or the agent's. There is one:
+  said with `origin: "unknown"`: it may be the writer's or the agent's. When a file that is gone went
+  is told by the folder it was in. There is one:
   `POST …/snapshot`, which is the runtime's CLI in a process of its own
   (`studio/gateway/src/runtime/client.ts`).
+- **What the engine derives is no one's.** Reading an episode writes `artifacts/episode.json` when
+  its scenes can be told from the rest and nothing names them (`scene-spine.ts`): that is reported
+  too, whoever reads, and the agent's own work on it is told from there.
 - **Every route asked to change something** is in one of four lists
   (`studio/gateway/src/journal/person-writes.ts`): its writers report, or cannot; it goes through
   the history function; or it writes nothing a turn is told from, and why. A test walks the
@@ -106,7 +110,8 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   ends the older one says only that, or, if its gateway lived on, what it did since. The mark
   says how far its turn is: `taking` its baseline, `open`, or all `said`. Of one that died in the
   first, before the agent had its words, or in the last, there is nothing to say, and nothing is.
-  The mark of a turn whose unit is gone is removed.
+  The mark of a turn whose unit is gone is removed. Their folder never is, since another turn may be
+  about to put its own there; and one that finds it gone makes it again.
 - **A baseline that does not hold is not believed.** It is an engine record (`turns`,
   `engine-records.mjs`): the file routes and the history function refuse to write, move or
   delete anything in a unit's `.cache/turns/`, or the `.cache` that holds it, with any
@@ -129,9 +134,12 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
 - **A turn's record** stays in the unit, `journal/turns/<turn>.json`, when there is something its
   lines only count: the whole list of the files touched and not read, that of the changed files
   not recorded, and how many texts had no copy. It is an engine record (`turns`): read by anyone,
-  written by no route.
+  written by no route. Nothing removes it: at 200,000 files touched it is 7 MB, and
+  `pva_kept_versions` does not count it.
 - **A file another holds is come back to**, once every other is said: another process, or a
   change of the gateway's own. The turn's end waits for neither past its own time.
+- **A line that counts is said once** for a turn, of each scope: whoever ends it again after a crash
+  finds it in the journal, by the turn's id.
 - **A crash loses nothing noted.** The baseline is in the unit's `.cache/turns/<turn>/`, made
   under a hidden name and renamed once whole, and renamed again before it is removed. A change
   whose line was written before the crash is not said again.
