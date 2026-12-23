@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/cost-estimate.schema.json",
+  "title": "What pva_estimate_cost answers: what a call of a tool would reserve, before it is made (ADR-0086)",
+  "description": "The tool's `details`. Like the library's answers, it carries no `apiVersion` or `kind`: `answer` says which of the four it is. Reads nothing back: asking reserves, spends and sends nothing.",
+  "$defs": {
+    "Amount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["currency", "micros"],
+      "properties": { "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }, "micros": { "type": "integer", "minimum": 0, "description": "Millionths of the currency, as the ledger counts." } }
+    },
+    "EstimatedCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capability", "provider", "model", "profile", "amount"],
+      "description": "One paid call the tool would make, as its reservation would read.",
+      "properties": {
+        "capability": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "minLength": 1, "description": "Where the price comes from, as the ledger names it." },
+        "amount": { "oneOf": [{ "$ref": "#/$defs/Amount" }, { "type": "null" }], "description": "null: nobody knows it." },
+        "note": { "type": "string", "minLength": 1, "description": "Why the amount is not known; or, of a known one, what about it is not certain, as a sentence to show with it." }
+      }
+    },
+    "RefusedPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "reason"],
+      "description": "One picture of a batch the tool would refuse while it draws the others.",
+      "properties": {
+        "index": { "type": "integer", "minimum": 0, "description": "Its place in the batch, from 0." },
+        "sceneId": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1, "description": "The tool's own sentence." }
+      }
+    },
+    "PricedCost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "answer", "amount", "basis", "calls"],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "answer": { "const": "priced" },
+        "amount": { "$ref": "#/$defs/Amount", "description": "What the ledger would reserve for all its calls together." },
+        "basis": { "const": "estimate", "description": "The price the studio keeps for the model; settled at what the provider reports, when it reports." },
+        "calls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/EstimatedCall" } },
+        "refused": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RefusedPart" } }
+      }
+    },
+    "UnpricedCost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "answer", "reason", "calls"],
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "answer": { "enum": ["nothing", "not-known", "would-be-refused"], "description": "nothing: no call of it is paid by the call. not-known: it may cost, and the reason says why nobody can say. would-be-refused: the tool would not make the call as asked, whatever it costs." },
+        "reason": { "type": "string", "minLength": 1, "description": "For would-be-refused, the tool's own sentence." },
+        "calls": { "type": "array", "items": { "$ref": "#/$defs/EstimatedCall" } },
+        "refused": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RefusedPart" } }
+      }
+    },
+    "CostEstimate": {
+      "oneOf": [{ "$ref": "#/$defs/PricedCost" }, { "$ref": "#/$defs/UnpricedCost" }],
+      "description": "The whole answer."
+    }
+  }
+}

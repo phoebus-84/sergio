@@ -260,7 +260,7 @@ records of the same facts are `execution-event.schema.json` and
 
 ## Media found by what they show
 
-`src/media-meaning.mjs` (ADR-0087, contracts 0.14.0) names the answer of each
+`src/media-meaning.mjs` (ADR-0087, contracts 0.15.0) names the answer of each
 tool that searches by meaning (`MEANING_TOOLS`: `MediaIndexRefreshed`,
 `MediaFound`, `MediaPicked`) and how they refuse (`MeaningRefusal`: a `code`
 and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's

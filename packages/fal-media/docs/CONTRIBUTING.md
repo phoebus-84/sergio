@@ -87,10 +87,12 @@ export const myNewProfile: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "square",
   },
+  // How fal charges, as data: per request, second, megapixel or token.
+  // `priceOf` reads it; no arithmetic goes anywhere else.
   pricing: {
-    unit: "inference",
-    estimatedUnitCost: 0.005,
+    rule: { per: "request", amount: 0.05, times: "num_images" },
     currency: "USD",
+    source: { readOn: "2026-12-22", from: "the page the price was read on" },
   },
   // Optional: deprecation info
   deprecation: {
@@ -101,7 +103,9 @@ export const myNewProfile: EndpointProfile = defineProfile({
 });
 ```
 
-The `schemaFingerprint` is computed automatically from the parameter schema.
+The `schemaFingerprint` is computed automatically from the parameter schema, and `pricing.estimatedUnitCost` from the rule.
+
+A price is written with the day it was read. If you could not read it, set `readOn: null` and say so in `unverified`: whoever is told the price is told that. `defineProfile` refuses a price with no day that does not say so, and a rule that could price a call at nothing. Add the model's prices to `test/pricing.test.ts`, which also checks that the rule names parameters the endpoint has and has a price for each value they take.
 
 ### Step 2: Register the profile
 

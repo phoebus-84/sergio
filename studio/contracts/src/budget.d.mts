@@ -137,6 +137,8 @@ export interface ReserveInput {
   purpose?: string;
   estimate: Money;
   priced?: boolean;
+  /** Why no price is known, for the refusal under a budget to say. */
+  unpricedBecause?: string;
   envelope?: BudgetEnvelope | null;
   now?: () => number;
   detail?: Record<string, unknown>;

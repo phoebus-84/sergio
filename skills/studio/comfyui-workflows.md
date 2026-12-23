@@ -40,8 +40,9 @@ skill), which also designs voices from a description.
   film's own skill says so, or when a workflow does what nothing else here
   does (generated music, an edit with a local model, a graph of theirs).
 - **Offer it** when it would do as well for $0: say so, and let the
-  operator choose. A series' `image.provider` still decides what
-  `pva_generate_image` uses; a ComfyUI run is a separate, explicit call.
+  operator choose. A series' `image.provider`, or the call's own `provider`,
+  decides what `pva_generate_image` uses; a ComfyUI run is a separate,
+  explicit call.
 - **Never as a fallback.** A paid call that fails is not retried on
   ComfyUI, and a ComfyUI run that fails is not retried on a paid service,
   without the operator's word.

@@ -11,6 +11,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveConfig, checkServiceHealth } from "../src/config.js";
 import { machinesReport } from "../src/machines.js";
+import type { Integration } from "@av/integration";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
@@ -43,6 +44,7 @@ import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { registerFaceTools } from "../src/face-tools.js";
 import { registerLocationTools } from "../src/location-tools.js";
 import { registerSkillTools } from "../src/skill-tools.js";
+import { noteDefinitions, registerCostTools } from "../src/cost-tools.js";
 import { registerIssueTools } from "../src/issue-report.js";
 import { registerProducerGuard } from "../src/producer-guard.js";
 import { registerSlashCommands } from "../src/slash-commands.js";
@@ -136,7 +138,10 @@ function buildDiagnostics(): PvaDiagnostics {
 export default function (pi: ExtensionAPI): void {
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
-  const studio = noteToolNames(pi, handWritten);
+  // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
+  const definitions = new Map<string, { name: string; parameters?: unknown }>();
+  const every = noteDefinitions(pi, definitions);
+  const studio = noteToolNames(every, handWritten);
   const diagnostics = buildDiagnostics();
   const bootErrors: string[] = [...diagnostics.errors];
   const bootWarnings: string[] = [...diagnostics.warnings];
@@ -366,6 +371,10 @@ export default function (pi: ExtensionAPI): void {
 
   registerSkillTools(studio);
 
+  // --- What a call would cost, asked before it is made (ADR-0086) -------
+
+  registerCostTools(studio, definitions, INTEGRATIONS as readonly Integration[]);
+
   // --- When Sergio itself fails: a GitHub issue for the operator to post ---
 
   registerIssueTools(studio);
@@ -389,5 +398,5 @@ export default function (pi: ExtensionAPI): void {
   // --- Every folder under integrations/ (ADR-0074), from a generated list ---
   // Last, so that a name a tool here already has is refused rather than taken.
 
-  registerIntegrations(pi, INTEGRATIONS, { taken: handWritten });
+  registerIntegrations(every, INTEGRATIONS, { taken: handWritten });
 }
