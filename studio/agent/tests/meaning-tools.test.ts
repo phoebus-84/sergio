@@ -11,6 +11,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createArchive, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
 import { MediaIndexError, type Embedder } from "@av/media-index";
 import { MEANING_TOOLS, validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
+import { reconcileTurn, requestLedger, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
+import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
 import { fetchIntoWorkspace, reuseLocalMedia } from "@studio/episode";
 import { annotateFootage, createFilm, ingestFootage, readFootage } from "@studio/film";
 import { clipInstants, footageAllowed } from "../src/media-meaning.js";
@@ -183,6 +185,42 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     const sky = (await run("pva_find_by_meaning", { channel: "tide", description: "blu", kind: "image", limit: 1 })).details.hits[0];
     expect(sky).toMatchObject({ at: null, media: { id: SKY, workspace: "scenes/010-shore/shots/010-sky", path: "assets/images/sky.png", scene: "010-shore", shot: "010-sky", provider: "museum", licence: "CC0-1.0" } });
     expect(existsSync(film(sky.media.preview))).toBe(true);
+  });
+
+  // A film's index is in the film's own folder, which is a unit an agent works on (ADR-0090).
+  it.each([
+    ["the agent", (work: () => Promise<void>) => work()],
+    ["a person", (work: () => Promise<void>) => withLedger(requestLedger(root, { origin: "human" }), work)],
+  ])("built by %s in the agent's turn, over another and for the first time, is in no baseline, leaves no line and no kept copy", async (_who, ask) => {
+    const unit = { channel: "tide", series: "_", episode: "_" };
+    const journal = () => (existsSync(film("journal", "events.jsonl")) ? readFileSync(film("journal", "events.jsonl"), "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
+    const keptCopies = () => (existsSync(film(".revisions")) ? readdirSync(film(".revisions"), { recursive: true }).length : 0);
+    const index = () => readFileSync(film(".cache", "media-index", "index.json"), "utf-8");
+    for (const [turn, model] of [["turn_1", "colours@1"], ["turn_2", "colours@2"]] as const) {
+      const was = turn === "turn_1" ? null : index();
+      const before = { lines: journal().length, copies: keptCopies() };
+      const taken = (await takeBaseline(root, unit, turn))!;
+      try {
+        const lists = film(".cache", "turns", turn, "files");
+        const listed = readdirSync(lists).map((name) => readFileSync(join(lists, name), "utf-8")).join("");
+        expect(listed).toContain("film.yaml");
+        expect(listed).not.toContain("media-index");
+        const run = toolsWith(() => new FakeEmbedder(model));
+        await ask(async () => {
+          expect((await run("pva_index_media_meaning", { channel: "tide" })).isError).toBeUndefined();
+          const { hits } = (await run("pva_find_by_meaning", { channel: "tide", description: "blue", kind: "image" })).details;
+          expect(existsSync(film(hits[0].media.preview))).toBe(true);
+        });
+        expect(index()).not.toBe(was);
+        // The agent's own, beside it: the turn does tell what is its.
+        writeFileSync(film(`${turn}.md`), "mine");
+        expect((await reconcileTurn(root, unit, turn)).outcome).toBe("closed");
+      } finally {
+        taken.lease.letGo();
+      }
+      expect(journal().slice(before.lines).map(({ type, data }) => [type, data.path])).toEqual([["file-changed", `${turn}.md`]]);
+      expect(keptCopies()).toBe(before.copies);
+    }
   });
 
   it("holds to every filter", async () => {
