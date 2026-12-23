@@ -1,48 +1,41 @@
 // ---------------------------------------------------------------------------
-// The unit a tool is given, held to the library before the tool runs
+// The names of the unit a tool is given, held before the tool runs (ADR-0097)
 // ---------------------------------------------------------------------------
 // A tool makes a path of the names it is given, each in its own place: some
-// asked a slug of them, some looked for a `/`, some neither, and none asked
-// whether the folder was a link out of the library. So they are held once,
-// where every tool is registered, by the guard the gateway holds a request's
-// address by (contracts unit-address.mjs): under Pi, over MCP, from
-// `studio:tool` and in a run the operator asks of the gateway alike.
+// asked a slug of them, some looked for a `/`, some neither. So they are held
+// once, where every tool is registered, by the guard the gateway holds a
+// request's address by (contracts unit-address.mjs): under Pi, over MCP, from
+// `studio:tool` and in a run the operator asks of the gateway alike. What a
+// tool asks of the names beyond that, and of the links on the way to its
+// files (#280), stays the tool's.
 // ---------------------------------------------------------------------------
 
-import { guardNamedUnits, namesUnit } from "@studio/contracts/src/unit-address.mjs";
-import { libraryRootNow } from "./integration-host.js";
+import { guardUnitNames, namesUnit } from "@studio/contracts/src/unit-address.mjs";
 
 type Tool = { name: string; parameters?: unknown; execute: (...args: never[]) => unknown };
 
-/** What of a tool's parameters its schema has, and which of them it requires. */
-function schemaOf(tool: { parameters?: unknown }): { properties: Record<string, unknown>; required: readonly string[] } {
-  const { properties = {}, required = [] } = (tool.parameters ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
-  return { properties, required };
-}
-
 /**
- * The names a call gives, by the tool's own schema: `source` is a channel's
- * shared material only where it stands instead of an episode (elsewhere it is
- * where a shot or a skill comes from). An optional name left empty is the
- * tool's own to read: most take it as left out.
+ * Hold the names a call gives, by the tool's own schema: `source` is a
+ * channel's shared material only where it stands instead of an episode
+ * (elsewhere it is where a shot or a skill comes from). An optional name left
+ * empty is the tool's own to read: most take it as left out.
  */
-function namesGiven(tool: { parameters?: unknown }, params: Record<string, unknown>) {
-  const { properties, required } = schemaOf(tool);
+function holdNames(tool: { parameters?: unknown }, params: Record<string, unknown>): void {
+  const { properties = {}, required = [] } = (tool.parameters ?? {}) as { properties?: Record<string, unknown>; required?: string[] };
   const has = (word: string) => Object.hasOwn(properties, word);
-  const given = Object.fromEntries(Object.entries(params).filter(([word, name]) => namesUnit(word) && has(word) && (name !== "" || required.includes(word))));
-  const source = has("source") && has("episode") && params.source !== "" ? params.source : undefined;
-  return { ...given, ...(source !== undefined && source !== null ? { source } : {}) };
+  const given = Object.entries(params).filter(([word, name]) => (namesUnit(word) || word === "source") && has(word) && (name !== "" || required.includes(word)));
+  guardUnitNames(Object.fromEntries(given), { sourceIsUnit: has("source") && has("episode") });
 }
 
-/** The extension's API, with every tool it registers held to units of the library. `toolOf` finds the tool that a call asks about, for one that prices another's. */
-export function heldToLibrary<T extends object>(api: T, toolOf: (name: string) => { parameters?: unknown } | undefined = () => undefined): T {
+/** The extension's API, with the names of a unit held for every tool it registers. `toolOf` finds the tool that a call asks about, for one that prices another's. */
+export function holdingUnitNames<T extends object>(api: T, toolOf: (name: string) => { parameters?: unknown } | undefined = () => undefined): T {
   const registerTool = (tool: Tool) => (api as unknown as { registerTool(tool: Tool): unknown }).registerTool({
     ...tool,
     async execute(...args: never[]) {
       const params = ((args as unknown[])[1] ?? {}) as Record<string, unknown>;
-      await guardNamedUnits(libraryRootNow(), namesGiven(tool, params));
+      holdNames(tool, params);
       const asked = typeof params.tool === "string" ? toolOf(params.tool) : undefined;
-      if (asked && params.params && typeof params.params === "object") await guardNamedUnits(libraryRootNow(), namesGiven(asked, params.params as Record<string, unknown>));
+      if (asked && params.params && typeof params.params === "object") holdNames(asked, params.params as Record<string, unknown>);
       return tool.execute(...args);
     },
   });

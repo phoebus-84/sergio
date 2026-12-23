@@ -1,4 +1,5 @@
-// A unit's address in a route never leaves the library. A whole gateway over
+// The names in a route's address never lead out of the library (ADR-0097), and
+// a unit its owner keeps elsewhere through a link stays one. A whole gateway over
 // a scratch library, with a folder beside it that holds a channel and a film
 // of its own: every route the gateway registers with a parameter in its
 // address (its own list, so one added later is asked too) is asked, by each
@@ -9,6 +10,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,6 +29,7 @@ let base: string;
 let library: string;
 let outside: string;
 let kept: string;
+let elsewhere: string;
 let gateway: GatewayInstance;
 let port: number;
 let credentials: Record<"agent" | "operator", string>;
@@ -68,6 +71,13 @@ const PLACES = {
   film: ["tide", "tide/scenes/010-shore", "tide/scenes/010-shore/shots/010-sky"],
 } as const;
 type Kind = keyof typeof PLACES;
+/** What stands in the library as a link to another disk, and what it is a copy of. */
+const LINKED = [
+  ["kitchen/series/basics/episodes/ep-one", "kitchen/series/basics/episodes/ep-far"],
+  ["kitchen/series/basics", "kitchen/series/far"],
+  ["tide/scenes/010-shore/shots/010-sky", "tide/scenes/010-shore/shots/020-far"],
+  ["tide", "tide-far"],
+] as const;
 
 /** The level each parameter that names a unit is of: 0 the project, 1 its series or scene, 2 an episode or a shot. */
 const LEVEL: Record<string, 0 | 1 | 2> = { channel: 0, project: 0, film: 0, series: 1, scene: 1, episode: 2, shot: 2 };
@@ -95,7 +105,7 @@ function hostile(kind: Kind, param: string): [string, string][] {
   if (param === "*") {
     return [
       ...[1, 3, 5, 6, 7].map((n): [string, string] => [`../ x${n}, encoded`, enc(`${up(n)}outside/note.md`)]),
-      ["a link that leads outside", "out-link/note.md"], ["a folder through a link", "out-link"], ["a NUL", "ok%00"],
+      [ORDINARY, enc(enc(`${up(7)}outside/note.md`))], ["a NUL", "ok%00"],
     ];
   }
   if (!isUnit(param)) {
@@ -105,7 +115,6 @@ function hostile(kind: Kind, param: string): [string, string][] {
       ["..\\, encoded", enc(`${up(7)}outside/thread`.replaceAll("/", "\\"))],
       [ORDINARY, enc(enc(`${up(7)}outside/thread`))],
       ["an absolute path", enc(join(outside, "thread"))],
-      [param === "threadId" ? "a link that leads outside" : ORDINARY, "out-link"],
     ];
   }
   const level = LEVEL[param]!;
@@ -120,8 +129,6 @@ function hostile(kind: Kind, param: string): [string, string][] {
     ["../ to a folder of the library", enc(`../${there(kind, param)}/../${there(kind, param)}`)],
     ["an absolute path", enc(join(outside, place))],
     ["a leading .", ".held"], ["a leading _", "_held"],
-    ["a link that leads outside", "out-link"],
-    ["a link to a link that leads outside", "out-again"],
   ];
 }
 
@@ -214,6 +221,7 @@ beforeAll(async () => {
   library = join(base, "library");
   outside = join(base, "outside");
   kept = join(base, "kept");
+  elsewhere = join(base, "another-disk");
   fillLibrary(library, "Within");
   fillLibrary(outside, CONTENT);
   put(join(outside, "note.md"), `${CONTENT}\n`);
@@ -222,17 +230,17 @@ beforeAll(async () => {
   put(join(outside, "thread", "style.yaml"), `title: ${CONTENT}\n`);
   put(join(outside, ".revisions.json"), JSON.stringify([{ id: CONTENT }]));
   cpSync(outside, kept, { recursive: true });
-  // At each level: a link that leads outside, one that leads to it, and names that are never a unit's.
-  for (const places of Object.values(PLACES)) {
-    places.forEach((place, level) => {
-      const folder = dirname(join(library, place));
-      const [link, again] = level === 0 && place === "tide" ? ["out-film", "out-film-again"] : ["out-link", "out-again"];
-      symlinkSync(join(outside, place), join(folder, link));
-      symlinkSync(join(folder, link), join(folder, again));
-      for (const name of [".held", "_held"]) if (!existsSync(join(folder, name))) cpSync(join(library, place), join(folder, name), { recursive: true });
-      symlinkSync(outside, join(library, place, "out-link"));
-      symlinkSync(join(outside, "thread.json"), join(library, place, "reviews", "out-link.json"));
-    });
+  // At each level, folders that are there under names the library keeps for itself.
+  for (const place of Object.values(PLACES).flat()) {
+    for (const name of [".held", "_held"]) {
+      const held = join(dirname(join(library, place)), name);
+      if (!existsSync(held)) cpSync(join(library, place), held, { recursive: true });
+    }
+  }
+  // An episode, a series, a shot and a film that their owner keeps on another disk.
+  for (const [place, link] of LINKED) {
+    cpSync(join(library, place), join(elsewhere, link), { recursive: true });
+    symlinkSync(join(elsewhere, link), join(library, link));
   }
 
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
@@ -274,6 +282,8 @@ const kindsOf = (url: string): Kind[] => (url.startsWith("/api/films") ? ["film"
 function wrongWith(answer: Answer, wild: boolean, ordinary = false): string | null {
   const leaked = [CONTENT, NAME].filter((mark) => answer.body.includes(mark));
   if (leaked.length > 0) return `READ: answered ${answer.status} with ${leaked.join(" and ")}`;
+  // A file so called is one of its level, and may be read or made.
+  if (ordinary && wild && answer.status === 200) return null;
   if (ordinary && (answer.status === 403 || (answer.status === 200 && (JSON.parse(answer.body) as { ok?: unknown }).ok === false))) return null;
   // A file's path that leads out of its level has its own refusal, 403 (#255).
   if (![400, 404, ...(wild ? [403] : [])].includes(answer.status)) return `answered ${answer.status}: ${answer.body.slice(0, 90)}`;
@@ -302,11 +312,10 @@ describe("an address that names no unit of the library", () => {
       for (const kind of kindsOf(url)) {
         for (const param of paramsOf(url)) {
           for (const [what, value] of hostile(kind, param)) {
-            const spelled = value === "out-link" && kind === "film" && isUnit(param) && LEVEL[param] === 0 ? "out-film" : value === "out-again" && kind === "film" && LEVEL[param] === 0 ? "out-film-again" : value;
             const path = url.split("/").map((part) => {
               if (!part.startsWith(":") && part !== "*") return part;
               const name = part.replace(/^:/, "");
-              return name === param ? spelled : there(kind, name);
+              return name === param ? value : there(kind, name);
             }).join("/") + queryOf(method, url);
             for (const who of ["agent", "operator"] as const) {
               cases.push({ what: `${method} ${url} :${param} (${kind}) ${what}`, who, wild: param === "*", ordinary: what === ORDINARY, run: () => ask(who, method, path, payload) });
@@ -348,7 +357,7 @@ describe("an address that names no unit of the library", () => {
   it("is refused where a query or a body names it", async () => {
     const before = beside();
     const wrong: string[] = [];
-    const names = [["../, encoded", "../outside/kitchen"], ["`..`", ".."], ["an absolute path", join(outside, "kitchen")], ["a NUL", "kitchen\u0000"], ["a leading _", "_held"], ["a link", "out-link"]] as const;
+    const names = [["../, encoded", "../outside/kitchen"], ["`..`", ".."], ["an absolute path", join(outside, "kitchen")], ["a NUL", "kitchen\u0000"], ["a leading _", "_held"]] as const;
     const json = (body: unknown) => ({ type: "application/json", body: JSON.stringify(body) });
     for (const [what, name] of names) {
       const asked: [string, string, ReturnType<typeof json>?][] = [
@@ -371,28 +380,17 @@ describe("an address that names no unit of the library", () => {
     expect(beside()).toBe(before);
   });
 
-  it("is refused where a path in a query leads out through a link of the unit", async () => {
-    for (const level of ["/api/channels/kitchen", "/api/channels/kitchen/series/basics/episodes/ep-one", "/api/channels/tide/series/010-shore/episodes/010-sky"]) {
-      for (const asked of ["files?path=out-link", "files?path=out-link/kitchen&recursive=true", "music?within=out-link", `files?path=${enc("../".repeat(7))}outside`]) {
-        const answer = await ask("agent", "GET", `${level}/${asked}`);
-        expect(wrongWith(answer, true), `${level}/${asked}`).toBeNull();
-      }
-      // Nor are a unit's threads read from beside it.
-      if (level.includes("/episodes/")) expect((await ask("agent", "GET", `${level}/reviews`)).body).not.toContain(CONTENT);
-    }
-  });
-
   it("is said to nobody without a credential: 401 first, whatever it names", async () => {
-    for (const name of ["out-link", "..%2Foutside", "kitchen"]) expect((await ask(null, "GET", `/api/channels/${name}/series`)).status).toBe(401);
+    for (const name of ["..%2Foutside", "_held", "kitchen"]) expect((await ask(null, "GET", `/api/channels/${name}/series`)).status).toBe(401);
   });
 
   it("is refused where the operator's tool run names it, in the address or in the tool's parameters", async () => {
     const run = (path: string, params: object) => ask("operator", "POST", `/api/channels/${path}/tool-runs`, { type: "application/json", body: JSON.stringify({ tool: "pva_edit_audio", params }) });
-    for (const path of [`${enc("../outside/kitchen")}/series/basics/episodes/ep-one`, "out-link/series/basics/episodes/ep-one", "kitchen/series/out-link/episodes/ep-one", "kitchen/series/basics/episodes/out-link", "tide/series/010-shore/episodes/out-link", "out-film/series/_/episodes/_"]) {
+    for (const path of [`${enc("../outside/kitchen")}/series/basics/episodes/ep-one`, `kitchen/series/basics/episodes/${enc("../../../../../outside/kitchen/series/basics/episodes/ep-one")}`, `tide/series/010-shore/episodes/${enc("../../../../../outside/tide/scenes/010-shore/shots/010-sky")}`]) {
       const answer = await run(path, {});
       expect([answer.status, (JSON.parse(answer.body) as { error: string }).error], path).toEqual([400, "BAD_REQUEST"]);
     }
-    for (const params of [{ channel: "../outside/kitchen" }, { series: "out-link" }, { episode: "../ep-one" }]) {
+    for (const params of [{ channel: "../outside/kitchen" }, { series: "_held" }, { episode: "../ep-one" }]) {
       const answer = await run("kitchen/series/basics/episodes/ep-one", params);
       expect([answer.status, (JSON.parse(answer.body) as { error: string }).error], JSON.stringify(params)).toEqual([400, "UNIT_MISMATCH"]);
     }
@@ -426,5 +424,95 @@ describe("a name a person gave a folder", () => {
       expect((await ask("agent", "GET", `/api/channels/${path}`)).status, path).toBe(200);
     }
     for (const path of ["_/_", "010-shore/_", "010-shore/010-sky"]) expect((await ask("agent", "GET", `/api/films/tide/units/${path}/manifest`)).status, path).toBe(200);
+  });
+});
+
+describe("a unit its owner keeps on another disk, through a link in the library", () => {
+  const UNITS = [
+    ["an episode", "/api/channels/kitchen/series/basics/episodes/ep-far", LINKED[0][1]],
+    ["an episode of such a series", "/api/channels/kitchen/series/far/episodes/ep-one", `${LINKED[1][1]}/episodes/ep-one`],
+    ["a shot", "/api/channels/tide/series/010-shore/episodes/020-far", LINKED[2][1]],
+    ["a shot of such a film", "/api/channels/tide-far/series/010-shore/episodes/010-sky", `${LINKED[3][1]}/scenes/010-shore/shots/010-sky`],
+  ] as const;
+
+  for (const [what, url, place] of UNITS) {
+    it(`is read, listed, written and deleted in as another, by either credential: ${what}`, async () => {
+      const json = (body: unknown) => ({ type: "application/json", body: JSON.stringify(body) });
+      const there = (name: string) => join(elsewhere, place, name);
+      for (const who of ["agent", "operator"] as const) {
+        expect((await ask(who, "GET", `${url}/file/${NAME}`)).body).toContain("Within");
+        expect((await ask(who, "GET", `${url}/files`)).body).toContain(NAME);
+        expect((await ask(who, "GET", `${url}/media/note.md`)).status).toBe(200);
+        expect((await ask(who, "GET", `${url}/reviews/thread`)).status).toBe(200);
+        expect((await ask(who, "GET", `${url}/status`)).status).toBe(200);
+        expect((await ask(who, "PUT", `${url}/files`, json({ path: "note.md", content: `by ${who}` }))).status).toBe(200);
+        expect(readFileSync(there("note.md"), "utf-8")).toBe(`by ${who}`);
+        expect((await ask(who, "POST", `${url}/files`, json({ path: "made.md", content: "made" }))).status).toBe(201);
+        expect(existsSync(there("made.md"))).toBe(true);
+        expect((await ask(who, "DELETE", `${url}/files?path=made.md`)).status).toBe(200);
+        expect(existsSync(there("made.md"))).toBe(false);
+      }
+    });
+  }
+
+  it("has its manifest and its cut written through a film's routes", async () => {
+    const unit = "/api/films/tide/units/010-shore/020-far";
+    expect((await ask("operator", "GET", `${unit}/manifest`)).status).toBe(200);
+    const put = await ask("operator", "PUT", `${unit}/manifest`, { type: "application/json", body: JSON.stringify({ set: { title: "Far" } }) });
+    expect(put.status, put.body).toBe(200);
+    expect(readFileSync(join(elsewhere, LINKED[2][1], "shot.yaml"), "utf-8")).toContain("Far");
+  });
+});
+
+describe("a file whose name holds a `%`", () => {
+  // What a second decoding would take the name for, and what each says.
+  const FILES: [string, string, string?][] = [
+    ["50%.png", "fifty"], ["100%25.txt", "a hundred", "100%.txt"], ["a%2Fb.txt", "one name", "a/b.txt"], ["shown%2etxt", "shown", "shown.txt"],
+  ];
+
+  it("is served by its own name, by /library/ and by a level's file routes, and never another's", async () => {
+    const dir = join(library, "kitchen");
+    for (const [name, says, other] of FILES) {
+      put(join(dir, name), says);
+      if (other) put(join(dir, other), "another's");
+    }
+    for (const [name, says] of FILES) {
+      const served = await ask("agent", "GET", `/library/kitchen/${enc(name)}`);
+      expect([served.status, served.body], `/library/ ${name}`).toEqual([200, says]);
+      const signed = JSON.parse((await ask("agent", "POST", "/api/library/signatures", { type: "application/json", body: JSON.stringify({ paths: [`/library/kitchen/${enc(name)}`] }) })).body) as { signed: { url: string }[] };
+      expect((await ask(null, "GET", signed.signed[0]!.url)).body, `signed ${name}`).toBe(says);
+      const file = await ask("agent", "GET", `/api/channels/kitchen/file/${enc(name)}`);
+      expect([file.status, file.body.includes(says)], `file/* ${name}`).toEqual([200, true]);
+      const media = await ask("agent", "GET", `/api/channels/kitchen/media/${enc(name)}`);
+      expect([media.status, (JSON.parse(media.body) as { path: string; bytes: number }).bytes], `media/* ${name}: ${media.body}`).toEqual([200, says.length]);
+    }
+  });
+
+  it("is no way out of the library, nor to what the mount does not serve", async () => {
+    const dir = join(library, "kitchen");
+    // Files of the library whose names, decoded once more, are a link out of it, a dot file, and a climb.
+    symlinkSync(join(outside, "note.md"), join(dir, "away.md"));
+    put(join(dir, ".secret"), "a dot file");
+    for (const [name, other] of [["away%2emd", "away.md"], ["%2esecret", ".secret"], ["%2e%2e%2f%2e%2e%2foutside%2fnote.md", "../../outside/note.md"]] as const) {
+      put(join(dir, name), "its own");
+      const served = await ask("agent", "GET", `/library/kitchen/${enc(name)}`);
+      expect([served.status, served.body], name).toEqual([200, "its own"]);
+      const asked = await ask("agent", "GET", `/library/kitchen/${enc(other)}`);
+      expect([403, 404], other).toContain(asked.status);
+      expect(asked.body).not.toContain(CONTENT);
+    }
+    for (const spelled of ["..%2F..%2Foutside%2Fnote.md", "%2e%2e/%2e%2e/outside/note.md", "..%252F..%252Foutside%252Fnote.md", "ok%00"]) {
+      const answer = await ask("operator", "GET", `/library/kitchen/${spelled}`);
+      expect([400, 403, 404], spelled).toContain(answer.status);
+      expect(answer.body).not.toContain(CONTENT);
+    }
+  });
+
+  it("has a poster asked by its own name", async () => {
+    if (spawnSync("ffmpeg", ["-version"]).status !== 0) return;
+    const picture = join(library, "kitchen", "half 50%.png");
+    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1", picture]);
+    const measured = JSON.parse((await ask("agent", "GET", `/api/channels/kitchen/media/${enc("half 50%.png")}`)).body) as { posterUrl: string };
+    expect((await ask("agent", "GET", measured.posterUrl)).status).toBe(200);
   });
 });

@@ -262,8 +262,8 @@ export async function createGateway(
     // Refused: the reply is what the hook answers, so that nothing after it runs. An answer under way is no stop by itself.
     if (!request.isAuthenticated) return reply;
   });
-  // Then what the address names, for every route: a unit is one of the library's.
-  registerUnitAddressGuard(app, libraryRoot);
+  // Then the names in the address, for every route (ADR-0097).
+  registerUnitAddressGuard(app);
   // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
   registerPersonWrites(app, libraryRoot);
 

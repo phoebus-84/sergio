@@ -1553,20 +1553,18 @@ Uploads are multipart and capped on their own.
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured
   library roots. Symlink traversal is resolved before comparison.
-- **An address names the library's own units.** Every parameter of a route's
+- **An address names units, and nothing else.** Every parameter of a route's
   path is held before the route is asked, after the credential
-  (`src/workspace/unit-address.ts`): a unit's names (`:channel`, `:series`,
-  `:episode`, `:film`, `:scene`, `:shot`, `:project`) are each one folder's
-  name, decoded, without a slash, a backslash, a NUL or `..`, that does not
-  begin with `.` or `_` (but for a film's `_`), and whose folder is, links
-  followed, in the library; any other parameter (a stage, a thread, a run) is
-  one name. Otherwise `400 BAD_REQUEST`, with `details.reason` `UNIT_NAME`,
-  or `UNIT_OUTSIDE` for a link that leads out of the library. A folder's name
-  need not be a slug: `Vol. 2` is addressed percent-encoded. A unit named in
-  a query or a body (`/api/models`, `/api/styles`, `/api/pi/start`) is held
-  the same. A file read (`file/*`, `revisions/*`, `files?path=`, a review
-  thread) through a link that leads out of the library is refused too: `403
-  FORBIDDEN`, or `404 THREAD_NOT_FOUND`.
+  (`src/workspace/unit-address.ts`, ADR-0097): a unit's names (`:channel`,
+  `:series`, `:episode`, `:film`, `:scene`, `:shot`, `:project`) are each one
+  folder's name, decoded once, without a slash, a backslash, a NUL or `..`,
+  that does not begin with `.` or `_` (but for a film's `_`); any other
+  parameter (a stage, a thread, a run) is one name. Otherwise `400
+  BAD_REQUEST`, with `details.reason` `UNIT_NAME`. A folder's name need not be
+  a slug: `Vol. 2` is addressed percent-encoded. A unit named in a query or a
+  body (`/api/models`, `/api/styles`, `/api/pi/start`) is held the same. A unit
+  its owner keeps on another disk, through a link in the library, is served by
+  the routes of a unit as another is; `/library/` does not follow the link.
 - **No file without a credential.** `/library/` serves a file to a signed
   address for that one path until its time, or to the token in the header
   (ADR-0071); a link out of the library is not followed.

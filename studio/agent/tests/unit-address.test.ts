@@ -25,6 +25,13 @@ const PLACES = {
   film: ["tide", "tide/scenes/010-shore", "tide/scenes/010-shore/shots/010-sky"],
 } as const;
 type Kind = keyof typeof PLACES;
+/** What stands in the library as a link to another disk, and what it is a copy of. */
+const LINKED = [
+  ["kitchen/series/basics/episodes/ep-one", "kitchen/series/basics/episodes/ep-far"],
+  ["tide/scenes/010-shore/shots/010-sky", "tide/scenes/010-shore/shots/020-far"],
+  ["tide", "tide-far"],
+  ["kitchen/sources/walked", "kitchen/sources/far"],
+] as const;
 /** The level each parameter that names a unit is of; `source` is a channel's shared material, where a tool has it beside `episode`. */
 const LEVEL: Record<string, 0 | 1 | 2> = { channel: 0, project: 0, owner: 0, film: 0, series: 1, scene: 1, episode: 2, shot: 2 };
 
@@ -32,6 +39,7 @@ let base: string;
 let library: string;
 let outside: string;
 let kept: string;
+let elsewhere: string;
 let host: ToolHost;
 const fetched: string[] = [];
 
@@ -66,7 +74,7 @@ function hostile(kind: Kind, param: string): [string, string][] {
   return [
     ["`..`", ".."], ["`.`", "."], ["../", away], ["a name and then ../", `${there}/../${away}`], ["..\\", away.replaceAll("/", "\\")],
     ["../, encoded", encodeURIComponent(away)], ["an absolute path", join(outside, place)], ["a NUL", `${there}\u0000`],
-    ["a leading .", ".held"], ["a leading _", "_held"], ["a link that leads outside", param === "film" || (kind === "film" && level === 0) ? "out-film" : "out-link"],
+    ["a leading .", ".held"], ["a leading _", "_held"],
   ];
 }
 
@@ -95,19 +103,23 @@ beforeAll(async () => {
   library = join(base, "library");
   outside = join(base, "outside");
   kept = join(base, "kept");
+  elsewhere = join(base, "another-disk");
   mkdirSync(library);
   mkdirSync(outside);
   fill(library, "Within");
   fill(outside, CONTENT);
   cpSync(outside, kept, { recursive: true });
-  for (const [kind, places] of Object.entries(PLACES)) {
-    places.forEach((place, level) => {
-      const folder = dirname(join(library, place));
-      symlinkSync(join(outside, place), join(folder, kind === "film" && level === 0 ? "out-film" : "out-link"));
-      for (const name of [".held", "_held"]) if (!existsSync(join(folder, name))) cpSync(join(library, place), join(folder, name), { recursive: true });
-    });
+  for (const place of Object.values(PLACES).flat()) {
+    for (const name of [".held", "_held"]) {
+      const held = join(dirname(join(library, place)), name);
+      if (!existsSync(held)) cpSync(join(library, place), held, { recursive: true });
+    }
   }
-  symlinkSync(join(outside, "kitchen", "sources", "walked"), join(library, "kitchen", "sources", "out-link"));
+  // An episode, a shot, a film and a source that their owner keeps on another disk.
+  for (const [place, link] of LINKED) {
+    cpSync(join(library, place), join(elsewhere, link), { recursive: true });
+    symlinkSync(join(elsewhere, link), join(library, link));
+  }
   // No provider is ever reached, nor a gateway: what a tool asks of either is noted, and refused.
   vi.stubGlobal("fetch", async (address: unknown) => {
     fetched.push(String((address as Request).url ?? address));
@@ -173,10 +185,10 @@ describe("a unit named to a tool", () => {
 
   it("is refused in the call that pva_estimate_cost is asked about, and where a tool takes a channel and a film", async () => {
     const run = (name: string, params: object) => runHostedTool(host, name, params);
-    for (const params of [{ channel: "../outside/kitchen", series: "basics", episode: "ep-one" }, { channel: "kitchen", series: "basics", episode: "out-link" }]) {
+    for (const params of [{ channel: "../outside/kitchen", series: "basics", episode: "ep-one" }, { channel: "kitchen", series: "basics", episode: "../ep-one" }]) {
       expect((await run("pva_estimate_cost", { tool: "pva_generate_image", params })).thrown).toBeInstanceOf(UnitNameError);
     }
-    for (const params of [{ film: "tide", channel: "../outside/kitchen" }, { film: "out-film", channel: "kitchen" }]) {
+    for (const params of [{ film: "tide", channel: "../outside/kitchen" }, { film: "../outside/tide", channel: "kitchen" }]) {
       expect((await run("pva_cast", { action: "read", ...params })).thrown).toBeInstanceOf(UnitNameError);
     }
   });
@@ -184,9 +196,9 @@ describe("a unit named to a tool", () => {
   it("is refused in a run a person asks of the gateway's host", async () => {
     const tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library } });
     try {
-      for (const params of [{ channel: "kitchen", series: "basics", episode: "out-link" }, { channel: "../outside/kitchen", series: "basics", episode: "ep-one" }]) {
+      for (const params of [{ channel: "kitchen", series: "basics", episode: "../ep-one" }, { channel: "../outside/kitchen", series: "basics", episode: "ep-one" }]) {
         const result = await tools.run("pva_music", params, { signal: AbortSignal.timeout(5_000), context: { origin: "human", actor: "human", correlationId: "run_01KCAW2Q0000000000000000G1" }, onUpdate() {} });
-        expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("is no") }] });
+        expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("is no name of a unit") }] });
         expect(JSON.stringify(result)).not.toContain(CONTENT);
       }
     } finally {
@@ -205,5 +217,25 @@ describe("a unit named to a tool", () => {
       expect(result.thrown, `${name} ${JSON.stringify(params)}`).not.toBeInstanceOf(UnitNameError);
       expect(result.isError, `${name} ${JSON.stringify(params)}: ${JSON.stringify(result.content)}`).toBe(false);
     }
+  });
+
+  it("may be one its owner keeps on another disk, through a link: read, and written, as it was", async () => {
+    const run = async (name: string, params: object) => {
+      const result = await runHostedTool(host, name, params);
+      expect(result.isError, `${name} ${JSON.stringify(params)}: ${JSON.stringify(result.content)}`).toBe(false);
+      return JSON.stringify(result.content);
+    };
+    for (const unit of [{ channel: "kitchen", series: "basics", episode: "ep-far" }, { channel: "tide", series: "010-shore", episode: "020-far" }, { channel: "kitchen", source: "far" }]) {
+      await run("pva_music", unit);
+      await run("pva_check_provenance", unit);
+    }
+    expect(await run("pva_film", { film: "tide-far" })).toContain("Within");
+    await run("pva_update_unit", { film: "tide", scene: "010-shore", shot: "020-far", set: { title: "Far" } });
+    expect(readFileSync(join(elsewhere, LINKED[1][1], "shot.yaml"), "utf-8")).toContain("Far");
+    await run("pva_create_scene", { film: "tide-far", slug: "020-made", title: "Made" });
+    expect(existsSync(join(elsewhere, "tide-far", "scenes", "020-made", "scene.yaml"))).toBe(true);
+    // A tool that holds its unit's own path by the path guard (#280) goes on refusing one: that is its rule, not this one's.
+    const refused = await runHostedTool(host, "pva_music_check", { channel: "kitchen", series: "basics", episode: "ep-far", path: "README.md" });
+    expect(JSON.stringify(refused.content)).toContain("through a symbolic link");
   });
 });

@@ -173,7 +173,7 @@ export function registerRoutes(
 
       // The session's folder is made of these names: a unit of the library, as one in the path is.
       const [channel, series, episode] = String(body.episode).split("/");
-      await guardUnitNames(libraryRoot, { channel, series, episode });
+      guardUnitNames({ channel, series, episode });
 
       try {
         const session = await piManager.session(body.episode);
