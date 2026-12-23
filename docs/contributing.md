@@ -136,6 +136,13 @@ proposes: it pairs stages with the code that performs them by declaration, but
 readiness, estimates, jobs and per-episode bindings are not in it yet, and it is
 not a plugin API.
 
+## Adding a model
+
+A model is declared as a profile in its provider's package, in one shape
+([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else: tests in
+`studio/agent/tests/` hold both (`model-profiles.test.ts`, `model-names.test.ts`).
+No model goes in without having been tried in the pipeline that is to use it.
+
 ## Adding a skill
 
 - Reusable technique → `skills/shared/`
