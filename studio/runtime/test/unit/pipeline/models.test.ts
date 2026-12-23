@@ -1,0 +1,101 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { modelsDeclaredIn, modelsSaidFor } from "../../../src/pipeline/models.js";
+
+/** The models a library says for a unit, by kind of work (ADR-0096). */
+
+const PICTURE = "still-from-prompt";
+const SPEECH = "speech-from-text";
+let root: string;
+let builtin: string;
+const put = (path: string, body: string, at = root) => { mkdirSync(dirname(join(at, path)), { recursive: true }); writeFileSync(join(at, path), body); };
+const models = (said: Record<string, string>) => `models:\n${Object.entries(said).map(([role, id]) => `  ${role}: ${id}\n`).join("")}`;
+/** Where a role's model is said, nearest first: the rule, the place and the id. */
+const said = (unit: { channel: string; series?: string; episode?: string }, role = PICTURE) =>
+  modelsSaidFor(root, unit, role, builtin).map((s) => [s.rule, s.from, "model" in s ? s.model : s.problem]);
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "said-models-"));
+  builtin = join(root, "..", `${root.split("/").at(-1)}-builtin`);
+  mkdirSync(builtin);
+});
+afterEach(() => { for (const dir of [root, builtin]) rmSync(dir, { recursive: true, force: true }); });
+
+describe("what a library says of a unit's models", () => {
+  const EPISODE = { channel: "tides", series: "basics", episode: "one" };
+
+  it("is nothing where no file says one", () => {
+    expect(said(EPISODE)).toEqual([]);
+    put("tides/pipeline.yaml", "# nothing yet\n");
+    put("tides/series/basics/pipeline.yaml", "pipeline: narrated-illustrated-video\nimage:\n  provider: openai-codex\n");
+    expect(said(EPISODE)).toEqual([]);
+  });
+
+  it("is read in the episode, its series and its channel, the nearest first", () => {
+    put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1", [SPEECH]: "elevenlabs:x" }));
+    put("tides/series/basics/pipeline.yaml", models({ [PICTURE]: "fal:near@v1" }));
+    expect(said(EPISODE)).toEqual([["unit", "tides/series/basics/pipeline.yaml", "fal:near@v1"], ["unit", "tides/pipeline.yaml", "fal:far@v1"]]);
+    expect(said(EPISODE, SPEECH)).toEqual([["unit", "tides/pipeline.yaml", "elevenlabs:x"]]);
+    put("tides/series/basics/episodes/one/pipeline.yaml", models({ [PICTURE]: "fal:own@v1" }));
+    expect(said(EPISODE)[0]).toEqual(["unit", "tides/series/basics/episodes/one/pipeline.yaml", "fal:own@v1"]);
+    expect(said({ channel: "tides", series: "basics" })).toHaveLength(2);
+    expect(said({ channel: "tides" })).toEqual([["unit", "tides/pipeline.yaml", "fal:far@v1"]]);
+  });
+
+  it("is read in a shot, its scene and its film; a film's own unit reads the film's once", () => {
+    put("a-film/film.yaml", "title: A film\n");
+    put("a-film/pipeline.yaml", models({ [PICTURE]: "fal:film@v1" }));
+    put("a-film/scenes/010/pipeline.yaml", models({ [PICTURE]: "fal:scene@v1" }));
+    put("a-film/scenes/010/shots/020/pipeline.yaml", models({ [PICTURE]: "fal:shot@v1" }));
+    expect(said({ channel: "a-film", series: "010", episode: "020" }).map(([, , id]) => id)).toEqual(["fal:shot@v1", "fal:scene@v1", "fal:film@v1"]);
+    expect(said({ channel: "a-film", series: "010", episode: "_" }).map(([, , id]) => id)).toEqual(["fal:scene@v1", "fal:film@v1"]);
+    expect(said({ channel: "a-film", series: "_", episode: "_" }).map(([, , id]) => id)).toEqual(["fal:film@v1"]);
+  });
+
+  it("is then its pipeline's, and those it extends, a library's own in place of the studio's", () => {
+    const manifest = (id: string, said: Record<string, string>, parent?: string) =>
+      `pipeline:\n  id: ${id}\n  version: "1.0.0"\n${parent ? `  extends:\n    pipeline: ${parent}\n` : ""}  models:\n${Object.entries(said).map(([r, m]) => `    ${r}: ${m}\n`).join("")}  stages: []\n`;
+    put("narrated-illustrated-video.yaml", manifest("narrated-illustrated-video", { [PICTURE]: "fal:base@v1", [SPEECH]: "local:worker" }), builtin);
+    expect(said(EPISODE)).toEqual([["pipeline", "narrated-illustrated-video", "fal:base@v1"]]);
+    put("tides/pipelines/ours.yaml", manifest("ours", { [PICTURE]: "fal:ours@v1" }, "narrated-illustrated-video"));
+    put("tides/pipeline.yaml", `pipeline: ours\n${models({ "music-from-words": "comfyui:song" })}`);
+    expect(said(EPISODE)).toEqual([["pipeline", "ours", "fal:ours@v1"], ["pipeline", "narrated-illustrated-video", "fal:base@v1"]]);
+    expect(said(EPISODE, SPEECH)).toEqual([["pipeline", "narrated-illustrated-video", "local:worker"]]);
+    // A pipeline that is not there says nothing: its stages fail, saying it, and no picture is stopped for it.
+    put("tides/pipeline.yaml", "pipeline: gone\n");
+    expect(said(EPISODE)).toEqual([]);
+  });
+
+  it("does not turn for ever round pipelines that extend each other", () => {
+    for (const [a, b] of [["one", "two"], ["two", "one"]]) put(`${a}.yaml`, `pipeline:\n  id: ${a}\n  version: "1.0.0"\n  extends: { pipeline: ${b} }\n  stages: []\n`, builtin);
+    put("tides/pipeline.yaml", "pipeline: one\n");
+    expect(said(EPISODE)).toEqual([]);
+  });
+
+  it("says a file it cannot read, and an entry that is none, where the choice would be: never past it", () => {
+    put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1" }));
+    const series = "tides/series/basics/pipeline.yaml";
+    const nearest = (role = PICTURE) => said(EPISODE, role)[0]!;
+    put(series, "models: [unclosed\n");
+    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/does not parse/)]);
+    put(series, "- a list\n");
+    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/is not a mapping/)]);
+    // A kind of work that is none may be this one misspelt: it stops every other.
+    put(series, models({ "still-from-promt": "fal:near@v1" }));
+    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/no kind of work "still-from-promt"/)]);
+    // A bad id is of its own kind of work alone.
+    put(series, models({ [SPEECH]: "someone" }));
+    expect(nearest()).toEqual(["unit", "tides/pipeline.yaml", "fal:far@v1"]);
+    expect(nearest(SPEECH)).toEqual(["unit", series, expect.stringMatching(/"someone" is not a model's id/)]);
+  });
+});
+
+describe("a pipeline.yaml before it is written", () => {
+  it("says every problem of its models at once", () => {
+    expect(modelsDeclaredIn(models({ [PICTURE]: "fal:a@v1" }), "f")).toEqual({ models: { [PICTURE]: "fal:a@v1" }, problems: [] });
+    expect(modelsDeclaredIn("", "f")).toEqual({ models: {}, problems: [] });
+    expect(modelsDeclaredIn(models({ nothing: "fal:a@v1", [PICTURE]: "x" }), "f").problems).toHaveLength(2);
+  });
+});

@@ -51,7 +51,8 @@ export function wouldDo({ role, models, runs = () => null, here = () => null, bu
  * The model for a kind of work: `{ binding, profile }`, or `{ refused }`.
  *
  * - `choices`: what was said, `{ rule, model, from }` each. The first of the
- *   first rule there is counts, so what is nearest is given first.
+ *   first rule there is counts, so what is nearest is given first. One with a
+ *   `problem` in place of a model could not be read, and is refused as such.
  *   `undeclared` on one says why a model nobody declares may be asked all the
  *   same, and `asItIs` that one whose types do not fit may: both are for what
  *   a call could always do, and the binding says it.
@@ -69,12 +70,13 @@ export function chooseModel({ role, choices, models, unusable = [], runs = () =>
       refused: {
         code,
         reason: `${why}. ${others.length > 0 ? `These would do: ${others.join(", ")}` : "No other that is here would do"}`,
-        ...(choice ? { rule: choice.rule, ...(choice.from ? { from: choice.from } : {}), model: choice.model } : {}),
+        ...(choice ? { rule: choice.rule, ...(choice.from ? { from: choice.from } : {}), ...(choice.model ? { model: choice.model } : {}) } : {}),
       },
     };
   };
   if (!choice) return refuse("none", `no model is chosen for ${role}`);
   const { rule, model: id, from } = choice;
+  if (choice.problem !== undefined) return refuse("unreadable", `${from ?? rule} cannot be read for the model of ${role}: ${choice.problem}`);
   const says = `${from ?? { call: "the call", tool: "the tool", unit: "the unit", pipeline: "the pipeline", default: "the studio's default" }[rule]} says ${id} for ${role}`;
   const bind = (more) => ({ role, rule, ...(from ? { from } : {}), provider: providerOf(id), ...more });
 

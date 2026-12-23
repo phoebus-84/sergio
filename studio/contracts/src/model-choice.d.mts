@@ -16,13 +16,13 @@ export interface ModelWorker {
 }
 export declare const WORKERS: readonly ModelWorker[];
 
-/** What was said somewhere of the model for a kind of work. */
-export interface SaidModel {
-  rule: ModelRule;
+/** What was said somewhere of the model for a kind of work: one, or why it cannot be told. */
+export type SaidModel = { rule: ModelRule; /** Where it is said, as a person would look for it. */ from?: string } & (ChosenId | { /** What could not be read there. */ problem: string; model?: undefined });
+
+export interface ChosenId {
+  problem?: undefined;
   /** Its id in the list, `<provider>:<name>`. */
   model: string;
-  /** Where it is said, as a person would look for it. */
-  from?: string;
   /** Why one nobody declares may be asked all the same. */
   undeclared?: string;
   /** It may be asked though its types do not fit the work. */

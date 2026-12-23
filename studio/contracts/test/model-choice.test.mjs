@@ -56,6 +56,13 @@ test("with nothing chosen anywhere it says so, and picks nothing", () => {
   assert.throws(() => chooseModel({ role: "nothing", choices: [], models: [] }), /no kind of work "nothing"/);
 });
 
+test("what could not be read is where a choice may be, and is not passed by", () => {
+  const { refused } = ask([{ rule: "unit", from: "a/pipeline.yaml", problem: "it does not parse" }, said("default", "fal:one@v1")]);
+  assert.deepEqual([refused.code, refused.from, refused.model], ["unreadable", "a/pipeline.yaml", undefined]);
+  assert.match(refused.reason, /^a\/pipeline\.yaml cannot be read for the model of still-from-prompt: it does not parse\. These would do/);
+  assert.equal(ask([{ rule: "unit", problem: "x" }, said("call", "fal:one@v1")]).binding.rule, "call");
+});
+
 test("what a call could always ask by a name nobody declares is still taken, and the binding says it", () => {
   const { binding, profile } = ask([said("call", "fal:someone/new", { from: "model", undeclared: "no profile declares it" })]);
   assert.deepEqual(binding, { role: ROLE, rule: "call", from: "model", provider: "fal", model: "fal:someone/new", declared: false, note: "no profile declares it", where: ["cloud"] });
