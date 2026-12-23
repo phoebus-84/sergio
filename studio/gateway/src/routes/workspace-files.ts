@@ -29,7 +29,6 @@ import { placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/cont
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
-import { readsInLibrary } from "../workspace/unit-address.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
@@ -437,7 +436,7 @@ export function registerWorkspaceFileRoutes(
     const query = request.query as { path?: string; recursive?: string; showIgnored?: string };
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, query.path ?? "");
-    if (!target || !(await readsInLibrary(root, target))) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
+    if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
 
     try {
       await fs.access(target);
