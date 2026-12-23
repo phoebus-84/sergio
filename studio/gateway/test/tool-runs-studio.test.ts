@@ -309,4 +309,14 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     expect(tools.map(({ name }) => name).filter((name) => /meaning|similar|different/.test(name))).toEqual(["pva_index_media_meaning", "pva_find_by_meaning", "pva_find_similar_media", "pva_pick_different_media"]);
     expect(await run(EPISODE, "pva_index_media_meaning", { episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
   });
+
+  it("ends the model's process when the gateway stops", async () => {
+    await find(EPISODE, "pva_find_by_meaning", { description: "b" });
+    // Whichever children this process has, by the argument the model's is started with.
+    const children = () => execFileSync("ps", ["-o", "pid=,ppid=,stat=,args=", "-A"], { encoding: "utf-8" }).split("\n").map((line) => line.trim().split(/\s+/))
+      .filter(([, parent, state, ...args]) => parent === String(process.pid) && !state!.startsWith("Z") && args.includes("media-index-model")).map(([pid]) => pid);
+    expect(children()).toHaveLength(1);
+    await gateway.stop();
+    expect(children()).toEqual([]);
+  });
 });

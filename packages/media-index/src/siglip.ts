@@ -74,6 +74,8 @@ export interface SiglipOptions {
 export interface SiglipEmbedder extends Embedder {
   /** Let the weights go now, unless they are in use. The next use loads them again. */
   release(): Promise<void>;
+  /** End the model's process now, telling who waits: for a program that stops. */
+  close(): Promise<void>;
   /** The number of the model's process, while there is one. */
   readonly pid: number | null;
 }
@@ -134,22 +136,25 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
 
     get pid() { return work.pid; },
     release: () => work.release(),
+    close: () => work.close(),
   };
 }
 
 /** With a runtime that was handed over: each half opened at its first use, until it is let go. */
 function inThisProcess(dir: string, model: InstalledModel, runtime: () => Ort): ModelProcess {
   const open = new Map<Half, Promise<OpenHalf>>();
+  const release = async (): Promise<void> => {
+    const halves = [...open.values()];
+    open.clear();
+    for (const half of halves) await half.then((opened) => opened.release(), () => undefined);
+  };
   return {
     pid: null,
     async run(half, given) {
       if (!open.has(half)) open.set(half, openHalf(half, dir, model, runtime));
       return (await open.get(half)!).run(given);
     },
-    async release() {
-      const halves = [...open.values()];
-      open.clear();
-      for (const half of halves) await half.then((opened) => opened.release(), () => undefined);
-    },
+    release,
+    close: release,
   };
 }

@@ -9,13 +9,17 @@
 // not answer in time and when its parent goes; the next need starts another.
 // A kill is always safe: the child holds nothing that is not read again.
 //
-// This file is both sides: what asks, and, forked, what answers. Pictures,
-// texts and vectors cross as the bytes they are (structured clone).
+// This file is both sides: what asks, and, started by it, what answers.
+// Pictures, texts and vectors cross as the bytes they are. What the child
+// says is not trusted to be an answer: anything else ends it.
 // ---------------------------------------------------------------------------
 
-import { fork, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { writeSync } from "node:fs";
 import type { Socket } from "node:net";
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { deserialize, serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
 import { MediaIndexError, type MediaIndexErrorCode } from "./errors.js";
 import { loadRuntime } from "./runtime.js";
@@ -36,6 +40,8 @@ export interface ModelProcess {
   run(half: Half, given: Given): Promise<Float32Array[]>;
   /** Kill it now, unless somebody waits for an answer. The next run starts another. */
   release(): Promise<void>;
+  /** Kill it now, and tell who waits. */
+  close(): Promise<void>;
   /** The child's number, while there is one. */
   readonly pid: number | null;
 }
@@ -55,14 +61,14 @@ function endWithThisProcess(child: ChildProcess): void {
 const PASSED_ON = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "windir", "TEMP", "TMP", "TMPDIR", "LANG", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "OMP_NUM_THREADS"];
 
 export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; runMs: number }): ModelProcess {
-  let child: ChildProcess | null = null;
+  let child: Child | null = null;
   let last = 0;
   /** How long the child may stay idle, or go without an answer. */
   let clock: NodeJS.Timeout | undefined;
-  const waiting = new Map<number, { done: (vectors: Float32Array[]) => void; fail: (error: Error) => void }>();
+  const waiting = new Map<number, { count: number; done: (vectors: Float32Array[]) => void; fail: (error: Error) => void }>();
 
   /** It is no longer the child, and who waits is told; whether it still lives is the kill's. */
-  const lost = (one: ChildProcess, why: string): void => {
+  const lost = (one: Child, why: string): void => {
     if (child !== one) return;
     child = null;
     clearTimeout(clock);
@@ -70,17 +76,17 @@ export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; 
     waiting.clear();
     for (const { fail } of failed) fail(new MediaIndexError(`the picture and text model stopped: ${why}`, "runtime-failed"));
   };
-  const kill = (one: ChildProcess): Promise<void> => new Promise((gone) => {
+  const kill = (one: Child): Promise<void> => new Promise((gone) => {
     if (one.exitCode !== null || one.signalCode !== null || one.pid === undefined) return gone();
     one.ref();
     one.once("exit", () => gone());
     one.kill("SIGKILL");
   });
   /** This process stays for an answer that is awaited, and never for an idle child. */
-  const hold = (one: ChildProcess, held: boolean): void => {
-    for (const each of [one, one.channel, one.stderr as Socket | null]) each?.[held ? "ref" : "unref"]();
+  const hold = (one: Child, held: boolean): void => {
+    for (const each of [one, one.stdin as Socket, one.stderr as Socket, answersOf(one) as Socket]) each[held ? "ref" : "unref"]();
   };
-  const wind = (one: ChildProcess): void => {
+  const wind = (one: Child): void => {
     clearTimeout(clock);
     if (waiting.size > 0) {
       hold(one, true);
@@ -93,23 +99,36 @@ export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; 
       clock = setTimeout(() => void release(), idleMs).unref();
     }
   };
-  const start = (): ChildProcess => {
-    const one = fork(fileURLToPath(new URL("./siglip-process.js", import.meta.url)), [CHILD, String(process.pid)], {
-      // Not this process's flags (a loader, an --input-type), nor its output, which may be a protocol.
-      execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true,
+  /** Settle who asked. False when it is not what the child may say, and nobody is settled by it. */
+  const settle = (one: Child, said: unknown): boolean => {
+    const { id, vectors, error } = (typeof said === "object" && said !== null ? said : {}) as Record<string, unknown>;
+    const asked = typeof id === "number" ? waiting.get(id) : undefined;
+    if (!asked) return false;
+    const { message, code } = (typeof error === "object" && error !== null ? error : {}) as Record<string, unknown>;
+    const whole = Array.isArray(vectors) && vectors.length === asked.count &&
+      vectors.every((vector) => vector instanceof Float32Array && vector.length === setup.model.dimension && vector.every(Number.isFinite));
+    if (!whole && typeof message !== "string") return false;
+    waiting.delete(id as number);
+    wind(one);
+    if (whole) asked.done(vectors as Float32Array[]);
+    else asked.fail(CODES.includes(code as MediaIndexErrorCode) ? new MediaIndexError(message as string, code as MediaIndexErrorCode) : new Error(message as string));
+    return true;
+  };
+  const start = (): Child => {
+    // Not this process's flags (a loader, an --input-type), nor its output, which may be a protocol.
+    const one = spawn(process.execPath, [fileURLToPath(new URL("./siglip-process.js", import.meta.url)), CHILD, String(process.pid)], {
+      stdio: ["pipe", "ignore", "pipe", "pipe"], windowsHide: true,
       env: Object.fromEntries(PASSED_ON.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]))),
-    } as Parameters<typeof fork>[2]);
+    }) as Child;
     endWithThisProcess(one);
     let said = "";
-    one.stderr?.setEncoding("utf-8").on("data", (text: string) => { said = `${said}${text}`.slice(-2000); });
-    one.on("message", (answer: Answer) => {
-      if (child !== one) return;
-      const asked = waiting.get(answer.id);
-      waiting.delete(answer.id);
-      wind(one);
-      if ("error" in answer) asked?.fail(answer.error.code ? new MediaIndexError(answer.error.message, answer.error.code) : new Error(answer.error.message));
-      else asked?.done(answer.vectors);
-    });
+    one.stderr.setEncoding("utf-8").on("data", (text: string) => { said = `${said}${text}`.slice(-2000); });
+    answersOf(one).on("data", frames((answer) => { if (child === one && !settle(one, answer)) throw new Error("not an answer"); }, () => {
+      lost(one, "it said what is no answer of its, and was ended");
+      void kill(one);
+    }));
+    // A pipe that breaks says what the end of the process will: that is what is told.
+    for (const pipe of [one.stdin, one.stderr, answersOf(one)]) pipe.on("error", () => undefined);
     one.on("error", (error) => lost(one, error.message));
     // Its last words are read before it is said to be gone.
     one.on("close", (code, signal) => {
@@ -119,24 +138,77 @@ export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; 
     return one;
   };
   const release = async (): Promise<void> => {
-    if (!child || waiting.size > 0) return;
+    if (waiting.size === 0) await close();
+  };
+  const close = async (): Promise<void> => {
     const one = child;
-    lost(one, "it was let go");
+    if (!one) return;
+    lost(one, "it was closed");
     await kill(one);
   };
 
   return {
     get pid() { return child?.pid ?? null; },
     release,
+    close,
     run(half, given) {
       const one = (child ??= start());
       return new Promise((done, fail) => {
         const id = ++last;
-        waiting.set(id, { done, fail });
+        waiting.set(id, { count: given.length, done, fail });
         if (waiting.size === 1) wind(one);
-        one.send({ id, half, given, setup } satisfies Question, (error) => { if (error) lost(one, error.message); });
+        one.stdin.write(framed({ id, half, given, setup } satisfies Question));
       });
     },
+  };
+}
+
+// ── What crosses ────────────────────────────────────────────────────────────
+//
+// A frame is the length of a value, four bytes, and the value as V8 writes
+// one. Not Node's own channel between processes: it reads a value before
+// anyone can catch, and one broken frame ends the process that reads it.
+
+type Child = ChildProcess & { stdin: Writable; stderr: Readable };
+/** Where the child writes its answers: not its output, on which a library may print. */
+const ANSWERS = 3;
+const answersOf = (one: Child): Readable => one.stdio[ANSWERS] as Readable;
+/** Longer than any batch either side sends. */
+const LONGEST = 256 * 1024 * 1024;
+const CODES: readonly MediaIndexErrorCode[] = ["model-missing", "runtime-missing", "runtime-failed", "bad-input"];
+
+function framed(value: unknown): Buffer {
+  const body = serialize(value);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(body.length);
+  return Buffer.concat([size, body]);
+}
+
+/** A reader of frames: `take` for each value, `broken` once for what is no frame or what `take` throws at, and nothing after. */
+function frames(take: (value: unknown) => void, broken: () => void): (bytes: Buffer) => void {
+  let held: Buffer[] = [];
+  let length = 0;
+  let over = false;
+  return (bytes) => {
+    if (over) return;
+    held.push(bytes);
+    length += bytes.length;
+    try {
+      while (length >= 4) {
+        if (held[0]!.length < 4) held = [Buffer.concat(held)];
+        const size = held[0]!.readUInt32LE(0);
+        if (size === 0 || size > LONGEST) throw new Error("not a frame");
+        if (length < 4 + size) return;
+        const all = held.length === 1 ? held[0]! : Buffer.concat(held);
+        length -= 4 + size;
+        held = length > 0 ? [all.subarray(4 + size)] : [];
+        take(deserialize(all.subarray(4, 4 + size)));
+      }
+    } catch {
+      over = true;
+      held = [];
+      broken();
+    }
   };
 }
 
@@ -153,16 +225,27 @@ function outliveNobody(parent: number): void {
     const there = () => { try { process.kill(parent, 0); return true; } catch (error) { return error.code === "EPERM"; } };
     setInterval(() => { if (process.platform === "win32" ? !there() : process.ppid !== parent) process.kill(process.pid, "SIGKILL"); }, 500);
   `, { eval: true, workerData: parent }).unref();
-  process.on("disconnect", () => process.kill(process.pid, "SIGKILL"));
+  process.stdin.on("end", () => process.kill(process.pid, "SIGKILL")).on("error", () => process.kill(process.pid, "SIGKILL"));
   // A Ctrl-C reaches both: it is the parent's to answer.
   process.on("SIGINT", () => undefined);
 }
 
 function answer(): void {
   const open = new Map<Half, Promise<OpenHalf>>();
-  const say = (said: Answer): void => { process.send!(said); };
+  const say = (said: Answer): void => {
+    const bytes = framed(said);
+    // In one go, as nothing else is done here: a pipe that is full for a moment is asked again.
+    for (let done = 0; done < bytes.length;) {
+      try {
+        done += writeSync(ANSWERS, bytes, done);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+      }
+    }
+  };
   let before: Promise<void> = Promise.resolve();
-  process.on("message", ({ id, half, given, setup }: Question) => {
+  process.stdin.on("data", frames((asked) => {
+    const { id, half, given, setup } = asked as Question;
     // One at a time: the time each may take is counted from the answer before it.
     before = before.then(async () => {
       try {
@@ -178,10 +261,10 @@ function answer(): void {
         say({ id, error: { message: error instanceof Error ? error.message : String(error), ...(error instanceof MediaIndexError ? { code: error.code } : {}) } });
       }
     });
-  });
+  }, () => process.exit(1)));
 }
 
-if (process.argv[2] === CHILD && process.send) {
+if (process.argv[2] === CHILD) {
   outliveNobody(Number(process.argv[3]));
   answer();
 }

@@ -288,6 +288,53 @@ describe("in a process of its own", () => {
     await embedder.release();
   });
 
+  it("is ended when it says what is no answer, and never throws in this process", async () => {
+    // Written by hand where the answers go: a frame is its length and a value as V8 writes one.
+    const frame = (value: string) => `const { serialize } = require("node:v8"); const body = serialize(${value}); const size = Buffer.alloc(4); size.writeUInt32LE(body.length); say(Buffer.concat([size, body]));`;
+    const thrown: unknown[] = [];
+    const seen = (error: unknown): void => { thrown.push(error); };
+    process.on("uncaughtExceptionMonitor", seen);
+    process.on("unhandledRejection", seen);
+    try {
+      for (const said of [
+        frame("null"), frame("7"), frame("'hello'"), frame("{}"), frame("[]"), frame("{ id: 1 }"), frame("{ id: 99, vectors: [] }"), frame("{ id: '1', vectors: [] }"),
+        frame("{ id: 1, vectors: null }"), frame("{ id: 1, vectors: [] }"), frame("{ id: 1, vectors: [[1, 2, 3]] }"), frame("{ id: 1, vectors: [new Float32Array(2)] }"),
+        frame("{ id: 1, vectors: [Float32Array.of(1, NaN, 0)] }"), frame("{ id: 1, error: null }"), frame("{ id: 1, error: { message: 5 } }"),
+        "say(Buffer.from([4, 0, 0, 0, 9, 9, 9, 9]));", "say(Buffer.from([255, 255, 255, 255, 1]));", "say(Buffer.from([0, 0, 0, 0]));",
+      ]) {
+        const { put, embedder } = await installedAs("a stand-in");
+        put(`const say = (bytes) => require("node:fs").writeSync(3, bytes); ${said} const until = Date.now() + 3000; while (Date.now() < until);`);
+        const start = performance.now();
+        const asked = embedder.text(["rosso"]);
+        const { pid } = embedder;
+        await expect(asked, said).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("no answer of its") });
+        expect(performance.now() - start, said).toBeLessThan(2500);
+        expect(await ends(pid!, 1000), said).toBe(true);
+        put(STAND_IN);
+        expect(await embedder.text(["rosso"]), said).toHaveLength(1);
+        await embedder.close();
+      }
+    } finally {
+      process.off("uncaughtExceptionMonitor", seen);
+      process.off("unhandledRejection", seen);
+    }
+    expect(thrown).toEqual([]);
+  }, 60_000);
+
+  it("is closed at once, whoever waits", async () => {
+    const { embedder } = await installedAs("a stand-in", { text: SLOW_RUN });
+    await embedder.text(["rosso"]);
+    const { pid } = embedder;
+    const waiting = embedder.text(["blu"]);
+    const refused = expect(waiting).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("closed") });
+    await later(200);
+    await embedder.release();
+    expect(alive(pid!)).toBe(true);
+    await embedder.close();
+    await refused;
+    expect(alive(pid!)).toBe(false);
+  });
+
   it("is handed none of the caller's keys", async () => {
     const { put, embedder } = await installedAs("a stand-in");
     process.env.A_KEY_FOR_TESTS = "secret";

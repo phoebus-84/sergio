@@ -46,7 +46,7 @@ class FakeEmbedder implements Embedder {
 
 function toolsWith(embedder?: () => Embedder) {
   const registered = new Map<string, any>();
-  registerMeaningTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, embedder ? { embedder } : {});
+  registerMeaningTools({ on: () => undefined, registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, embedder ? { embedder } : {});
   const run = async (name: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (u: any) => void) => {
     const result = await registered.get(name)!.execute("call", params, signal, onUpdate);
     // Whatever a tool answers is what its schema says.
@@ -235,6 +235,24 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 1, removed: 1, items: 6 });
     expect(embedder.read).toHaveLength(1);
   }, 30_000);
+
+  it("gives two files that changed places each its own picture", async () => {
+    const embedder = new FakeEmbedder();
+    const run = toolsWith(() => embedder);
+    await run("pva_index_media_meaning", { channel: "tide" });
+    const place = (name: string, file: string) => film("assets", "images", `${name}.${file}`);
+    const [leaf, rose] = ["leaf", "rose"].map((name) => ({ png: readFileSync(place(name, "png")), record: JSON.parse(readFileSync(place(name, "source.json"), "utf-8")) }));
+    for (const [name, other] of [["leaf", rose!], ["rose", leaf!]] as const) {
+      writeFileSync(place(name, "png"), other.png);
+      writeFileSync(place(name, "source.json"), JSON.stringify({ ...other.record, file: { ...other.record.file, path: `assets/images/${name}.png` } }));
+    }
+    embedder.read = [];
+    expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ copied: 2, embedded: 0, items: 5 });
+    expect(embedder.read).toEqual([]);
+    const best = (await run("pva_find_by_meaning", { channel: "tide", description: "green", scope: "held", wordsWeight: 0, limit: 1 })).details.hits[0];
+    expect(best.media).toMatchObject({ title: "The leaf", path: "assets/images/rose.png" });
+    expect(best.picture).toBeGreaterThan(0.95);
+  });
 
   it("counts an annotation at once, by the weight given", async () => {
     const embedder = new FakeEmbedder();

@@ -117,9 +117,14 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
   let installed: SiglipEmbedder | undefined;
   // Looked for at each call: installing it, or another in its place, needs no restart.
   const embedder = options.embedder ?? (() => {
-    if (!installed || installedModel()?.id !== installed.model) installed = siglipEmbedder();
+    if (!installed || installedModel()?.id !== installed.model) {
+      void installed?.release();
+      installed = siglipEmbedder();
+    }
     return installed;
   });
+  // With the session, the MCP server or the gateway that hosts these tools.
+  pi.on("session_shutdown", async () => { await installed?.close(); });
   const setting = async (params: UnitParams) => {
     // The model first: nothing else about the unit matters without it.
     const model = embedder();
