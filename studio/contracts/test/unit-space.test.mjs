@@ -962,3 +962,34 @@ test("the media index of a channel out of the library is left, and said, though 
   for (const answer of [planned, freed]) assert.deepEqual([answer.keptVersions.count, answer.mediaIndex.files, answer.skipped], [1, 0, skipped]);
   assert.deepEqual(await everything(path.join(disk, "two/.cache")), before);
 });
+
+test("the looking leaves no folder out: a link is found in every kind of place of a channel and of a film, and in no folder of the engine's", async (t) => {
+  const at = await library(t);
+  const { projectsAbout } = await import("../src/kept-pointers.mjs");
+  const inUnit = ["", "assets", "assets/images", "assets/video/a/b/c/d", "artifacts", "artifacts/narration", "attempts/script/1", "journal", "output", "reviews/references/r1", "source/pins", "references", "research/sources", ".snapshots", ".style-history/one", "folder.with.dots", "9"];
+  const places = {
+    c: ["", "sources/harbour", "characters/ada/forms/doll/1", "templates/t/references", "series", "series/s", "series/s/templates", "series/s/episodes", "series/node_modules/episodes/e", ...inUnit.map((name) => `series/s/episodes/e/${name}`)],
+    f: ["", "locations/shore/sets/one", "footage", "style/params", "scenes", "scenes/010", "scenes/010/shots", ...inUnit.map((name) => `scenes/010/${name}`), ...inUnit.map((name) => `scenes/010/shots/020/${name}`)],
+  };
+  await mkdir(path.join(at.root, "f"));
+  await writeFile(path.join(at.root, "f/film.yaml"), "title: F\n");
+  // Every folder there at once, so that one that hides another is seen; and one link at a time.
+  for (const [project, names] of Object.entries(places)) for (const name of names) await mkdir(path.join(at.root, project, name), { recursive: true });
+  const missed = [];
+  for (const [project, names] of Object.entries(places)) {
+    for (const name of names) {
+      const link = path.join(at.root, project, name, "zz-link");
+      await symlink(path.join(at.root, "tide/film.yaml"), link);
+      if (!(await projectsAbout(at.root, ["tide"])).includes(project)) missed.push(`${project}/${name}`);
+      await rm(link);
+    }
+  }
+  assert.deepEqual(missed, []);
+  assert.deepEqual(await projectsAbout(at.root, ["tide"]), ["tide"]);
+  // What is the engine's, or a tool's store, holds no record that is read.
+  for (const name of [".revisions/x", ".cache/turns", ".making/x", ".cut", ".locks", ".git/x", "node_modules/x"]) {
+    await mkdir(path.join(at.root, "c", name), { recursive: true });
+    await symlink(path.join(at.root, "tide"), path.join(at.root, "c", name, "zz-link"));
+  }
+  assert.deepEqual(await projectsAbout(at.root, ["tide"]), ["tide"]);
+});
