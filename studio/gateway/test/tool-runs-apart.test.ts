@@ -4,6 +4,8 @@
 // their process, behind the real host; the studio's own three are run in
 // tool-runs-studio.test.ts.
 
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { spawn } from "node:child_process";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -66,7 +68,7 @@ const ask = async (method: string, path: string, body?: unknown) => {
   const res = await fetch(`${base}${path}`, { method, headers: { ...operator, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   return { status: res.status, body: await res.json() as any };
 };
-const run = (unit: string, does: string, params: Record<string, unknown> = {}) => ask("POST", `${unit}/tool-runs`, { tool: SOUND, params: { does, ...params } });
+const run = (unit: string, does: string, params: Record<string, unknown> = {}, tool = SOUND) => ask("POST", `${unit}/tool-runs`, { tool, params: { does, ...params } });
 const until = (what: () => unknown) => vi.waitFor(() => expect(what()).toBe(true), { timeout: 15_000, interval: 10 });
 const ended = async (unit: string, id: string): Promise<ToolRun> => {
   for (;;) {
@@ -141,11 +143,45 @@ describe("while a tool holds a processor", () => {
     stream.close();
     // A ratio to the quiet measure of this same run, never a time. On four processors: 0.9 to 1.1 with nothing else at
     // work, and with eight more programs each holding one, 1.7 to 1.9 for health and 1.0 to 3.2 for an event (of a third
-    // of a millisecond). Ten is three times the worst of these. A tool that held this process would not come here at all:
-    // the measure ends, and the run is seen running, before the tool is told that it may end. If it fails, what holds the
-    // gateway is to be found, not the ten raised.
+    // of a millisecond). Ten is three times the worst of these. A median does not see the gateway held once:
+    // the next test does. If either fails, what holds the gateway is to be found, not the ten raised.
     expect(busy.health / quiet.health).toBeLessThan(10);
     expect(busy.event / quiet.event).toBeLessThan(10);
+  }, 60_000);
+
+  it.each([["holds a processor", "burns"], ["says and answers a hundred megabytes", "floods"]])("the gateway is held for no longer than when nothing runs, from before the run to its end: one that %s", async (_what, does) => {
+    await ask("GET", "/api/tools");
+    const list = `${EPISODE}/tool-runs`;
+    /** The longest this process is held at once while a client reads on for 3 s and until `over`. (Not /health, which holds the gateway itself to ask after the runtime.) */
+    const longestHold = async (begin: () => Promise<() => Promise<boolean>>): Promise<number> => {
+      const held = monitorEventLoopDelay({ resolution: 1 });
+      held.enable();
+      const from = Date.now();
+      const over = await begin();
+      for (;;) {
+        await ask("GET", list);
+        if (Date.now() - from > 3_000 && await over()) break;
+      }
+      held.disable();
+      return held.max / 1e6;
+    };
+    // A program is started in the quiet measure too, as one is for the run: that holds a process for as long as the system takes.
+    const quiet = await longestHold(async () => {
+      const started = spawn(process.execPath, ["-e", "0"], { stdio: "ignore" });
+      return async () => started.exitCode !== null;
+    });
+    const busy = await longestHold(async () => {
+      const { body } = await run(EPISODE, does, {}, "pva_stitch_video_clips");
+      return async () => {
+        if (does === "burns") writeFileSync(join(dir, "said", "enough"), "");
+        const { state } = (await ask("GET", `${list}/${body.id}`)).body;
+        expect(state).not.toBe("failed");
+        return state === "completed";
+      };
+    });
+    // 0.5 to 3.0 with nothing else at work on four processors, 0.6 to 1.8 with eight more programs each holding one. Held
+    // once for 1 s, once for 5 s, or for 300 ms twice a second, this process gives 39 and more.
+    expect(busy / quiet).toBeLessThan(10);
   }, 60_000);
 });
 
