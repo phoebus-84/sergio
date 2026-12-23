@@ -60,6 +60,10 @@ declares) is one folder; the files that register it are generated
    purpose, or null when it pays nothing. `execute` takes it from there, and
    `pva_estimate_cost` answers with it before a person spends; without one the
    cost is "not known" ([ADR-0086](adr/0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)).
+   A tool that holds its process while it works (it waits with `execFileSync`
+   for a program that draws) says `apart: { why, env }`, and the gateway runs
+   it in one of its own, with the declared keys and the settings `env` names
+   ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.md)).
 3. Test it in `test/` with the fake services of `@av/integration/testing`
    (`fakeUnitCall(unit, { keys, budget })`); it needs no library and no key.
 4. `npm run integrations:generate`, then `bun install`: the first writes

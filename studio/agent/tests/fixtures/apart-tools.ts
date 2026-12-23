@@ -1,0 +1,139 @@
+// Fake tools that say they hold their process (ADR-0093), under names the
+// operator's list has: what matters is the process each runs in, and what
+// comes back from it. None reaches a provider or a network. `does` says what a
+// call does; what a test waits for or looks at is written in `<library>/../said`.
+
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { runsApart, type Apart } from "../../src/apart.js";
+import { readEnv } from "../../src/config.js";
+import { owe } from "../../src/paid-work.js";
+import { runBy, runContext, stepPerCall } from "../../src/run-context.js";
+import { paidCall } from "../../src/spend.js";
+import { putInUnit } from "../../src/unit-writes.js";
+
+interface Params { channel: string; series: string; episode: string; does: string; text?: string; micros?: number }
+type Update = (update: unknown) => void;
+
+const text = (value: string) => [{ type: "text", text: value }];
+const parameters = {
+  type: "object", required: ["channel", "series", "episode", "does"],
+  properties: { channel: { type: "string" }, series: { type: "string" }, episode: { type: "string" }, does: { type: "string" }, text: { type: "string" }, micros: { type: "integer" } },
+};
+const NODE = process.execPath;
+/** A program that stays, and says its number in the file it is given. */
+const STAYS = "require('fs').appendFileSync(process.argv[1], process.pid + '\\n'); setTimeout(() => {}, 120000)";
+
+export default function (api: never): void {
+  const pi = stepPerCall(api) as { registerTool(tool: unknown): void };
+  const library = process.env.AVG_LIBRARY_ROOT!;
+  const said = join(library, "..", "said");
+  mkdirSync(said, { recursive: true });
+  const say = (file: string, line: string | number | undefined) => appendFileSync(join(said, file), `${line}\n`);
+  say("loaded", process.pid);
+
+  const does: Record<string, (params: Params, unit: string, signal: AbortSignal, onUpdate: Update) => Promise<unknown>> = {
+    /** Makes two files, saying how it goes. */
+    async makes({ text: body = "the sea" }, unit, _signal, onUpdate) {
+      onUpdate({ content: text("half"), details: { done: 0.5 } });
+      onUpdate({ message: "nearly" });
+      await putInUnit(library, unit, [{ path: join(unit, "assets/a.txt"), content: body }, { path: join(unit, "assets/b.txt"), content: `${body}, again` }]);
+      const { signal: _s, placed: _p, recovered: _r, lost: _l, ...context } = runContext()!;
+      return { content: text("made two"), details: { context, nothing: undefined } };
+    },
+    async throws() { throw new Error("the wind did not blow"); },
+    async refuses() { return { content: text("❌ refused"), details: { code: "no" }, isError: true }; },
+    /** Puts a file, then fails: what it put stays. */
+    async breaks(_params, unit) {
+      await putInUnit(library, unit, [{ path: join(unit, "assets/first.txt"), content: "first" }]);
+      throw new Error("it broke after");
+    },
+    /** What was made for it goes nowhere it can be fetched from. */
+    async loses(_params, unit) {
+      owe({ dir: unit, what: "clip c1", requestId: "req-1", files: [{ name: "c1.mp4", address: "https://cdn.example/c1.mp4" }] });
+      throw new Error("the address did not answer");
+    },
+    /** What it made has no place in the unit. */
+    async misplaces(_params, unit) { await putInUnit(library, unit, [{ path: join(unit, "linked/a.txt"), content: "kept" }]); },
+    async pays({ micros = 4_000, ...ref }) {
+      await paidCall({ libraryRoot: library, ...ref }, {
+        capability: "image.generate", provider: "fake", model: "fake", purpose: "image s1",
+        estimate: { estimate: { currency: "USD", micros }, priced: true, profile: "fake@v1" },
+      }, async (spend) => {
+        spend.sending();
+        return { value: null, cost: { currency: "USD", micros } };
+      });
+      return { content: text("paid") };
+    },
+    /** What it, and a program it starts, find in their environment and in the studio's file of keys. */
+    async tells() {
+      const names = JSON.parse(spawnSync(NODE, ["-p", "JSON.stringify(Object.keys(process.env))"], { encoding: "utf8" }).stdout) as string[];
+      return { content: text("told"), details: { environment: { ...process.env }, names, read: await readEnv() } };
+    },
+    /** Puts a file, then holds the process with a program that stays, another having gone to a group of its own. */
+    async waits(_params, unit) {
+      await putInUnit(library, unit, [{ path: join(unit, "assets/first.txt"), content: "first" }]);
+      say("pids", process.pid);
+      spawn(NODE, ["-e", STAYS, join(said, "pids")], { detached: true, stdio: "ignore" });
+      spawnSync(NODE, ["-e", STAYS, join(said, "pids")]);
+      throw new Error("the program ended by itself");
+    },
+    /** Holds a processor, and never the event loop's turn, until it is told; 60 s at most. */
+    async burns() {
+      say("burning", process.pid);
+      for (const end = Date.now() + 60_000; Date.now() < end && !existsSync(join(said, "enough"));) for (let i = 0; i < 1e6; i++) Math.sqrt(i);
+      return { content: text("burnt"), details: { pid: process.pid } };
+    },
+    /** Is putting a file in place, for longer than a stop waits for what does not hear it. */
+    async places(_params, unit) {
+      await withFileLocks([join(unit, "assets/slow.txt")], async () => {
+        say("placing", process.pid);
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
+      });
+      const { signal: _stopped, ...by } = runBy();
+      await putInUnit(library, unit, [{ path: join(unit, "assets/slow.txt"), content: "whole" }], { by });
+      return { content: text("placed") };
+    },
+    /** Hears the stop, as a tool that waits for a provider does. */
+    async listens(_params, _unit, signal) {
+      say("listening", process.pid);
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      throw signal.reason;
+    },
+    /** Leaves a program at work behind it. */
+    async leaves() {
+      const left = spawn(NODE, ["-e", STAYS, join(said, "pids")], { stdio: "ignore" });
+      return { content: text("left"), details: { pid: left.pid } };
+    },
+    async grows() {
+      const kept: number[][] = [];
+      for (;;) kept.push(Array.from({ length: 50_000 }, (_, i) => i + Math.random()));
+    },
+    async dies() {
+      process.kill(process.pid, "SIGKILL");
+      await new Promise(() => {});
+    },
+    async exits() {
+      console.error("a library gave up");
+      process.exit(3);
+    },
+  };
+
+  const register = (name: string, apart: Apart | null) => {
+    const tool = {
+      name, label: `Fake ${name}`, description: "Does what it is told.", parameters,
+      async execute(_id: string, params: Params, signal: AbortSignal, onUpdate: Update) {
+        return does[params.does]!(params, episodePath(library, params.channel, params.series, params.episode), signal, onUpdate);
+      },
+    };
+    pi.registerTool(apart ? runsApart(apart, tool as never) : tool);
+  };
+  register("pva_synthesize_sound", { why: "it computes", memoryMb: 128 });
+  register("pva_stitch_video_clips", { why: "it computes too" });
+  register("pva_generate_image", { why: "it computes, and pays", keys: ["FAL_KEY"], env: ["FFMPEG_BIN"] });
+  register("pva_render_graphics", { why: "it asks for what it is never given", env: ["AVG_GATEWAY_TOKEN"] });
+  register("pva_edit_audio", null);
+}

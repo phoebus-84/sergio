@@ -5,6 +5,8 @@
 // tools. The gateway asks here: this loads the studio extension once, in the
 // gateway's process, in the same host the MCP server uses (./host.ts), and
 // calls the `execute` it registered. No tool is written, or changed, for it.
+// One that says it holds its process while it works (../src/apart.ts) is
+// called in a process of its own, which loads the same (./apart.ts, ADR-0093).
 //
 // Which tools is one list, OPERATOR_TOOLS, with why each is in it. A tool the
 // extension registers and the list does not name is neither listed nor run; a
@@ -15,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { Value } from "typebox/value";
+import { createApartRunner } from "./apart.js";
 import { createModelRegistry } from "./credentials.js";
 import { createToolHost, runHostedTool, updateText, type HostedToolResult, type ModelRegistryLike, type NoticeLevel } from "./host.js";
 import type { RunContext } from "../src/run-context.js";
@@ -59,8 +62,8 @@ const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by t
  * A tool goes in only once its `execute` was read, down to the processes it
  * starts and the files it opens: it builds no shell command from a parameter;
  * no path or name a parameter gives, as it is written, leads out of where it
- * must stay; and it does not hold this process while it works, since it runs
- * in the gateway's.
+ * must stay; and it does not hold this process while it works, or says that
+ * it does (`runsApart`, ../src/apart.ts) and is run in another.
  * (A version asked, or a length measured, of a program that answers in
  * moments is not work.) What fails is in LEFT_OUT, below.
  *
@@ -82,6 +85,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_cut_frame: { kind: "image", why: "writes one frame of the unit's cut as a picture" },
   pva_layout_sheet: { kind: "image", episodeOnly: true, why: "renders the stills and the grid of the episode's layout sheet" },
   pva_location_views: { kind: "image", why: "renders views, or a plate, of a location's set" },
+  pva_render_graphics: { kind: "image", why: "draws a title card, an overlay, a lower third or an end card" },
 
   // Video
   pva_generate_minimax_h3_video: { kind: "video", why: "animates a keyframe of the unit" },
@@ -93,6 +97,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_compose_multitrack_video: { kind: "video", episodeOnly: true, why: "composes a clip with its sound cues" },
   pva_extend_episode: { kind: "video", episodeOnly: true, why: "makes a long version of a finished render" },
   pva_render_cut: { kind: "video", why: "renders the unit's cut" },
+  pva_stitch_video_clips: { kind: "video", why: "joins clips of the unit, in order, into one silent master" },
   pva_rig_shot: { kind: "video", why: "films a rigged character" },
   pva_stage_shot: { kind: "video", why: "films characters on a set" },
   pva_comfyui_run: { kind: "video", why: "runs a ComfyUI workflow: a picture, a clip, speech or music", opaque: WORKFLOW_INPUTS },
@@ -102,6 +107,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_clean_voice: { kind: "voice", why: "separates a voice from what is behind it" },
 
   // Sound and music
+  pva_synthesize_sound: { kind: "sound", why: "makes an effect, an ambience, applause or a music bed" },
   pva_synthesize_nonverbal_audio: { kind: "sound", why: "makes a character's speechless cue" },
   pva_music_render: { kind: "music", why: "renders a piece of music to a sound file" },
   pva_music_check: { kind: "music", readOnly: true, why: "says what is wrong with a piece before it is rendered" },
@@ -161,13 +167,10 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
  */
 export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
-  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, and `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; it also blocks the gateway while it works",
+  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, which come with the request and are no file of the unit that a person can read first; `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and the tape and the recording are written at their final names, over what is there, with nothing kept",
   pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
   pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
-  pva_blender_create_scene: "runs a script of the unit with no sandbox, in a process whose environment holds the gateway's credentials",
-  pva_stitch_video_clips: "blocks the gateway while it works: FFmpeg is waited for with no bound, and no route answers and no stop arrives until it ends",
-  pva_render_graphics: "blocks the gateway while it works: FFmpeg is waited for with no bound",
-  pva_synthesize_sound: "blocks the gateway while it works: the sound is computed in one go, 14 s for three minutes of `shimmer`",
+  pva_blender_create_scene: "Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
 });
 
 /**
@@ -376,6 +379,8 @@ export interface OperatorToolsOptions {
    */
   environment?: Record<string, string>;
   modelRegistry?: ModelRegistryLike;
+  /** Run every tool in this process, one that says it holds it too: this is the process such a tool is run apart in. */
+  here?: boolean;
   log?(message: string, level: NoticeLevel): void;
 }
 
@@ -416,7 +421,7 @@ export interface OperatorTools {
   get(name: string): OperatorTool | null;
   /** Call the tool's `execute`. Never rejects: a tool that threw answers `isError`, its words in `content`. */
   run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<OperatorResult>;
-  /** Stop what the tools keep in this process (a rented machine is stopped and settled) and put the environment back. Idempotent. */
+  /** End the tools that run apart, stop what the tools keep in this process (a rented machine is stopped and settled) and put the environment back. Idempotent. */
   close(): Promise<void>;
 }
 
@@ -482,12 +487,17 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
     });
   }
 
+  // A tool that holds its process while it works is run in another (./apart.ts): this one goes on answering.
+  const apart = options.here ? null : createApartRunner({ ...(options.extension ? { extension: options.extension } : {}), cwd: options.cwd, log });
+
   let closed: Promise<void> | null = null;
   return {
     list: () => [...tools.values()],
     get: (name) => tools.get(name) ?? null,
     async run(name, params, { signal, context, onUpdate }) {
       if (!tools.has(name)) throw new Error(`${name} is not a tool a person runs`);
+      const declared = host.tools.get(name)!.apart;
+      if (apart && declared) return apart.run(declared, name, params, { signal, context, onUpdate });
       const result = await runHostedTool(host, name, params, {
         signal,
         context,
@@ -502,6 +512,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
     },
     close: () => (closed ??= (async () => {
       try {
+        await apart?.close();
         await host.emit("session_shutdown");
       } finally {
         restore();

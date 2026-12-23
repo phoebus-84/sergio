@@ -53,6 +53,7 @@ export interface OperatorTools {
   get(name: string): OperatorTool | null;
   /** Never rejects for the tool: one that threw answers `isError`, its words in `content`; `stopped` when it failed because its signal told it to stop. */
   run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<{ content?: { type: string; [key: string]: unknown }[]; details?: unknown; isError: boolean; stopped: boolean }>;
+  /** End the tools that run in a process of their own, and what the others keep in this one. */
   close(): Promise<void>;
 }
 

@@ -45,5 +45,12 @@ paths:
   (`src/paid-work.ts`). Download with `fetchOwed`, never `fetch`; work in
   `withStaging` of `unit-writes.ts`, never in the system's temporary folder;
   put `answeringFor` around each item of a batch that fails on its own.
+- A tool that holds its process while it works (it computes for seconds, or
+  waits with `spawnSync` for a program that works) is registered through
+  `runsApart({ why }, tool)` (`src/apart.ts`; an integration's tool says
+  `apart`), and the gateway runs it in a process of its own (ADR-0093). It
+  names there the keys and settings it reads: it is given no other. It writes
+  only by `putInUnit`, and takes no turn (`inTurn`). Each run costs 3.5 s to
+  start, so what is quick is not declared.
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.

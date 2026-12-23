@@ -35,6 +35,7 @@ export default defineIntegration({
       unit: true,
       parameters,
       price: () => null,
+      apart: { why: "FFmpeg draws the picture, and is waited for", env: ["FONTCONFIG_FILE", "FONTCONFIG_PATH"] },
       async execute(params: Static<typeof parameters>, call: UnitToolCall) {
         try {
           // For MVP, generate simple PNG via ffmpeg drawtext

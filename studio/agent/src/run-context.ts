@@ -92,7 +92,7 @@ const NAMED = 12;
  * nothing, or when the failure says it. Each stays, in the history, so a
  * failure that does not say so leaves half a step nobody knows of (ADR-0088).
  */
-function stillThere(changed: ReadonlyMap<string, string>, said: string): string | null {
+export function leftInUnit(changed: ReadonlyMap<string, string>, said: string): string | null {
   const unsaid = [...changed.values()].filter((path) => !said.includes(path));
   if (unsaid.length === 0) return null;
   const more = unsaid.length > NAMED ? ` and ${unsaid.length - NAMED} more` : "";
@@ -110,10 +110,10 @@ async function asRun(context: RunContext, call: () => unknown): Promise<unknown>
     try {
       const answer = await call() as Answer | undefined;
       if (!answer?.isError) return answer;
-      const left = stillThere(changed, wordsOf(answer));
+      const left = leftInUnit(changed, wordsOf(answer));
       return left ? alsoSaying(answer, left) : answer;
     } catch (error) {
-      const left = error instanceof Error ? stillThere(changed, error.message) : null;
+      const left = error instanceof Error ? leftInUnit(changed, error.message) : null;
       if (left) (error as Error).message += `. ${left}`;
       throw error;
     }
