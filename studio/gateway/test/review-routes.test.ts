@@ -354,6 +354,30 @@ describe("a stage completed before its files' digests were recorded", () => {
     await app.close();
   });
 
+  it("and whose completion names no attempt, either: the takes' reviewOf is one the route takes", async () => {
+    const operator = { "x-test-principal": "operator" };
+    // None of its lines names one, or its completion alone does not.
+    for (const [route, note, said, unnumbered] of [
+      ["approve", {}, "approved", /./], ["reject", { note: "no" }, "rejected", /./], ["approve", {}, "approved", /^stage-completed$/],
+    ] as const) {
+      const { app, dir } = await appWithEpisode();
+      await seedUpTo(dir, "brief");
+      await seedCompleted(dir, "script", ["artifacts/script.md"]);
+      await writeFile(join(dir, "artifacts", "script.md"), "# A script\n");
+      // As an engine from before attempts were numbered wrote it: the writer of today refuses to.
+      const file = join(dir, JOURNAL_RELATIVE_PATH);
+      const lines = (await readFile(file, "utf-8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string; data: { stageId: string; attemptNumber?: number } });
+      for (const { type, data } of lines) if (data.stageId === "script" && unnumbered.test(type)) delete data.attemptNumber;
+      await writeFile(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+      const takes = (await app.inject({ url: `${BASE}/takes`, headers: operator })).json().stages as { stageId: string; reviewOf?: string }[];
+      const { reviewOf } = takes.find(({ stageId }) => stageId === "script")!;
+      expect(reviewOf).toMatch(/^[0-9]+:[0-9a-f]{64}$/);
+      const answer = await app.inject({ method: "POST", url: `${BASE}/stages/script/${route}`, headers: operator, payload: { ...note, reviewOf } });
+      expect([answer.statusCode, answer.json().outcome?.status], answer.body).toEqual([200, said]);
+      await app.close();
+    }
+  });
+
   it("is told what keeps it from being decided on, when neither the status nor the takes can say what it is about", async () => {
     const operator = { "x-test-principal": "operator" };
     // No file recorded; one that is gone; one that is empty; a folder, as an old completion could name.

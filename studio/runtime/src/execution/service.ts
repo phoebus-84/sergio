@@ -281,6 +281,16 @@ async function reviewOfNow(
   return reviewOfTake(take.attemptNumber, files);
 }
 
+/**
+ * The attempt a decision is about, by its number: the take's; for an old
+ * completion that names none, the last that succeeded; 0 when none of them has
+ * one. The one rule of the takes' listing, which says it, and of `review()`,
+ * which compares what is sent back with it.
+ */
+function attemptDecided(selected: { attemptNumber?: number } | null, attempts: readonly { outcome?: string; number?: number }[]): number {
+  return selected?.attemptNumber ?? attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
+}
+
 export class ExecutionService {
   constructor(private readonly options: ExecutionServiceOptions) {}
 
@@ -2098,8 +2108,7 @@ export class ExecutionService {
         key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
       }).get(stageId)!.selected;
       const reviewed = selected?.outputs && !ownFiles ? selected.paths : instance.outputArtifacts;
-      const attemptNumber = selected?.attemptNumber
-        ?? instance.attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
+      const attemptNumber = attemptDecided(selected, instance.attempts);
 
       let outputs;
       try {
@@ -2445,6 +2454,14 @@ export class ExecutionService {
     const takes = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
     });
+    /** A stage's attempts, as the journal replays; none when it does not. Asked for old completions alone. */
+    const attemptsOf = (stageId: string): Pick<StageInstance, "attempts">["attempts"] => {
+      try {
+        return deriveExecutionState(events.value, resolved.value.stages.map((s) => s.definition.id), this.now()).get(stageId)?.attempts ?? [];
+      } catch {
+        return [];
+      }
+    };
     const stages: StageTakesReport[] = [];
     for (const stage of resolved.value.stages) {
       const entry = takes.get(stage.definition.id)!;
@@ -2458,7 +2475,7 @@ export class ExecutionService {
           reviewOf = await reviewOfNow(episodeDir, { attemptNumber: selected.attemptNumber, outputs: selected.outputs }, drift);
         } else {
           reviewOf = await hashArtifacts(episodeDir, selected.paths)
-            .then((files) => reviewOfTake(selected.attemptNumber, files), () => null);
+            .then((files) => reviewOfTake(attemptDecided(selected, attemptsOf(stage.definition.id)), files), () => null);
         }
       }
       stages.push({
