@@ -1058,6 +1058,15 @@ export function envName(job: JobDeclaration): string {
 
 /** A download that stalls (under 1 MB/s for a minute, as the ComfyUI install's models) fails and is retried, instead of billing until the run's limit. */
 const STALL_CURL = "--connect-timeout 30 --speed-limit 1000000 --speed-time 60";
+/**
+ * Where a download may go and how much may come: https at every hop, five of
+ * them, and 100 GiB (a model's weights come in files of tens of GB). curl
+ * before 8.4 holds the size only when the server says it; `ulimit` (in 1 KiB
+ * blocks, where the shell has it) holds what is written whatever is said.
+ */
+const MAX_DOWNLOAD_GIB = 100;
+const HOLD_CURL = `--proto '=https' --proto-redir '=https' --max-redirs 5 --max-filesize ${MAX_DOWNLOAD_GIB * 1024 ** 3}`;
+const HOLD_FILE = `ulimit -f ${MAX_DOWNLOAD_GIB * 1024 ** 2} 2>/dev/null`;
 /** A clone that stalls (under 1 kB/s for a minute) fails. */
 const STALL_GIT = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60";
 
@@ -1131,7 +1140,7 @@ export function installScript(job: JobDeclaration, paths: RunPaths, options: { s
   for (const d of i.downloads) {
     const file = `"$SJ_ENV"/${shellQuote(d.to)}`;
     const check = d.sha256 ? ` && echo ${shellQuote(`${d.sha256}  ${d.to}`)} | (cd "$SJ_ENV" && sha256sum -c --quiet -)` : "";
-    lines.push(`  ( mkdir -p "$(dirname ${file})" && curl -fsSL --retry 3 ${STALL_CURL} -o ${file} ${shellQuote(d.url)}${check}${d.extract ? ` && ${EXTRACT(file)}` : ""} || { echo "download failed: ${d.url}" >&2; exit 1; } ) & pids="$pids $!"`);
+    lines.push(`  ( mkdir -p "$(dirname ${file})" && ( ${HOLD_FILE}; curl -fsSL --retry 3 ${STALL_CURL} -o ${file} ${HOLD_CURL} ${shellQuote(d.url)} )${check}${d.extract ? ` && ${EXTRACT(file)}` : ""} || { echo "download failed: ${d.url}" >&2; exit 1; } ) & pids="$pids $!"`);
   }
   for (const g of i.git) {
     const dir = `"$SJ_ENV"/${shellQuote(g.dir)}`;

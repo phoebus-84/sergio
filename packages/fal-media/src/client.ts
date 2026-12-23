@@ -11,7 +11,7 @@
 // itself, which meant a video endpoint completed with no outputs at all.
 // ---------------------------------------------------------------------------
 
-import { FetchTransport } from "./transport.js";
+import { FetchTransport, PublicTransport } from "./transport.js";
 import { HYPER3D_CLIPS_ENDPOINT, listProfiles } from "./profiles.js";
 import { countedPrice } from "./pricing.js";
 import type { Transport } from "./types.js";
@@ -33,7 +33,7 @@ export function createFalClient(apiKey?: string): FalClientImpl {
   return new FalClientImpl({
     config: {
       falKey: key,
-      baseUrl: process.env["FAL_BASE_URL"] ?? "https://fal.run",
+      baseUrl: process.env["FAL_BASE_URL"]?.trim() || "https://fal.run",
       defaultTimeoutMs: 600_000,
       maxRetries: 3,
     },
@@ -75,6 +75,7 @@ import { createLogger, type Logger } from "./logger.js";
 import {
   FalAdapterError,
   FalCancelledError,
+  FalHostRefusedError,
   FalTimeoutError,
   FalUnavailableError,
   FalValidationError,
@@ -121,6 +122,7 @@ export interface FalClientImplOptions {
   readonly clock?: Clock;
   readonly sleeper?: Sleeper;
   readonly logger?: Logger;
+  /** What every request goes by. One given here takes the uploads too, and has to hold where a file is sent itself. */
   readonly transport?: Transport;
   /** Queue host for asynchronous jobs. */
   readonly queueUrl?: string;
@@ -135,6 +137,8 @@ export class FalClientImpl implements FalClient {
   private readonly sleeper: Sleeper;
   private readonly logger: Logger;
   private readonly transport: Transport;
+  /** For the storage address an answer names: any public host, and no key. */
+  private readonly fileTransport: Transport;
   private readonly queueUrl: string;
   private readonly storageUrl: string;
 
@@ -171,6 +175,7 @@ export class FalClientImpl implements FalClient {
     this.queueUrl = options.queueUrl ?? DEFAULT_QUEUE_URL;
     this.storageUrl = options.storageUrl ?? DEFAULT_STORAGE_URL;
     this.transport = options.transport ?? new FetchTransport();
+    this.fileTransport = options.transport ?? new PublicTransport();
   }
 
   async submit(
@@ -434,6 +439,10 @@ export class FalClientImpl implements FalClient {
       this.logError(timeout, input);
       throw timeout;
     } catch (error) {
+      // Refused for its address, not for the job: say how to have what was paid for.
+      if (error instanceof FalHostRefusedError) {
+        error.message += `. fal has the job: it may finish, and be charged. Its result can be asked of fal, with the key, as request ${requestId} of ${input.binding.endpointId}`;
+      }
       // The job is fal's by now, whatever broke the wait: whoever asked can still have it by its id.
       if (error instanceof Error && !(error instanceof FalAdapterError && error.code === "FAL_JOB_FAILED")) Object.assign(error, { requestId });
       throw error;
@@ -458,7 +467,8 @@ export class FalClientImpl implements FalClient {
    * needs this — a data URI is fine for a still, not for a minute of sound.
    *
    * Two requests: fal names an upload URL (authorized), then the bytes go
-   * there (the URL itself is the authorization, so the key is not sent).
+   * there (the URL itself is the authorization, so the key is not sent), over
+   * https and to a public address only.
    */
   async uploadFile(file: FalUpload, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted) throw new FalCancelledError("cancelled before upload");
@@ -497,7 +507,7 @@ export class FalClientImpl implements FalClient {
     }
 
     try {
-      const put = await this.transport.request({
+      const put = await this.fileTransport.request({
         method: "PUT",
         url: uploadUrl,
         headers: { "content-type": file.contentType },
@@ -527,7 +537,21 @@ export class FalClientImpl implements FalClient {
     return this.#fetchResultAt(typeof pointer === "string" ? pointer : statusUrl, input, signal);
   }
 
-  /** One HTTP round trip, with the adapter's error vocabulary. */
+  /**
+   * The key goes only where this client was made to ask: the queue and the API.
+   * An answer names the addresses a job is followed at, not who gets the key.
+   */
+  private holdKeyTo(url: string): void {
+    // One that is no address of the web has no origin to compare.
+    const webAddress = (text: string) => (/^https?:/i.test(text) && URL.canParse(text) ? new URL(text) : undefined);
+    const asked = webAddress(url);
+    if (asked && [this.queueUrl, this.config.baseUrl].some((own) => webAddress(own)?.origin === asked.origin)) return;
+    throw new FalHostRefusedError(
+      `${asked ? `${asked.protocol}//${asked.host}` : "what fal named"} is not where fal's queue or API is: the key was not sent to it`,
+    );
+  }
+
+  /** One HTTP round trip with the key, with the adapter's error vocabulary. */
   private async request(
     method: string,
     url: string,
@@ -537,6 +561,7 @@ export class FalClientImpl implements FalClient {
   ): Promise<Record<string, unknown>> {
     let response;
     try {
+      this.holdKeyTo(url);
       response = await this.transport.request(
         {
           method,

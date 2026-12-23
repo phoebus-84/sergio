@@ -90,7 +90,8 @@ function post(
       let response: Response;
       try {
         const { body, headers } = make();
-        response = await fetch(url, { method: "POST", headers: { ...headers, "xi-api-key": options.apiKey }, body, signal: options.signal ?? null });
+        // The key and the text are for this host: a redirect is not followed.
+        response = await fetch(url, { method: "POST", headers: { ...headers, "xi-api-key": options.apiKey }, body, signal: options.signal ?? null, redirect: "manual" });
       } catch (error) {
         if (options.signal?.aborted) throw error;
         const code = causeCode(error);

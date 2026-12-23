@@ -53,7 +53,7 @@ export interface RunPodProvision extends Provision {
    * RunPod's images (it starts sshd from PUBLIC_KEY).
    */
   start?: string;
-  /** The API's base URL (https: the key is sent to it). Recorded in each lease, which is stopped through it. */
+  /** The API's base URL (https: the key is sent to it, and to no other host). Recorded in each lease, which is stopped through it. */
   api?: string;
 }
 
@@ -123,10 +123,17 @@ function client(deps: ProvisionerDeps) {
       const response = await fetch(`${base}${path}`, {
         method,
         headers,
+        // the key is for this host alone: a redirect is refused below, never followed
+        redirect: "manual",
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       status = response.status;
+      if (status >= 300 && status < 400) {
+        const location = response.headers?.get("location");
+        const to = location && URL.canParse(location, base) ? new URL(location, base).host : "an address it did not say";
+        throw new MachineError("provider-failed", `RunPod's API at ${new URL(base).host} sent ${method} ${path.split("?")[0]} on to ${to} (${status}): the key is not sent on, and nothing was asked there`);
+      }
       raw = await response.text();
     } catch (e) {
       if (timeout.aborted && !signal?.aborted) {

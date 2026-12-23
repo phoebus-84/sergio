@@ -82,6 +82,14 @@ export class FalNetworkError extends FalAdapterError {
   }
 }
 
+/** An address fal's answer named may not be asked: nothing was sent to it, neither the key nor a file. */
+export class FalHostRefusedError extends FalAdapterError {
+  constructor(reason: string) {
+    super(reason, "FAL_HOST_REFUSED", false, {});
+    this.name = "FalHostRefusedError";
+  }
+}
+
 /** The operation was cancelled by an AbortSignal. */
 export class FalCancelledError extends FalAdapterError {
   constructor(reason = "operation cancelled") {

@@ -81,6 +81,8 @@ export async function composeVideo(
 
   // Build filter complex for scene concatenation
   const inputs: string[] = [];
+  // An input is a file here: ffmpeg would open an address, or a list of others (`concat:`), as readily.
+  const fileInput = (file: string) => ["-protocol_whitelist", "file,crypto,data", "-i", file];
 
   // Each scene: scale to target, add title text, then concat
   // Image scenes: loop static image for duration
@@ -89,10 +91,10 @@ export async function composeVideo(
     const scene = scenes[i]!;
     if (scene.videoPath) {
       // Video scene: input the mp4 directly
-      inputs.push("-i", scene.videoPath);
+      inputs.push(...fileInput(scene.videoPath));
     } else if (scene.imagePath) {
       // Image scene: loop static image
-      inputs.push("-loop", "1", "-t", String(scene.durationSec), "-i", scene.imagePath);
+      inputs.push("-loop", "1", "-t", String(scene.durationSec), ...fileInput(scene.imagePath));
     } else {
       throw new Error(`Scene ${scene.id}: either imagePath or videoPath is required`);
     }
@@ -140,7 +142,7 @@ export async function composeVideo(
   // Audio input must come before output options (per-input option scoping)
   const audioInputIndex = scenes.length;
   if (options.audioPath) {
-    args.push("-i", options.audioPath);
+    args.push(...fileInput(options.audioPath));
   }
 
   args.push(

@@ -255,6 +255,25 @@ test("runpod: the key is only sent over https; an http api is refused by the fil
   assert.equal(rp.requests.length, 0, "nothing was sent");
 });
 
+test("runpod: the key goes to the API the operator named, and a redirect of it is refused with its host", async () => {
+  const api = "https://elsewhere.example/v2";
+  assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, api }, "m", BUILT_IN_PROVIDERS), []);
+  const asked: { url: string; redirect: string | undefined }[] = [];
+  const at = (status: number, location?: string) => runpodProvisioner({
+    fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[]}' : "") }; },
+    env, sleep: noSleep,
+  });
+  // Stopped at the host its lease recorded, whatever the file says now.
+  await at(204).stop({ id: "pod1", endpoint: api }, GPU).catch(() => undefined);
+  assert.ok(asked.length > 0 && asked.every(({ url, redirect }) => url.startsWith(`${api}/`) && redirect === "manual"));
+  for (const [location, to] of [["https://third.example/v2/pods/pod1?x=1", "third.example"], ["/v3/pods/pod1", "elsewhere.example"], [undefined, "an address it did not say"]] as const) {
+    asked.length = 0;
+    await assert.rejects(at(307, location).stop({ id: "pod1", endpoint: api }, GPU), (e: Error) => code("provider-failed")(e) && e.message.includes(`elsewhere.example sent DELETE /pods/pod1 on to ${to} (307)`) && /key/.test(e.message));
+    await assert.rejects(at(302, location).start({ ...GPU, api }, { machine: "g", publicKey: "k" }), /elsewhere\.example sent POST \/pods on to/);
+    assert.ok(asked.every(({ url }) => url.startsWith(`${api}/`)));
+  }
+});
+
 test("aws: NotFound right after a launch is EC2 catching up, not gone: asked again until the grace is over", async () => {
   const ec2 = fakeAws();
   ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });

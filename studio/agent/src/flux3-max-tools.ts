@@ -1,6 +1,7 @@
 // FLUX 3 Max text-to-video through fal.ai, with live account pricing and
 // episode spend-ledger accounting.
 
+import { fetchFrom } from "@av/public-fetch";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -84,7 +85,8 @@ export const FLUX3_MAX_ROLES: ToolRoles = {
 export async function flux3MaxLivePrice(apiKey: string, endpointId: string, signal?: AbortSignal): Promise<LivePrice> {
   const url = new URL("https://api.fal.ai/v1/models/pricing");
   url.searchParams.set("endpoint_id", endpointId);
-  const response = await fetch(url, { headers: { Authorization: `Key ${apiKey}` }, signal });
+  // The key is for this host: a redirect to another is refused.
+  const response = await fetchFrom([url.host], url.href, { headers: { Authorization: `Key ${apiKey}` }, maxBytes: 1024 * 1024, ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`Could not retrieve authenticated FLUX 3 Max pricing: HTTP ${response.status}`);
   const body = await response.json() as {
     prices?: Array<{ endpoint_id?: string; unit_price?: number; unit?: string; currency?: string }>;

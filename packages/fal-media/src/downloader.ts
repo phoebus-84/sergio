@@ -3,18 +3,32 @@
 
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import { fetchPublic } from "@av/public-fetch";
 import type { DownloadResult, Downloader } from "./types.js";
 import {
   FalDownloadError,
   FalCancelledError,
   FalNetworkError,
 } from "./errors.js";
+import { isRefusal, reasonOf } from "./transport.js";
+
+/**
+ * The most a file fal made may be: 2 GiB, as an archive's download. A video of
+ * a minute at 100 Mbit/s, more than models give, is 750 MB.
+ */
+export const MAX_DOWNLOAD_BYTES = 2 * 1024 ** 3;
 
 /**
  * HTTP-based downloader that streams the response body to a local file.
+ * The address is one an answer gave: asked over https, at a public address,
+ * every redirect held the same. What broke off leaves no file.
  * Hash validation runs on the completed file if `expectedSha256` is given.
  */
 export class HttpDownloader implements Downloader {
+  /** `fetch` takes the place of the guarded one, and has to hold public addresses itself. For tests. */
+  constructor(private readonly options: { maxBytes?: number; fetch?: typeof fetch } = {}) {}
+
   async download(
     url: string,
     destPath: string,
@@ -28,14 +42,17 @@ export class HttpDownloader implements Downloader {
     let response: globalThis.Response;
 
     try {
-      response = await fetch(url, { signal, redirect: "follow" });
+      response = await fetchPublic(url, {
+        maxBytes: this.options.maxBytes ?? MAX_DOWNLOAD_BYTES,
+        ...(signal ? { signal } : {}),
+        ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
+      });
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
+      if (isRefusal(err)) throw new FalDownloadError(url, err.message, false);
+      if (err instanceof Error && err.name === "AbortError") {
         throw new FalCancelledError("download cancelled");
       }
-      throw new FalNetworkError(
-        err instanceof Error ? err.message : String(err),
-      );
+      throw new FalNetworkError(reasonOf(err));
     }
 
     if (!response.ok) {
@@ -69,6 +86,10 @@ export class HttpDownloader implements Downloader {
         if (hasher) hasher.update(value);
         fileStream.write(value);
       }
+    } catch (err) {
+      await new Promise<void>((resolve) => fileStream.close(() => resolve()));
+      await rm(destPath, { force: true });
+      throw isRefusal(err) ? new FalDownloadError(url, err.message, false) : err;
     } finally {
       reader.releaseLock();
       fileStream.end();

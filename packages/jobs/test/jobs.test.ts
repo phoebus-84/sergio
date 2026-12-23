@@ -4,6 +4,9 @@
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -314,6 +317,31 @@ test("a download or a clone that stalls stops the install instead of billing unt
   const script = installScript(job, { env: "~/.sergio-jobs/env/songs-x", run: "~/.sergio-jobs/runs/r1" }, { system: true });
   assert.match(script, /curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000000 --speed-time 60 -o /);
   assert.match(script, /git -c http\.lowSpeedLimit=1000 -c http\.lowSpeedTime=60 clone -q /);
+});
+
+test("a download is asked over https at every hop, five of them, up to a size", async () => {
+  const job = parseJob({ ...BASE, install: { downloads: [{ url: "https://example.org/w.bin", to: "w.bin", sha256: "a".repeat(64) }] } });
+  const script = installScript(job, { env: "~/.sergio-jobs/env/songs-x", run: "~/.sergio-jobs/runs/r1" }, { system: true });
+  const held = /\( (ulimit -f 104857600 2>\/dev\/null; curl [^)]*) \)/.exec(script)?.[1] ?? "";
+  assert.match(held, / --proto '=https' --proto-redir '=https' --max-redirs 5 --max-filesize 107374182400 /);
+  // As it is, but for the address: over http nothing is asked.
+  let asked = 0;
+  let sent = false;
+  const server = createServer((_, res) => { asked++; if (sent) res.writeHead(302, { location: "/elsewhere" }); res.end("x"); });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/w.bin`;
+  const run = (command: string) => new Promise<number | null>((done) => spawn("bash", ["-c", command], { env: { ...process.env, SJ_ENV: tmp(), no_proxy: "127.0.0.1" }, stdio: "ignore" }).on("close", done));
+  const command = held.replace("https://example.org/w.bin", url);
+  assert.notEqual(command, held);
+  assert.equal(await run(command), 1, "curl's own code for a protocol it may not speak");
+  assert.equal(asked, 0);
+  assert.equal(await run(command.replace(/--proto\S* '=https'/g, "").replace("--speed-limit 1000000", "")), 0, "and without it, it is asked");
+  assert.equal(asked, 1);
+  // A redirect has a rule of its own: the first hop let through, the next is not.
+  sent = true;
+  assert.equal(await run(command.replace("--proto '=https'", "--proto '=http'")), 1);
+  assert.equal(asked, 2);
+  server.close();
 });
 
 test("tar both ways: long names, an empty file, archives one after the other", async () => {
