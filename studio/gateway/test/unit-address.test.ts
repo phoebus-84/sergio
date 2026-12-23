@@ -420,6 +420,15 @@ describe("an address that names no unit of the library", () => {
     }
   });
 
+  it("is a text, where a session is started or stopped: anything else is a bad body", async () => {
+    for (const route of ["/api/pi/start", "/api/pi/stop"]) {
+      for (const episode of [["kitchen/basics/ep-one"], { channel: "kitchen" }, 3, true]) {
+        const answer = await ask("operator", "POST", route, { type: "application/json", body: JSON.stringify({ episode }) });
+        expect([answer.status, (JSON.parse(answer.body) as { error?: string }).error], `${route} ${JSON.stringify(episode)}: ${answer.body}`).toEqual([400, "BAD_REQUEST"]);
+      }
+    }
+  });
+
   it("is not looked for where such a word is a document's own: a cut's file, a manifest's fields, a style's values", async () => {
     const json = (body: unknown) => ({ type: "application/json", body: JSON.stringify(body) });
     const unit = "/api/films/tide/units/010-shore/010-sky";
@@ -449,6 +458,12 @@ describe("an address that names no unit of the library", () => {
       expect((await ask("operator", "PATCH", `${FOOTAGE}/${id}`, json({ scene: shot, shot: scene }))).status).toBe(200);
       expect(await shown(id)).toMatchObject({ scene: shot, shot: scene });
     }
+    // As the web page saves a clip's tags: the labels it read go back with them.
+    const [clip] = JSON.parse((await ask("agent", "GET", FOOTAGE)).body) as { id: string; scene: string; shot: string }[];
+    await ask("operator", "PATCH", `${FOOTAGE}/${clip!.id}`, json({ scene: "INT. KITCHEN / DAY", shot: "3/4" }));
+    const saved = await ask("operator", "PATCH", `${FOOTAGE}/${clip!.id}`, json({ tags: ["sea"], notes: "", origin: "camera", scene: "INT. KITCHEN / DAY", shot: "3/4" }));
+    expect(saved.status, saved.body).toBe(200);
+    expect((JSON.parse((await ask("agent", "GET", FOOTAGE)).body) as object[])[0]).toMatchObject({ tags: ["sea"], scene: "INT. KITCHEN / DAY", shot: "3/4" });
     // Nothing is made of the text but the log: no unit in the film, nothing beside the library.
     expect(film()).toEqual(units);
     expect(beside()).toBe(before);

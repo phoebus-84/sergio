@@ -167,12 +167,12 @@ export function registerRoutes(
       }
 
       const body = (request.body ?? {}) as { episode?: string };
-      if (!body.episode) {
+      if (!body.episode || typeof body.episode !== "string") {
         return refuse(reply, 400, ErrorCode.BAD_REQUEST, "episode is required, as <channel>/<series>/<episode>: Pi sessions are per episode.");
       }
 
       // The session's folder is made of these names: a unit of the library, as one in the path is.
-      const [channel, series, episode] = String(body.episode).split("/");
+      const [channel, series, episode] = body.episode.split("/");
       guardUnitNames({ channel, series, episode });
 
       try {
@@ -200,6 +200,9 @@ export function registerRoutes(
       } as any,
     }, async (request, reply) => {
       const body = (request.body ?? {}) as { episode?: string };
+      if (body.episode && typeof body.episode !== "string") {
+        return refuse(reply, 400, ErrorCode.BAD_REQUEST, "episode is a text, <channel>/<series>/<episode>: left out, every session is stopped.");
+      }
 
       if (piManager) {
         // Actually stop the process. Reporting "stopped" while it kept running

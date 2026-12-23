@@ -72,3 +72,7 @@ the tools that do not hold their unit's own path by the path guard, serve it.
   and the tools that make media, which hold their unit by the path guard, refuse
   them. Making them one is a decision for the library's owner, since either way
   something that works today changes.
+
+**Left open.** An exempted place is matched by its spelling, `[]` for a list's
+item, so an object with a key literally called `batch[]` is taken for the list
+`batch` and what is under it is not held. Nothing reads such a key.
