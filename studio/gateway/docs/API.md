@@ -1562,7 +1562,8 @@ Uploads are multipart and capped on their own.
   parameter (a stage, a thread, a run) is one name. Otherwise `400
   BAD_REQUEST`, with `details.reason` `UNIT_NAME`. A folder's name need not be
   a slug: `Vol. 2` is addressed percent-encoded. A unit named in a query or a
-  body (`/api/models`, `/api/styles`, `/api/pi/start`) is held the same. A unit
+  body is held the same, at any depth, but where the word is a document's own
+  (a cut's clips, a manifest's `set`, a style's values). A unit
   its owner keeps on another disk, through a link in the library, is served by
   the routes of a unit as another is; `/library/` does not follow the link.
 - **No file without a credential.** `/library/` serves a file to a signed

@@ -416,7 +416,9 @@ and `source` where the caller says it is one) and is not one folder's name: a
 separator, `..`, a NUL, nothing, or a leading `.` or `_` (but for a film's
 `_`). It need not be a slug. The gateway asks it of every route's address and
 the agent of every tool's parameters, each in one place, so a route or a tool
-asks nothing. It does not look at the disk: a unit that is a link is a unit.
+asks nothing: `guardUnitNamesWithin(value, { free })` holds the words that name
+a unit at any depth of a query, a body or a call, but in the places listed as
+free. It does not look at the disk: a unit that is a link is a unit.
 
 ## Series templates
 

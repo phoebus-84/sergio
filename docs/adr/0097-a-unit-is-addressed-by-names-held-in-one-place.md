@@ -35,10 +35,15 @@ the tools that do not hold their unit's own path by the path guard, serve it.
 2. **A name need not be a slug.** What the studio makes is given a slug by what
    makes it. A folder made by hand (`Vol. 2`) is addressed as it is called.
 3. **It is asked in two places, and by no route or tool.** The gateway's hook,
-   after the credential, for every parameter of every route's path; the
-   agent's registration of tools, for every tool. One added later is held
-   without asking. A unit named in a query or a body is held where it is read,
-   by the same guard. Tests walk the routes and the tools as registered.
+   after the credential, holds every parameter of every route's path, and every
+   word that names a unit in a query or a body, at any depth; the agent's
+   registration of tools holds the same words in every call, by the values
+   given and not by the tool's schema. One added later is held without asking.
+   Where such a word is a document's own (a clip's `source.project` in a cut, a
+   manifest's `metadata`, a workflow's inputs), the place is exempted by the
+   route's or the tool's name, with why, in one list on each side. Whoever
+   splits a unit out of one text (`/api/pi/start`) holds its parts itself. Tests
+   walk the routes and the tools as registered, and add some that ask nothing.
 4. **It does not look at the disk.** A unit that is a link its owner made is a
    unit, served as it was. Where a path below a unit leads is still the path
    guard's to say (`path-guard.mjs`), where it is asked, and `/library/` still
@@ -49,10 +54,18 @@ the tools that do not hold their unit's own path by the path guard, serve it.
 
 ## Consequences
 
-- A folder whose name begins with `.` or `_`, never listed, is no longer
-  reached by its address either.
+- What a client sees change: a unit's name that is empty, `.` or `..`, or holds
+  a slash, a backslash or a NUL, or begins with `.` or `_`, is answered `400
+  BAD_REQUEST` with `details.reason` `UNIT_NAME` by every route, where some
+  answered 404, 500, or a film's or a style's `bad-slug`. So is a name of a
+  scene or a shot that a clip of the footage is said to be for.
+- Only a folder made by hand can have such a name, since the studio makes slugs.
+  One that begins with `.` or `_` was never listed, but its address opened, and
+  no longer does. One with a backslash in it is still listed by `GET
+  /api/channels` (and by the lists below it), and none of its addresses opens:
+  it is to be renamed.
 - A route or a tool that names a unit by a new word adds the word to the
-  contracts' guard.
+  contracts' guard: that much is asked of its author.
 - Links out of the library stay two rules: the routes of a unit follow them,
   and the tools that make media, which hold their unit by the path guard, refuse
   them. Making them one is a decision for the library's owner, since either way

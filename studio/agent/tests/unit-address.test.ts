@@ -193,6 +193,43 @@ describe("a unit named to a tool", () => {
     }
   });
 
+  it("is refused by a tool added tomorrow, wherever its schema puts the unit", async () => {
+    const { holdingUnitNames } = await import("../src/unit-params.js");
+    const added = createToolHost({ mode: "mcp", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify() {}, setStatus() {}, message() {} });
+    const unit = { type: "object", properties: { channel: { type: "string" }, source: { type: "string" } } };
+    const schemas: Record<string, [object, (channel: string) => object]> = {
+      pva_nested: [{ type: "object", properties: { unit } }, (channel) => ({ unit: { channel } })],
+      pva_list: [{ type: "object", properties: { units: { type: "array", items: unit } } }, (channel) => ({ units: [{ channel: "kitchen" }, { channel }] })],
+      pva_any: [{ anyOf: [unit, { type: "object", properties: { film: { type: "string" } } }] }, (film) => ({ film })],
+      pva_one: [{ oneOf: [unit] }, (channel) => ({ channel })],
+      pva_all: [{ allOf: [{ type: "object", properties: { at: { anyOf: [unit] } } }] }, (channel) => ({ at: { channel } })],
+      pva_open: [{ type: "object", properties: { anything: {} } }, (shot) => ({ anything: { deep: [{ shot }] } })],
+      pva_source: [{ type: "object", properties: { unit } }, (source) => ({ unit: { channel: "kitchen", source } })],
+      pva_ref: [{ $ref: "#/$defs/unit", $defs: { unit } }, (channel) => ({ channel })],
+    };
+    const ran: string[] = [];
+    const api = holdingUnitNames(added.api) as unknown as { registerTool(tool: object): void };
+    for (const [name, [parameters]] of Object.entries(schemas)) api.registerTool({ name, description: name, parameters, execute: async () => { ran.push(name); return { content: [] }; } });
+    for (const [name, [, params]] of Object.entries(schemas)) {
+      for (const bad of ["../outside/kitchen", "a\\b", "_held"]) expect((await runHostedTool(added, name, params(bad))).thrown, `${name} ${bad}`).toBeInstanceOf(UnitNameError);
+    }
+    expect(ran).toEqual([]);
+    for (const [name, [, params]] of Object.entries(schemas)) expect((await runHostedTool(added, name, params("Vol. 2"))).isError, name).toBe(false);
+    expect(ran).toEqual(Object.keys(schemas));
+  });
+
+  it("is not looked for where such a word is a document's own: a cut's file, a manifest's fields, a workflow's inputs", async () => {
+    for (const [name, params] of [
+      ["pva_edit_cut", { film: "tide", ops: [{ op: "add-clip", track: "v1", clip: { id: "c", source: { project: "footage/sea.mp4" }, duration: 24 } }] }],
+      ["pva_update_unit", { film: "tide", set: { metadata: { scene: "day / night" } } }],
+      ["pva_comfyui_run", { channel: "kitchen", series: "basics", episode: "ep-one", workflow: "walked", inputs: { scene: "a / b" }, batch: [{ inputs: { shot: "../x" } }] }],
+      ["pva_run_job", { job: "walked", units: [{ id: "one", params: { scene: "scenes/a.blend" } }] }],
+      ["pva_estimate_cost", { tool: "pva_comfyui_run", params: { channel: "kitchen", inputs: { scene: "a / b" } } }],
+    ] as const) {
+      expect((await runHostedTool(host, name, params, { signal: AbortSignal.timeout(5_000) })).thrown, name).not.toBeInstanceOf(UnitNameError);
+    }
+  });
+
   it("is refused in a run a person asks of the gateway's host", async () => {
     const tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library } });
     try {

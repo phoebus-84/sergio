@@ -56,3 +56,35 @@ export function guardUnitNames(params, { sourceIsUnit = false } = {}) {
     }
   }
 }
+
+/**
+ * The same of every value a request or a call carries, at any depth: a text
+ * under a word that names a unit is held wherever it stands, so a route or a
+ * tool that puts its unit in an object or a list is held without a schema
+ * being read. A `source` is a unit's name beside a project's. A name left
+ * empty names nothing: whoever reads it takes it as left out.
+ *
+ * `free` lists the places whose content is a document's own, where such a word
+ * is anyone's (`$.batch[].inputs`): not looked into. Walked by a list and not
+ * by recursion: a body can be nested deeper than the stack.
+ */
+export function guardUnitNamesWithin(value, { free = [] } = {}) {
+  const left = [["$", value]];
+  while (left.length > 0) {
+    const [at, node] = left.pop();
+    if (!node || typeof node !== "object" || ArrayBuffer.isView(node) || free.includes(at)) continue;
+    // A place is only compared with the free ones: past their depth it need not be spelled.
+    const place = (step) => (free.length > 0 && at.length < 200 ? `${at}${step}` : "");
+    if (Array.isArray(node)) {
+      for (const item of node) left.push([place("[]"), item]);
+      continue;
+    }
+    const sourceIsUnit = PROJECTS.some((word) => typeof node[word] === "string" && node[word] !== "");
+    for (const [word, held] of Object.entries(node)) {
+      const here = place(`.${word}`);
+      if (free.includes(here)) continue;
+      for (const name of [held].flat()) if (typeof name === "string" && name !== "") guardUnitNames({ [word]: name }, { sourceIsUnit });
+      left.push([here, held]);
+    }
+  }
+}

@@ -11,3 +11,6 @@ export declare function namesUnit(word: string): boolean;
 
 /** Hold every name of a unit that parameters give, by whichever words; throws a UnitNameError. */
 export declare function guardUnitNames(params: object, options?: { sourceIsUnit?: boolean }): void;
+
+/** The same of every value a request or a call carries, at any depth, but in the `free` places (`$.batch[].inputs`). */
+export declare function guardUnitNamesWithin(value: unknown, options?: { free?: readonly string[] }): void;

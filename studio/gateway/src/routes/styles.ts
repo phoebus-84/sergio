@@ -14,7 +14,6 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { STYLE_PIN_ID, type StyleParams } from "@studio/contracts/src/style.mjs";
-import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import {
   StyleError, applyStyle, dependentsOf, findStyle, inheritedTarget, listStyles, readStyleFolder, readTargetStyle, saveStyleAsTemplate,
@@ -105,20 +104,13 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
 
   const LEVEL = "/api/style/:project/:series";
 
-  /** The project a query names, whose own templates are listed first: held as one in the path is. */
-  const projectAsked = (request: FastifyRequest): string | undefined => {
-    const project = (request.query as { project?: string }).project || undefined;
-    guardUnitNames({ project });
-    return project;
-  };
-
   // ── The templates ─────────────────────────────────────────────────────
 
   app.get("/api/styles", {
     schema: { description: "The style templates a project can use: the studio's, the library's _styles/ and its own styles/, nearest winning.", tags: ["styles"] } as any,
   }, async (request) => {
-    const project = projectAsked(request);
-    return listStyles(root, { project });
+    const { project } = request.query as { project?: string };
+    return listStyles(root, { project: project || undefined });
   });
 
   app.get("/api/styles/:id", {
@@ -126,8 +118,8 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
   }, async (request, reply) => {
     try {
       const { id } = request.params as { id: string };
-      const project = projectAsked(request);
-      const found = findStyle(root, id, { project });
+      const { project } = request.query as { project?: string };
+      const found = findStyle(root, id, { project: project || undefined });
       const folder = readStyleFolder(found.path);
       return { ...found, template: folder.template, brief: folder.brief, params: folder.params };
     } catch (error) {
@@ -140,7 +132,6 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
   }, async (request, reply) => {
     try {
       const body = request.body as { project: string; series?: string; id: string; title?: string; summary?: string; scope?: "library" | "project" };
-      guardUnitNames({ project: body.project, series: body.series || undefined });
       const from = body.series && body.series !== "_" ? { project: body.project, series: body.series } : { project: body.project };
       return reply.status(201).send(saveStyleAsTemplate(root, from, body));
     } catch (error) {

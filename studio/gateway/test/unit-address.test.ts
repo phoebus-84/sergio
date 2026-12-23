@@ -16,6 +16,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
+import Fastify from "fastify";
+import { registerErrorHandler } from "../src/errors/middleware.js";
+import { registerUnitAddressGuard } from "../src/workspace/unit-address.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
@@ -378,6 +381,65 @@ describe("an address that names no unit of the library", () => {
     }
     expect(wrong).toEqual([]);
     expect(beside()).toBe(before);
+  });
+
+  it("is refused in the query of every route, whether or not the route reads one", async () => {
+    const wrong: string[] = [];
+    for (const { method, url, body } of gateway.routes) {
+      if (["HEAD", "OPTIONS"].includes(method) || url.startsWith("/docs")) continue;
+      // Its schema drops what it does not name, before anything reads it.
+      if (url.endsWith("/media/*")) continue;
+      const path = url.split("/").map((part) => (part.startsWith(":") || part === "*" ? there("channel", part.replace(/^:/, "")) : part)).join("/");
+      for (const word of ["channel", "scene"]) {
+        const answer = await ask("operator", method, `${path}?${word}=..%2Foutside`, payloadOf(method, url, body)).catch((error: Error) => ({ status: 0, body: error.message }));
+        if (answer.status !== 400 || !answer.body.includes("UNIT_NAME")) wrong.push(`${method} ${url}?${word}: ${answer.status} ${answer.body.slice(0, 120)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 120_000);
+
+  it("is refused to a route added tomorrow, in its query and its body, though it asks nothing", async () => {
+    const app = Fastify();
+    registerErrorHandler(app);
+    registerUnitAddressGuard(app);
+    let reached = 0;
+    app.get("/api/peekq", async () => { reached += 1; return {}; });
+    app.post("/api/peekb", async () => { reached += 1; return {}; });
+    try {
+      for (const query of ["channel=..%2Foutside", "film=..", "channel=kitchen&channel=..%2Foutside", "shot=a%5Cb"]) {
+        expect((await app.inject({ method: "GET", url: `/api/peekq?${query}` })).json(), query).toMatchObject({ error: "BAD_REQUEST", details: { reason: "UNIT_NAME" } });
+      }
+      for (const payload of [{ channel: "../outside" }, { unit: { episode: "../x" } }, { units: [{ film: "tide" }, { film: "/etc" }] }]) {
+        expect((await app.inject({ method: "POST", url: "/api/peekb", payload })).json(), JSON.stringify(payload)).toMatchObject({ error: "BAD_REQUEST", details: { reason: "UNIT_NAME" } });
+      }
+      expect(reached).toBe(0);
+      expect((await app.inject({ method: "GET", url: "/api/peekq?channel=Vol.%202&q=..%2Fx" })).statusCode).toBe(200);
+      expect((await app.inject({ method: "POST", url: "/api/peekb", payload: { unit: { channel: "kitchen" }, text: "../x" } })).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("is not looked for where such a word is a document's own: a cut's file, a manifest's fields, a style's values", async () => {
+    const json = (body: unknown) => ({ type: "application/json", body: JSON.stringify(body) });
+    const unit = "/api/films/tide/units/010-shore/010-sky";
+    const manifest = await ask("operator", "PUT", `${unit}/manifest`, json({ set: { metadata: { scene: "day / night" } } }));
+    expect(manifest.status, manifest.body).toBe(200);
+    const cut = await ask("operator", "PUT", `${unit}/cut`, json({ expectedRevision: 0, ops: [{ op: "add-clip", track: "v1", clip: { id: "far", source: { project: "footage/sea.mp4" }, duration: 24 } }] }));
+    expect(cut.body).not.toContain("UNIT_NAME");
+    const style = await ask("operator", "PUT", "/api/style/tide/_/params/palette", json({ doc: { shot: "wide / slow" } }));
+    expect((JSON.parse(style.body) as { error: string }).error).toBe("no-style-here");
+  });
+
+  it("is a hand-made folder's name when it is listed, and refused when it holds a backslash or begins with `.` or `_`", async () => {
+    const odd = "a\\b";
+    mkdirSync(join(library, odd));
+    mkdirSync(join(library, "_kept"), { recursive: true });
+    const listed = (JSON.parse((await ask("agent", "GET", "/api/channels")).body) as { slug: string }[]).map(({ slug }) => slug);
+    expect(listed).toContain(odd);
+    expect(listed).not.toContain("_kept");
+    for (const name of [odd, "_kept"]) expect((await ask("agent", "GET", `/api/channels/${enc(name)}/files`)).status, name).toBe(400);
+    rmSync(join(library, odd), { recursive: true });
   });
 
   it("is said to nobody without a credential: 401 first, whatever it names", async () => {
