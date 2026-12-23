@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/research.schema.json",
+  "title": "Research: what informs a production and does not end up in it. A source's record, a reference picture's record, the citations of a text, and the answers a client reads (ADR-0095)",
+  "$defs": {
+    "Id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 80, "description": "Stable: what a text cites. Never changed once a text cites it." },
+    "Path": { "type": "string", "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[^\\\\]+$", "description": "Relative to the folder of the level that holds the record." },
+    "WebAddress": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 4096 },
+    "Line": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "When": { "type": "string", "pattern": "^-?[0-9]{1,4}(-[0-9]{2}(-[0-9]{2})?)?$", "description": "When it was made or published: a year, a month (2024-05) or a day (2024-05-17)." },
+    "Who": { "enum": ["human", "agent"], "description": "human: a person, from the application; agent: Sergio." },
+    "SourceType": { "enum": ["web-page", "document", "book", "film", "interview", "note"], "description": "note: a note of one's own." },
+    "ResearchSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Something read, seen or heard that informs a text: `research/sources/<id>.json` of a channel, a series, an episode, or a film's level. Not a channel's `sources/<name>/`, which is material episodes pin (ADR-0035).",
+      "required": ["apiVersion", "kind", "id", "type", "title", "addedAt", "addedBy"],
+      "properties": {
+        "apiVersion": { "const": "studio.video/v1alpha1" },
+        "kind": { "const": "ResearchSource" },
+        "id": { "$ref": "#/$defs/Id" },
+        "type": { "$ref": "#/$defs/SourceType" },
+        "title": { "$ref": "#/$defs/Line" },
+        "author": { "$ref": "#/$defs/Line", "description": "Who made it, or who was interviewed." },
+        "date": { "$ref": "#/$defs/When" },
+        "url": { "$ref": "#/$defs/WebAddress", "description": "Where it is on the web. Nothing is fetched from it." },
+        "file": { "$ref": "#/$defs/Path", "description": "The document itself, when the level holds it." },
+        "terms": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "Its licence or terms, as known." },
+        "excerpt": { "type": "string", "minLength": 1, "maxLength": 40000, "description": "The words of it that matter, as it has them; of a note of one's own, the note." },
+        "note": { "type": "string", "minLength": 1, "maxLength": 8000, "description": "What it is for, in the words of whoever added it." },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "addedBy": { "$ref": "#/$defs/Who" }
+      }
+    },
+    "ReferenceUse": { "enum": ["reference-only", "free"], "description": "reference-only: kept for study, never material: whatever would make it part of a production refuses it. free: a picture of one's own, which may be used." },
+    "ReferencePicture": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where a reference picture comes from and whether it may be used: `references/<id>.reference.json`, beside the picture.",
+      "required": ["apiVersion", "kind", "id", "use", "useSetBy", "file", "from", "addedAt", "addedBy"],
+      "properties": {
+        "apiVersion": { "const": "studio.video/v1alpha1" },
+        "kind": { "const": "ReferencePicture" },
+        "id": { "$ref": "#/$defs/Id" },
+        "use": { "$ref": "#/$defs/ReferenceUse" },
+        "useSetBy": { "enum": ["human", "agent", "engine"], "description": "Who said so. engine: it came from a provider of references, and is always reference-only." },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "hash", "bytes", "mime", "width", "height"],
+          "properties": {
+            "path": { "$ref": "#/$defs/Path" },
+            "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+            "bytes": { "type": "integer", "minimum": 1 },
+            "mime": { "type": "string", "pattern": "^image/[a-z0-9.+-]+$" },
+            "width": { "type": "integer", "minimum": 1 },
+            "height": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "from": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "description": "film: a frame of a film, with its credits. own-file: a picture of the person's own.",
+          "properties": {
+            "kind": { "enum": ["film", "own-file"] },
+            "title": { "$ref": "#/$defs/Line", "description": "The film's title." },
+            "director": { "$ref": "#/$defs/Line" },
+            "cinematographer": { "$ref": "#/$defs/Line" },
+            "year": { "type": "integer", "minimum": 1870, "maximum": 2200 },
+            "pageUrl": { "$ref": "#/$defs/WebAddress", "description": "The page it was found on." },
+            "provider": { "type": "string", "minLength": 1, "description": "The provider of references it was saved from; absent for a file a person gave." },
+            "itemId": { "type": "string", "minLength": 1, "description": "The provider's own id of it." },
+            "originalName": { "type": "string", "minLength": 1, "description": "The name the file had." }
+          }
+        },
+        "terms": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 8000, "description": "What it is a reference for." },
+        "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "maxItems": 40, "uniqueItems": true },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "addedBy": { "$ref": "#/$defs/Who" }
+      },
+      "allOf": [
+        { "if": { "properties": { "from": { "properties": { "kind": { "const": "film" } } } } }, "then": { "properties": { "from": { "required": ["title"] } } } },
+        {
+          "if": { "properties": { "from": { "required": ["provider"] } } },
+          "then": { "properties": { "use": { "const": "reference-only" }, "useSetBy": { "const": "engine" }, "from": { "required": ["itemId", "pageUrl"] } } },
+          "else": { "properties": { "useSetBy": { "$ref": "#/$defs/Who" } } }
+        }
+      ]
+    },
+    "Level": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "channel"],
+      "description": "The level that holds a record: its own route's names. In a film `channel` is the film, `series` the scene, `episode` the shot.",
+      "properties": {
+        "level": { "enum": ["channel", "series", "episode", "film", "scene", "shot"] },
+        "channel": { "type": "string" },
+        "series": { "type": "string" },
+        "episode": { "type": "string" }
+      }
+    },
+    "RecordProblem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "path", "message"],
+      "properties": { "at": { "$ref": "#/$defs/Level" }, "path": { "type": "string" }, "message": { "type": "string" } }
+    },
+    "SourceFound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "path", "revision", "source"],
+      "properties": {
+        "at": { "$ref": "#/$defs/Level" },
+        "path": { "type": "string", "description": "The record, relative to its level: the file routes of that level write and delete it." },
+        "revision": { "type": "string", "description": "The state it was read in, as the file routes say it." },
+        "source": { "$ref": "#/$defs/ResearchSource" },
+        "fileThere": { "type": "boolean", "description": "Whether the document the record names is there; absent when it names none." }
+      }
+    },
+    "ResearchSources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "problems"],
+      "description": "The sources a level sees: its own, then those of the levels above it. Of two with one id, the nearest.",
+      "properties": {
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/SourceFound" } },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/RecordProblem" }, "description": "Records that cannot be read, or whose id a nearer one has." }
+      }
+    },
+    "ReferenceFound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "path", "revision", "reference", "pictureThere"],
+      "properties": {
+        "at": { "$ref": "#/$defs/Level" },
+        "path": { "type": "string", "description": "The record, relative to its level; the picture is `reference.file.path`, relative to the same." },
+        "revision": { "type": "string" },
+        "reference": { "$ref": "#/$defs/ReferencePicture" },
+        "pictureThere": { "type": "boolean" }
+      }
+    },
+    "ResearchReferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["references", "unrecorded", "problems"],
+      "description": "The reference pictures a level sees: its own, then those of the levels above it. Of two with one id, the nearest.",
+      "properties": {
+        "references": { "type": "array", "items": { "$ref": "#/$defs/ReferenceFound" } },
+        "unrecorded": {
+          "type": "array",
+          "description": "Pictures of a `references/` folder with no record: where they come from is not known, and nothing refuses them.",
+          "items": { "type": "object", "additionalProperties": false, "required": ["at", "path"], "properties": { "at": { "$ref": "#/$defs/Level" }, "path": { "type": "string" } } }
+        },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/RecordProblem" } }
+      }
+    },
+    "Citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "line", "there"],
+      "description": "One citation in Pandoc's notation: `[@id]`, `[@id, p. 33]`.",
+      "properties": {
+        "id": { "type": "string", "description": "The source's id, as the text has it." },
+        "where": { "type": "string", "description": "Where in the source, as the text says it: `p. 33`, `00:12:40`." },
+        "line": { "type": "integer", "minimum": 1 },
+        "there": { "type": "boolean", "description": "Whether the level of the text sees a source of that id." },
+        "title": { "type": "string", "description": "The source's title, when it is there." }
+      }
+    },
+    "TextCitations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "path", "citations"],
+      "properties": { "at": { "$ref": "#/$defs/Level" }, "path": { "type": "string" }, "citations": { "type": "array", "items": { "$ref": "#/$defs/Citation" } } }
+    },
+    "CitationsRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["texts", "missing", "looked", "truncated"],
+      "description": "What texts cite. Asked of a text: that text. Of a source: each text that cites it, with those citations alone. Of a level: each of its texts that cites something.",
+      "properties": {
+        "source": { "$ref": "#/$defs/SourceFound", "description": "The source asked about." },
+        "texts": { "type": "array", "items": { "$ref": "#/$defs/TextCitations" } },
+        "missing": { "type": "array", "items": { "type": "string" }, "description": "The ids cited that no source has, each once." },
+        "looked": { "type": "integer", "minimum": 0, "description": "How many texts were read." },
+        "truncated": { "type": "boolean", "description": "True when there were more texts than are read in one call, or one too large to read: a citation may be missing here." }
+      }
+    }
+  }
+}

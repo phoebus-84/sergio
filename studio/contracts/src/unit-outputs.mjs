@@ -42,10 +42,18 @@ const isFilm = (dir) => {
   }
 };
 
+const isFolder = (dir) => {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 /**
  * The library a folder of work is in, and the unit it is: null for a folder
- * that is no unit (a channel's source), whose files are kept and not
- * journaled. Read from the layout, from the folder up; a folder that is in no
+ * that is no unit (a channel, a series, a channel's source), whose files are
+ * kept and not journaled. Read from the layout, from the folder up; a folder that is in no
  * library stands for one of its own.
  */
 export function whereUnitIs(dir) {
@@ -57,6 +65,9 @@ export function whereUnitIs(dir) {
   if (name(1) === SCENES_CONTAINER && isFilm(up(2))) return { root: up(3), unit: { channel: name(2), series: name(0), episode: SELF } };
   if (isFilm(at)) return { root: up(1), unit: { channel: name(0), series: SELF, episode: SELF } };
   if (name(1) === "sources") return { root: up(3), unit: null };
+  // A series, and a channel that has one: in their library all the same, whose locks their files are held by.
+  if (name(1) === SERIES_CONTAINER) return { root: up(3), unit: null };
+  if (isFolder(path.join(at, SERIES_CONTAINER))) return { root: up(1), unit: null };
   return { root: at, unit: null };
 }
 

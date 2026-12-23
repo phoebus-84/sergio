@@ -1,0 +1,215 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { tmpdir } from "node:os";
+import {
+  citationsRead, levelsSeen, levelsUnder, projectOf, readCitations, referenceLook, referenceRecordPath, researchIdFrom, researchReferences,
+  researchSources, sourceRecordPath, validateResearch, isResearchId,
+} from "../src/research.mjs";
+import { inventory } from "../src/source-pins.mjs";
+import { placeOutputs } from "../src/unit-outputs.mjs";
+
+const put = (dir, file, content) => {
+  const at = path.join(dir, file);
+  fs.mkdirSync(path.dirname(at), { recursive: true });
+  fs.writeFileSync(at, typeof content === "string" || Buffer.isBuffer(content) ? content : JSON.stringify(content));
+  return at;
+};
+const source = (id, more = {}) => ({ apiVersion: "studio.video/v1alpha1", kind: "ResearchSource", id, type: "book", title: `Title of ${id}`, addedAt: "2026-01-10T10:00:00Z", addedBy: "agent", ...more });
+const reference = (id, bytes, more = {}) => ({
+  apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id, use: "reference-only", useSetBy: "human",
+  file: { path: `references/${id}.jpg`, hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, bytes: bytes.length, mime: "image/jpeg", width: 10, height: 10 },
+  from: { kind: "film", title: "A made-up film", director: "D. Rector", year: 1975 }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human", ...more,
+});
+
+function library(t) {
+  const root = fs.mkdtempSync(path.join(tmpdir(), "research-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const channel = path.join(root, "lessons");
+  const series = path.join(channel, "series", "physics");
+  const episode = path.join(series, "episodes", "tides");
+  const film = path.join(root, "tide");
+  const scene = path.join(film, "scenes", "010-shore");
+  const shot = path.join(scene, "shots", "010-sky");
+  for (const dir of [episode, shot]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(film, "film.yaml"), "title: Tide\n");
+  return { root, channel, series, episode, film, scene, shot };
+}
+const EPISODE = { channel: "lessons", series: "physics", episode: "tides" };
+const SHOT = { channel: "tide", series: "010-shore", episode: "010-sky" };
+
+test("a level sees its own sources and those above it, the nearest of one id, an episode as a shot", (t) => {
+  const at = library(t);
+  for (const [ref, own, middle, top] of [[EPISODE, at.episode, at.series, at.channel], [SHOT, at.shot, at.scene, at.film]]) {
+    put(own, sourceRecordPath("near"), source("near", { title: "Own" }));
+    put(middle, sourceRecordPath("middle"), source("middle"));
+    put(top, sourceRecordPath("near"), source("near", { title: "Far" }));
+    put(top, sourceRecordPath("top"), source("top"));
+    const { sources, problems } = researchSources(at.root, ref);
+    assert.deepEqual(sources.map((found) => [found.source.id, found.source.title, found.at.level]), [
+      ["near", "Own", ref === SHOT ? "shot" : "episode"], ["middle", "Title of middle", ref === SHOT ? "scene" : "series"], ["top", "Title of top", ref === SHOT ? "film" : "channel"],
+    ]);
+    assert.match(problems[0].message, /is not seen from here: a nearer one/);
+    assert.deepEqual(validateResearch("ResearchSources", { sources, problems }), []);
+    // What is above does not see what is below.
+    assert.deepEqual(researchSources(at.root, { channel: ref.channel }).sources.map((found) => found.source.title), ["Far", "Title of top"]);
+  }
+  assert.deepEqual(levelsSeen(at.root, { channel: "tide", series: "_", episode: "_" }).map((level) => level.dir), [at.film]);
+  assert.deepEqual(levelsUnder(at.root, { channel: "tide" }).map((level) => level.dir), [at.film, at.scene, at.shot]);
+  assert.throws(() => levelsSeen(at.root, { channel: "tide", series: "_", episode: "010-sky" }), /name the scene/);
+});
+
+test("in a channel that has both, a research source is no pinned material, and pinned material is no research source", async (t) => {
+  const at = library(t);
+  put(at.channel, "sources/storm/README.md", "---\nkind: source\nstatus: ready\n---\n");
+  put(at.channel, "sources/storm/poem.txt", "The sea");
+  put(at.channel, sourceRecordPath("storm"), source("storm"));
+  assert.deepEqual(researchSources(at.root, { channel: "lessons" }).sources.map((found) => found.path), ["research/sources/storm.json"]);
+  assert.deepEqual(fs.readdirSync(path.join(at.channel, "sources")), ["storm"]);
+  assert.deepEqual(Object.keys(await inventory(path.join(at.channel, "sources", "storm"))), ["README.md", "poem.txt"]);
+});
+
+test("a record that does not hold is said, with why, and is no source", (t) => {
+  const at = library(t);
+  put(at.episode, sourceRecordPath("half"), "{");
+  put(at.episode, sourceRecordPath("odd"), source("odd", { type: "tweet" }));
+  put(at.episode, sourceRecordPath("renamed"), source("other"));
+  put(at.episode, sourceRecordPath("paper"), source("paper", { file: "sources/paper.pdf" }));
+  const { sources, problems } = researchSources(at.root, EPISODE);
+  assert.deepEqual(sources.map((found) => [found.source.id, found.fileThere]), [["paper", false]]);
+  assert.deepEqual(problems.map((p) => p.message.replace(/:.*/, "")), ["cannot be read", "is not a ResearchSource", "says its id is other"]);
+});
+
+test("an id is made from words, and is one a text can cite", () => {
+  assert.equal(researchIdFrom("L'été à Marseille", 1937), "l-ete-a-marseille-1937");
+  assert.equal(researchIdFrom("海"), "source");
+  for (const id of [researchIdFrom("A".repeat(300)), "a-1"]) assert.ok(isResearchId(id));
+  assert.ok(!isResearchId("A b"));
+});
+
+test("citations are Pandoc's: in brackets, several, with where, suppressed author, in a screenplay's note", () => {
+  const cited = (text, known) => readCitations(text, known).map(({ id, where }) => (where === undefined ? id : `${id} | ${where}`));
+  assert.deepEqual(cited("The sea [@tides-1884]. Twice [see @tides-1884, pp. 33-35; also @harbour, chap. 2]."), ["tides-1884", "tides-1884 | pp. 33-35", "harbour | chap. 2"]);
+  assert.deepEqual(cited("He says [-@talk, 00:12:40] so [@talk{00:12:40}] and [@{odd.id}, p. 1]"), ["talk | 00:12:40", "talk | 00:12:40", "odd.id | p. 1"]);
+  assert.deepEqual(cited("EXT. HARBOUR - DAWN\n\n[[ @harbour, p. 4 ]]\n\n@McKAY\nHello."), ["harbour | p. 4"]);
+  // Bare, only what is known to be a source: not an account, an address, a character.
+  assert.deepEqual(cited("As @harbour [p. 3] has it, and @someone, me@harbour.org, https://x.org/@harbour", (id) => id === "harbour"), ["harbour | p. 3"]);
+  assert.deepEqual(readCitations("one\ntwo\r\n[@a]\n\n[@b,\n p. 2]").map(({ id, where, line }) => [id, where, line]), [["a", undefined, 3], ["b", "p. 2", 5]]);
+});
+
+test("what is no citation is not one: code, comments, front matter, a link, an escape", () => {
+  const none = ["`[@a]`", "``x ` [@a]``", "```\n[@a]\n```", "~~~md\n[@a]\n~~~", "<!-- [@a] -->", "---\ntitle: '[@a]'\n---\nText", "[@a](https://x.org)", "\\[@a]", "[\\@a]", "[a@b.org]", "[no\n\n@a]"];
+  for (const text of none) assert.deepEqual(readCitations(text), [], text);
+  assert.deepEqual(readCitations("a ` lone tick [@a]\n<!-- open [@b]").map(({ id }) => id), ["a", "b"]);
+});
+
+test("reading a large text made to be slow takes no more than its length", () => {
+  for (const piece of ["<!--", "[", "[@a", "`", "``` ", "@a-", "[@a;", "---\n"]) {
+    const text = piece.repeat(Math.floor(1_000_000 / piece.length));
+    const started = performance.now();
+    readCitations(text, () => true);
+    assert.ok(performance.now() - started < 5000, piece);
+  }
+});
+
+test("a text's citations say which source is there; a source's, which texts cite it, each by the source its own level sees", async (t) => {
+  const at = library(t);
+  put(at.channel, sourceRecordPath("tides"), source("tides"));
+  put(at.episode, "artifacts/brief.md", "Twice a day [@tides, p. 3], they say [@gone].");
+  put(at.episode, "output/copy.md", "[@tides]");
+  put(at.channel, "notes.md", "[@tides]");
+  const other = path.join(at.series, "episodes", "moon");
+  put(other, sourceRecordPath("tides"), source("tides", { title: "Another" }));
+  put(other, "brief.md", "[@tides]");
+
+  const text = await citationsRead(at.root, EPISODE, { path: "artifacts/brief.md" });
+  assert.deepEqual(text.texts[0].citations, [
+    { id: "tides", where: "p. 3", line: 1, there: true, title: "Title of tides" }, { id: "gone", line: 1, there: false },
+  ]);
+  assert.deepEqual(text.missing, ["gone"]);
+  const of = await citationsRead(at.root, EPISODE, { id: "tides" });
+  assert.deepEqual(of.texts.map((one) => [one.at.level, one.path]), [["channel", "notes.md"], ["episode", "artifacts/brief.md"]]);
+  assert.equal(of.source.at.level, "channel");
+  const level = await citationsRead(at.root, EPISODE);
+  assert.deepEqual([level.looked, level.missing, level.truncated], [1, ["gone"], false]);
+  for (const answer of [text, of, level]) assert.deepEqual(validateResearch("CitationsRead", answer), []);
+  await assert.rejects(citationsRead(at.root, EPISODE, { id: "never" }), /no source never/);
+  await assert.rejects(citationsRead(at.root, EPISODE, { path: "a.png" }), /not a text that cites/);
+});
+
+test("a reference-only picture is found by its record, and by its bytes anywhere in its project; a free one is not refused", (t) => {
+  const at = library(t);
+  const still = Buffer.from("a copyrighted frame");
+  const own = Buffer.from("my own photograph");
+  put(at.shot, "references/ferry.jpg", still);
+  put(at.shot, referenceRecordPath("ferry"), reference("ferry", still));
+  put(at.film, "references/mine.jpg", own);
+  put(at.film, referenceRecordPath("mine"), reference("mine", own, { use: "free", from: { kind: "own-file" } }));
+  put(at.film, "references/loose.jpg", "no record");
+  const copy = put(at.film, "assets/images/x.jpg", still);
+  const look = referenceLook(at.root, "tide");
+  assert.match(look.refusal(path.join(at.shot, "references/ferry.jpg")), /^ferry\.jpg is kept as a reference only: it is a frame of «A made-up film» \(D\. Rector, 1975\)/);
+  assert.match(look.refusal(copy, "assets/images/x.jpg"), /^assets\/images\/x\.jpg is kept as a reference only/);
+  for (const file of ["references/mine.jpg", "references/loose.jpg", "film.yaml", "not-there.jpg"]) assert.equal(look.refusal(path.join(at.film, file)), null, file);
+
+  // Edited in place since, or asked from another project: the record beside it still names it.
+  put(at.shot, "references/ferry.jpg", "touched up");
+  assert.ok(referenceLook(at.root, "tide").refusal(path.join(at.shot, "references/ferry.jpg")));
+  assert.ok(referenceLook(at.root, "lessons").refusal(path.join(at.shot, "references/ferry.jpg")));
+  // Reached through a link, it is the same picture.
+  fs.symlinkSync(path.join(at.shot, "references/ferry.jpg"), path.join(at.film, "assets/images/link.jpg"));
+  assert.ok(referenceLook(at.root, "tide").refusal(path.join(at.film, "assets/images/link.jpg")));
+  // A record that cannot be read lets nothing through.
+  put(at.shot, referenceRecordPath("ferry"), "{");
+  assert.match(referenceLook(at.root, "tide").refusal(path.join(at.shot, "references/ferry.jpg")), /record cannot be read/);
+});
+
+test("the project's records are read once for a whole piece of work", (t) => {
+  const at = library(t);
+  const still = Buffer.from("frame");
+  put(at.film, "references/ferry.jpg", still);
+  const record = put(at.film, referenceRecordPath("ferry"), reference("ferry", still));
+  const look = referenceLook(at.root, "tide");
+  const first = put(at.film, "assets/a.jpg", still);
+  assert.ok(look.refusal(first));
+  fs.rmSync(record);
+  assert.ok(look.refusal(put(at.film, "assets/b.jpg", still)));
+  assert.equal(referenceLook(at.root, "tide").refusal(first), null);
+});
+
+test("references say which pictures have no record", (t) => {
+  const at = library(t);
+  const still = Buffer.from("frame");
+  put(at.series, "references/ferry.jpg", still);
+  put(at.series, referenceRecordPath("ferry"), reference("ferry", still));
+  put(at.episode, "references/loose.png", "x");
+  put(at.episode, "references/broken.png", "x");
+  put(at.episode, referenceRecordPath("broken"), "{");
+  const answer = researchReferences(at.root, EPISODE);
+  assert.deepEqual(answer.references.map((found) => [found.reference.id, found.at.level, found.pictureThere]), [["ferry", "series", true]]);
+  assert.deepEqual(answer.unrecorded.map((one) => one.path), ["references/loose.png"]);
+  assert.deepEqual(answer.problems.map((p) => p.path), ["references/broken.reference.json"]);
+  assert.deepEqual(validateResearch("ResearchReferences", answer), []);
+});
+
+test("a folder of work says its project, a channel's source and a series among them", (t) => {
+  const at = library(t);
+  fs.mkdirSync(path.join(at.channel, "sources", "storm"), { recursive: true });
+  for (const dir of [at.channel, at.series, at.episode, path.join(at.channel, "sources", "storm")]) assert.deepEqual(projectOf(dir), { root: at.root, project: "lessons" }, dir);
+  for (const dir of [at.film, at.scene, at.shot]) assert.deepEqual(projectOf(dir), { root: at.root, project: "tide" }, dir);
+  assert.equal(projectOf(fs.mkdtempSync(path.join(at.root, "loose-"))), null);
+});
+
+test("a record written for a series or a channel keeps what it replaces, under the library's own locks", async (t) => {
+  const at = library(t);
+  for (const dir of [at.series, at.channel]) {
+    await placeOutputs(dir, [{ path: sourceRecordPath("a"), content: "one" }], { origin: "human" });
+    const [placed] = await placeOutputs(dir, [{ path: sourceRecordPath("a"), content: "two" }], { origin: "human" });
+    assert.ok(placed.previous);
+    assert.ok(fs.existsSync(path.join(dir, ".revisions")));
+    assert.ok(!fs.existsSync(path.join(dir, "journal")));
+    assert.ok(!fs.existsSync(path.join(dir, ".locks")));
+  }
+});

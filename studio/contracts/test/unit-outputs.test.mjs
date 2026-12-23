@@ -34,6 +34,8 @@ test("a folder of work says the library and the unit it is, at every level of th
   assert.deepEqual(whereUnitIs(path.join(film, "scenes", "010-shore")), { root, unit: { channel: "tide", series: "010-shore", episode: "_" } });
   assert.deepEqual(whereUnitIs(shot), { root, unit: { channel: "tide", series: "010-shore", episode: "010-sky" } });
   assert.deepEqual(whereUnitIs(path.join(root, "lessons", "sources", "storm")), { root, unit: null });
+  assert.deepEqual(whereUnitIs(path.join(root, "lessons", "series", "physics")), { root, unit: null });
+  assert.deepEqual(whereUnitIs(path.join(root, "lessons")), { root, unit: null });
   assert.deepEqual(whereUnitIs(path.join(root, "elsewhere")), { root: path.join(root, "elsewhere"), unit: null });
 });
 
