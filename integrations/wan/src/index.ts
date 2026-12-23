@@ -145,6 +145,7 @@ export default defineIntegration({
       unit: "budgeted",
       parameters,
       price: wanPrice,
+      modelRoles: { "from the opening picture": "clip-from-first-frame", "with a closing picture, or as a loop": "clip-between-frames" },
       async execute(params: WanParams, call: UnitToolCall) {
         const { signal, onUpdate, services } = call;
         const price = wanPrice(params);

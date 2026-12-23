@@ -359,6 +359,12 @@ interface ToolBase {
    * would refuse. Omitted, the studio answers that the cost is not known.
    */
   price?(params: any): PriceRequest | null;
+  /**
+   * For a tool that asks a model: the kind of work it asks for, by when it
+   * does ("with a closing picture"), in the names whoever hosts it gives those
+   * kinds. It says it, and nothing is chosen by it.
+   */
+  modelRoles?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -441,6 +447,7 @@ export function checkIntegration(value: unknown): string[] {
     }
     if (typeof tool.execute !== "function") problems.push(`${at}: execute must be a function`);
     if (tool.price !== undefined && typeof tool.price !== "function") problems.push(`${at}: price must be a function`);
+    if (tool.modelRoles !== undefined && !(isObject(tool.modelRoles) && Object.keys(tool.modelRoles).length > 0 && Object.values(tool.modelRoles).every(isText))) problems.push(`${at}: modelRoles must say a kind of work for each time it asks for one`);
     if (tool.unit !== undefined && tool.unit !== false && !UNIT_KINDS.includes(tool.unit as UnitKind)) problems.push(`${at}: unit must be true, "budgeted" or false`);
   });
   return problems;

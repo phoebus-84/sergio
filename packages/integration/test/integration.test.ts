@@ -53,3 +53,11 @@ test("the keys an integration reads are named, in upper case", () => {
   assert.match(checkIntegration({ ...valid, keys: "FAL_KEY" }).join("\n"), /keys must be a list of names/);
   assert.match(checkIntegration({ ...valid, keys: ["fal-key"] }).join("\n"), /a key is named in upper case letters, digits and _ \(FAL_KEY\), not "fal-key"/);
 });
+
+test("a tool says for which kind of work it asks a model, by when it does, or says nothing", () => {
+  const tool = { name: "pva_x", label: "X", description: "x", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) };
+  const problems = (modelRoles: unknown) => checkIntegration({ id: "x", version: "1.0.0", tools: [{ ...tool, modelRoles }] }).filter((p) => p.includes("modelRoles"));
+  assert.deepEqual(problems({ "from a picture": "some-work" }), []);
+  assert.deepEqual(problems(undefined), []);
+  for (const wrong of [{}, ["some-work"], "some-work", { "from a picture": "" }, { "from a picture": 3 }]) assert.equal(problems(wrong).length, 1, JSON.stringify(wrong));
+});
