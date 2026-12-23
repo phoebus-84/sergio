@@ -22,3 +22,4 @@ export {
   DEFAULT_WORKFLOW_INPUT_SUBFOLDER, DEFAULT_WORKFLOW_OUTPUT_PREFIX, DEFAULT_WORKFLOW_TIMEOUT_SECONDS, executionSecondsOf, resolveValues, runWorkflow, savedFiles,
 } from "./run.js";
 export type { RunWorkflowOptions, UploadedInput, WorkflowFile, WorkflowOutput, WorkflowRun } from "./run.js";
+export { modelProfileOf } from "./model-profiles.js";
