@@ -41,6 +41,9 @@ import {
   requirePrice,
   type EndpointProfile,
 } from "@av/fal-media";
+import { referenceGuide, type GuidedBy } from "./reference-guidance.js";
+import { workspaceOf } from "./workspace-target.js";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
@@ -113,7 +116,7 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".j
 /** What can be refused from a rig's parameters alone. */
 export interface RigAsk {
   rigId?: string; engine?: RigEngine; skeleton?: string; skeletonDescription?: string; skinning?: string;
-  imagePath?: string; fingers?: boolean; heightMeters?: number; clips?: string[]; inPlace?: boolean;
+  imagePath?: string; imageReferenceId?: string; fingers?: boolean; heightMeters?: number; clips?: string[]; inPlace?: boolean;
 }
 
 /** Refuses it: read by the tool and by pva_estimate_cost. */
@@ -127,13 +130,14 @@ export function checkRig(p: RigAsk): void {
     throw new Error(`${terms.label} has no skeleton "${p.skeleton}": it has ${terms.skeletons.join(", ")}`);
   }
   if (engine === "hyper3d") {
+    if (p.imagePath !== undefined && p.imageReferenceId !== undefined) throw new Error("one picture guides a skeleton: imagePath or imageReferenceId, not both");
     if (p.fingers !== undefined || p.heightMeters !== undefined) throw new Error("fingers and heightMeters are for engine meshy");
     if (p.inPlace !== undefined && !p.clips?.length) throw new Error("inPlace is for clips: name some");
     if (new Set(p.clips ?? []).size !== (p.clips ?? []).length) throw new Error("clips: the same clip is named twice");
     if (p.skeleton === "custom" && !p.skeletonDescription?.trim()) throw new Error("skeleton custom needs skeletonDescription: the body's anatomy and limbs in words");
     if (p.skeleton !== "custom" && p.skeletonDescription !== undefined) throw new Error("skeletonDescription is only for skeleton custom");
-  } else if (p.skeletonDescription !== undefined || p.skinning !== undefined || p.imagePath !== undefined) {
-    throw new Error("skeletonDescription, skinning and imagePath are for engine hyper3d");
+  } else if (p.skeletonDescription !== undefined || p.skinning !== undefined || p.imagePath !== undefined || p.imageReferenceId !== undefined) {
+    throw new Error("skeletonDescription, skinning, imagePath and imageReferenceId are for engine hyper3d");
   } else if (p.clips !== undefined || p.inPlace !== undefined) {
     throw new Error("clips are hyper3d's stock clips: meshy adds a walk and a run to every rig, and nothing by name");
   }
@@ -217,6 +221,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       skeletonDescription: Type.Optional(Type.String({ description: "hyper3d with skeleton custom: the body's anatomy and limbs in words" })),
       skinning: Type.Optional(StringEnum(HYPER3D_RIG.skinning as unknown as [string, ...string[]], { description: `hyper3d: core (weights held close to the joints; the default here, it tears less) or shell (the service's own default, smoother and looser)` })),
       imagePath: Type.Optional(Type.String({ description: "hyper3d: a picture of the character, episode-relative, to guide auto and custom skeletons" })),
+      imageReferenceId: Type.Optional(Type.String({ description: "Instead of imagePath: a reference picture of the character, by its id (pva_reference_pictures), the episode's own or its series' or channel's; in a film, its scene's or the film's" })),
       fingers: Type.Optional(Type.Boolean({ description: "meshy: rig the fingers" })),
       heightMeters: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 100, description: `meshy: about how tall the character is, in metres (default ${MESHY_RIG.defaultHeightMeters})` })),
       clips: Type.Optional(Type.Array(Type.String(), { maxItems: HYPER3D_RIG.maxClips, description: `hyper3d: stock clips to come with the rig, by id (pva_stock_clips lists them; up to ${HYPER3D_RIG.maxClips}, at no price of their own)` })),
@@ -276,12 +281,21 @@ export function registerRigTools(pi: ExtensionAPI): void {
       }
 
       let imageFull: string | null = null;
+      let imageReference: (GuidedBy & { path?: string }) | null = null;
+      let imageBytes: Buffer | null = null;
       if (params.imagePath !== undefined) {
         const imageGuard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!imageGuard.allowed) throw new Error(imageGuard.reason ?? `Image path rejected: ${params.imagePath}`);
         imageFull = imageGuard.resolved!;
         if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${params.imagePath}`);
         if (!IMAGE_TYPES[extname(imageFull).toLowerCase()]) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
+        imageReference = referenceLook(LIBRARY_ROOT, params.channel).reference(imageFull);
+      } else if (params.imageReferenceId !== undefined) {
+        const guide = await referenceGuide(LIBRARY_ROOT, workspaceOf(LIBRARY_ROOT, { channel: params.channel, series: params.series, episode: params.episode }), params.imageReferenceId);
+        if (!IMAGE_TYPES[extname(guide.file).toLowerCase()]) throw new Error(`Unsupported image type of the reference ${params.imageReferenceId}: ${extname(guide.file) || "no extension"} (png, jpg or webp)`);
+        imageFull = guide.file;
+        imageBytes = guide.bytes;
+        imageReference = { ...guide.reference, path: guide.path };
       }
 
       const config = await resolveConfig();
@@ -342,7 +356,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
               // The uploads are free and come first: if they fail, nothing was rigged.
               const modelUrl = await client.uploadFile({ bytes: sendBytes, fileName: `model${sendKind}`, contentType: MODEL_TYPES[sendKind]! }, signal);
               const imageUrl = imageFull
-                ? await client.uploadFile({ bytes: await readCheckedFile(dir, imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
+                ? await client.uploadFile({ bytes: imageBytes ?? await readCheckedFile(dir, imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
                 : undefined;
               spend.sending();
               const rigged = await client.submitAndWait({
@@ -419,6 +433,8 @@ export function registerRigTools(pi: ExtensionAPI): void {
         modelSha256,
         ...(rewritten ? { sent: "the FBX written again as a .glb, in Blender" } : {}),
         ...(params.imagePath !== undefined ? { imagePath: params.imagePath } : {}),
+        // Which reference-only picture guided it, when that is what the picture is (ADR-0095).
+        ...(imageReference ? { imageReference } : {}),
         ...settings,
         estimatedCost: { amount: terms.priceUsd, currency: "USD" },
         cost: result.cost,

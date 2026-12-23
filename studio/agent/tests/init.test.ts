@@ -70,6 +70,8 @@ describe("sergio init", () => {
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_budget_status");
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_report_issue");
     expect(settings.permissions.deny).toContain(`Edit(/${ROOT}/**)`);
+    // What research records of its pictures and sources is written by the studio's tools, and freed by a person.
+    for (const record of ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"]) expect(settings.permissions.deny).toContain(`Edit(/${realpathSync(join(studio, "library"))}/**/${record})`);
     expect(settings.permissions.additionalDirectories).toEqual([ROOT]);
     expect(settings.permissions.deny.some((rule: string) => rule.startsWith("Write("))).toBe(false);
     expect(out.stdout).toContain(`cd '${studio}'`);

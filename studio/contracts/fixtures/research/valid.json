@@ -1,0 +1,246 @@
+{
+  "ResearchSource": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ResearchSource",
+      "id": "tides-1884",
+      "type": "book",
+      "title": "On tides",
+      "author": "A. Reader",
+      "date": "1884",
+      "terms": "public domain",
+      "excerpt": "The sea came twice.",
+      "note": "The rhythm of the second act",
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "agent"
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ResearchSource",
+      "id": "harbour-page",
+      "type": "web-page",
+      "title": "The harbour",
+      "url": "https://example.org/harbour",
+      "date": "2024-05",
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "human"
+    }
+  ],
+  "ReferencePicture": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ReferencePicture",
+      "id": "night-ferry",
+      "use": "reference-only",
+      "useSetBy": "engine",
+      "file": {
+        "path": "references/night-ferry.jpg",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1200,
+        "mime": "image/jpeg",
+        "width": 1920,
+        "height": 1080
+      },
+      "from": {
+        "kind": "film",
+        "title": "A made-up film",
+        "director": "D. Rector",
+        "cinematographer": "C. Amera",
+        "year": 1975,
+        "pageUrl": "https://example.org/stills/1",
+        "provider": "made-up",
+        "itemId": "1"
+      },
+      "tags": [
+        "night"
+      ],
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "human"
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ReferencePicture",
+      "id": "night-ferry",
+      "use": "free",
+      "useSetBy": "human",
+      "file": {
+        "path": "references/night-ferry.jpg",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1200,
+        "mime": "image/jpeg",
+        "width": 1920,
+        "height": 1080
+      },
+      "from": {
+        "kind": "own-file",
+        "originalName": "IMG_1.jpg"
+      },
+      "tags": [
+        "night"
+      ],
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "human"
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ReferencePicture",
+      "id": "night-ferry",
+      "use": "reference-only",
+      "useSetBy": "agent",
+      "file": {
+        "path": "references/night-ferry.jpg",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1200,
+        "mime": "image/jpeg",
+        "width": 1920,
+        "height": 1080
+      },
+      "from": {
+        "kind": "film",
+        "title": "A made-up film",
+        "director": "D. Rector",
+        "cinematographer": "C. Amera",
+        "year": 1975,
+        "pageUrl": "https://example.org/stills/1"
+      },
+      "tags": [
+        "night"
+      ],
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "human"
+    }
+  ],
+  "ResearchSources": [
+    {
+      "sources": [
+        {
+          "at": {
+            "level": "episode",
+            "channel": "lessons",
+            "series": "physics",
+            "episode": "tides"
+          },
+          "path": "research/sources/tides-1884.json",
+          "revision": "0123456789abcdef",
+          "source": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "ResearchSource",
+            "id": "tides-1884",
+            "type": "book",
+            "title": "On tides",
+            "author": "A. Reader",
+            "date": "1884",
+            "terms": "public domain",
+            "excerpt": "The sea came twice.",
+            "note": "The rhythm of the second act",
+            "addedAt": "2026-01-10T10:00:00Z",
+            "addedBy": "agent"
+          }
+        }
+      ],
+      "problems": [
+        {
+          "at": {
+            "level": "channel",
+            "channel": "lessons"
+          },
+          "path": "research/sources/x.json",
+          "message": "cannot be read"
+        }
+      ]
+    }
+  ],
+  "ResearchReferences": [
+    {
+      "references": [
+        {
+          "at": {
+            "level": "episode",
+            "channel": "lessons",
+            "series": "physics",
+            "episode": "tides"
+          },
+          "path": "references/night-ferry.reference.json",
+          "revision": "0123456789abcdef",
+          "reference": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "ReferencePicture",
+            "id": "night-ferry",
+            "use": "reference-only",
+            "useSetBy": "engine",
+            "file": {
+              "path": "references/night-ferry.jpg",
+              "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 1200,
+              "mime": "image/jpeg",
+              "width": 1920,
+              "height": 1080
+            },
+            "from": {
+              "kind": "film",
+              "title": "A made-up film",
+              "director": "D. Rector",
+              "cinematographer": "C. Amera",
+              "year": 1975,
+              "pageUrl": "https://example.org/stills/1",
+              "provider": "made-up",
+              "itemId": "1"
+            },
+            "tags": [
+              "night"
+            ],
+            "addedAt": "2026-01-10T10:00:00Z",
+            "addedBy": "human"
+          },
+          "pictureThere": true
+        }
+      ],
+      "unrecorded": [
+        {
+          "at": {
+            "level": "episode",
+            "channel": "lessons",
+            "series": "physics",
+            "episode": "tides"
+          },
+          "path": "references/loose.png"
+        }
+      ],
+      "problems": []
+    }
+  ],
+  "CitationsRead": [
+    {
+      "texts": [
+        {
+          "at": {
+            "level": "episode",
+            "channel": "lessons",
+            "series": "physics",
+            "episode": "tides"
+          },
+          "path": "notes.md",
+          "citations": [
+            {
+              "id": "tides-1884",
+              "where": "p. 33",
+              "line": 3,
+              "there": true,
+              "title": "On tides"
+            },
+            {
+              "id": "gone",
+              "line": 4,
+              "there": false
+            }
+          ]
+        }
+      ],
+      "missing": [
+        "gone"
+      ],
+      "looked": 1,
+      "truncated": false
+    }
+  ]
+}
