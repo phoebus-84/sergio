@@ -51,6 +51,7 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pipeline tool-run.completed": "ToolRunCompleted",
   "pipeline tool-run.failed": "ToolRunFailed",
   "pipeline style.renewed": "StyleRenewed",
+  "pipeline pin.changed": "PinChanged",
   "review thread-created": "ThreadCreated",
   "review message-added": "MessageAdded",
   "review message-updated": "MessageUpdated",

@@ -5,7 +5,7 @@ export type GatewayEventDefinition =
   | "Connected" | "FileChanged" | "ArtifactWritten"
   | "StageStarted" | "StageCompleted" | "StageFailed" | "StageChanged" | "StageClaimLapsed" | "StageTakeSelected" | "ReviewRequested" | "ReviewAnswered" | "ReviewInvalidated"
   | "CutChanged" | "UnitManifestChanged" | "UnitControlChanged"
-  | "RenderStarted" | "RenderProgress" | "RenderCompleted" | "RenderFailed" | "StyleRenewed"
+  | "RenderStarted" | "RenderProgress" | "RenderCompleted" | "RenderFailed" | "StyleRenewed" | "PinChanged"
   | "ThreadCreated" | "MessageAdded" | "MessageUpdated" | "ThreadResolved" | "IntentReceived" | "IntentFailed"
   | "SessionEntry" | "SessionCreated" | "SessionClosed" | "PiStateChanged" | "UiRequest" | "PiStderr"
   | "ClaudeTurnStarted" | "ClaudeSessionReady" | "ClaudeMessage" | "ClaudeToolStarted"

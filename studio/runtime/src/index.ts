@@ -309,3 +309,4 @@ export const VERSION = "0.1.0";
 // studio's (avg-goz) one way to sign it.
 export { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
 export type { SheetOutcome, SheetReviewStatus } from "./sheet-review.js";
+export type { PinActor, PinGuards, PinRefusal, PinReport } from "./execution/index.js";

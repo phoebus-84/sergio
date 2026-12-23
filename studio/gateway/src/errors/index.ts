@@ -206,9 +206,10 @@ export function refuseCarried(
   root: string,
   error: { code: string; message: string; problems?: readonly unknown[] },
   details: Record<string, unknown> = {},
+  options: { retryable?: boolean } = {},
 ): FastifyReply {
   const problems = error.problems && error.problems.length > 0 ? { problems: error.problems } : {};
-  return refuse(reply, status, error.code, withoutLibraryPlace(error.message, root), withoutLibraryPlace({ ...problems, ...details }, root));
+  return refuse(reply, status, error.code, withoutLibraryPlace(error.message, root), withoutLibraryPlace({ ...problems, ...details }, root), options);
 }
 
 // ── Structured application error ─────────────────────────────────────────────

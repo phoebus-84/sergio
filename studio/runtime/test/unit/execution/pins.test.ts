@@ -299,3 +299,17 @@ describe("the style a unit reads (ADR-0054)", () => {
     expect((await states(svc)).downstream!.state).toBe("completed");
   });
 });
+
+describe("removing a pin (ADR-0099)", () => {
+  it("leaves the stages that read it stale until they run again, and says it was removed", async () => {
+    const { svc, source } = await setup();
+    await svc.addPin(REF, "review-chain", { id: "poesia", source: channelSource, usedBy: ["upstream"] });
+    await runChain(svc);
+    await writeFile(join(source, "takes.json"), '{"moved":true}');
+    const removed = await svc.removePin(REF, "review-chain", "poesia", "human", { by: { origin: "human" } });
+    expect(removed.ok && removed.value).toEqual({ ok: true, affected: ["upstream", "gated", "skilled", "attended", "downstream"] });
+    expect((await states(svc)).upstream).toEqual({ state: "stale", reason: '"upstream" is stale: source pin "poesia" was removed after it ran' });
+    await runChain(svc);
+    expect((await states(svc)).upstream!.state).toBe("completed");
+  });
+});

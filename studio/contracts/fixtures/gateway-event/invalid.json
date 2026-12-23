@@ -50,5 +50,7 @@
   {"name":"a stopped Codex turn that says its cost is known","definition":"AgentTurnCancelled","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costKnown","value":true}]},
   {"name":"a series made that does not say which","definition":"UnitCreated","base":1,"code":"oneOf","patch":[{"op":"replace","path":"/data/series","value":""}]},
   {"name":"an episode said made on the library's stream","definition":"UnitCreated","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/kind","value":"episode"}]},
-  {"name": "a decision fallen for a code there is not", "definition": "ReviewInvalidated", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/data/code", "value": "old"}]}
+  {"name": "a decision fallen for a code there is not", "definition": "ReviewInvalidated", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/data/code", "value": "old"}]},
+  {"name": "a pin changed in a way there is not", "definition": "PinChanged", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/data/change", "value": "copied"}]},
+  {"name": "a pin changed by nobody", "definition": "PinChanged", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/data/by"}]}
 ]

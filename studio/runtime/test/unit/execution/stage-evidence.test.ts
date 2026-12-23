@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -19,18 +19,23 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((r) => rm(r, { recursive: true, force: true })));
 });
 
-async function setup(evidence?: StageEvidence) {
+async function setup(evidence?: StageEvidence, operatorKey: string | null = "test-operator-key") {
   const root = await mkdtemp(join(tmpdir(), "exec-evidence-"));
   roots.push(root);
   for (const ref of [REF, OTHER]) await mkdir(join(root, ref.channel, "series", ref.series, "episodes", ref.episode), { recursive: true });
+  const pipelines = await reviewChainPipeline(roots);
   const svc = new ExecutionService({
     libraryRoot: root,
-    builtinPipelines: await reviewChainPipeline(roots),
+    builtinPipelines: pipelines,
     budget: { maySpend: async () => ok({ reserveId: "r", estimatedCost: 0 }) },
-    operatorKey: "test-operator-key",
+    operatorKey,
     ...(evidence ? { stageEvidence: evidence } : {}),
   });
-  return { root, svc };
+  const serviceWith = (key: string | null) => new ExecutionService({
+    libraryRoot: root, builtinPipelines: pipelines, budget: { maySpend: async () => ok({ reserveId: "r", estimatedCost: 0 }) },
+    operatorKey: key, ...(evidence ? { stageEvidence: evidence } : {}),
+  });
+  return { root, svc, serviceWith };
 }
 
 /** The episode REF follows its files: upstream done, gated awaiting the operator, the rest not said. */
@@ -69,5 +74,69 @@ describe("an episode whose stages follow its files", () => {
     const { svc } = await setup({ appliesTo: () => true, stages: async () => { throw new Error("bad spec"); } });
     const status = await svc.status(REF, "review-chain");
     expect(!status.ok && status.error.code).toBe("EVIDENCE_UNREADABLE");
+  });
+});
+
+describe("a decision on a stage of files (ADR-0099)", () => {
+  /** `gated` declares a person's review: its file is made, and what is decided on it is kept in the journal. */
+  const reviewed: StageEvidence = {
+    appliesTo: () => true,
+    stages: async () => ({ upstream: { state: "completed", reason: "made" }, gated: { state: "completed", reason: "written" }, downstream: { state: "completed", reason: "made" } }),
+    reviewed: (stageId) => (stageId === "gated" ? ["spec.json"] : null),
+  };
+  async function decided(decision: "approved" | "rejected" | null = "approved") {
+    const it = await setup(reviewed);
+    const dir = join(it.root, REF.channel, "series", REF.series, "episodes", REF.episode);
+    await writeFile(join(dir, "spec.json"), "one");
+    if (decision) {
+      const out = await it.svc.review(REF, "review-chain", "gated", { decision, principal: "operator", note: "read" });
+      expect(out.ok && out.value.status).toBe(decision);
+    }
+    const journal = join(dir, "journal", "events.jsonl");
+    const gated = async (svc = it.svc) => {
+      const status = await svc.status(REF, "review-chain");
+      if (!status.ok) throw new Error(status.error.message);
+      return Object.fromEntries(status.value.stages.map((s) => [s.stageId, s])) as Record<string, (typeof status.value.stages)[number]>;
+    };
+    return { ...it, dir, journal, gated };
+  }
+
+  it("marks nothing stale: what follows a changed file is read from the files", async () => {
+    const { journal } = await decided();
+    expect((await readFile(journal, "utf-8")).trim().split("\n").map((line) => JSON.parse(line).type)).toEqual(["approval-granted"]);
+  });
+
+  it("is told from a decision that does not hold for another reason, and from one this reader cannot verify", async () => {
+    const { journal, gated, serviceWith } = await decided();
+    expect((await gated(serviceWith(null))).gated).toMatchObject({ state: "awaiting_review", review: { state: "unverifiable" } });
+    expect((await gated(serviceWith("another-key"))).gated!.review).toMatchObject({ state: "invalid", reason: expect.stringContaining("signature") });
+    // A line written by hand: no signature, whatever it says of itself.
+    const line = JSON.parse((await readFile(journal, "utf-8")).trim());
+    delete line.data.signature;
+    await appendFile(journal, `${JSON.stringify(line)}\n`);
+    expect((await gated()).gated).toMatchObject({ state: "awaiting_review", stateReasonCode: "review", review: { state: "invalid" } });
+  });
+
+  it("signed for another episode is none of this one's, even on the same bytes", async () => {
+    const { journal, gated } = await decided();
+    const line = JSON.parse((await readFile(journal, "utf-8")).trim());
+    line.data.episode = "dentro-i-versi/short/explainer";
+    await writeFile(journal, `${JSON.stringify(line)}\n`);
+    expect((await gated()).gated!.review!.state).toBe("invalid");
+  });
+
+  it("is not guessed from a journal that cannot be read, nor taken into one", async () => {
+    const { svc, journal, gated } = await decided();
+    await appendFile(journal, "{ half a line\n");
+    expect((await gated()).gated).toMatchObject({ state: "awaiting_review", review: { state: "invalid", files: [] } });
+    const out = await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
+    expect(!out.ok && out.error.code).toBe("JOURNAL_UNREADABLE");
+  });
+
+  it("leaves a stage nobody decided on as its files show it, and one with no review without one", async () => {
+    const { gated } = await decided(null);
+    const stages = await gated();
+    expect(stages.gated).toMatchObject({ state: "completed", stateReason: "written", review: { state: "unreviewed" } });
+    expect([stages.upstream!.review, stages.downstream!.dependenciesMet]).toEqual([undefined, true]);
   });
 });

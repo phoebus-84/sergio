@@ -680,6 +680,43 @@
       "episodeSlug": "lighthouse/010-shore"
     }
   ],
+  "PinChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800131-131-k3x9qa",
+      "channel": "pipeline",
+      "type": "pin.changed",
+      "timestamp": "2026-12-10T10:02:00.000Z",
+      "data": {
+        "unit": "kitchen/basics/stock",
+        "pin": "poem",
+        "change": "made",
+        "affected": [],
+        "by": "human",
+        "episode": "stock"
+      },
+      "episodeSlug": "stock"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800132-132-k3x9qa",
+      "channel": "pipeline",
+      "type": "pin.changed",
+      "timestamp": "2026-12-10T10:02:00.000Z",
+      "data": {
+        "unit": "kitchen/basics/stock",
+        "pin": "poem",
+        "change": "renewed",
+        "affected": [
+          "takes",
+          "timeline"
+        ],
+        "by": "agent",
+        "episode": "stock"
+      },
+      "episodeSlug": "stock"
+    }
+  ],
   "ThreadCreated": [
     {
       "schema": "gateway-event/v1alpha1",

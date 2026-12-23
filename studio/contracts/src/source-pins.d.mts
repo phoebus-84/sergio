@@ -44,6 +44,8 @@ export declare function inventory(
   paths?: string[],
   options?: { hash?: (file: string) => Promise<string> },
 ): Promise<Record<string, InventoryEntry>>;
+/** The state a source is in now, from its files' paths, sizes and times; no file is read. */
+export declare function sourceState(dir: string): Promise<{ hash: string; files: number; bytes: number }>;
 /** Only files whose size or mtime moved are hashed. */
 export declare function verifyPin(
   pin: SourcePin,

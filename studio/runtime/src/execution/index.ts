@@ -10,3 +10,4 @@ export type {
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict, StageReviewReport,
   TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,
 } from "./types.js";
+export type { PinActor, PinGuards, PinRefusal, PinReport } from "./pins.js";

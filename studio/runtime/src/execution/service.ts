@@ -29,8 +29,8 @@ import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeD
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
-import { addPin, pinStaleness, renewPin, verifyPins } from "./pins.js";
-import type { PinActor, PinRefusal } from "./pins.js";
+import { addPin, describePins, pinStaleness, removePin, renewPin, verifyPins } from "./pins.js";
+import type { PinActor, PinGuards, PinRefusal, PinReport } from "./pins.js";
 import type { PinChange, SourcePin, SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { ok, err, type Result } from "../result.js";
 import { StageStateMachine, LeaseError, attemptsSinceLastSuccess } from "../engine/state-machine.js";
@@ -200,11 +200,11 @@ function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: M
   const marked = last((e) => e.type === "staleness-marked" &&
     ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id));
   if (marked > of("stage-completed") && marked > of("approval-granted")) {
-    const trigger = (events[marked]!.data as { trigger?: string } | undefined)?.trigger;
+    const { trigger, removed } = (events[marked]!.data ?? {}) as { trigger?: string; removed?: boolean };
     return {
       marked: true,
       reason: trigger?.startsWith("pin:")
-        ? `"${id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
+        ? `"${id}" is stale: source pin "${trigger.slice(4)}" was ${removed ? "removed" : "renewed"} after it ran`
         : `"${id}" is stale: an upstream stage changed after it ran`,
     };
   }
@@ -751,7 +751,7 @@ export class ExecutionService {
   /** Pin shared material for this episode (avg-7zp.5): inventory it and write source/pins/<id>.json. */
   async addPin(
     ref: EpisodeRef, pipeline: string,
-    input: { id: string; source: SourceRef; usedBy: string[]; paths?: string[] },
+    input: { id: string; source: SourceRef; usedBy: string[]; paths?: string[] } & Pick<PinGuards, "by" | "expectedSource">,
   ): Promise<Result<{ ok: true; pin: SourcePin } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
     const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
@@ -763,16 +763,30 @@ export class ExecutionService {
     return verifyPins(this.options.libraryRoot, ref, this.episodeDir(ref));
   }
 
+  /** Every pin of the episode as it is, and its source as it is now. Writes nothing. */
+  async describePins(ref: EpisodeRef): Promise<PinReport[]> {
+    return describePins(this.options.libraryRoot, ref, this.episodeDir(ref));
+  }
+
+  /** Take a pin away: the stages that read its source are to be done again (ADR-0099). */
+  async removePin(
+    ref: EpisodeRef, pipeline: string, id: string, actor: PinActor, guards: { by: NonNullable<PinGuards["by"]>; expectedHash?: string },
+  ): Promise<Result<{ ok: true; affected: string[] } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
+    const resolved = await this.resolve(pipeline, ref);
+    if (!resolved.ok) return resolved;
+    return ok(await removePin(ref, this.episodeDir(ref), resolved.value, { ...guards, id, actor }));
+  }
+
   /**
    * Accept a pinned source's current version: rewrite the inventory and journal
    * which stages must be redone. Any actor may: renewal hides nothing.
    */
   async renewPin(
-    ref: EpisodeRef, pipeline: string, id: string, actor: PinActor,
+    ref: EpisodeRef, pipeline: string, id: string, actor: PinActor, guards: PinGuards = {},
   ): Promise<Result<{ ok: true; changed: PinChange[]; affected: string[] } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
     const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
-    return ok(await renewPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { id, actor, now: this.now() }));
+    return ok(await renewPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { ...guards, id, actor, now: this.now() }));
   }
 
   /**
@@ -1744,7 +1758,7 @@ export class ExecutionService {
     if (changedUnder) {
       // What the journal says happened: a stage ran again (into other bytes,
       // or the same bytes of a stage that had been approved), or a pin was renewed.
-      const what = changedUnder.startsWith("pin:") ? `source pin "${changedUnder.slice(4)}" was renewed` : `"${changedUnder}" ran again`;
+      const what = changedUnder.startsWith("pin:") ? `source pin "${changedUnder.slice(4)}" was renewed or removed` : `"${changedUnder}" ran again`;
       const reason = `"${stageId}" cannot be completed: ${what} after "${stageId}" was claimed, so this work may rest on ` +
         `inputs that are no longer the ones it read; take "${stageId}" again`;
       if (!held()) return lapsed(open);

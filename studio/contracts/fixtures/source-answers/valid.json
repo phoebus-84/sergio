@@ -1,0 +1,232 @@
+{
+  "ChannelSources": [
+    {
+      "channel": "kitchen",
+      "sources": []
+    },
+    {
+      "channel": "kitchen",
+      "sources": [
+        {
+          "name": "harbour-at-dawn",
+          "title": "Harbour at dawn",
+          "status": "ready",
+          "procedure": "poem-source",
+          "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "files": 3,
+          "bytes": 5120
+        },
+        {
+          "name": "bare",
+          "title": null,
+          "status": null,
+          "procedure": null,
+          "problem": "no README.md: a source says what it holds and how to use it",
+          "hash": null,
+          "files": 0,
+          "bytes": 0
+        }
+      ]
+    }
+  ],
+  "UnitPins": [
+    {
+      "unit": "kitchen/basics/bread",
+      "pins": [
+        {
+          "id": "poem",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": {
+            "kind": "channel-source",
+            "name": "harbour-at-dawn"
+          },
+          "usedBy": [
+            "takes"
+          ],
+          "pinnedAt": "2026-12-10T10:00:00.000Z",
+          "files": 3,
+          "bytes": 5120,
+          "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "moved": false,
+          "changed": []
+        },
+        {
+          "id": "pictures",
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source": {
+            "kind": "episode",
+            "series": "basics",
+            "episode": "stock"
+          },
+          "usedBy": [
+            "takes"
+          ],
+          "pinnedAt": "2026-12-10T10:00:00.000Z",
+          "files": 3,
+          "bytes": 5120,
+          "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "moved": true,
+          "changed": [
+            {
+              "path": "assets/images/a.png",
+              "change": "modified"
+            },
+            {
+              "path": "assets/images/b.png",
+              "change": "added"
+            }
+          ],
+          "paths": [
+            "assets/images"
+          ]
+        },
+        {
+          "id": "broken",
+          "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "source": null,
+          "usedBy": [],
+          "pinnedAt": null,
+          "files": 0,
+          "bytes": 0,
+          "sourceHash": null,
+          "moved": false,
+          "changed": [],
+          "problem": "Unexpected end of JSON input"
+        }
+      ]
+    }
+  ],
+  "PinMade": [
+    {
+      "pin": {
+        "id": "poem",
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "kind": "channel-source",
+          "name": "harbour-at-dawn"
+        },
+        "usedBy": [
+          "takes"
+        ],
+        "pinnedAt": "2026-12-10T10:00:00.000Z",
+        "files": 3,
+        "bytes": 5120,
+        "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "moved": false,
+        "changed": []
+      }
+    }
+  ],
+  "PinRenewed": [
+    {
+      "pin": {
+        "id": "pictures",
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "kind": "episode",
+          "series": "basics",
+          "episode": "stock"
+        },
+        "usedBy": [
+          "takes"
+        ],
+        "pinnedAt": "2026-12-10T10:00:00.000Z",
+        "files": 3,
+        "bytes": 5120,
+        "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "moved": true,
+        "changed": [
+          {
+            "path": "assets/images/a.png",
+            "change": "modified"
+          },
+          {
+            "path": "assets/images/b.png",
+            "change": "added"
+          }
+        ],
+        "paths": [
+          "assets/images"
+        ]
+      },
+      "changed": [
+        {
+          "path": "assets/images/a.png",
+          "change": "removed"
+        }
+      ],
+      "affected": [
+        "pictures",
+        "timeline"
+      ]
+    },
+    {
+      "pin": {
+        "id": "poem",
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source": {
+          "kind": "channel-source",
+          "name": "harbour-at-dawn"
+        },
+        "usedBy": [
+          "takes"
+        ],
+        "pinnedAt": "2026-12-10T10:00:00.000Z",
+        "files": 3,
+        "bytes": 5120,
+        "sourceHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "moved": false,
+        "changed": []
+      },
+      "changed": [],
+      "affected": []
+    }
+  ],
+  "PinRemoved": [
+    {
+      "id": "poem",
+      "affected": [
+        "takes",
+        "timeline"
+      ]
+    }
+  ],
+  "PinMake": [
+    {
+      "source": {
+        "kind": "channel-source",
+        "name": "harbour-at-dawn"
+      },
+      "usedBy": [
+        "takes"
+      ]
+    },
+    {
+      "source": {
+        "kind": "episode",
+        "series": "basics",
+        "episode": "stock"
+      },
+      "usedBy": [
+        "pictures"
+      ],
+      "paths": [
+        "assets/images"
+      ],
+      "expectedSource": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "PinRenew": [
+    {},
+    {
+      "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedSource": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "PinRemoveQuery": [
+    {},
+    {
+      "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import type { StageState, RenderQuality } from "./library-answers";
 import type { Origin, JournalEvent } from "./journal-event";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 
 export type EventId = string;
 
@@ -282,6 +282,19 @@ export interface StyleRenewedData {
   unit: string;
   /** The style's target, as a person names it. */
   style: string;
+}
+
+export interface PinChangedData {
+  unit: UnitKey;
+  /** The pin's id. */
+  pin: string;
+  change: "made" | "renewed" | "removed";
+  /** The stages marked stale for it, until they run again; none for a pin just made. */
+  affected: string[];
+  /** Who asked, by the credential of the request. */
+  by: "human" | "agent";
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
 }
 
 export interface ThreadCreatedData {
@@ -754,6 +767,17 @@ export interface StyleRenewed {
   timestamp: Timestamp;
   data: StyleRenewedData;
   /** As data.unit. */
+  episodeSlug: string;
+}
+
+export interface PinChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "pin.changed";
+  timestamp: Timestamp;
+  data: PinChangedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
   episodeSlug: string;
 }
 

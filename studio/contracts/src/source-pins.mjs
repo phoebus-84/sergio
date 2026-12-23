@@ -92,7 +92,15 @@ export async function inventory(dir, paths, { hash = hashFile } = {}) {
     }
   };
   if (paths && paths.length > 0) {
-    for (const p of [...paths].sort()) await visit(join(dir, p), false);
+    for (const p of [...paths].sort()) {
+      // A path through a link would leave the source as surely as a link itself.
+      const parts = p.split("/").filter((part) => part && part !== ".");
+      for (let i = 1; i < parts.length; i += 1) {
+        const above = join(dir, ...parts.slice(0, i));
+        if ((await lstat(above)).isSymbolicLink()) throw new Error(`${toPosix(relative(dir, above))} is a symlink: a source cannot point outside itself`);
+      }
+      await visit(join(dir, p), false);
+    }
   } else {
     await visit(dir, true);
   }
@@ -121,6 +129,24 @@ async function currentPaths(dir, paths) {
   if (paths && paths.length > 0) for (const p of paths) await visit(join(dir, p), false);
   else await visit(dir, true);
   return found;
+}
+
+/**
+ * The state a source is in now, told without reading a file of it: how many
+ * files, how many bytes, and one hash of every file's path, size and time of
+ * change (ADR-0099). It moves exactly when `verifyPin` would look again, so a
+ * change of the source made after a person saw it is told from it; what the
+ * files hold is said by a pin's inventory alone.
+ */
+export async function sourceState(dir) {
+  const found = [...(await currentPaths(dir))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for (const [path, info] of found) {
+    hash.update(`${JSON.stringify([path, info.isSymbolicLink() ? "link" : "file", info.size, info.mtimeMs])}\n`);
+    bytes += info.size;
+  }
+  return { hash: hash.digest("hex"), files: found.length, bytes };
 }
 
 /**
