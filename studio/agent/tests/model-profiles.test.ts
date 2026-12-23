@@ -139,6 +139,15 @@ describe("the library's and a project's own workflows", () => {
 });
 
 describe("pva_list_models", () => {
+  it("says a price nobody knows is not known, and never gives an amount for it", async () => {
+    const { text, details } = await call({ provider: "atlas" });
+    expect(details.models.find((m) => m.id === "atlas:splats2Mesh")!.price).toEqual({ basis: "not-known", reason: expect.any(String) });
+    const lines = text.slice(text.indexOf("- atlas:splats2Mesh")).split("\n").slice(0, 3).join("\n");
+    expect(lines).toContain("price not known");
+    expect(lines).not.toMatch(/USD|free/);
+    for (const { price } of listModels(root).models) if ("amount" in price) expect(price.amount).toBeGreaterThan(0);
+  });
+
   it("answers what the gateway is answered, narrowed as asked, and writes nothing", async () => {
     file(`${LIBRARY}/broken.json`, "{");
     const { text, details } = await call({ output: "motion" });
