@@ -17,10 +17,13 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runContext, withRunContext, type RunContext } from "@studio/agent/src/run-context.ts";
+import { writeFiles } from "@studio/contracts/src/file-history.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { createFilm } from "@studio/film";
 import { registerErrorHandler } from "../src/errors/middleware.js";
+import { journalEdit } from "../src/journal/edits.js";
 import { registerJournalRoutes } from "../src/routes/journal.js";
 import { refuseChange, registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { TEXT_LIMIT } from "../src/lib/text-limit.js";
@@ -285,5 +288,50 @@ describe("the lines of one step share a correlation id (ADR-0084)", () => {
     expect((await newest()).event.correlationId).toMatch(/^[0-9a-f-]{36}$/);
     await upload({ "a.png": "b" }, { "x-correlation-id": "x".repeat(129) });
     expect((await newest()).event).not.toHaveProperty("correlationId");
+  });
+});
+
+describe("a tool's run in the history (ADR-0084, ADR-0085)", () => {
+  const units = [
+    { unit: { channel: "tide", series: "_", episode: "_" }, dir: "film" },
+    { unit: { channel: "lessons", series: "physics", episode: "tides" }, dir: "episode" },
+  ] as const;
+  const contexts: RunContext[] = [
+    { origin: "human", actor: "human", correlationId: "run_1" },
+    { origin: "agent", actor: "pi", correlationId: "run_2" },
+  ];
+
+  it("its files' lines carry the run's context as it is, and undo; its own line has no undo", async () => {
+    const made = await gateway();
+    const { app, root } = made;
+    for (const { unit, dir } of units) {
+      await writeFile(join(made[dir], "notes.md"), "before\n");
+      for (const context of contexts) {
+        await withRunContext(context, async () => {
+          const { origin, actor, correlationId } = runContext()!;
+          const result = await writeFiles({ root, unit, origin, writer: actor, correlationId }, [{ path: "notes.md", content: Buffer.from(`${correlationId}\n`) }]);
+          expect(result.outcome).toBe("written");
+        });
+        expect(await journalEdit(root, unit, {
+          type: "tool-run", data: { tool: "pva_x", origin: context.origin, outcome: "completed", correlationId: context.correlationId, params: {} },
+        })).toBe(true);
+      }
+      // Oldest first from the unit's own route, a film's spelled as a unit's too.
+      const res = await app.inject({ url: `/api/channels/${unit.channel}/series/${unit.series}/episodes/${unit.episode}/journal` });
+      expect(res.statusCode, res.body).toBe(200);
+      const page = res.json() as { events: Array<Entry["event"] & { actor: string }>; undo: Array<Undo | null>; malformed: number };
+      expect(validateJournalAnswer(JOURNAL_ROUTES["GET /api/channels/:channel/series/:series/episodes/:episode/journal"], page)).toEqual([]);
+      expect(page.malformed).toBe(0);
+      expect(page.undo).toHaveLength(page.events.length);
+      const said = page.events.map((event, i) => [event.type, event.actor, event.data.origin, event.correlationId ?? event.data.correlationId, page.undo[i]?.kind ?? null]);
+      expect(said.slice(-4)).toEqual([
+        ["file-changed", "human", "human", "run_1", "restore"], ["tool-run", "human", "human", "run_1", null],
+        ["file-changed", "pi", "agent", "run_2", "restore"], ["tool-run", "gateway", "agent", "run_2", null],
+      ]);
+    }
+    const res = await app.inject({ url: "/api/films/tide/journal" });
+    expect(validateJournalAnswer(JOURNAL_ROUTES["GET /api/films/:film/journal"], res.json())).toEqual([]);
+    const runs = (res.json().entries as Entry[]).filter((entry) => entry.event.type === "tool-run");
+    expect(runs.map((entry) => entry.undo)).toEqual([null, null]);
   });
 });
