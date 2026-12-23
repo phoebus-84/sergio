@@ -2,7 +2,12 @@
 // the script that installs it: only the models the batch's workflows declare,
 // each once, every problem said before a machine is started.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BUILT_IN_WORKFLOWS_DIR, DEFAULT_COMFYUI_REF, checkWorkflow, installPlan, installScript, launchArgsOf, listWorkflows, packName, type DeclaredWorkflow,
@@ -174,4 +179,24 @@ describe("installScript", () => {
     expect(() => installScript(plan, { comfyRef: "$(reboot)" })).toThrow(/not a full commit/);
     expect(installScript(plan, { sageAttention: false })).not.toContain("sageattention ");
   });
+});
+
+it("a model is downloaded over https at every hop, five of them, up to a size", async () => {
+  const script = installScript(installPlan([{ name: "pose", workflow: custom() }]), { comfyRef: COMFY_COMMIT });
+  const line = /\( ulimit -f 104857600 2>\/dev\/null; curl .* "\$3" \)/.exec(script)?.[0] ?? "";
+  expect(line).toContain(" --proto '=https' --proto-redir '=https' --max-redirs 5 --max-filesize 107374182400 ");
+  const dir = mkdtempSync(join(tmpdir(), "comfy-model-"));
+  const asked: string[] = [];
+  const server = createServer((req, res) => { asked.push(req.url!); if (req.url === "/moved") res.writeHead(302, { location: "/model" }); res.end("x"); });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const run = (command: string, path: string) => new Promise<number | null>((done) => spawn("bash", ["-c", command, "dl", "", "", `http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`], { env: { ...process.env, dest: join(dir, "m"), no_proxy: "127.0.0.1" }, stdio: "ignore" }).on("close", done));
+  try {
+    expect(await run(line, "/model")).toBe(1); // curl's own code for a protocol it may not speak
+    // The first hop let through, a redirect is still held.
+    expect(await run(line.replace("--proto '=https'", "--proto '=http'"), "/moved")).toBe(1);
+    expect(asked).toEqual(["/moved"]);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
