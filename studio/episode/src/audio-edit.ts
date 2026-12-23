@@ -16,7 +16,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quietestPoint, renderRecipe, scan, type Clip, type Master, type Recipe, type Track } from "@av/audio-edit";
 import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { EDIT_SUFFIX, PEAKS_SUFFIX, validateAudioEdit, type AudioEditPlacement, type AudioEditRecord } from "@studio/contracts/src/audio-edits.mjs";
@@ -344,7 +344,7 @@ export async function editAudio(dir: string, recipe: EditRecipe, options: { now?
     return a !== undefined && a === pieceOf.get(`${j.track}/${j.after}`);
   };
   return withStaging(dir, async (staging) => {
-    const outputPath = join(staging, basename(recipe.output.path));
+    const outputPath = join(staging, `made${extname(recipe.output.path)}`);
     const result = await renderRecipe(resolved, { root: dir, output: outputPath });
     const placements: AudioEditPlacement[] = result.placements.map((p) => {
       const take = clipTakes.get(`${p.track}/${p.clip}`) ?? roomOf.get(`${p.track}/${p.clip}`);

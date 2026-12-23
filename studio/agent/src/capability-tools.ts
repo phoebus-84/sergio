@@ -95,6 +95,9 @@ import {
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
 
+/** An episode as a person reads it. */
+const unitName = (unit: { channel: string; series: string; episode: string }) => `${unit.channel}/${unit.series}/${unit.episode}`;
+
 /** Run a process without blocking the event loop; resolves with its exit status and output. */
 function runProcess(command: string, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
@@ -550,7 +553,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const result = await withStaging(dir, async (staging) => {
         const made = await renderVectorAnimation({
           spec,
-          outputPath: join(staging, outputName),
+          outputPath: join(staging, `animation${extname(outputName)}`),
           renderScale: params.renderScale ?? 1,
           keepFrames: params.keepFrames ?? false,
           signal,
@@ -792,7 +795,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const sourcePath = join(imgDir, "source", fileName);
       written = await withStaging(dir, async (staging) => {
         const drawn = join(staging, `drawn.${result.extension}`);
-        const scaled = join(staging, fileName);
+        const scaled = join(staging, `scaled.${result.extension}`);
         writeFileSync(drawn, result.data);
         // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
         const normalized = await runProcess("ffmpeg", [
@@ -1196,7 +1199,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const outputPath = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "animation", outputName));
         await withStaging(dir, async (staging) => {
           const listFile = join(staging, "concat.txt");
-          const made = join(staging, outputName);
+          const made = join(staging, "joined.mp4");
           writeFileSync(listFile, concatText);
           const ffmpeg = spawnSync("ffmpeg", [
             "-y",
@@ -1658,7 +1661,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const cueSheet = await loadSoundCueSheet(cuesFull);
       const currentPath = join(dir, "output", "current.json");
-      return inTurn(currentPath, async () => {
+      return inTurn(currentPath, `the multitrack render of ${unitName(params)}`, async () => {
         const result = await composeMultitrackVideo({
           episodeDir: dir,
           videoPath: videoFull,
@@ -1765,7 +1768,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params) {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
-      const result = await inTurn(join(dir, "output", "current.json"), async () =>
+      const result = await inTurn(join(dir, "output", "current.json"), `the proposal of ${unitName(params)} as a reference`, async () =>
         proposeReference(dir, { episodeRef, referenceId: params.referenceId }));
       if (!result.ok) {
         return {
@@ -1801,7 +1804,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const dir = episodeDir(params.channel, params.series, params.episode);
         const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
         // Queued with pva_compose_video, which may rebuild the same file.
-        const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), async () =>
+        const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), `the timeline of ${unitName(params)}`, async () =>
           writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) }));
         const count = (id: string) => timeline.tracks.find((t) => t.id === id)?.items.length ?? 0;
         // The picture track is the lowest visual one: "scenes" from the legacy builder, "panels" from a compiler.
@@ -1924,7 +1927,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
             ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
-            queue: (episodeFolder, task) => inTurn(join(episodeFolder, "output", "current.json"), task),
+            turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, task),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
             onProgress(_ref, progress) {
               const line = bar(progress, Date.now());
@@ -1948,7 +1951,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             details: { ...only.render, rented: result.machines, plan: result.plan } as unknown as Record<string, unknown>,
           };
         }
-        return await inTurn(join(dir, "output", "current.json"), async () => {
+        return await inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)}`, async () => {
           if (signal?.aborted) throw new Error("cancelled");
           const bar = renderProgressBar(Date.now());
           const render = await renderEpisode(dir, {
@@ -2072,7 +2075,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
         // Queued with pva_compose_video, which may rewrite the timeline this shows.
-        const sheet = await inTurn(join(dir, "output", "current.json"), async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
+        const sheet = await inTurn(join(dir, "output", "current.json"), `the layout sheet of ${unitName(params)}`, async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
         const { report } = sheet;
         const lines = [
           `✅ layout sheet: ${report.frames.length} frames, ${report.sheet.columns}×${report.sheet.rows}, rules ${report.rules.source}`,
@@ -2113,7 +2116,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
-        const read = await inTurn(join(dir, "output", "current.json"), async () =>
+        const read = await inTurn(join(dir, "output", "current.json"), `the reading of ${unitName(params)}'s layout sheet`, async () =>
           recordSheetReading(dir, { episodeRef }, { problems: params.problems }));
         const text = read.decision === "approved"
           ? `✅ sheet approved by policy (${read.policy.from}): the render may use it\nreview: ${read.path}`

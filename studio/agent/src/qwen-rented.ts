@@ -300,7 +300,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
       const parts = new Map<string, string>();
       for (const c of checked) {
         const file = results.files.find((f) => f.name === c.line.sceneId)!;
-        const part = join(staging, `${c.line.sceneId}.wav`);
+        const part = join(staging, `${parts.size + 1}.wav`);
         parts.set(c.line.sceneId, part);
         const sink = createWriteStream(part);
         const got = await session.exec(`cat ${remoteOut}/${c.line.sceneId}.wav`, { stdout: sink, signal: session.signal });

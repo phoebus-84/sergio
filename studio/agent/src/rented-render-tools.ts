@@ -97,7 +97,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
           ...(params.estimateOnly ? { estimateOnly: true } : {}), ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
           remote: { configFile: hostsFile, machines },
           speedsFile: process.env.AVG_RENDER_SPEEDS || join(libraryRoot, ".render", "render-speeds.json"),
-          queue: (dir, task) => inTurn(join(dir, "output", "current.json"), task),
+          turn: (jobs, task) => inTurn(jobs.map((job) => join(job.dir, "output", "current.json")), `the render of ${jobs.map(({ ref }) => `${ref.channel}/${ref.series}/${ref.episode}`).join(", ")} on ${machine}`, task),
           ...(signal ? { signal } : {}), onLog: say,
           onProgress: (ref, p) => {
             const pct = Math.round(p * 100);

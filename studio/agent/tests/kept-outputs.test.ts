@@ -15,7 +15,9 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative } from "node:path";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
@@ -449,7 +451,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
   it("pva_kept_versions says what a unit keeps, per file, and removes nothing", async () => {
     const { ref, dir } = unitFor("episode");
     const none = await run("pva_kept_versions", { ...ref });
-    expect([none.said, none.result.details]).toEqual([expect.stringMatching(/keeps no earlier version/), { count: 0, bytes: 0, files: [] }]);
+    expect([none.said, none.result.details]).toEqual([expect.stringMatching(/keeps no earlier version/), { count: 0, bytes: 0, files: [], recovered: { count: 0, bytes: 0, oldest: null } }]);
     for (const prompt of ["one", "two", "three"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
     const kept = await run("pva_kept_versions", { ...ref });
     expect(kept.result.details).toMatchObject({ count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) });
@@ -509,10 +511,14 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       held.letGo();
       const made = await making;
       expect(made.result.isError).toBe(true);
-      const at = /it is kept at (\S+c1\.mp4)/.exec(made.said)?.[1];
-      expect(at, made.said).toContain(join(library, "_recovered", made.id));
+      const at = /it is kept at (\S+\/1\.mp4)/.exec(made.said)?.[1];
+      expect(at, made.said).toContain(join(dir, ".cache/recovered"));
       expect(readFileSync(at!, "utf-8")).toMatch(/made\.mp4/);
       expect(madeBy(dir, made.id)).toEqual([]);
+      // It is told to a person who asks what the unit keeps, so that they can clear it.
+      const told = await run("pva_kept_versions", { ...ref });
+      expect(told.result.details).toMatchObject({ count: 0, recovered: { count: 2, bytes: expect.any(Number), oldest: expect.any(String) } });
+      expect(told.said).toMatch(/2 files .* could not be put in place.*\.cache\/recovered/);
     } finally { held.back(); }
   }, 60_000);
 
@@ -559,15 +565,39 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     } finally { vi.stubGlobal("fetch", network.fetch); }
   }, 60_000);
 
-  it.each(EVERY)("two runs at once on one unit writing the same path: both are in the history, and what is left is one run's whole: %s", async (on) => {
-    const { ref, dir } = unitFor(on);
-    for (let round = 0; round < 5; round++) {
-      const [a, b] = await Promise.all(["one", "two"].map((prompt) => run("pva_generate_image", { ...ref, sceneId: "s1", prompt: `${prompt} ${round}` })));
-      expect([a!.result.isError, b!.result.isError], `${a!.said}\n${b!.said}`).toEqual([false, false]);
-      expect((await run("pva_check_provenance", { ...ref })).result.details).toMatchObject({ ok: true });
-      const names = new Map(journal(dir).filter((event) => event.type === "file-changed").map(({ data }) => [(data as { path: string }).path, (data as { revision: string }).revision]));
-      for (const [path, revision] of names) expect(tree(dir).get(path), path).toBe(revision);
+  /** Hold the first file put at `name` a while, so that whatever may come between does. */
+  function pauseAt(name: string, ms: number) {
+    const real = { link: fsp.link, rename: fsp.rename };
+    let met = false;
+    for (const call of ["link", "rename"] as const) {
+      fsp[call] = (async (from: string, to: string) => {
+        if (!met && basename(String(to)) === name) {
+          met = true;
+          await new Promise((resolve) => setTimeout(resolve, ms));
+        }
+        return real[call](from, to);
+      }) as typeof fsp.rename;
     }
+    syncBuiltinESMExports();
+    return () => { Object.assign(fsp, real); syncBuiltinESMExports(); };
+  }
+
+  it.each(EVERY)("two runs at once on one unit writing the same path: one step after the other, and the picture left has its own record: %s", async (on) => {
+    const { ref, dir } = unitFor(on);
+    // Held between its picture and its record, where another run would come if it could.
+    const back = pauseAt("s1.provenance.json", 300);
+    let drawn = 0;
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => (String(input) === PICTURE ? new Response(`picture ${(drawn += 1)}`) : network.fetch(input, init)));
+    try {
+      const order: string[] = [];
+      const [a, b] = await Promise.all(["one", "two"].map((prompt) => run("pva_generate_image", { ...ref, sceneId: "s1", prompt }, "human", undefined, () => order.push(prompt))));
+      expect([a!.result.isError, b!.result.isError], `${a!.said}\n${b!.said}`).toEqual([false, false]);
+      expect(order.filter((name, i) => name !== order[i - 1])).toHaveLength(2);
+      expect(order).toHaveLength(4);
+    } finally { back(); vi.stubGlobal("fetch", network.fetch); }
+    expect((await run("pva_check_provenance", { ...ref })).result.details).toMatchObject({ ok: true });
+    const names = new Map(journal(dir).filter((event) => event.type === "file-changed").map(({ data }) => [(data as { path: string }).path, (data as { revision: string }).revision]));
+    for (const [path, revision] of names) expect(tree(dir).get(path), path).toBe(revision);
   }, 60_000);
 
   it("a person's run during a run of the agent's on the same file: each its own step, by whom it was, and the later undone leaves the earlier", async () => {

@@ -28,6 +28,8 @@ export interface RunContext {
   signal?: AbortSignal | undefined;
   /** Told of each file the run changed, once it is. */
   placed?: ChangeBy["placed"];
+  /** Told of each file the run made and could not put in its unit, where it is kept. */
+  recovered?: ChangeBy["recovered"];
 }
 
 const storage = new AsyncLocalStorage<Readonly<RunContext>>();
@@ -57,10 +59,13 @@ export function runStep(): string | undefined {
  * tool hands to whatever writes for it. A step of its own when no run is in
  * progress: ask once in a call, and hand the same to all of it.
  */
-export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> & Pick<ChangeBy, "signal" | "placed"> {
+export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> & Pick<ChangeBy, "signal" | "placed" | "recovered" | "run"> {
   const run = storage.getStore();
+  const step = run?.correlationId ?? newStepId();
   return {
-    origin: run?.origin ?? "agent", writer: run?.actor ?? "pi", correlationId: run?.correlationId ?? newStepId(),
+    // A run's id is made by the host that runs it, never sent by a client: it can name a folder.
+    origin: run?.origin ?? "agent", writer: run?.actor ?? "pi", correlationId: step, run: step,
+    ...(run?.recovered ? { recovered: run.recovered } : {}),
     ...(run?.signal ? { signal: run.signal } : {}), ...(run?.placed ? { placed: run.placed } : {}),
   };
 }
