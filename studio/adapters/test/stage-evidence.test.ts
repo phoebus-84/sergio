@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { specEpisode } from "@studio/episode/testing";
@@ -35,5 +37,24 @@ describe("createStudioStageEvidence", () => {
     expect(evidence.appliesTo({ ref: REF, episodeDir: episode(), stageIds: ["script", "narration", "compose"] })).toBe(false);
     expect(evidence.appliesTo({ ref: REF, episodeDir: episode(), stageIds: [...SERIES, "subtitles"] })).toBe(false);
     expect(evidence.appliesTo({ ref: REF, episodeDir: episode(false), stageIds: SERIES })).toBe(false);
+  });
+});
+
+describe("vpr approve and reject, on an episode's spec (ADR-0099)", () => {
+  it("are the decision the gateway takes: the spec is read from its files, and the note is the person's", { timeout: 60_000 }, () => {
+    const episodeDir = episode();
+    const root = roots.at(-1)!;
+    writeFileSync(join(episodeDir, "pipeline.yaml"), "pipeline: series-production\n");
+    const key = join(root, ".operator-key");
+    writeFileSync(key, "test-operator-key", { mode: 0o600 });
+    const cli = createRequire(import.meta.url).resolve("@studio/runtime/cli");
+    const vpr = (...args: string[]) => {
+      const run = spawnSync("node", [cli, ...args, "--library", root, "--json"], { encoding: "utf-8", env: { ...process.env, AVG_HEADLESS: "", AVG_OPERATOR_KEY_FILE: key } });
+      return JSON.parse(run.stdout) as { status?: string; message?: string };
+    };
+    expect(vpr("approve", "sample/poetry/morning", "spec")).toMatchObject({ status: "approved" });
+    expect(vpr("reject", "sample/poetry/morning", "spec", "--note", "shorter")).toMatchObject({ status: "rejected" });
+    const lines = readFileSync(join(episodeDir, "journal", "events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line) as { type: string });
+    expect(lines.map(({ type }) => type)).toEqual(["approval-granted", "approval-rejected"]);
   });
 });
