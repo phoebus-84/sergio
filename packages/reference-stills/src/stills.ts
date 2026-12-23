@@ -4,14 +4,19 @@
 
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { ArchiveError, createHttp, extensionOf, imageSize, type HttpOptions } from "@av/archive-media";
+import { guardedFetch } from "@av/public-fetch";
 import { filmGrab } from "./film-grab.js";
-import { QUERY_FIELDS, type QueryField, type Still, type StillsProvider, type StillsQuery } from "./types.js";
+import { QUERY_FIELDS, type QueryField, type Still, type StillsHttp, type StillsProvider, type StillsQuery } from "./types.js";
 
 export const PROVIDERS: readonly StillsProvider[] = [filmGrab];
 
 /** A still is a picture to look at: larger than this is something else. */
 export const MAX_STILL_BYTES = 40 * 1024 * 1024;
+
+/** The most read of one answer. The largest seen is under 1 MB: ten films of film-grab.com, each with its page. */
+export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 export class StillsError extends Error {
   constructor(readonly code: "empty-query" | "provider-unknown" | "not-ready" | "no-provider" | "no-file" | "bad-answer" | "wrong-type", message: string) {
@@ -36,6 +41,8 @@ export interface StillsFound {
   asked: { provider: string; ignored: QueryField[] }[];
   /** Those not asked, and why. */
   notAsked: { provider: string; why: string }[];
+  /** What a provider says of its own answer. */
+  said: { provider: string; message: string }[];
   /** Those that failed: one failing never sinks the others. */
   errors: { provider: string; message: string }[];
 }
@@ -60,9 +67,60 @@ function checked(provider: StillsProvider, still: Still): Still {
   return { ...still, provider: provider.id };
 }
 
+interface Pace {
+  /** When the last request was answered, or failed. */
+  last: number;
+  queue: Promise<unknown>;
+}
+const monotonic = (): number => performance.now();
+/** Each site's, by the clock it is told by: the process's own is one for all. */
+const paces = new WeakMap<() => number, Map<string, Pace>>();
+
+/**
+ * A provider's own pace, one for every `createStills` of a process. What is
+ * asked of its site is asked one at a time (`inTurn`), and each request that
+ * leaves, a retry, a redirect and a picture among them (`fetch`), waits from
+ * when the one before was answered: when it was only asked for, it may still
+ * have been waiting for its connection. It connects only to public addresses.
+ */
+function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now = monotonic, sleep = delay }: HttpOptions) {
+  const sites = paces.get(now) ?? new Map<string, Pace>();
+  paces.set(now, sites);
+  const pace = sites.get(site) ?? { last: Number.NEGATIVE_INFINITY, queue: Promise.resolve() };
+  sites.set(site, pace);
+  const wait = async (): Promise<void> => {
+    while (pace.last + interval > now()) await sleep(pace.last + interval - now());
+  };
+  return {
+    fetch: (async (input, init) => {
+      await wait();
+      try {
+        return await (send ?? guardedFetch)(input, init);
+      } finally {
+        pace.last = now();
+      }
+    }) as typeof fetch,
+    /** The wait is here too, before the request's own time to be answered begins. */
+    inTurn: <T>(ask: () => Promise<T>): Promise<T> => {
+      const mine = pace.queue.then(wait).then(ask);
+      pace.queue = mine.catch(() => undefined);
+      return mine;
+    },
+  };
+}
+
 export function createStills(options: HttpOptions & { registry?: readonly StillsProvider[] }) {
   const { registry = PROVIDERS, ...httpOptions } = options;
-  const http = createHttp(httpOptions);
+  const shared = createHttp(httpOptions);
+  /** What a provider is asked with, and saved from: its own hosts and no other, wherever an answer sends it. */
+  const reaches = new Map(registry.map((provider) => {
+    const pace = provider.minIntervalMs ? paceOf(provider, Math.max(provider.minIntervalMs, httpOptions.minIntervalMs ?? 0), httpOptions) : null;
+    const http = pace ? createHttp({ ...httpOptions, fetch: pace.fetch }) : shared;
+    const inTurn = pace?.inTurn ?? (<T>(ask: () => Promise<T>) => ask());
+    const asking: StillsHttp = { userAgent: http.userAgent, json: (url, more) => inTurn(() => http.json(url, { ...more, allowedHosts: [...provider.hosts], maxBytes: MAX_ANSWER_BYTES })) };
+    const download = (url: string, file: string, maxBytes: number) => inTurn(() => http.download(url, file, { maxBytes, allowedHosts: [...provider.downloadHosts] }));
+    return [provider, { asking, download }] as const;
+  }));
   const isReady = (provider: StillsProvider): boolean => !provider.unverified?.length;
   const whyNot = (provider: StillsProvider): string => `${provider.label} cannot be asked yet. To be found out first: ${provider.unverified!.join("; ")}`;
 
@@ -82,7 +140,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
     async search(query: StillsQuery, { limit = 12, providers }: { limit?: number; providers?: readonly string[] } = {}): Promise<StillsFound> {
       const given = QUERY_FIELDS.filter((field) => query[field] !== undefined && String(query[field]).trim() !== "");
       if (given.length === 0) throw new StillsError("empty-query", `say what to look for: ${QUERY_FIELDS.join(", ")}`);
-      const found: StillsFound = { stills: [], asked: [], notAsked: [], errors: [] };
+      const found: StillsFound = { stills: [], asked: [], notAsked: [], said: [], errors: [] };
       const lists = await Promise.all((providers ? providers.map(providerOf) : registry).map(async (provider): Promise<Still[]> => {
         const sought = given.filter((field) => provider.searches.includes(field));
         if (!isReady(provider)) found.notAsked.push({ provider: provider.id, why: whyNot(provider) });
@@ -92,7 +150,10 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
           try {
             const most = Math.min(Math.max(Math.trunc(limit), 1), 50);
             const asked = Object.fromEntries(sought.map((field) => [field, query[field]])) as StillsQuery;
-            return (await provider.search(asked, { limit: most }, http)).slice(0, most).map((still) => checked(provider, still));
+            const { stills, said = [] } = await provider.search(asked, { limit: most }, reaches.get(provider)!.asking);
+            const held = stills.slice(0, most).map((still) => checked(provider, still));
+            found.said.push(...said.map((message) => ({ provider: provider.id, message })));
+            return held;
           } catch (error) {
             found.errors.push({ provider: provider.id, message: error instanceof Error ? error.message : String(error) });
           }
@@ -107,10 +168,10 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) throw new StillsError("bad-answer", `"${name}" is not a file name (letters, digits, _ -)`);
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
-      const still = checked(provider, await provider.item(id, http));
+      const still = checked(provider, await provider.item(id, reaches.get(provider)!.asking));
       if (!still.imageUrl) throw new StillsError("no-file", `${provider.label} ${id} names no picture`);
       const staged = join(dir, `${name}.download`);
-      const got = await http.download(still.imageUrl, staged, { maxBytes, allowedHosts: [...provider.downloadHosts] });
+      const got = await reaches.get(provider)!.download(still.imageUrl, staged, maxBytes);
       // The bytes say what it is, not the header: a 200 with a login page is not a still.
       const size = imageSize(staged);
       if (!size) {

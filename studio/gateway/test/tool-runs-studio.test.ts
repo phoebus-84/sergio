@@ -11,7 +11,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFilm, ingestFootage } from "@studio/film";
+import { filmGrabFetch } from "@av/reference-stills/testing";
+import { createFilm, createScene, createShot, ingestFootage } from "@studio/film";
 import { validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
 import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -20,6 +21,11 @@ import type { ToolRun } from "../src/contracts/types.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+
+// What is asked of a public site is asked by a fetch of its own, not the process's: here it is the fake below too.
+vi.mock("@av/public-fetch", async (original) => ({
+  ...(await original<typeof import("@av/public-fetch")>()), guardedFetch: ((url, init) => fetch(url, init)) satisfies typeof fetch,
+}));
 
 const EPISODE = "/api/channels/kitchen/series/basics/episodes/ep-one";
 const FILM = "/api/channels/tide/series/_/episodes/_";
@@ -33,6 +39,8 @@ let gateway: GatewayInstance;
 let operator: Record<string, string>;
 let sent: { url: string; body: Record<string, unknown> }[] = [];
 const elsewhere: string[] = [];
+/** What film-grab.com answered when it was recorded. */
+const filmGrab = filmGrabFetch();
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "gw-studio-tools-"));
@@ -52,6 +60,7 @@ beforeAll(async () => {
       return new Response(JSON.stringify({ images: [{ url: "https://cdn.example/out.png" }], seed: 7 }));
     }
     if (address.startsWith("https://cdn.example/")) return new Response(PNG);
+    if (address.startsWith("https://film-grab.com/")) return filmGrab(address);
     elsewhere.push(address);
     throw new Error(`unexpected fetch ${address}`);
   });
@@ -103,6 +112,33 @@ const tree = (): Record<string, string> => Object.fromEntries((readdirSync(libra
   .filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name)).sort()
   .map((file) => [file, createHash("sha256").update(readFileSync(file)).digest("hex")]));
+
+describe("a still of a film a person looks for (ADR-0095)", () => {
+  // The tool keeps a site's answers in the home folder: this one's own.
+  const home = process.env.HOME;
+  beforeAll(() => {
+    process.env.HOME = join(dir, "home");
+    createFilm(library, { slug: "cove", title: "Cove" });
+    createScene(library, { film: "cove", slug: "010-pier", title: "The pier" });
+    createShot(library, { film: "cove", scene: "010-pier", slug: "010-gull", title: "The gull", source: "generated" });
+  });
+  afterAll(() => { process.env.HOME = home; });
+
+  it.each([["an episode", EPISODE, "kitchen/series/basics/episodes/ep-one"], ["a film's shot", "/api/channels/cove/series/010-pier/episodes/010-gull", "cove/scenes/010-pier/shots/010-gull"]])("is found at film-grab and kept with its record, for %s, and is no material of it", async (_what, unit, folder) => {
+    const found = await done(unit, "pva_search_reference_pictures", { title: "1917", director: "Mendes", limit: 1 });
+    expect([found.state, found.error]).toEqual(["completed", null]);
+    const { stills, asked } = found.result!.details as { stills: { id: string; provider: string }[]; asked: unknown[] };
+    expect(asked).toEqual([{ provider: "film-grab", ignored: [] }]);
+    expect(stills).toEqual([expect.objectContaining({ provider: "film-grab", film: { title: "1917", director: "Sam Mendes", cinematographer: "Roger Deakins", year: 2019 }, pageUrl: "https://film-grab.com/2020/09/01/1917/" })]);
+    const saved = await done(unit, "pva_save_reference_picture", { provider: "film-grab", still: stills[0]!.id });
+    expect([saved.state, saved.error]).toEqual(["completed", null]);
+    const record = JSON.parse(readFileSync(join(library, folder, "references/1917-2019.reference.json"), "utf-8"));
+    expect(record).toMatchObject({ use: "reference-only", useSetBy: "engine", addedBy: "human", from: { provider: "film-grab", itemId: stills[0]!.id } });
+    const refused = await done(unit, "pva_generate_wan_video", { name: "a", prompt: "x", imagePath: record.file.path });
+    expect(refused).toMatchObject({ state: "failed", error: expect.stringMatching(/kept as a reference only: it is a frame of «1917»/) });
+    expect(elsewhere).toEqual([]);
+  });
+});
 
 describe("a picture a person makes", () => {
   it("takes the provider, model, shape and seed chosen, and says on the ledger that a person spent", async () => {
