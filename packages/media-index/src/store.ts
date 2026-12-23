@@ -28,6 +28,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
+import { atOnce, withPauses } from "./pauses.js";
 
 const FORMAT = 3;
 const HEAD = "index.json";
@@ -109,13 +110,17 @@ function readHead(dir: string): Head | null {
   return head as Head;
 }
 
-function readRows(dir: string, head: Head): Map<string, Row> {
+function* readRows(dir: string, head: Head): Generator<void, Map<string, Row>> {
   for (const file of [rowsFile(dir, head.generation), vectorsFile(dir, head.generation)]) own(dir, basename(file));
   const bytes = readFileSync(rowsFile(dir, head.generation));
   if (bytes.length < head.rowsBytes || statSync(vectorsFile(dir, head.generation)).size < head.slots * head.dimension * FLOAT) throw damaged();
   const rows = new Map<string, Row>();
-  for (const line of bytes.toString("utf-8", 0, head.rowsBytes).split("\n")) {
-    if (!line) continue;
+  let lines = 0;
+  for (let from = 0, to; from < head.rowsBytes; from = to + 1) {
+    to = bytes.indexOf(10, from);
+    if (to < 0 || to >= head.rowsBytes) throw damaged();
+    const line = bytes.toString("utf-8", from, to);
+    if (++lines % 64 === 0) yield;
     let change: Row | { drop: string };
     if (line.slice(0, 9) !== `${sumOf(line.slice(9))} `) throw damaged();
     try {
@@ -176,6 +181,15 @@ export class Store {
 
   /** The index of this model in `dir`, empty when there is none. */
   static open(dir: string, model: string, dimension: number): Store {
+    return atOnce(Store.opening(dir, model, dimension));
+  }
+
+  /** The same, giving the thread back as it reads. */
+  static load(dir: string, model: string, dimension: number, signal?: AbortSignal): Promise<Store> {
+    return withPauses(Store.opening(dir, model, dimension), signal);
+  }
+
+  private static *opening(dir: string, model: string, dimension: number): Generator<void, Store> {
     // Between reading index.json and its files a writer may have moved on to the next generation.
     for (let attempt = 0; ; attempt++) {
       const head = readHead(dir) ?? { format: FORMAT, model, dimension, generation: 0, slots: 0, rowsBytes: 0 };
@@ -190,7 +204,7 @@ export class Store {
         return new Store(dir, head, new Map());
       }
       try {
-        return new Store(dir, head, readRows(dir, head));
+        return new Store(dir, head, yield* readRows(dir, head));
       } catch (error) {
         if (!isMissing(error)) throw error;
         if (attempt >= 3) throw damaged();

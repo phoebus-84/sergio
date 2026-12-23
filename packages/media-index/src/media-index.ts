@@ -11,7 +11,8 @@ import type { Embedder } from "./embedder.js";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
 import { Store, type Row } from "./store.js";
 import { dot, meanDirection, normalised } from "./vectors.js";
-import { wordScores } from "./words.js";
+import { withPauses } from "./pauses.js";
+import { wordScoring } from "./words.js";
 
 export interface IndexedItem<Meta = unknown> {
   id: string;
@@ -85,6 +86,11 @@ export class MediaIndex<Meta = unknown> {
     return new MediaIndex<Meta>(Store.open(dir, embedder.model, embedder.dimension), embedder);
   }
 
+  /** The same as `open`, giving the thread back as it reads: for a thread that has others to answer. */
+  static async load<Meta = unknown>(dir: string, embedder: Embedder, signal?: AbortSignal): Promise<MediaIndex<Meta>> {
+    return new MediaIndex<Meta>(await Store.load(dir, embedder.model, embedder.dimension, signal), embedder);
+  }
+
   /** Delete the index in `dir`: it holds nothing the files do not. */
   static remove(dir: string): Promise<void> {
     return Store.remove(dir);
@@ -149,7 +155,7 @@ export class MediaIndex<Meta = unknown> {
     const [vector] = await this.embedder.text([text], options.signal ? { signal: options.signal } : {});
     const best = await this.best(rows, this.checked(vector!), options.signal);
     if (weight === 0) return this.hits(best.map((b) => ({ ...b, score: b.picture, words: null })), limit);
-    const words = wordScores(text, best.map(({ row }) => options.wordsOf?.(row as unknown as IndexedItem<Meta>) ?? row.words));
+    const words = await withPauses(wordScoring(text, best.map(({ row }) => options.wordsOf?.(row as unknown as IndexedItem<Meta>) ?? row.words)), options.signal);
     let low = Infinity, high = -Infinity;
     for (const { picture } of best) {
       low = Math.min(low, picture);
@@ -199,7 +205,13 @@ export class MediaIndex<Meta = unknown> {
       chosen.push({ ...near[next]!, score: most, words: null });
       if (chosen.length === limit) break;
       if (kept) {
-        for (const k of left) closest[k] = Math.max(closest[k]!, dot(kept[k]!, 0, kept[next]!));
+        await withPauses((function* () {
+          let weighed = 0;
+          for (const k of left) {
+            closest[k] = Math.max(closest[k]!, dot(kept[k]!, 0, kept[next]!));
+            if (++weighed % 512 === 0) yield;
+          }
+        })(), options.signal);
       } else {
         const [last] = await this.store.vectors([slots[next]!], options.signal);
         await this.store.scan(slots, (block, positions, from) => {
@@ -227,13 +239,15 @@ export class MediaIndex<Meta = unknown> {
     const pick = (k: number, apart: number | null): Pick<Meta> => ({ item: rows[k] as unknown as IndexedItem<Meta>, apart });
     if (rows.length === 1 || limit === 1) return [pick(0, null)];
     let pair: [number, number] = [0, 1], widest = -Infinity;
-    for (let a = 0; a < rows.length; a++) {
-      throwIfAborted(options.signal);
-      for (let b = a + 1; b < rows.length; b++) {
-        const apart = 1 - dot(vectors[a]!, 0, vectors[b]!);
-        if (apart > widest) [pair, widest] = [[a, b], apart];
+    await withPauses((function* () {
+      for (let a = 0; a < rows.length; a++) {
+        for (let b = a + 1; b < rows.length; b++) {
+          const apart = 1 - dot(vectors[a]!, 0, vectors[b]!);
+          if (apart > widest) [pair, widest] = [[a, b], apart];
+        }
+        yield;
       }
-    }
+    })(), options.signal);
     const picked = [pick(pair[0], null), pick(pair[1], widest)];
     const left = new Map(rows.map((_, k): [number, number] => [k, Math.min(...pair.map((p) => 1 - dot(vectors[k]!, 0, vectors[p]!)))]));
     for (const k of pair) left.delete(k);

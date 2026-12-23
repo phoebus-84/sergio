@@ -21,7 +21,7 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, ren
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
-import { MediaIndex, MediaIndexError, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
+import { MediaIndex, MediaIndexError, withPauses, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
 import { extractStill, probeFile } from "@av/video-composer";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaFound, MediaIndexRefreshed, MediaPicked, MediaPlace } from "@studio/contracts/bindings/ts/media-meaning.js";
@@ -491,35 +491,46 @@ interface Asked {
   behind: number;
 }
 
-function ask(root: string, unit: MediaUnit, embedder: Embedder, policy: LicencePolicy): Asked {
+/**
+ * What a question is asked of: the index, and what is there now of what it
+ * holds, or of `only` these. A person asks through the gateway, whose thread
+ * this is: it is given back every few milliseconds.
+ */
+async function ask(root: string, unit: MediaUnit, embedder: Embedder, { policy, signal }: { policy: LicencePolicy; signal?: AbortSignal }, only?: readonly string[]): Promise<Asked> {
   const project = unit.channel;
   const place = placeOfUnit(root, unit);
   const dir = indexDir(root, project);
-  const index = MediaIndex.open<Meta>(dir, embedder);
+  const index = await MediaIndex.load<Meta>(dir, embedder, signal);
   if (index.size === 0) throw new NotIndexed(`${project} has no index of what its media show: make it with pva_index_media_meaning`);
   const base = projectDir(root, project);
   const film = projectKind(root, project) === "film";
   const now = new Map<string, Source>();
   let behind = 0;
-  for (const clip of film ? readFootage(root, project).filter(hasPicture) : []) {
-    try {
-      const original = clipFile(root, base, clip);
-      const seen = seenNow(original);
-      const known = index.get(footageId(clip))?.meta;
-      if (known && sameAs(seen, known)) now.set(footageId(clip), footageSource(root, base, clip, original, known.hash, seen, policy));
-      else behind++;
-    } catch { /* not there, or not the film's: it is not answered, and a refresh says it */ }
-  }
-  for (const item of index.items()) {
-    if (!item.id.startsWith("held:")) continue;
-    const recordPath = item.id.slice("held:".length);
-    try {
-      const record = JSON.parse(readFileSync(inside(root, base, recordPath), "utf-8")) as MediaProvenance;
-      const source = heldSource(root, base, recordPath, record, film, policy);
-      if (source?.hash === item.meta.hash && sameAs(source.seen, item.meta)) now.set(item.id, source);
-      else behind++;
-    } catch { /* it or its record is gone or broken: it is not answered */ }
-  }
+  const wanted = only ? new Set(only) : null;
+  await withPauses((function* () {
+    for (const clip of film ? readFootage(root, project).filter(hasPicture) : []) {
+      yield;
+      if (wanted && !wanted.has(footageId(clip))) continue;
+      try {
+        const original = clipFile(root, base, clip);
+        const seen = seenNow(original);
+        const known = index.get(footageId(clip))?.meta;
+        if (known && sameAs(seen, known)) now.set(footageId(clip), footageSource(root, base, clip, original, known.hash, seen, policy));
+        else behind++;
+      } catch { /* not there, or not the film's: it is not answered, and a refresh says it */ }
+    }
+    for (const item of index.items()) {
+      if (!item.id.startsWith("held:") || (wanted && !wanted.has(item.id))) continue;
+      yield;
+      const recordPath = item.id.slice("held:".length);
+      try {
+        const record = JSON.parse(readFileSync(inside(root, base, recordPath), "utf-8")) as MediaProvenance;
+        const source = heldSource(root, base, recordPath, record, film, policy);
+        if (source?.hash === item.meta.hash && sameAs(source.seen, item.meta)) now.set(item.id, source);
+        else behind++;
+      } catch { /* it or its record is gone or broken: it is not answered */ }
+    }
+  })(), signal);
   return { index, dir, now, ...place, behind };
 }
 
@@ -577,7 +588,7 @@ const foundOf = (project: string, asked: Asked, { ids, alsoAt }: ReturnType<type
 
 /** The media nearest to a description, each once, with the instant that matched best. */
 export async function findByMeaning(root: string, unit: MediaUnit, embedder: Embedder, description: string, options: QuestionOptions & { wordsWeight?: number }): Promise<MediaFound> {
-  const asked = ask(root, unit, embedder, options.policy);
+  const asked = await ask(root, unit, embedder, options);
   const may = admitted(asked, options);
   const hits = await asked.index.byDescription(description, {
     ...may.filter, limit: options.limit ?? 10, wordsWeight: options.wordsWeight ?? 0, wordsOf: ({ id }) => asked.now.get(id)!.words,
@@ -588,7 +599,7 @@ export async function findByMeaning(root: string, unit: MediaUnit, embedder: Emb
 
 /** Media near one of them that do not repeat each other. */
 export async function findSimilar(root: string, unit: MediaUnit, embedder: Embedder, id: string, options: QuestionOptions & { at?: number; diversity?: number }): Promise<MediaFound> {
-  const asked = ask(root, unit, embedder, options.policy);
+  const asked = await ask(root, unit, embedder, options);
   if (!asked.now.has(id)) throw new NotIndexed(`"${id}" is not in the index of ${unit.channel}: ids are those pva_find_by_meaning answers`);
   const may = admitted(asked, options, id);
   const hits = await asked.index.like(id, {
@@ -602,7 +613,7 @@ export async function findSimilar(root: string, unit: MediaUnit, embedder: Embed
 export async function pickDifferent(
   root: string, unit: MediaUnit, embedder: Embedder, ids: readonly string[], limit: number, options: { policy: LicencePolicy; signal?: AbortSignal },
 ): Promise<MediaPicked> {
-  const asked = ask(root, unit, embedder, options.policy);
+  const asked = await ask(root, unit, embedder, options, ids);
   const missing = [...new Set(ids)].filter((id) => !asked.now.has(id));
   const picks = await asked.index.mostDifferent(ids.filter((id) => asked.now.has(id)), limit, options.signal ? { signal: options.signal } : {});
   return {

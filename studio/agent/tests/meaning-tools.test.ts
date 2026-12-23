@@ -3,6 +3,7 @@
 // colour and whose words are colours' names, and that counts what it reads.
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -576,6 +577,56 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
       expect((await run("pva_find_by_meaning", { ...asking, episode: "nobody", description: "red" })).details.message).toBe("there is no unit sample/one/nobody");
       expect((await run("pva_find_by_meaning", { channel: "sample", series: "one", description: "red" })).isError).toBe(true);
     });
+  });
+
+  it("does not hold the thread that asks while it reads what a channel holds", async () => {
+    const unit = join(root, "large", "series", "one", "episodes", "today");
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    for (const folder of ["assets/images", "artifacts/provenance"]) mkdirSync(join(unit, folder), { recursive: true });
+    const record = JSON.parse(readFileSync(film("assets", "images", "leaf.source.json"), "utf-8"));
+    const evidence = JSON.stringify({ id: "all" });
+    writeFileSync(join(unit, "artifacts/provenance", `${sha(evidence)}.json`), evidence);
+    for (let k = 0; k < 1200; k++) {
+      writeFileSync(join(unit, "assets/images", `p${k}.png`), `picture ${k}`);
+      writeFileSync(join(unit, "assets/images", `p${k}.source.json`), JSON.stringify({
+        ...record, file: { ...record.file, path: `assets/images/p${k}.png`, hash: `sha256:${sha(`picture ${k}`)}`, bytes: `picture ${k}`.length },
+        evidence: { path: `artifacts/provenance/${sha(evidence)}.json`, hash: `sha256:${sha(evidence)}` },
+      }));
+    }
+    let n = 0;
+    const embedder: Embedder = { model: "many@1", dimension: 256, pictures: async (files) => files.map(() => Float32Array.from({ length: 256 }, (_, k) => Math.sin(++n * (k + 1)))), text: async () => [new Float32Array(256).fill(1)] };
+    const run = toolsWith(() => embedder);
+    const asking = { channel: "large", series: "one", episode: "today" };
+    expect((await run("pva_index_media_meaning", asking)).details.items).toBe(1200);
+    const { hits } = (await run("pva_find_by_meaning", { ...asking, description: "leaf", limit: 50 })).details;
+    for (const [name, params] of [["pva_find_by_meaning", { description: "leaf" }], ["pva_find_similar_media", { id: hits[0].media.id, limit: 50 }]] as const) {
+      // The share of its time in which nobody else had the thread, at the best of three: a loaded machine adds to any one.
+      let share = 1;
+      for (let k = 0; k < 3; k++) {
+        let last = performance.now(), longest = 0, going = true;
+        const others = (): void => { longest = Math.max(longest, performance.now() - last); last = performance.now(); if (going) setImmediate(others); };
+        setImmediate(others);
+        const start = performance.now();
+        const { execute } = run.registered.get(name)!;
+        expect((await execute("call", { ...asking, ...params })).isError).toBeUndefined();
+        going = false;
+        share = Math.min(share, longest / (performance.now() - start));
+      }
+      expect(share, name).toBeLessThan(0.5);
+    }
+  }, 60_000);
+
+  it("tells a model that cannot run from one that is not installed, and advises an install only where it helps", async () => {
+    await toolsWith(() => new FakeEmbedder())("pva_index_media_meaning", { channel: "tide" });
+    const failing = async (code: "runtime-missing" | "runtime-failed") => {
+      const embedder = new FakeEmbedder();
+      embedder.text = async () => { throw new MediaIndexError("it did not load", code); };
+      return (await toolsWith(() => embedder)("pva_find_by_meaning", { channel: "tide", description: "red" })).details;
+    };
+    expect(await failing("runtime-missing")).toMatchObject({ code: "runtime-missing", message: expect.stringContaining("sergio meaning install") });
+    const failed = await failing("runtime-failed");
+    expect(failed).toMatchObject({ code: "runtime-failed", message: expect.stringContaining("start Sergio") });
+    expect(failed.message).not.toContain("install");
   });
 
   it("says, from a shot of a film, which media are the shot's", async () => {
