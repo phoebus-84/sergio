@@ -1,14 +1,22 @@
 // What still points at a kept version (ADR-0094), beside kept-pointers.mjs.
 
-/** A record is there, or may be, and cannot be read: nothing may be dropped. `record` is its path in the channel's or the film's folder. */
+/** A record is there, or may be, and cannot be read: nothing may be dropped. `record` is its path in the library; `records`, every one that is so for the same reason. */
 export declare class RecordUnreadable extends Error {
-  constructor(record: string, why: string, cause?: unknown);
+  constructor(record: string, why: string, more?: { cause?: unknown; records?: string[] });
   readonly code: "RECORD_UNREADABLE";
   readonly record: string;
+  readonly records: string[];
 }
 
 /** How many files and folders are looked at behind one link out of the library before the read stops, naming it. */
 export declare const MOST_OUTSIDE: number;
 
-/** Read every record of a channel or a film, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */
-export declare function keptPointers(root: string, project: string, options: { parseYaml: (text: string) => unknown; signal?: AbortSignal; most?: number }): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;
+/** The longest record read out of the library, in bytes. */
+export declare const MOST_OUTSIDE_BYTES: number;
+/** Which folder at the library's top a real path is in; null for one outside, and for the library itself. `library` is its real path. */
+export declare function topOf(library: string, real: string): string | null;
+/** The channels and films whose records can name a file of those in `about`: themselves, and every one with a link into one of these. */
+export declare function projectsAbout(root: string, about: Iterable<string>, signal?: AbortSignal): Promise<string[]>;
+
+/** Read every record of some channels and films, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */
+export declare function keptPointers(root: string, projects: readonly string[], options: { parseYaml: (text: string) => unknown; signal?: AbortSignal; most?: number; mostBytes?: number }): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;

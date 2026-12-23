@@ -80,7 +80,7 @@ is. They hold none, or nothing could ever go: those are the undos the person giv
 they say so. A `tool-run` line names files by path and no version.
 
 **No list of these is in the code.** Before the first version goes, every JSON and YAML file of
-the channel or the film is read, and any SHA-256 in one counts; so a record the engine gains is
+the channels and films that can name it (below) is read, and any SHA-256 in one counts; so a record the engine gains is
 heard without a line there. Told apart are only the journal, most of whose lines are past (the
 last approval of each stage, its last review unless a rejection, the last selection), and the
 character's release. A record that is there and cannot be read stops the run with nothing gone
@@ -88,15 +88,32 @@ character's release. A record that is there and cannot be read stops the run wit
 This spares some that nobody needs (an old render's report names its timeline), never one that
 somebody does. The answer says how many stay, and why.
 
+**Whose records are read: whoever's can name it.** A unit can be a link to one of another channel,
+and is then freed there. So the records read are those of the channel or film asked, of each that
+really holds a unit of the run, and of every other that has a link, of any kind and at any depth,
+into one of these: every channel and film of the library is looked through for links, and nothing
+else of it is read. The run holds each channel and film it drops files of, by where they really
+are, so that two names of one are one: taken in one order, and refused at once (`409 FILE_BUSY`)
+when another run has any, so no run waits for one that waits for it.
+
+**A unit out of the library is measured and never freed.** One whose real folder is in no folder
+of this library can be another library's: its locks are not held here, and its records are not all
+known. Asked itself, it is refused (`409 UNIT_ELSEWHERE`); below a film that is asked, it is left,
+and named in `skipped`. Each file of an answer whose unit is a link has the real `folder`.
+
+**The line is in the journal of the unit asked**, by whichever name. Of a link that is the real
+unit's one journal, so its history has it whoever asked. A run on a film writes in the film's
+alone, also when a shot of it is another film's; that shot's history marks each version that went,
+with its date, as every read does.
+
 **Links are followed, as every reader of a record follows them**, and what is behind one is told
-by looking, never by its name. A level's folder (a series, an episode, a scene, a shot) can be a
-link to anywhere, another disk among it, for the engine; so it is for what is freed and for what
-is read of it. Any other link out of the library is to a person's own folder, media on another
+by looking, never by its name. Any other link out of the library is to a person's own folder, media on another
 disk most of all, whose provenance and receipts are beside them: it is **read through** for the
-hashes it says, and nothing behind it is ever written or dropped, since what goes is found from
+hashes it says, and nothing behind it is ever dropped, since what goes is found from
 the units' own folders and never through such a link. Reading is bounded. A link stops the run,
 and is named, when it leads to a folder the library is in (`/` among them), to more than 100,000
-files and folders, to nothing (a disk that is off), or to what cannot be read. A character's
+files and folders, to one record of more than 64 MiB, to nothing (a disk that is off), or to what
+cannot be read. Every link to nothing is named at once, for a person to mend them together. A character's
 release is a folder of the character's, whichever file its manifest is, and holds what a link in
 it leads to, as its hash does; one whose path climbs out is refused. Tests hold the walk that
 reads to the one that frees on random films with links.

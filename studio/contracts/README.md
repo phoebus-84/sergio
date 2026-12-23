@@ -410,7 +410,7 @@ for it, and a model the `roles` it fits; no declaration has either.
 unit below it (`unitSpace`), and frees it for a person (`freeSpace`: with `dryRun`, what the
 same request would drop; a drop whose `origin` is not `human` throws). `sayLeftFreeing`
 writes the line of a run that was killed. `src/kept-pointers.mjs` reads what still points at
-a kept version, from every record of the channel or the film. What the routes and the
+a kept version, from every record of the channels and films that can name it. What the routes and the
 agent's two tools answer is held by `validateUnitSpace(definition, doc)` of
 `src/unit-space-answers.mjs`.
 

@@ -27,6 +27,8 @@ export interface KeptFile {
   /** When the one kept longest was kept: when the file stopped holding it, not when it was written. */
   oldest: string;
   newest: string;
+  /** Where its unit really is, when the unit is a link: the folder's path in the library, which can be another channel's; null when it is out of the library, where it is measured and never freed. Absent when the unit is at its address. */
+  folder?: string | null;
 }
 
 export interface NotMeasured {
@@ -115,11 +117,11 @@ export interface Spared {
 }
 
 export interface Skipped {
-  what: "keptVersions" | "mediaIndex";
+  what: "unit" | "keptVersions" | "mediaIndex";
   unit?: SpaceKey;
   path?: string;
-  /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why. Ask again. */
-  why: "busy" | "failed";
+  /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit` is a link out of the library, and is never freed from here. */
+  why: "busy" | "failed" | "elsewhere";
 }
 
 export interface SpaceFreed {
@@ -146,7 +148,7 @@ export interface SpaceFreed {
   };
   /** The versions that stay, by why. */
   spared: Spared[];
-  /** Always empty in a dry run, which waits for nothing. */
+  /** In a dry run, which waits for nothing, only the units that are `elsewhere`. */
   skipped: Skipped[];
   /** Null when they were not asked to go. */
   previews: {
@@ -172,7 +174,7 @@ export interface SpaceFreed {
   strays: Stray[];
 }
 
-export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE";
+export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE" | "UNIT_ELSEWHERE";
 
 export type SpaceRefusal = GatewayError & {
   error?: SpaceErrorCode;

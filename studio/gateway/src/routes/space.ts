@@ -18,7 +18,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { parse as parseYaml } from "yaml";
 import { RecordUnreadable } from "@studio/contracts/src/kept-pointers.mjs";
-import { FreeingUnderWay, freeSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
+import { FreeingUnderWay, UnitElsewhere, freeSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "../contracts/types.js";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -99,8 +99,9 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
     } catch (error) {
       if (error instanceof RecordUnreadable) {
         request.log.warn({ err: error }, "no space was freed: a record cannot be read");
-        return refuse(reply, 409, "RECORD_UNREADABLE", `${error.message}. Nothing more was dropped.`, { record: error.record });
+        return refuse(reply, 409, "RECORD_UNREADABLE", `${error.message}. Nothing more was dropped.`, { record: error.record, records: error.records });
       }
+      if (error instanceof UnitElsewhere) return refuse(reply, 409, "UNIT_ELSEWHERE", `${error.message}. Nothing was dropped.`, { unit: error.unit });
       if (!(error instanceof FreeingUnderWay)) throw error;
       return refuse(reply, 409, "FILE_BUSY", `${error.message}.`);
     }

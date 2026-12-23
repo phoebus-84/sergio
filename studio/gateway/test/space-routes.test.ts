@@ -191,22 +191,33 @@ describe("the route that frees space", () => {
     expect(MediaIndex.open(dir, embedder as never).size).toBe(0);
   });
 
-  it("an episode on another disk, by a link: the version its approval stands on stays; and a record out of reach stops the drop", async () => {
-    const { ask, write, dirs } = await ahead();
+  it("an episode that is a link: the version its approval stands on stays; a record out of reach stops the drop, and one on another disk is refused", async () => {
+    const { ask, write, dirs, root } = await ahead();
     await write(EPISODE, "a.md", "approved", "2", "3");
     const sha256 = createHash("sha256").update("approved").digest("hex");
     await appendJournalEvent(dirs[EPISODE]!, { type: "approval-granted", actor: "human", episode: { channel: "lessons", series: "physics", episode: "tides" }, data: { stageId: "script", binding: { inputs: [], outputs: [{ path: "a.md", sha256 }] } } });
-    const disk = scratch();
-    renameSync(dirs[EPISODE]!, join(disk, "tides"));
-    symlinkSync(join(disk, "tides"), dirs[EPISODE]!);
+    const store = join(root, "store");
+    mkdirSync(store);
+    renameSync(dirs[EPISODE]!, join(store, "tides"));
+    symlinkSync(join(store, "tides"), dirs[EPISODE]!);
     const freed = await ask("POST", `${EPISODE}/space/free`, { dryRun: false, keepLast: 1 });
     expect([freed.bytes, freed.spared.map(({ why }: { why: string }) => why)]).toEqual([0, ["last", "approval"]]);
     expect((await ask("GET", `${EPISODE}/revisions?path=a.md`)).revisions.map((one: { contentAvailable: boolean }) => one.contentAvailable)).toEqual([true, true]);
 
-    symlinkSync(join(disk, "not-there"), join(disk, "tides", "artifacts"));
+    const missing = ["artifacts", "assets"].map((name) => `lessons/series/physics/episodes/tides/${name}`);
+    for (const name of ["artifacts", "assets"]) symlinkSync(join(root, "not-there", name), join(store, "tides", name));
     const refused = await ask("POST", `${EPISODE}/space/free`, { dryRun: false, keepLast: 1 }, 409);
     expect(validateUnitSpace("SpaceRefusal", refused)).toEqual([]);
-    expect(refused).toMatchObject({ error: "RECORD_UNREADABLE", details: { record: "series/physics/episodes/tides/artifacts" }, message: expect.stringMatching(/is a link to what is not there/) });
+    expect(refused).toMatchObject({ error: "RECORD_UNREADABLE", message: expect.stringMatching(/not there/) });
+    expect([...refused.details.records].sort()).toEqual(missing);
+
+    const disk = scratch();
+    rmSync(dirs[EPISODE]!);
+    symlinkSync(disk, dirs[EPISODE]!);
+    const elsewhere = await ask("POST", `${EPISODE}/space/free`, { dryRun: true }, 409);
+    expect(validateUnitSpace("SpaceRefusal", elsewhere)).toEqual([]);
+    expect(elsewhere).toMatchObject({ error: "UNIT_ELSEWHERE", details: { unit: "lessons/physics/tides" } });
+    expect(JSON.stringify(elsewhere)).not.toContain(disk);
   });
 
   it("a gateway that stops ends a drop under way after its file, and the line says what went", async () => {
