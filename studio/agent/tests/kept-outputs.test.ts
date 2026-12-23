@@ -493,7 +493,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     for (const prompt of ["one", "two", "three"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
     const kept = await run("pva_kept_versions", { ...ref });
     expect(kept.result.details).toMatchObject({ keptVersions: { count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) } });
-    expect(kept.said).toMatch(/keeps 4 versions of 2 files/);
+    expect(kept.said).toMatch(/keeps 4 versions of 2 files.*Not counted here:.*channel's and the series' own files/s);
     expect((await run("pva_kept_versions", { ...ref })).result.details).toEqual(kept.result.details);
     const plan = await run("pva_plan_free_space", { ...ref, keepLast: 1, previews: true }, "agent");
     expect(plan.said).toMatch(/Nothing was dropped.*2 stay .*among the last.*2 stay .*too recently.*Only a person frees space/s);

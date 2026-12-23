@@ -59,6 +59,17 @@ const AGAIN = Object.freeze({
   recovered: { possible: false, how: "Tools made these and could not put them in place, some of them paid for: put back what is wanted from .cache/recovered/ and clear the rest by hand" },
 });
 
+/**
+ * What an answer's total leaves out, so that nobody shows it as all there is:
+ * the pieces of a cut are a film's, and only a channel has files in no unit.
+ */
+const NOT_MEASURED = Object.freeze({
+  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/): a render without them draws them again. They can be large" },
+  levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
+  otherCaches: { what: "otherCaches", why: "The rest of .cache/, such as what was measured of the media, and what a tool at work is making (.making/)" },
+});
+const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(level) ? "cutPieces" : "levelFiles"], NOT_MEASURED.otherCaches];
+
 // ── The units asked about ───────────────────────────────────────────────────
 
 const foldersIn = async (dir) => (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
@@ -174,7 +185,7 @@ async function measure(root, scope) {
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.turnRecords, answer.recovered], (one) => one.bytes) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.turnRecords, answer.recovered], (one) => one.bytes), notMeasured: notMeasured(scope.level) };
 }
 
 /**

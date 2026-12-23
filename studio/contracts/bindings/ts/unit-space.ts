@@ -29,10 +29,16 @@ export interface KeptFile {
   newest: string;
 }
 
+export interface NotMeasured {
+  what: "cutPieces" | "levelFiles" | "otherCaches";
+  /** What it is. A sentence a person reads. */
+  why: string;
+}
+
 export interface UnitSpace {
   unit: SpaceKey;
   level: SpaceLevel;
-  /** All of it together. The channel's index is counted whole for each of its episodes. */
+  /** All that is measured here together, which is not all the unit takes beside its files: `notMeasured` says what is left out, and is to be shown with it. The channel's index is counted whole for each of its episodes. */
   bytes: number;
   /** The earlier contents of the files, which undo, redo and restore put back. Bytes are the contents' sizes: a file system that shares blocks between copies may have less on disk. */
   keptVersions: {
@@ -71,6 +77,8 @@ export interface UnitSpace {
     oldest: string | null;
     again: Again;
   };
+  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any. */
+  notMeasured: NotMeasured[];
 }
 
 export interface SpaceFreeRequest {

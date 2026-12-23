@@ -125,8 +125,10 @@ somebody does. The answer says how many stay, and why.
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free
   less than is said.
-- Not measured and not freed: the pieces a cut was rendered from (`.cut/`), a channel's or a
-  series' own files' versions, which are in no unit, and what `.cache/recovered/` holds, some of
-  it paid for, which a person clears by hand.
+- Neither measured nor freed: the pieces a cut was rendered from (`.cut/`), a channel's or a
+  series' own files' versions, which are in no unit, and the engine's other caches. The read
+  says so itself (`notMeasured`), so that no window shows its total as the whole.
+- Measured and not freed: what `.cache/recovered/` holds, some of it paid for, which a person
+  clears by hand.
 - A run killed just before a gateway starts is said once its hold on the film lapses, some 35 s
   later.

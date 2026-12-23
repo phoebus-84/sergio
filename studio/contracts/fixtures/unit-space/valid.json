@@ -57,7 +57,17 @@
           "possible": false,
           "how": "Once dropped it cannot be put back"
         }
-      }
+      },
+      "notMeasured": [
+        {
+          "what": "cutPieces",
+          "why": "Not counted"
+        },
+        {
+          "what": "otherCaches",
+          "why": "Not counted"
+        }
+      ]
     },
     {
       "unit": "lessons/sources/harbour",
@@ -107,7 +117,17 @@
           "possible": false,
           "how": "Once dropped it cannot be put back"
         }
-      }
+      },
+      "notMeasured": [
+        {
+          "what": "levelFiles",
+          "why": "Not counted"
+        },
+        {
+          "what": "otherCaches",
+          "why": "Not counted"
+        }
+      ]
     }
   ],
   "SpaceFreed": [

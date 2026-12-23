@@ -47,6 +47,7 @@ export function describeSpace(space: UnitSpace): string {
     ...(mediaIndex.files > 0 ? [`The index of what the media of ${mediaIndex.of} show, one for all its units (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
+    "Not counted here:", ...space.notMeasured.map(({ why }) => `- ${why}`),
   ].join("\n");
 }
 
@@ -80,7 +81,7 @@ export function registerKeptTools(pi: ExtensionAPI): void {
     description:
       "What a unit takes on disk beside its files, a film with its scenes and shots: the earlier versions of its files (what is replaced or deleted is kept, whatever its size, so that it can be put back), " +
       "how many, their bytes, and for each file its versions and when the oldest and the newest were kept; the editor's previews; the index media are found by; the records of the agent's turns; " +
-      "and the files tools made and could not put in place. Says of each whether it can be made again, and what that costs. Reads only: it removes nothing.",
+      "and the files tools made and could not put in place. Says of each whether it can be made again, and what that costs; and what it does not count. Reads only: it removes nothing.",
     parameters: Type.Object({ ...WORKSPACE_PARAMS }),
     async execute(_id, params) {
       const root = libraryRoot();

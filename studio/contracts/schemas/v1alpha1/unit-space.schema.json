@@ -78,6 +78,28 @@
         }
       }
     },
+    "NotMeasured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "why"
+      ],
+      "properties": {
+        "what": {
+          "enum": [
+            "cutPieces",
+            "levelFiles",
+            "otherCaches"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What it is. A sentence a person reads."
+        }
+      }
+    },
     "UnitSpace": {
       "type": "object",
       "additionalProperties": false,
@@ -89,7 +111,8 @@
         "previews",
         "mediaIndex",
         "turnRecords",
-        "recovered"
+        "recovered",
+        "notMeasured"
       ],
       "description": "`GET {unit}/space`: what the unit and every unit below it take, beside their files.",
       "properties": {
@@ -102,7 +125,7 @@
         "bytes": {
           "type": "integer",
           "minimum": 0,
-          "description": "All of it together. The channel's index is counted whole for each of its episodes."
+          "description": "All that is measured here together, which is not all the unit takes beside its files: `notMeasured` says what is left out, and is to be shown with it. The channel's index is counted whole for each of its episodes."
         },
         "keptVersions": {
           "type": "object",
@@ -268,6 +291,14 @@
               "$ref": "#/$defs/Again"
             }
           }
+        },
+        "notMeasured": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/NotMeasured"
+          },
+          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any."
         }
       }
     },

@@ -103,6 +103,9 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   assert.ok(Math.abs(Date.parse(all.keptVersions.oldest) - Date.now()) < 60_000);
   assert.deepEqual([all.previews, all.mediaIndex, all.turnRecords, all.recovered].map(({ files, bytes, again }) => [files, bytes, again.possible]), [[2, 6, true], [2, 11, true], [1, 2, false], [1, 5, false]]);
   assert.equal(all.bytes, 5 + 6 + 11 + 2 + 5);
+  // The total is not all there is, and says what it leaves out.
+  assert.deepEqual(all.notMeasured.map(({ what }) => what), ["cutPieces", "otherCaches"]);
+  assert.deepEqual((await unitSpace(at.root, EPISODE)).notMeasured.map(({ what }) => what), ["levelFiles", "otherCaches"]);
   const shot = await unitSpace(at.root, SHOT);
   assert.deepEqual([shot.level, shot.keptVersions.count, shot.previews.files, shot.mediaIndex.of], ["shot", 2, 1, "tide"]);
   assert.equal(await unitSpace(at.root, { ...SHOT, episode: "none" }), null);
