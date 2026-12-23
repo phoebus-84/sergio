@@ -59,11 +59,13 @@ function makeId(when, revision) {
  * Snapshot a file's current content before it is overwritten or deleted,
  * whatever its size and type (ADR-0084).
  *
- * Copied on disk, never read into memory: a reflink where the file system
- * has one, which costs no space until one of the two changes, and a streamed
- * copy where it does not. The copy is what is hashed, so an id says the bytes
- * that were kept; it has its id only once whole, and a copy that fails
- * throws, for the caller not to change a file it could not keep.
+ * Kept without being copied where it can be (`keep`), and never read into
+ * memory. What is kept is what is hashed, so an id says the bytes that were
+ * kept; it has its id only once whole, and a file that cannot be kept throws,
+ * for the caller not to change it.
+ *
+ * Only for a file about to be replaced or taken away, by a rename: until it
+ * is, what is kept may be the file itself under a second name.
  *
  * Returns null when there is nothing to snapshot, which is the normal case for
  * a file being created for the first time.
@@ -84,7 +86,7 @@ export async function recordRevision(places, absPath, reason = "edit") {
 
   const copy = temporaryFor(path.join(store, "keeping"));
   try {
-    await fs.copyFile(absPath, copy, fs.constants.COPYFILE_FICLONE);
+    await keep(absPath, copy, stat, store);
     const revision = await revisionOfFile(copy);
     const id = makeId(stat.mtime, revision);
     const meta = {
@@ -105,6 +107,38 @@ export async function recordRevision(places, absPath, reason = "edit") {
     return meta;
   } finally {
     await fs.rm(copy, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Give what is at `file` a second place, `to`, for the least it costs: a
+ * reflink, where the file system has them; else a hard link, since a change
+ * replaces a file by a rename and so leaves the old one, whole, to its other
+ * name; else a copy (another file system, or one with no hard links).
+ *
+ * A file that has another name already is copied: whoever has the other name
+ * can write through it, and what is kept must not change. One such name can
+ * be a store's own, left by a change that kept the file and was stopped
+ * before it replaced it; the file may have been written in place since, and
+ * then the store's name says bytes that are nowhere: it goes.
+ */
+async function keep(file, to, stat, store) {
+  if (await fs.copyFile(file, to, fs.constants.COPYFILE_FICLONE_FORCE).then(() => true, () => false)) return;
+  await fs.rm(to, { force: true });
+  if (stat.nlink === 1 && (await fs.link(file, to).then(() => true, () => false))) return;
+  await fs.copyFile(file, to);
+  if (stat.nlink > 1) await dropChanged(store, stat);
+}
+
+/** Take from a store the names that are `stat`'s file itself and no longer hold what they say. */
+async function dropChanged(store, stat) {
+  for (const name of await fs.readdir(store)) {
+    if (!/__[0-9a-f]{16}$/.test(name)) continue;
+    const at = path.join(store, name);
+    const kept = await fs.lstat(at).catch(() => null);
+    if (kept?.ino !== stat.ino || kept.dev !== stat.dev || name.endsWith(`__${await revisionOfFile(at)}`)) continue;
+    await fs.rm(at, { force: true });
+    await fs.rm(`${at}.meta.json`, { force: true });
   }
 }
 
@@ -169,4 +203,43 @@ export async function revisionFile(
     if (stat?.isFile()) return { file, size: stat.size };
   }
   return null;
+}
+
+// ── What the kept contents take ─────────────────────────────────────────────
+
+const META = ".meta.json";
+
+/**
+ * How much a level's store holds: per file, how many earlier contents, their
+ * bytes, and the dates of the oldest and the newest; and all of them. Only
+ * read: nothing here removes any (ADR-0088). The dates are the contents' own
+ * (when each was written, as its id says), not when each was replaced. Bytes
+ * are the contents' sizes: a file system that shares blocks between copies
+ * may have less on disk. A content whose record alone was kept is not counted.
+ */
+export async function keptVersions(levelDir) {
+  const store = path.join(path.resolve(levelDir), REVISIONS_DIR);
+  const files = [];
+  const walk = async (dir, names) => {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+      throw error;
+    });
+    const kept = [];
+    const there = new Set(entries.map((entry) => entry.name));
+    for (const entry of entries) {
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
+      else if (entry.isFile() && there.has(`${entry.name}${META}`)) {
+        const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
+        const meta = await fs.readFile(path.join(dir, `${entry.name}${META}`), "utf-8").then(JSON.parse).catch(() => null);
+        if (stat && typeof meta?.createdAt === "string") kept.push({ bytes: stat.size, at: meta.createdAt });
+      }
+    }
+    if (kept.length === 0) return;
+    const dates = kept.map((one) => one.at).sort();
+    files.push({ path: names.join("/"), count: kept.length, bytes: kept.reduce((sum, one) => sum + one.bytes, 0), oldest: dates[0], newest: dates.at(-1) });
+  };
+  await walk(store, []);
+  files.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+  return { count: files.reduce((sum, one) => sum + one.count, 0), bytes: files.reduce((sum, one) => sum + one.bytes, 0), files };
 }
