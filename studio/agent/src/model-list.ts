@@ -24,10 +24,9 @@ import { modelProfiles as falModels } from "@av/fal-media";
 import { modelProfiles as atlasModels } from "@av/worldlabs-atlas";
 import { validateModelProfile, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
 import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
-import { COMFYUI_CONFIG_RELATIVE } from "./comfyui-speech.js";
-import { comfyUiWorkflows, workflowDefaults } from "./comfyui-workflows.js";
-import { readAtlasSettings } from "./location-tools.js";
-import { VOICE_MODELS } from "./qwen-rented.js";
+import { readAtlasSettings } from "./atlas-settings.js";
+import { COMFYUI_CONFIG_RELATIVE, comfyUiWorkflows, workflowDefaults } from "./comfyui-library.js";
+import { VOICE_MODELS } from "./voice-package.js";
 
 // ── The local voice ────────────────────────────────────────────────────────
 // Its package is Python, so what it exports is data: a catalogue of

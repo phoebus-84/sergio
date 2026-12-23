@@ -57,10 +57,11 @@ import {
   placed, posedFrame, posedImages2SplatsBody, modelProfiles as atlasModels, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
-  type MeshTexture, type OperatorCredits, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
+  type MeshTexture, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
 } from "@av/worldlabs-atlas";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
 import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
@@ -74,6 +75,7 @@ import { type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
+export { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings };
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
 export const LOCATION_SPLAT_TOOL = "pva_location_splat";
@@ -106,8 +108,6 @@ function placeModel(libraryRoot: string, tool: string, film: string, call?: { fr
   return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), runs: atlasHere });
 }
 
-/** The operator's account, as far as it is not a secret: beside the other providers' files. */
-export const ATLAS_SETTINGS_RELATIVE = join(".render", "worldlabs-atlas.json");
 export const ATLAS_PROVIDER = "worldlabs-atlas";
 /** Atlas's own limits: 1 to 64 pictures in a posing; about 1,500 target cameras in a render with eight context frames, refused there when too many. */
 export const LOCATION_LIMITS = { pictures: POSED_PICTURES.max, views: 1500 } as const;
@@ -118,7 +118,7 @@ export const VIEW_SIZES = ATLAS_TARGET_SIZES.map(([width, height]) => `${width}x
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PICTURE_TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
-const DEFAULT_MAX_WAIT_MINUTES = 45;
+
 const HEARTBEAT_MS = 15_000;
 const DEFAULT_SIZE = VIEW_SIZES[0];
 const gridOf = (size: string) => size.split("x").map(Number) as [number, number];
@@ -128,43 +128,6 @@ const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 // ── The operator's settings ─────────────────────────────────────────────────
-
-export interface AtlasSettings {
-  /** The plan the key belongs to, as the operator states it: the API does not say. */
-  plan: "paid" | "free" | null;
-  /** Prices from the account's rate card, in credits. */
-  credits: OperatorCredits;
-  maxWaitMinutes: number;
-  /** What in the file could not be used. */
-  problems: string[];
-}
-
-/** library/.render/worldlabs-atlas.json, or what holds without it. Never throws: a broken file is said, not fatal. */
-export function readAtlasSettings(libraryRoot: string): AtlasSettings {
-  const settings: AtlasSettings = { plan: null, credits: {}, maxWaitMinutes: DEFAULT_MAX_WAIT_MINUTES, problems: [] };
-  const file = join(libraryRoot, ATLAS_SETTINGS_RELATIVE);
-  if (!existsSync(file)) return settings;
-  let raw: Record<string, unknown>;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>;
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("it is not an object");
-  } catch (e) {
-    settings.problems.push(`${ATLAS_SETTINGS_RELATIVE} could not be read: ${e instanceof Error ? e.message : String(e)}`);
-    return settings;
-  }
-  if (raw.plan === "paid" || raw.plan === "free") settings.plan = raw.plan;
-  else if (raw.plan !== undefined) settings.problems.push(`plan is "paid" or "free", not ${JSON.stringify(raw.plan)}`);
-  const credits: Partial<Record<PriceKey, number>> = {};
-  for (const [key, value] of Object.entries((raw.credits ?? {}) as Record<string, unknown>)) {
-    if (!PRICE_KEYS.includes(key as PriceKey)) settings.problems.push(`credits.${key} is not a price this studio knows: ${PRICE_KEYS.join(", ")}`);
-    else if (typeof value !== "number" || !Number.isFinite(value) || value < 0) settings.problems.push(`credits.${key} is a number of credits, not ${JSON.stringify(value)}`);
-    else credits[key as PriceKey] = value;
-  }
-  settings.credits = credits;
-  if (typeof raw.maxWaitMinutes === "number" && raw.maxWaitMinutes >= 1 && raw.maxWaitMinutes <= 180) settings.maxWaitMinutes = raw.maxWaitMinutes;
-  else if (raw.maxWaitMinutes !== undefined) settings.problems.push("maxWaitMinutes is from 1 to 180");
-  return settings;
-}
 
 /**
  * Under which terms a set may be used: World Labs' Terms of Service, as

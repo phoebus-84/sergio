@@ -42,7 +42,6 @@ import {
   nodeSettingsOf,
   probeSpeech,
   QWEN_NODE_SPEAKERS,
-  resolveComfyUiConfig,
   speakWithClonedVoice,
   speakWithDesignedVoice,
   speakWithSavedVoice,
@@ -53,21 +52,14 @@ import {
   type SpeechResult,
 } from "@av/comfyui-speech";
 import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
+import { COMFYUI_CONFIG_RELATIVE, COMFYUI_URL_ENV, comfyUiConfig } from "./comfyui-library.js";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 
+export { COMFYUI_CONFIG_ENV, COMFYUI_CONFIG_RELATIVE, COMFYUI_URL_ENV, comfyUiConfig } from "./comfyui-library.js";
 export const COMFYUI_PROVIDER = "comfyui-qwen";
-export const COMFYUI_URL_ENV = "AVG_COMFYUI_URL";
-export const COMFYUI_CONFIG_ENV = "AVG_COMFYUI_CONFIG";
-/** Where the library keeps the server's settings, beside the render hosts. */
-export const COMFYUI_CONFIG_RELATIVE = join(".render", "comfyui.json");
 const SAVED_PREFIX = "saved:";
-
-/** The server's settings: the environment's URL over the library's file. */
-export function comfyUiConfig(libraryRoot: string, env: NodeJS.ProcessEnv = process.env): ComfyUiSpeechConfig {
-  return resolveComfyUiConfig({ url: env[COMFYUI_URL_ENV], file: env[COMFYUI_CONFIG_ENV] || join(libraryRoot, COMFYUI_CONFIG_RELATIVE) });
-}
 
 export const COMFYUI_NOT_CONFIGURED = `${COMFYUI_URL_ENV} is not set, the library's ${MACHINES_RELATIVE.replace(/\\/g, "/")} gives no machine the comfyui role, and its ${COMFYUI_CONFIG_RELATIVE.replace(/\\/g, "/")} names no url`;
 

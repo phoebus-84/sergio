@@ -1529,7 +1529,7 @@ async function modelsOfRun(libraryRoot: string, unit: { channel: string; series:
   let chosen: ReturnType<ModelDoor["chooseModels"]>;
   try {
     // Through tsx from the first: an import that failed for its TypeScript is remembered as failed.
-    const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/models.mjs"];
+    const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/model-choice.mjs"];
     ((await import(loader)) as { register(): unknown }).register();
     const models = (await import(door)) as ModelDoor;
     chosen = models.chooseModels(libraryRoot, unit, roles, pipeline.name);

@@ -27,13 +27,13 @@
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
+import { VOICE_MODELS, VOICE_PACKAGE } from "./voice-package.js";
 import { writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
@@ -49,11 +49,7 @@ export const ASSUMED_QWEN_SECONDS_PER_AUDIO_SECOND = 0.8;
 export const QWEN_SIZES = ["1.7B", "0.6B"] as const;
 export type QwenSize = (typeof QWEN_SIZES)[number];
 
-const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
-const VOICE_PACKAGE = join(REPO_ROOT, "packages", "voice");
 const RUNNER = join(VOICE_PACKAGE, "rented", "qwen_tts_batch.py");
-/** The folder of the voice worker's model data: its pinned checkpoints, and what each kind takes. */
-export const VOICE_MODELS = join(VOICE_PACKAGE, "src", "qwen_tts_worker", "models");
 const CATALOG = join(VOICE_MODELS, "torch-catalog.json");
 const PYPROJECT = join(VOICE_PACKAGE, "pyproject.toml");
 const SCENE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

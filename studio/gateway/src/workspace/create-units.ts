@@ -121,7 +121,7 @@ async function pipelineText(value: unknown, root: string, channel?: string): Pro
   const { models, problems } = modelsDeclaredIn(value, "pipeline.yaml");
   // The models there are, loaded only for a text that names one.
   const bad = problems.length > 0 ? problems.map(({ message }) => message)
-    : Object.keys(models).length > 0 ? (await import("@studio/agent/mcp/models.mjs")).badModels(root, models, channel) : [];
+    : Object.keys(models).length > 0 ? (await import("@studio/agent/mcp/model-choice.mjs")).badModels(root, models, channel) : [];
   if (bad.length > 0) throw refuse(`names models that cannot be used: ${bad.join("; ")}`);
   return `${value.trim()}\n`;
 }

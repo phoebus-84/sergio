@@ -311,6 +311,18 @@ describe("what a voice worker's answer says of its model", () => {
 });
 
 describe("the modules that import each other", () => {
+  it("a choice of a model loads no tool: a command that asks for one alone does not wait for them all", () => {
+    const src = join(dirname(createRequire(import.meta.url).resolve("../package.json")), "src");
+    /** What a module loads that a tool is written with, through those of this workspace it imports by value. */
+    const loads = (file: string, seen = new Set<string>()): string[] => {
+      if (seen.has(file)) return [];
+      seen.add(file);
+      const from = [...readFileSync(join(src, file), "utf-8").matchAll(/^(?:import|export) (?!type )[^;]*? from "([^"]+)"/gm)].map(([, name]) => name!);
+      return from.flatMap((name) => (name.startsWith("./") ? loads(name.slice(2).replace(/\.js$/, ".ts"), seen) : /^(typebox|@earendil-works\/)/.test(name) ? [`${file}: ${name}`] : []));
+    };
+    expect(loads("model-choice.ts")).toEqual([]);
+    expect(loads("model-window.ts")).not.toEqual([]);
+  });
   it("load whichever is first, so that a host may start from any", async () => {
     const src = join(dirname(createRequire(import.meta.url).resolve("../package.json")), "src");
     const near = readdirSync(src).filter((file) => file.endsWith(".ts") && /from "\.\/(?:model-choice|model-list|model-runs|speech-model|image-provider)\.js"/.test(readFileSync(join(src, file), "utf-8")));
