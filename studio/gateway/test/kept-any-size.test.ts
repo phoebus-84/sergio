@@ -296,6 +296,27 @@ describe("a file another process is changing (ADR-0084)", () => {
   });
 });
 
+describe("a folder whose delete was killed midway (ADR-0084)", () => {
+  it("is back when its place is listed, and no hidden name is ever listed", async () => {
+    const { app, root, film } = await gateway();
+    await mkdir(join(film, ".sub.99.1.sergio-removing"));
+    await writeFile(join(film, ".sub.99.1.sergio-removing", "a.md"), "a");
+    for (const what of ["write", "removed"]) await writeFile(join(film, `.b.md.99.2.sergio-${what}`), "b");
+    await mkdir(join(root, ".locks"), { recursive: true });
+    const lock = join(root, ".locks", "other.lock");
+    const list = async (query = "") => (await app.inject({ url: `${FILM}/files${query}` })).json().entries.map((entry: { path: string }) => entry.path) as string[];
+    // Its delete is under way in another process: left to it, and not waited for.
+    await writeFile(lock, JSON.stringify({ token: "other", resource: join(await realpath(film), "sub"), expiresAt: new Date(Date.now() + 60_000).toISOString() }));
+    const during = await list("?recursive=true");
+    expect(during.filter((path) => path.includes("sub") || path.includes(".sergio-"))).toEqual([]);
+    await rm(lock);
+    const after = await list("?recursive=true");
+    expect(after).toEqual(expect.arrayContaining(["sub", "sub/a.md"]));
+    expect(after.filter((path) => path.includes(".sergio-"))).toEqual([]);
+    expect((await app.inject({ method: "POST", url: `${FILM}/files`, payload: { path: ".", kind: "directory" } })).statusCode).toBe(409);
+  });
+});
+
 describe("the lines of one step share a correlation id (ADR-0084)", () => {
   it("two files uploaded at once are one step, undone and done again as one by the entries that share its id", async () => {
     const { app, film, entries, upload } = await gateway();

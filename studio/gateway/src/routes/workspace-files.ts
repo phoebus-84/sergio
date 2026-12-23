@@ -32,9 +32,10 @@ import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
+import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { listRevisions, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
-  deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type WrittenFile,
+  deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
@@ -306,10 +307,13 @@ export interface Listing {
   entries: FileEntry[];
   /** How many entries the .uiignore rules matched (a folder counts once, not its contents). */
   ignored: number;
+  /** What deletes killed midway, or under way, moved to a hidden name: absolute paths. */
+  removing: string[];
 }
 
 /**
- * The entries under `dir`. Those the .uiignore rules match are left out, or,
+ * The entries under `dir`, but for the names the engine writes and deletes
+ * through (contracts write-temporary.mjs). Those the .uiignore rules match are left out, or,
  * with `showIgnored`, kept and marked; a folder left out is not opened.
  */
 export async function listDirectory(
@@ -320,6 +324,7 @@ export async function listDirectory(
   showIgnored = false,
 ): Promise<Listing> {
   const out: FileEntry[] = [];
+  const removing: string[] = [];
   let ignoredCount = 0;
 
   async function walk(current: string, rules: UiIgnore): Promise<void> {
@@ -332,6 +337,10 @@ export async function listDirectory(
     for (const entry of entries) {
       if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name)) continue;
       const abs = path.join(current, entry.name);
+      if (isWriteTemporary(entry.name)) {
+        if (temporaryOf(entry.name)?.what === "removing") removing.push(abs);
+        continue;
+      }
       const rel = path.relative(levelDir, abs).split(path.sep).join("/");
       let stat;
       try {
@@ -361,7 +370,7 @@ export async function listDirectory(
   out.sort((a, b) =>
     a.kind === b.kind ? a.path.localeCompare(b.path) : a.kind === "directory" ? -1 : 1,
   );
-  return { entries: out, ignored: ignoredCount };
+  return { entries: out, ignored: ignoredCount, removing };
 }
 
 // ── Registration ────────────────────────────────────────────────────────────
@@ -428,7 +437,17 @@ export function registerWorkspaceFileRoutes(
     const channelDir = channelPath(root, (request.params as { channel: string }).channel);
     const rules = await UiIgnore.forDirectory(channelDir, target);
     const showIgnored = query.showIgnored === "true";
-    const listing = await listDirectory(target, levelDir, query.recursive === "true", rules, showIgnored);
+    const list = () => listDirectory(target, levelDir, query.recursive === "true", rules, showIgnored);
+    let listing = await list();
+    // What a delete killed midway left hidden is put back, and shown (ADR-0084).
+    let back = false;
+    for (const hidden of listing.removing) {
+      back = (await putBackLeft(historyOf(root, levelDir, unitFor(request), request), hidden).catch((error: Error) => {
+        request.log.warn(`what a delete left at ${hidden} could not be put back: ${error.message}`);
+        return false;
+      })) || back;
+    }
+    if (back) listing = await list();
     const answer: LevelListing = { level, path: query.path ?? "", entries: listing.entries, ignored: listing.ignored, showIgnored };
     return reply.send(answer);
   });

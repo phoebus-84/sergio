@@ -40,11 +40,10 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
-import { foldName } from "./engine-records.mjs";
 import { entryLockIn, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
-import { FilesBusyError, withLibraryLocks } from "./file-locks.mjs";
+import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
-import { removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
+import { isTemporaryOf, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -194,17 +193,17 @@ async function clear(history, levelDir, held, { file, folds, store }) {
 }
 
 async function clearName(history, levelDir, held, file, folds, kinds) {
-  const name = foldName(path.basename(file), folds);
+  const name = path.basename(file);
   const dir = path.dirname(file);
   const entries = await fs.readdir(dir).catch((error) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
     throw error;
   });
   const left = entries.map((entry) => ({ at: path.join(dir, entry), ...temporaryOf(entry) }))
-    .filter(({ of, what }) => kinds.includes(what) && foldName(of, folds) === name);
+    .filter(({ at, what }) => kinds.includes(what) && isTemporaryOf(path.basename(at), name, folds));
   if (left.length > 0) await held.check();
   for (const { at, of, what } of left) {
-    if (what === "removing") await putBack(history, levelDir, at, path.join(dir, of));
+    if (what === "removing") await putBack(history, levelDir, at, path.join(dir, of ?? name));
     else await fs.rm(at, { recursive: true, force: true });
   }
 }
@@ -423,7 +422,7 @@ export async function writeFiles(history, files) {
   }
   return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
     for (const { file, named, place } of asked) {
-      await clear(history, levelDir, held, leftOf(place));
+      if (place.key) await clear(history, levelDir, held, leftOf(place)); // the level's own folder is refused below
       if (file.create && (await fs.lstat(place.real).then(() => true, () => false))) return { outcome: "exists", path: named };
       const stale = await staleAgainst(place.real, file.expected);
       if (stale) return { outcome: "stale", path: named, stale };
@@ -559,6 +558,7 @@ export async function makeFolder(history, { path: asked, named = asked }) {
   if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
+  if (!place.key) return { outcome: "exists", path: named };
   return locked(history, named, [place.lock], async (held) => {
     await clear(history, levelDir, held, leftOf(place));
     if (await isThere(place.real)) return { outcome: "exists", path: named };
@@ -567,6 +567,29 @@ export async function makeFolder(history, { path: asked, named = asked }) {
     await say(history, { change: "created", path: place.key, kind: "directory", previous: null });
     return { outcome: "made", path: named, key: place.key };
   });
+}
+
+/**
+ * Put back what a delete killed midway left at `hidden`, a path in the level
+ * of a name that says so. False, and nothing done, when a change of it is
+ * under way in any process (never waited for: a reader asks this), or when
+ * the name was too long to say whose it is (its next change finds it).
+ */
+export async function putBackLeft(history, hidden) {
+  const levelDir = levelOf(history);
+  const left = temporaryOf(path.basename(hidden));
+  if (!levelDir || left?.what !== "removing" || left.of === null) return false;
+  const file = path.join(path.dirname(path.resolve(levelDir, hidden)), left.of);
+  // A folder reached through a link out of the level is not the level's to change.
+  if (!(await placeIn(history.root, levelDir, path.dirname(file)))) return false;
+  const { folds } = await realLevelOf(levelDir);
+  const lock = await entryLockIn(levelDir, file);
+  if (fileLockAsked(lock)) return false;
+  const result = await locked({ ...history, waitMs: 0 }, file, [lock], async (held) => {
+    await clear(history, levelDir, held, { file, folds });
+    return { outcome: "back" };
+  });
+  return result.outcome === "back";
 }
 
 /**

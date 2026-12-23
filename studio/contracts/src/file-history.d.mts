@@ -164,6 +164,9 @@ export declare function moveFile<R = never>(history: FileHistory, move: {
   allow?: () => R | null | Promise<R | null>;
 }): Promise<FileMovedTo<R>>;
 
+/** Put back what a delete killed midway left at `hidden` (a `.sergio-removing` name); false, never waiting, while a change of it is under way, or when its name does not say whose it is. */
+export declare function putBackLeft(history: FileHistory, hidden: string): Promise<boolean>;
+
 /** Append one line about a change made through the gateway or a tool to the unit's journal: after the change, never instead of it. Never throws. */
 export declare function journalChange(
   root: string,

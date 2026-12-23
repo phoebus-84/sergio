@@ -75,6 +75,11 @@ export function fileLocksAsked() {
   return asked.length;
 }
 
+/** Whether a change asked in this process holds or waits for `key`, or for a folder of it or a file in it. */
+export function fileLockAsked(key) {
+  return asked.some((held) => held.keys.some((own) => overlap(own, key)));
+}
+
 // ── Across processes ────────────────────────────────────────────────────────
 
 /** The folder of the library's lock files, at its root. */

@@ -5,6 +5,8 @@
 export declare function withFileLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T>;
 /** How many changes hold or wait for a lock now: none once every request has ended. */
 export declare function fileLocksAsked(): number;
+/** Whether a change asked in this process holds or waits for `key`, or for a folder of it or a file in it. */
+export declare function fileLockAsked(key: string): boolean;
 
 /** The folder of the library's lock files, at its root. */
 export declare const LIBRARY_LOCKS_DIR: ".locks";

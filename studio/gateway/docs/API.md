@@ -706,7 +706,8 @@ episode's `file/*` before #211; the answer carries the new revision in
 once on the event stream, `workspace` `artifact-written`, whichever route
 wrote it (a channel's or a series' file only by the watcher's
 `file-changed`). A temporary file left by a crash is not said, and is removed
-by the next change of the same file (ADR-0084).
+by the next change of the same file (ADR-0084). No listing shows one, and what
+a delete killed midway left is put back by the next listing of its place.
 
 A create, a restore and a delete resolve the path as a write does, and are
 refused `403 FORBIDDEN` where it leads out of the level. A create of a file

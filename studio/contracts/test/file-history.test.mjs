@@ -7,8 +7,9 @@ import fsp, { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink,
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deleteFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { parseJournal } from "../src/journal.mjs";
+import { isWriteTemporary } from "../src/write-temporary.mjs";
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 
@@ -57,6 +58,36 @@ test("bytes already on disk are moved into place, with the mode of what they rep
   assert.equal((await stat(path.join(dir, "run.sh"))).mode & 0o777, 0o755);
   await assert.rejects(stat(made));
   assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".sergio-write")), []);
+});
+
+test("a file whose name is as long as a name can be is written, moved and deleted, and its leftovers found", async (t) => {
+  const { dir, history, text } = await library(t);
+  const [name, to] = ["a", "b"].map((letter) => letter.repeat(252) + ".md");
+  for (const content of ["one", "two"]) assert.equal((await writeFiles(history, [{ path: name, content: Buffer.from(content) }])).outcome, "written");
+  // Stopped before it was certain: moved beside itself, and never put back.
+  const back = withCalls(t, { rename: (call) => async (from, at) => {
+    if (at.endsWith(".sergio-removed") || from.endsWith(".sergio-removing")) throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "rename" });
+    return call(from, at);
+  }, link: failing("EIO", () => true) });
+  await assert.rejects(deleteFile(history, { path: name }));
+  back();
+  const [hidden] = (await readdir(dir)).filter((entry) => entry.endsWith(".sergio-removing"));
+  assert.ok(isWriteTemporary(hidden));
+  // Another file's change leaves it, its own puts it back.
+  assert.equal((await writeFiles(history, [{ path: to, content: Buffer.from("other") }])).outcome, "written");
+  assert.ok((await readdir(dir)).includes(hidden));
+  assert.equal((await deleteFile(history, { path: to })).outcome, "deleted");
+  assert.equal((await moveFile(history, { from: name, to })).outcome, "moved");
+  assert.equal(await text(to), "two");
+  assert.equal((await deleteFile(history, { path: to })).outcome, "deleted");
+  assert.deepEqual((await readdir(dir)).sort(), [".revisions", "journal"]);
+});
+
+test("the level's own folder is there already, and is no file", async (t) => {
+  const { history } = await library(t);
+  assert.equal((await makeFolder(history, { path: "." })).outcome, "exists");
+  assert.equal((await writeFiles(history, [{ path: ".", content: Buffer.from("x") }])).outcome, "not-a-file");
+  assert.equal((await writeFiles(history, [{ path: ".", content: Buffer.from("x"), create: true }])).outcome, "exists");
 });
 
 test("several files are decided before any is written", async (t) => {

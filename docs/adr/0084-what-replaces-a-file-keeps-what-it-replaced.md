@@ -122,8 +122,11 @@ folder of `.revisions`, and `.….sergio-removed`. It puts back a `.….sergio-r
 does a change of any file in that folder. Another file's are left alone: a live writer may
 hold them. So these can still be left:
 
-- all of them, for a file that is never changed again: a file, or a folder, whose delete
-  was killed before it was certain is then at its hidden name only;
+- all of them, for a file that is never changed again. But a file or a folder whose
+  delete was killed before it was certain is put back by the gateway's next listing of
+  its place (`GET …/files`), once the lock is free: a listing never waits for one. Not
+  one whose name was so long that the hidden name holds a hash of it: only its next
+  change finds it. No listing shows a hidden name;
 - a file's `.locks/<hash>.lock`, until a change that meets it after it lapsed, and a
   `.lock.reclaim` beside it;
 - a change with no line in the journal, when the crash came between the two;

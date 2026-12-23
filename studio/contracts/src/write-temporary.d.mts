@@ -7,7 +7,9 @@ export declare function temporaryFor(target: string): string;
 export declare function removingFor(target: string): string;
 /** A fresh path beside `target` for what was there, deleted for good: `.<name>.<pid>.<n>.sergio-removed`. */
 export declare function removedFor(target: string): string;
-/** Which file a name made here is of, and which of the three; null for any other name. */
-export declare function temporaryOf(name: string): { of: string; what: "write" | "removing" | "removed" } | null;
+/** Which of the three a name made here is, and the file it is of (null when that name was too long to say); null for any other name. */
+export declare function temporaryOf(name: string): { of: string | null; what: "write" | "removing" | "removed" } | null;
+/** Whether a name made here is of the file called `file`, compared as a file system that folds case or not does. */
+export declare function isTemporaryOf(name: string, file: string, folds: boolean): boolean;
 /** Whether a path (or a name) is one made here. */
 export declare function isWriteTemporary(file: string): boolean;
