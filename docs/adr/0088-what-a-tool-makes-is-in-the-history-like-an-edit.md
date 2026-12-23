@@ -42,10 +42,9 @@ id.**
   engine makes, whose lease has lapsed *and* whose process is gone (a program run in the
   owner's own thread stops it from renewing); of another machine, whose processes cannot be
   asked for, a day past the lease. What nobody can prove dead, a folder with no lock among
-  it, is left and said in the log.
-  Blender's sheets and shots
-  are still made in the system's temporary folder, and copied in where that is another file
-  system.
+  it, is left and said in the log. So is a leftover that cannot be removed, once: clearing
+  up after another tool never stops this one, and an entry that goes away while it is looked
+  at is nothing to do. Blender's sheets and shots are made there too.
 - **A run that fails or is stopped leaves the unit as it was**, no file and no line. Three
   things are kept all the same, whole and said, because they were paid for or took an hour: a
   picture whose scaling failed (the picture as drawn), a motion that could not be carried to
@@ -60,16 +59,31 @@ id.**
   what was placed and journaled. The tool's answer says that only part of the step was made
   and names it, and any failure of a tool that had changed files says that they stay
   (`stepPerCall`). The `tool-run` line says how many files its run changed (`files`) and, of
-  one that did not complete, names them (`partial`). A stop that comes once a step is being
+  one that did not complete, names them (`partial`). A run is said to have ended only once
+  that line is written: whoever reads that it is over finds it in the journal. A stop that comes once a step is being
   placed does not cut it in two: the step is finished.
-- **What was paid or worked for is never lost.** The folder it goes in is made again when it
-  went away meanwhile. When it cannot be put in its unit, it is kept under the unit it was
-  for, in `.cache/recovered/<run>/`, or under the nearest level that can hold it, the library
-  last: numbered, so that two files of one name are two, with a `files.jsonl` that says what
-  each was to be called. It is no file of the unit: no listing, no watcher and no address
-  shows it. The answer and the `tool-run` line (`recovered`) say where; `pva_kept_versions`
-  says how much there is and of when, for a person to put back what is wanted and clear the
-  rest. A clip fal has made and that could not be downloaded is said with its address there.
+- **What was paid or worked for is kept, or said to be lost.** The folder it goes in is made
+  again when it went away meanwhile. When it cannot be put in its unit, each file is kept in
+  the first place that can hold it: `.cache/recovered/<run>/` under the unit it was for, under
+  each level above it, the library last, and then this user's own folder in the system's
+  temporary one (`sergio-recovered-<uid>/<run>/`). What was made goes before its record, for a
+  nearly full disk that takes the record alone has kept nothing. Files are numbered, so that
+  two of one name are two, and a `files.jsonl` says what each was to be called. They are no
+  files of the unit: no listing, no watcher and no address shows them. The answer and the
+  `tool-run` line say it file by file: kept, and where (`recovered`), or not kept (`lost`),
+  then with what the provider gave to fetch it again, its request's id or its address, or
+  plainly lost when it gave neither. A signed address is not repeated when the request's id
+  says as much. `pva_kept_versions` says how much a unit keeps so and of when, for a person to
+  put back what is wanted and clear the rest; the temporary folder is the system's to clear.
+- **A refusal costs nothing, and one place answers for what is paid.** Whatever can spend goes
+  through three doors, `paidCall`, `includedCall` and `runRented`, and each takes the run's
+  staging in every unit it pays for, and proves with one small write that it can write there,
+  before the reserve, the request or the machine. From the provider's answer on, what it made
+  is owed by the run (`answeringFor`, `studio/agent/src/paid-work.ts`, around every tool the
+  extension registers and around each item of a batch): whatever fails after it, a download,
+  staging, a scaling, the placing, what was neither put in the unit nor kept yet is kept or
+  said, with no rule for each tool. A test runs every tool that reserves a spend and holds it
+  to both.
 - **The engine's own folders are its own.** `.making/`, `.revisions/`, `.cut/`,
   `.cache/recovered/` and `.cache/previews/` are made by the engine, and every name of them from the unit down is
   looked at each time they are used: a link is refused wherever it leads (`409
@@ -158,7 +172,17 @@ id.**
 - An animation's frames are a line each, and a step can be thousands of lines. A step of 300
   new files takes 0.7 s, of 1,000 some 2.5 s, of 3,000 some 6 to 7 s; 300 took 9 s.
 - `files` and `partial` are new in a closed schema: a reader of contracts 0.16 or before counts
-  a `tool-run` line that has them, or `recovered`, as malformed.
+  a `tool-run` line that has them, `recovered` or `lost`, as malformed.
+- **A folder flipped between a link and a real one while tools run can still take a lock file
+  outside.** The engine's folders are looked at just before each use, and a program that
+  swaps one between the look and the use can make a lock file, of a name the engine made, land
+  where the link leads: 243 times in 2,758 runs of a loop that did nothing but swap. Nothing
+  outside is read or removed.
+- **A unit's folder that is itself a link out of the library is followed**, as it was before
+  this decision: the guard is on the engine's names from the unit down. Whether such a unit
+  is to be refused is an open question (#293).
+- A tool that pays now makes `.making/` in its unit, for a moment, even when it then fails
+  before it has made anything.
 - A layout sheet made again still clears the review of the last one, which is the engine's
   record and in no history: a sheet put back by an undo is reviewed again.
 - Two runs that draw one scene at once leave one run's picture with that run's record: they are

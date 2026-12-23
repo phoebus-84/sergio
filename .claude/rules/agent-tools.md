@@ -39,5 +39,11 @@ paths:
   works. Two runs that must not make the same thing at once: `withNameHeld`
   (the second is refused) or `inTurn` (it waits a while), never Pi's
   `withFileMutationQueue` around a render. A failure says what it kept and where.
+- What a provider made is never lost without a word. Pay through `paidCall`,
+  `includedCall` or `runRented` alone: they take the run's staging before
+  anything costs, and what they answer is owed until it is in the unit
+  (`src/paid-work.ts`). Download with `fetchOwed`, never `fetch`; work in
+  `withStaging` of `unit-writes.ts`, never in the system's temporary folder;
+  put `answeringFor` around each item of a batch that fails on its own.
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.

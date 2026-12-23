@@ -46,7 +46,9 @@ declares) is one folder; the files that register it are generated
    contracts' `ENV_FILE_KEY_NAMES`, which the gateway reports on) and,
    in a unit, `money.paid(request, perform)` (reserved on the unit's
    ledger before the request leaves, settled after; amounts in the
-   provider's currency, never micros), `paths.inside(relative)` (a path
+   provider's currency, never micros), `money.fetch(address, signal)` (the
+   way to download a file the provider made: if the run fails after, it is
+   kept, never lost), `paths.inside(relative)` (a path
    guarded inside the unit on its real place: a symbolic link out of it is
    refused), `paths.read(relative)` (a file's bytes, read as checked: use
    it for what you send to a provider), `files.put([{ path, content }])`, the

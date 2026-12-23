@@ -487,7 +487,11 @@ changed (`data.files`) and, when it did not complete, names those it had changed
 all the same, which stay (`data.partial`, the first 20): a step made in part.
 What it made and could not put in its unit is named in `data.recovered`, where
 the engine keeps it (`…/.cache/recovered/<run>/`): by paths of the library that
-no route lists or serves.
+no route lists or serves, or by a whole path in the system's temporary folder
+when no place of the library could hold it. What could be kept nowhere, or was
+never fetched, is in `data.lost`, each `{ file, requestId?, address? }`: the
+provider's id of the request and the file's address there, to fetch it again
+with. One that has neither is lost for good.
 
 `?correlationId=<id>` keeps one step's events, on a unit's journal and on a
 film's, with `limit`, `before` and `earlier` as without it (and with `type`, on a
@@ -1370,7 +1374,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   by its signal, and the run is `running` until the tool has stopped: it is
   `cancelled` when it ended because of that, `completed` when it gave its
   result all the same, `failed` when it broke for another reason.
-  `cancelRequestedAt` says a stop had been asked, whatever came of it.
+  `cancelRequestedAt` says a stop had been asked, whatever came of it. A run
+  is `running` until its line is in the journal: one that reads as ended has it.
 - **On the event stream**, channel `pipeline`: `tool-run.started`,
   `tool-run.progress` (at most four a second), then `tool-run.completed` or
   `tool-run.failed` (`state` `failed` or `cancelled`, and
@@ -1380,7 +1385,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
   `correlationId` (the run's id), `params` as sent, `files` (how many it
   changed), `error` when it did not complete and `partial` (those it had
-  changed all the same), `cancelRequestedAt` when a stop had been asked. It has no `undo`:
+  changed all the same), `recovered` and `lost` (what it made and could not
+  put there), `cancelRequestedAt` when a stop had been asked. It has no `undo`:
   the lines of the files it made, which carry the same id (the event's own
   `correlationId` on both), have theirs. What the tool spends is on the unit's ledger with
   the actor `human`.
