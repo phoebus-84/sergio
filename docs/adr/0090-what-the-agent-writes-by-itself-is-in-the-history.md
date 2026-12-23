@@ -189,6 +189,22 @@ A person who selects a take of 3 GiB waits 8 s for the copy, with a turn open or
 and the event loop is held 10 ms at most in either. A stage a person runs in a unit of 20,000
 files is no slower with a turn open: 12 ms in both, for one that places a picture.
 
+A tool that writes many texts of 8 KB in one step, with a turn open (with none):
+
+| | 300 files | 3,000 files |
+|---|---|---|
+| New files | 0.8 s (0.7 s) | 8.2 s (6.7 s) |
+| Over texts that were there | 1.2 s (1.0 s) | 10.4 s (8.4 s) |
+
+The turn finds out nothing the step knows. The turn and its lists are read once a step, and a
+file's size, hash and bytes come from the change that put it there. The lists held are bounded
+(16,384 files' states), so in a unit of many more files they are read again. What is left, for each file:
+- **a look at which turns are open, and at the file's note**: another process may have ended one,
+  begun one or noted the file since the file before;
+- **a second copy of a text**: `.revisions` has what it replaced, and not what it holds now, which
+  the agent may write over next;
+- **its note**, written before the next file is: a crash in the middle of a step loses none.
+
 A clip replaced costs its line, whatever its size. The disk is bounded by 256 MiB a turn, plus a
 copy of each text a person or a tool changes in it. The time to copy is bounded by 5 s; the walk
 is not bounded, and grows with the number of files, as memory does with their paths. A cold or a

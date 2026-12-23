@@ -4,7 +4,9 @@
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { StorePlace } from "./file-place.mjs";
 
-/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+/** The SHA-256 of a file's bytes, in hex. Streamed: a file can be a render. */
+export declare function sha256OfFile(file: string): Promise<string>;
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. */
 export declare function revisionOfFile(file: string): Promise<string>;
 /** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
 export type { RevisionMeta };

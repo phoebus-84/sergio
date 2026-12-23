@@ -1274,3 +1274,73 @@ test("two requests at once are each told who asked for them", async (t) => {
   assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]).sort(),
     [["agent-1.md", "agent"], ["agent-2.md", "agent"], ["human-1.md", "human"], ["human-2.md", "human"]]);
 });
+
+/** Run `work` with `name` of fs/promises as `by` makes it of the real one. */
+async function withFs(name, by, work) {
+  const real = fsp[name];
+  fsp[name] = by(real);
+  syncBuiltinESMExports();
+  try {
+    return await work();
+  } finally {
+    fsp[name] = real;
+    syncBuiltinESMExports();
+  }
+}
+
+test("a step of many files reads the turn once, and none of the files it has put in place", async (t) => {
+  const { dir, at, begin, end, lines, put } = await library(t);
+  const names = Array.from({ length: 30 }, (_, i) => `d/${i}.md`);
+  for (const name of names) await put(name, "one");
+  await begin();
+  const read = [];
+  const counting = (real) => (file, ...rest) => { read.push(path.relative(dir, String(file))); return real(file, ...rest); };
+  await withStaging(dir, async (staging) => {
+    const files = [];
+    for (const [i, name] of names.entries()) {
+      if (i % 2 === 0) files.push({ path: name, content: "two" });
+      else {
+        const temporary = path.join(staging, `${i}.md`);
+        await writeFile(temporary, "two");
+        files.push({ path: name, temporary });
+      }
+    }
+    await withFs("readFile", counting, () => placeOutputs(dir, files, { origin: "agent" }));
+  });
+  assert.equal(read.filter((file) => file.endsWith("turn.json")).length, 1);
+  assert.equal(read.filter((file) => /turns\/turn_1\/files\//.test(file)).length, 1);
+  assert.deepEqual(read.filter((file) => file.startsWith("d/")), []);
+  // What was noted of each is whole: the agent's work after is told from it, and what it replaces is kept.
+  for (const name of names) await writeFile(at(name), "three");
+  assert.equal((await end()).left, 0);
+  const said = await lines();
+  assert.equal(said.length, 60);
+  for (const { data } of said.slice(30)) assert.equal(await readFile(path.join(dir, ".revisions", data.path, data.previous), "utf-8"), "two");
+});
+
+test("a file the agent changes just as a tool has put it there is not noted with the tool's bytes", async (t) => {
+  const { dir, at, begin, end, lines } = await library(t);
+  await begin();
+  await withFs("link", (real) => async (from, to) => {
+    await real(from, to);
+    if (to === at("a.md")) await writeFile(to, "the agent's");
+  }, () => placeOutputs(dir, [{ path: "a.md", content: "the tool's" }], { origin: "agent" }));
+  assert.equal(await readFile(at("a.md"), "utf-8"), "the agent's");
+  await writeFile(at("a.md"), "later");
+  await end();
+  const { data } = (await lines()).at(-1);
+  assert.equal(await readFile(path.join(dir, ".revisions", "a.md", data.previous), "utf-8"), "the agent's");
+});
+
+test("a writer that cannot report and runs between two files of a step is seen at the second", async (t) => {
+  const { root, dir, at, begin, end, lines, put } = await library(t);
+  for (const name of ["a.md", "b.md"]) await put(name, "one");
+  await begin();
+  await writeFile(at("a.md"), "the agent's");
+  await withFs("rename", (real) => async (from, to) => {
+    await real(from, to);
+    if (to === at("a.md")) await besideUnreported(root, EPISODE, "w", () => writeFile(at("b.md"), "whose"));
+  }, () => placeOutputs(dir, [{ path: "a.md", content: "two" }, { path: "b.md", content: "two" }], { origin: "human" }));
+  await end();
+  assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]), [["a.md", "agent"], ["a.md", "human"], ["b.md", "unknown"], ["b.md", "human"]]);
+});

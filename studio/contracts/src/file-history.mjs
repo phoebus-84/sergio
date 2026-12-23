@@ -49,12 +49,13 @@ import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
-import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile, sha256OfFile } from "./file-revisions.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
-export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+export const revisionOf = (bytes) => sha256Of(bytes).slice(0, 16);
+const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // ── The journal's line ──────────────────────────────────────────────────────
 
@@ -353,7 +354,7 @@ async function putAt(target, { content, temporary: given, kept, fresh }, held, w
       return null;
     }
     if (mode !== null) await fs.chmod(temporary, mode);
-    const stat = await fs.stat(temporary);
+    const stat = await fs.stat(temporary, { bigint: true });
     await held.check();
     if (!fresh) await fs.rename(temporary, target);
     else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
@@ -444,8 +445,8 @@ export async function writeFiles(history, files) {
     if (!place) return { outcome: "outside", path: named };
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
-    const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
-    asked.push({ file, named, place, revision });
+    const sha = file.temporary === undefined ? sha256Of(file.content) : await sha256OfFile(file.temporary);
+    asked.push({ file, named, place, sha, revision: sha.slice(0, 16) });
   }
   const both = overlapOf(asked.filter(({ place }) => place.key).map(({ named, place }) => ({ named, lock: place.lock })));
   if (both) return both;
@@ -460,11 +461,12 @@ export async function writeFiles(history, files) {
       if (stale) return { outcome: "stale", path: named, stale };
       if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     }
-    for (const { file, named, place, revision } of asked) {
+    const turns = new Map(); // what is read of the open turns, once for the step
+    for (const { file, named, place, sha, revision } of asked) {
       at = named;
       let previous, stat, changed;
       try {
-        changed = await besideTurns(history, held, [place.real]);
+        changed = await besideTurns(history, held, [place.real], { turns });
         previous = await recordRevision(place.store, place.real, "edit");
         stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn);
       } catch (error) {
@@ -476,8 +478,8 @@ export async function writeFiles(history, files) {
         ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
         path: place.key, kind: "file", revision,
       });
-      await changed();
-      written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
+      await changed({ stat, sha, content: file.content });
+      written.push({ path: named, key: place.key, revision, previous, size: Number(stat.size), mtime: stat.mtime });
     }
     return { outcome: "written", files: written };
   });

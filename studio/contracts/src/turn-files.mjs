@@ -86,6 +86,8 @@ const AT_ONCE = 16;
 const LISTED = 256;
 const MOST_LISTS = 1024;
 const BATCH = 32;
+/** How many files' states a change of many files holds, of the lists it has read: the lists of a unit of that many. */
+const HELD_STATES = 16_384;
 /** How long the end of a turn goes on while nothing of it can be said, files another process is changing, before it is left. */
 const WAIT_MS = 5_000;
 const RETRY_MS = 100;
@@ -504,6 +506,16 @@ async function copyAsIs(file, state, to) {
   return null;
 }
 
+/** The same of a file whose hash is known, by the change that has just put it there: nothing is hashed, and its bytes are read only when that change has none. */
+async function copyPlaced(file, state, to, { sha, content }) {
+  try {
+    if (content !== undefined) await fs.writeFile(to, content);
+    else await fs.copyFile(file, to, fs.constants.COPYFILE_FICLONE);
+    if (content !== undefined || sameState(state, await stateAt(file))) return sha;
+  } catch { /* tried again as any file is */ }
+  return null;
+}
+
 const listOf = (at, lists) => Number.parseInt(nameOf(at).slice(0, 8), 16) % lists;
 
 /** A document written with its own hash, and read back only when it still has it. */
@@ -634,6 +646,8 @@ class OpenTurn {
     this.startedAt = Date.parse(doc.startedAt);
     /** What each journal read says since the turn began, by the journal's folder. */
     this.read = new Map();
+    /** The lists read and kept, for a change of many files; null when none is. */
+    this.kept = null;
   }
 
   /** The unit's open turn `id`; null when there is none, or it has closed. */
@@ -653,9 +667,22 @@ class OpenTurn {
 
   /** One of its lists of files, as it was written. */
   async list(k) {
+    const known = this.kept?.get(k);
+    if (known) return known;
     const text = await fs.readFile(path.join(this.dir, "files", `${k}.jsonl`), "utf-8").catch(() => null);
     if (text === null || sha256(text) !== this.lists[k]) throw new BaselineLost("a list of the unit's files is gone, or was changed");
-    return new Map(text.split("\n").filter(Boolean).map((line) => JSON.parse(line)));
+    const list = new Map(text.split("\n").filter(Boolean).map((line) => JSON.parse(line)));
+    if (this.kept) {
+      this.kept.set(k, list);
+      let states = 0;
+      for (const each of this.kept.values()) states += each.size;
+      for (const [oldest, each] of this.kept) {
+        if (states <= HELD_STATES || oldest === k) break;
+        this.kept.delete(oldest);
+        states -= each.size;
+      }
+    }
+    return list;
   }
 
   /** What was noted of a file last; null when nothing was. */
@@ -710,17 +737,19 @@ class OpenTurn {
    * Note that a file is at `state` now, whoever put it there: what the agent
    * does after is told from it. `touched`: that the agent touched it before,
    * which is said when the turn ends. `bytes`: what it held, for a file that may
-   * have changed since, and `asOf`, when that was. Nothing once the turn is
-   * closed.
+   * have changed since, and `asOf`, when that was. `placed`: what the change
+   * that put it there knows of it, its hash and, when it has them, its bytes:
+   * neither is read again. Nothing once the turn is closed.
    */
-  async note(at, state, touched = false, bytes = null, asOf = Date.now()) {
+  async note(at, state, touched = false, bytes = null, asOf = Date.now(), placed = null) {
     const name = nameOf(at);
     let kept = state;
     try {
       if (isFile(state) && isSmallText(at, state.size)) {
         const copy = `${name}-${process.pid}-${(copies += 1)}`;
         const to = path.join(this.dir, "content", copy);
-        const sha = bytes ? await fs.writeFile(to, bytes).then(() => sha256(bytes)) : await copyAsIs(path.join(this.unitDir, at), state, to);
+        const file = path.join(this.unitDir, at);
+        const sha = bytes ? await fs.writeFile(to, bytes).then(() => sha256(bytes)) : (placed && await copyPlaced(file, state, to, placed)) ?? await copyAsIs(file, state, to);
         if (sha) kept = { ...state, copy, sha };
       }
       const file = path.join(this.dir, "notes", `${name}.json`);
@@ -763,15 +792,26 @@ class OpenTurn {
   }
 }
 
-/** The open turns whose unit holds `file`, the nearest unit's first; one that is not whole is left out: it is said when it ends. */
-async function turnsOver(root, file) {
+/**
+ * The open turns whose unit holds `file`, the nearest unit's first; one that is
+ * not whole is left out: it is said when it ends. `known`: those a change of
+ * many files has read, by their folders. Which are open is looked at each time.
+ */
+async function turnsOver(root, file, known = null) {
   const found = [];
   for (const dir of [...new Set([file, ...await levelsOver(root, file)])]) {
     const turns = await turnsIn(dir);
     const ids = turns ? await fs.readdir(turns).catch(() => []) : [];
     for (const id of ids.filter((name) => !name.startsWith("."))) {
-      const turn = await OpenTurn.at(root, dir, id).catch(() => null);
-      if (turn) found.push(turn);
+      const at = path.join(dir, id);
+      const turn = known?.get(at) ?? await OpenTurn.at(root, dir, id).catch(() => null);
+      if (!turn) continue;
+      if (known) {
+        turn.kept ??= new Map();
+        turn.windows = undefined; // one may have been opened since
+        known.set(at, turn);
+      }
+      found.push(turn);
     }
   }
   return found;
@@ -825,13 +865,17 @@ function append(turn, type, data, last, warn, actor = "gateway") {
  * once it is; null when there is nothing to say, because nothing changed or a
  * line already says what the file holds. With `note`, its state now is noted.
  * `as`: what the file was when another change came over it, in place of now.
+ * `asNoted` is told the state noted last when the file is at it still.
  */
-async function settle(root, turn, at, held, { warn, note, prior: known, as = null } = {}) {
+async function settle(root, turn, at, held, { warn, note, prior: known, as = null, asNoted } = {}) {
   if (!as) await noteWritten(root, path.join(turn.unitDir, at), held, warn);
   const { state, notedAt, touched = false } = (known && await turn.noted(at)) ?? known ?? await turn.priorOf(at);
   let prior = state;
   const now = as ? as.state : await stateIn(turn.unitDir, at);
-  if (sameState(prior, now)) return null;
+  if (sameState(prior, now)) {
+    asNoted?.({ state, touched });
+    return null;
+  }
   const noted = async (also = false) => { if (note) await turn.note(at, now, touched || also, as?.bytes); };
   const place = await placeOf(root, turn, at);
   const file = path.join(turn.unitDir, at);
@@ -1212,29 +1256,35 @@ async function reconcile(root, turn, { warn, waitMs, until, open, rest, progress
 /** A file changed, by its whole path; `tree`: a folder, with all that is in it. */
 const asPlaces = (files, tree) => files.map((file) => ({ file, tree }));
 
-/** Say what the agent did until now to files, or in folders, under the lock held. */
-async function settleAt(root, places, held, warn) {
+/** What was noted last of a turn's file, in what a change holds between its two looks. */
+const inTurn = (turn, at) => `${turn.id}/${at}`;
+
+/** Say what the agent did until now to files, or in folders, under the lock held. `priors` is given what each was noted at, of those that are as noted. */
+async function settleAt(root, places, held, warn, known, priors) {
   for (const { file, tree } of places) {
-    const turns = await turnsOver(root, file);
+    const turns = await turnsOver(root, file, known);
     for (const written of turns.length > 0 ? [...shared.written.keys()] : []) if (written === file || (tree && written.startsWith(file + path.sep))) await noteWritten(root, written, held, warn);
     for (const turn of turns) {
       const at = pathIn(turn, file);
       if (at === null) continue;
-      for (const each of tree ? await pathsUnder(turn, file) : [at]) await settled(root, turn, each, held, { warn, note: true });
+      for (const each of tree ? await pathsUnder(turn, file) : [at]) await settled(root, turn, each, held, { warn, note: true, asNoted: (prior) => priors.set(inTurn(turn, each), prior) });
     }
   }
 }
 
-/** Note files, or those in folders, as they are now. */
-async function noteAt(root, places) {
+/** Whether a file is the one a change put in place, not written since: a rename changes only its `ctime`. */
+const isPlaced = (now, { stat }) => isFile(now) && now.ino === String(stat.ino) && now.size === Number(stat.size) && now.mtime === String(stat.mtimeNs);
+
+/** Note files, or those in folders, as they are now. `placed`: what the change knows of the one it put there. */
+async function noteAt(root, places, { known = null, priors = new Map(), placed = null } = {}) {
   for (const { file, tree } of places) {
-    for (const turn of await turnsOver(root, file)) {
+    for (const turn of await turnsOver(root, file, known)) {
       const at = pathIn(turn, file);
       if (at === null) continue;
       for (const each of tree ? await pathsUnder(turn, file) : [at]) {
         const now = await stateIn(turn.unitDir, each);
-        const prior = await turn.priorOf(each);
-        if (!sameState(prior.state, now)) await turn.note(each, now, prior.touched);
+        const prior = priors.get(inTurn(turn, each)) ?? await turn.priorOf(each);
+        if (!sameState(prior.state, now)) await turn.note(each, now, prior.touched, null, undefined, placed && isPlaced(now, placed) ? placed : null);
       }
     }
   }
@@ -1246,15 +1296,21 @@ async function noteAt(root, places) {
  * they are changed. For a file it costs the same whatever the unit holds;
  * with `tree`, for a folder moved or deleted, it reads the unit's lists. Never
  * why a change fails, but for a lock that was lost.
+ *
+ * What a change knows is not found out again. `turns`: a Map of the caller's,
+ * for a change of several files, which holds what is read of the open turns.
+ * What it answers takes `{ stat, sha, content }` of the file put in place: its
+ * stat (bigint) before it had its name, its SHA-256 and its bytes, if any.
  */
-export async function besideTurns(history, held, files, { tree = false } = {}) {
+export async function besideTurns(history, held, files, { tree = false, turns = new Map() } = {}) {
   const lost = (error) => {
     if (error instanceof FilesBusyError) throw error;
     history.warn?.(`what the agent did to ${files.join(", ")} in its turn could not be told apart from this change: ${messageOf(error)}`);
   };
   const places = asPlaces(files, tree);
-  await settleAt(history.root, places, held, history.warn).catch(lost);
-  return () => noteAt(history.root, places).catch(lost);
+  const priors = new Map();
+  await settleAt(history.root, places, held, history.warn, turns, priors).catch(lost);
+  return (placed = null) => noteAt(history.root, places, { known: turns, priors, placed }).catch(lost);
 }
 
 /** Note the files a line of a journal says were changed as a baseline was taken. One held all that time is known by its line alone. */
