@@ -1235,3 +1235,42 @@ test("what is placed for a person's request with nobody named is a person's", as
   await placeOutputs(dir, [{ path: "b.md", content: "b" }], { writer: "runtime" });
   assert.deepEqual((await lines()).map(({ data }) => data.origin), ["human", "agent"]);
 });
+
+test("who is named for what is placed is who it is, whoever asked", async (t) => {
+  const { root, dir, lines } = await library(t);
+  const place = (name, by) => placeOutputs(dir, [{ path: name, content: name }], by);
+  await withLedger(requestLedger(root, { origin: "human" }), () => place("a.md", { origin: "agent" }));
+  await withLedger(requestLedger(root, { origin: "agent" }), () => place("b.md", { origin: "human" }));
+  await place("c.md", { origin: "human" });
+  assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]), [["a.md", "agent"], ["b.md", "human"], ["c.md", "human"]]);
+});
+
+test("what is placed with nobody named and outside any request is the agent's, never a person's", async (t) => {
+  const { root, dir, lines } = await library(t);
+  // A request served before, and one that goes on meanwhile, say nothing of it.
+  await withLedger(requestLedger(root, { origin: "human" }), () => placeOutputs(dir, [{ path: "a.md", content: "a" }]));
+  let end;
+  const going = withLedger(requestLedger(root, { origin: "human" }), () => new Promise((resolve) => { end = resolve; }));
+  await placeOutputs(dir, [{ path: "b.md", content: "b" }], { writer: "runtime" });
+  end();
+  await going;
+  assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]), [["a.md", "human"], ["b.md", "agent"]]);
+});
+
+test("two requests at once are each told who asked for them", async (t) => {
+  const { root, dir, lines } = await library(t);
+  // Each places only once the other has begun, and then once the other has placed.
+  const steps = { human: Promise.withResolvers(), agent: Promise.withResolvers() };
+  const placed = { human: Promise.withResolvers(), agent: Promise.withResolvers() };
+  const request = (origin, other) => withLedger(requestLedger(root, { origin }), async () => {
+    steps[origin].resolve();
+    await steps[other].promise;
+    await placeOutputs(dir, [{ path: `${origin}-1.md`, content: "1" }], { writer: "runtime" });
+    placed[origin].resolve();
+    await placed[other].promise;
+    await placeOutputs(dir, [{ path: `${origin}-2.md`, content: "2" }], { writer: "runtime" });
+  });
+  await Promise.all([request("human", "agent"), request("agent", "human")]);
+  assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]).sort(),
+    [["agent-1.md", "agent"], ["agent-2.md", "agent"], ["human-1.md", "human"], ["human-2.md", "human"]]);
+});
