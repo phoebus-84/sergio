@@ -29,15 +29,12 @@ import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
-/** The SHA-256 of a file's bytes, in hex. Streamed: a file can be a render. */
-export async function sha256OfFile(file) {
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+export async function revisionOfFile(file) {
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);
-  return hash.digest("hex");
+  return hash.digest("hex").slice(0, 16);
 }
-
-/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. */
-export const revisionOfFile = async (file) => (await sha256OfFile(file)).slice(0, 16);
 
 /**
  * Directory holding one file's snapshots.

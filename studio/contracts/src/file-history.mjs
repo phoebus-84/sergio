@@ -49,13 +49,12 @@ import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
-import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile, sha256OfFile } from "./file-revisions.mjs";
+import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
-export const revisionOf = (bytes) => sha256Of(bytes).slice(0, 16);
-const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 
 // ── The journal's line ──────────────────────────────────────────────────────
 
@@ -354,7 +353,7 @@ async function putAt(target, { content, temporary: given, kept, fresh }, held, w
       return null;
     }
     if (mode !== null) await fs.chmod(temporary, mode);
-    const stat = await fs.stat(temporary, { bigint: true });
+    const stat = await fs.stat(temporary);
     await held.check();
     if (!fresh) await fs.rename(temporary, target);
     else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
@@ -410,6 +409,12 @@ async function locked(history, named, locks, change) {
   }
 }
 
+/** What tells whether a caller's file was written since: with its `ctime`, which nothing sets back. */
+const stampOf = async (file) => {
+  const { ino, size, mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
+  return `${ino} ${size} ${mtimeNs} ${ctimeNs}`;
+};
+
 /** What the line says of what was there: the id it is kept under, or that nothing was. */
 const replaced = (previous) => (previous ? { previous: previous.id } : { previous: null, fromNothing: true });
 
@@ -445,8 +450,9 @@ export async function writeFiles(history, files) {
     if (!place) return { outcome: "outside", path: named };
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
-    const sha = file.temporary === undefined ? sha256Of(file.content) : await sha256OfFile(file.temporary);
-    asked.push({ file, named, place, sha, revision: sha.slice(0, 16) });
+    const hashed = file.temporary === undefined ? null : await stampOf(file.temporary);
+    const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
+    asked.push({ file, named, place, hashed, revision });
   }
   const both = overlapOf(asked.filter(({ place }) => place.key).map(({ named, place }) => ({ named, lock: place.lock })));
   if (both) return both;
@@ -462,12 +468,14 @@ export async function writeFiles(history, files) {
       if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     }
     const turns = new Map(); // what is read of the open turns, once for the step
-    for (const { file, named, place, sha, revision } of asked) {
+    for (const { file, named, place, hashed, revision: first } of asked) {
       at = named;
-      let previous, stat, changed;
+      let previous, stat, changed, revision;
       try {
         changed = await besideTurns(history, held, [place.real], { turns });
         previous = await recordRevision(place.store, place.real, "edit");
+        // Written again since it was hashed: the line says what is put there.
+        revision = hashed === null || hashed === await stampOf(file.temporary) ? first : await revisionOfFile(file.temporary);
         stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn);
       } catch (error) {
         if (await held.lost()) throw new FilesBusyError();
@@ -478,8 +486,8 @@ export async function writeFiles(history, files) {
         ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
         path: place.key, kind: "file", revision,
       });
-      await changed({ stat, sha, content: file.content });
-      written.push({ path: named, key: place.key, revision, previous, size: Number(stat.size), mtime: stat.mtime });
+      await changed();
+      written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
     }
     return { outcome: "written", files: written };
   });

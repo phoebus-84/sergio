@@ -1288,7 +1288,7 @@ async function withFs(name, by, work) {
   }
 }
 
-test("a step of many files reads the turn once, and none of the files it has put in place", async (t) => {
+test("a step of many files reads the turn once, and each file it has put in place once", async (t) => {
   const { dir, at, begin, end, lines, put } = await library(t);
   const names = Array.from({ length: 30 }, (_, i) => `d/${i}.md`);
   for (const name of names) await put(name, "one");
@@ -1309,7 +1309,7 @@ test("a step of many files reads the turn once, and none of the files it has put
   });
   assert.equal(read.filter((file) => file.endsWith("turn.json")).length, 1);
   assert.equal(read.filter((file) => /turns\/turn_1\/files\//.test(file)).length, 1);
-  assert.deepEqual(read.filter((file) => file.startsWith("d/")), []);
+  assert.deepEqual(read.filter((file) => file.startsWith("d/")), names);
   // What was noted of each is whole: the agent's work after is told from it, and what it replaces is kept.
   for (const name of names) await writeFile(at(name), "three");
   assert.equal((await end()).left, 0);
@@ -1343,4 +1343,58 @@ test("a writer that cannot report and runs between two files of a step is seen a
   }, () => placeOutputs(dir, [{ path: "a.md", content: "two" }, { path: "b.md", content: "two" }], { origin: "human" }));
   await end();
   assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]), [["a.md", "agent"], ["a.md", "human"], ["b.md", "unknown"], ["b.md", "human"]]);
+});
+
+test("a staged file rewritten as it is placed: what it held is kept, and the line says what is there", async (t) => {
+  const { dir, at, begin, end, lines } = await library(t);
+  await begin();
+  await withStaging(dir, async (staging) => {
+    const files = ["a.md", "b.md"].map((name) => ({ path: name, temporary: path.join(staging, name) }));
+    for (const { temporary } of files) await writeFile(temporary, "staged");
+    // The second as the first is placed, once both were hashed; the first at the last moment, once it was looked at again.
+    await withFs("link", (real) => async (from, to) => {
+      if (from === files[0].temporary) for (const { temporary } of files) await writeFile(temporary, "rewritten");
+      return real(from, to);
+    }, () => placeOutputs(dir, files, { origin: "agent" }));
+  });
+  assert.equal((await lines())[1].data.revision, revisionOf("rewritten"));
+  for (const name of ["a.md", "b.md"]) await writeFile(at(name), "later");
+  await end();
+  const later = (await lines()).slice(2);
+  assert.deepEqual(later.map(({ data }) => [data.path, data.revision, data.notKept]), [["a.md", revisionOf("later"), undefined], ["b.md", revisionOf("later"), undefined]]);
+  for (const { data } of later) assert.equal(await readFile(path.join(dir, ".revisions", data.path, data.previous), "utf-8"), "rewritten");
+});
+
+test("a placed file rewritten at the same size, with its old time put back, is kept as it was then", async (t) => {
+  const { root, dir, at, begin, end, lines } = await library(t);
+  await begin();
+  const touch = (from, to) => promisify(execFile)("touch", ["-r", from, to]);
+  await withFs("link", (real) => async (from, to) => {
+    await real(from, to);
+    if (to !== at("a.md")) return;
+    await touch(to, path.join(root, "time"));
+    await writeFile(to, "agent");
+    await touch(path.join(root, "time"), to);
+  }, () => placeOutputs(dir, [{ path: "a.md", content: "tools" }], { origin: "agent" }));
+  assert.equal(await readFile(at("a.md"), "utf-8"), "agent");
+  await writeFile(at("a.md"), "later");
+  await end();
+  const { data } = (await lines()).at(-1);
+  assert.equal(await readFile(path.join(dir, ".revisions", "a.md", data.previous), "utf-8"), "agent");
+});
+
+test("a placed file the agent rewrites as the turn reads it back is said as the agent's", async (t) => {
+  const { dir, at, begin, end, lines } = await library(t);
+  await begin();
+  let once = true;
+  await withFs("readFile", (real) => async (file, ...rest) => {
+    if (once && file === at("a.md")) {
+      once = false;
+      await writeFile(file, "the agent's");
+    }
+    return real(file, ...rest);
+  }, () => placeOutputs(dir, [{ path: "a.md", content: "the tool's" }], { origin: "human" }));
+  assert.equal(once, false);
+  await end();
+  assert.deepEqual((await lines()).map(({ data }) => [data.origin, data.revision]), [["human", revisionOf("the tool's")], ["agent", revisionOf("the agent's")]]);
 });

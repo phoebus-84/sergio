@@ -506,16 +506,6 @@ async function copyAsIs(file, state, to) {
   return null;
 }
 
-/** The same of a file whose hash is known, by the change that has just put it there: nothing is hashed, and its bytes are read only when that change has none. */
-async function copyPlaced(file, state, to, { sha, content }) {
-  try {
-    if (content !== undefined) await fs.writeFile(to, content);
-    else await fs.copyFile(file, to, fs.constants.COPYFILE_FICLONE);
-    if (content !== undefined || sameState(state, await stateAt(file))) return sha;
-  } catch { /* tried again as any file is */ }
-  return null;
-}
-
 const listOf = (at, lists) => Number.parseInt(nameOf(at).slice(0, 8), 16) % lists;
 
 /** A document written with its own hash, and read back only when it still has it. */
@@ -737,19 +727,17 @@ class OpenTurn {
    * Note that a file is at `state` now, whoever put it there: what the agent
    * does after is told from it. `touched`: that the agent touched it before,
    * which is said when the turn ends. `bytes`: what it held, for a file that may
-   * have changed since, and `asOf`, when that was. `placed`: what the change
-   * that put it there knows of it, its hash and, when it has them, its bytes:
-   * neither is read again. Nothing once the turn is closed.
+   * have changed since, and `asOf`, when that was. Nothing once the turn is
+   * closed.
    */
-  async note(at, state, touched = false, bytes = null, asOf = Date.now(), placed = null) {
+  async note(at, state, touched = false, bytes = null, asOf = Date.now()) {
     const name = nameOf(at);
     let kept = state;
     try {
       if (isFile(state) && isSmallText(at, state.size)) {
         const copy = `${name}-${process.pid}-${(copies += 1)}`;
         const to = path.join(this.dir, "content", copy);
-        const file = path.join(this.unitDir, at);
-        const sha = bytes ? await fs.writeFile(to, bytes).then(() => sha256(bytes)) : (placed && await copyPlaced(file, state, to, placed)) ?? await copyAsIs(file, state, to);
+        const sha = bytes ? await fs.writeFile(to, bytes).then(() => sha256(bytes)) : await copyAsIs(path.join(this.unitDir, at), state, to);
         if (sha) kept = { ...state, copy, sha };
       }
       const file = path.join(this.dir, "notes", `${name}.json`);
@@ -1272,11 +1260,12 @@ async function settleAt(root, places, held, warn, known, priors) {
   }
 }
 
-/** Whether a file is the one a change put in place, not written since: a rename changes only its `ctime`. */
-const isPlaced = (now, { stat }) => isFile(now) && now.ino === String(stat.ino) && now.size === Number(stat.size) && now.mtime === String(stat.mtimeNs);
-
-/** Note files, or those in folders, as they are now. `placed`: what the change knows of the one it put there. */
-async function noteAt(root, places, { known = null, priors = new Map(), placed = null } = {}) {
+/**
+ * Note files, or those in folders, as they are now. A text is read back, also
+ * just after it was put there: the agent's shell may have written it since, and
+ * can make its size and times hide that.
+ */
+async function noteAt(root, places, { known = null, priors = new Map() } = {}) {
   for (const { file, tree } of places) {
     for (const turn of await turnsOver(root, file, known)) {
       const at = pathIn(turn, file);
@@ -1284,7 +1273,7 @@ async function noteAt(root, places, { known = null, priors = new Map(), placed =
       for (const each of tree ? await pathsUnder(turn, file) : [at]) {
         const now = await stateIn(turn.unitDir, each);
         const prior = priors.get(inTurn(turn, each)) ?? await turn.priorOf(each);
-        if (!sameState(prior.state, now)) await turn.note(each, now, prior.touched, null, undefined, placed && isPlaced(now, placed) ? placed : null);
+        if (!sameState(prior.state, now)) await turn.note(each, now, prior.touched);
       }
     }
   }
@@ -1297,10 +1286,8 @@ async function noteAt(root, places, { known = null, priors = new Map(), placed =
  * with `tree`, for a folder moved or deleted, it reads the unit's lists. Never
  * why a change fails, but for a lock that was lost.
  *
- * What a change knows is not found out again. `turns`: a Map of the caller's,
- * for a change of several files, which holds what is read of the open turns.
- * What it answers takes `{ stat, sha, content }` of the file put in place: its
- * stat (bigint) before it had its name, its SHA-256 and its bytes, if any.
+ * `turns`: a Map of the caller's, for a change of several files, which holds
+ * what is read of the open turns, so that it is read once.
  */
 export async function besideTurns(history, held, files, { tree = false, turns = new Map() } = {}) {
   const lost = (error) => {
@@ -1310,7 +1297,7 @@ export async function besideTurns(history, held, files, { tree = false, turns = 
   const places = asPlaces(files, tree);
   const priors = new Map();
   await settleAt(history.root, places, held, history.warn, turns, priors).catch(lost);
-  return (placed = null) => noteAt(history.root, places, { known: turns, priors, placed }).catch(lost);
+  return () => noteAt(history.root, places, { known: turns, priors }).catch(lost);
 }
 
 /** Note the files a line of a journal says were changed as a baseline was taken. One held all that time is known by its line alone. */

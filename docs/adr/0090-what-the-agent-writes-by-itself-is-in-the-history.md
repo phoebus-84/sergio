@@ -196,16 +196,16 @@ A tool that writes many texts of 8 KB in one step, with a turn open (with none):
 
 | | 300 files | 3,000 files |
 |---|---|---|
-| New files | 0.8 s (0.7 s) | 8.2 s (6.7 s) |
-| Over texts that were there | 1.2 s (1.0 s) | 10.4 s (8.4 s) |
+| New files | 0.9 s (0.7 s) | 8.9 s (6.8 s) |
+| Over texts that were there | 1.2 s (1.0 s) | 10.9 s (8.5 s) |
 
-The turn finds out nothing the step knows. The turn and its lists are read once a step, and a
-file's size, hash and bytes come from the change that put it there. The lists held are bounded
-(16,384 files' states), so in a unit of many more files they are read again. What is left, for each file:
+The turn and its lists are read once a step. The lists held are bounded (16,384 files' states), so
+in a unit of many more files they are read again. What is left, for each file:
 - **a look at which turns are open, and at the file's note**: another process may have ended one,
   begun one or noted the file since the file before;
 - **a second copy of a text**: `.revisions` has what it replaced, and not what it holds now, which
-  the agent may write over next;
+  the agent may write over next. It is read back from the file, not taken from the step: the
+  agent's shell may have written the file since, and its size and times can be made to hide it;
 - **its note**, written before the next file is: a crash in the middle of a step loses none.
 
 A clip replaced costs its line, whatever its size. The disk is bounded by 256 MiB a turn, plus a
