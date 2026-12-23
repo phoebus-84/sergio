@@ -223,6 +223,16 @@ longer kept wherever a history is read:
 - `keptVersions` of `src/file-revisions.mjs` is gone: `unitSpace` of `src/unit-space.mjs`
   measures a unit and every unit below it.
 
+**0.27.0** (ADR-0099) has the review of an episode's spec, a channel's sources and a unit's
+pins (`source-answers.schema.json`), and an episode's footage (`footage-answers.schema.json`).
+**What breaks for a client**, the schemas being closed:
+
+- a stage of the status may have `review`, where the review of a stage that follows the unit's
+  files stands, with the `reviewOf` a decision on it sends back;
+- two events of the gateway are new, `review.invalidated` and `pin.changed`, both on `pipeline`;
+- `…/approve` and `…/reject` with the operator's key need `reviewOf`;
+- what is said of a film's clip is held to its fields: another is `400`.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

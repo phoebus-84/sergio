@@ -178,8 +178,12 @@ alike. The body that brings files into an episode is held to
 - A stage whose files are gone, are empty or were never recorded cannot be decided on, as
   before, and says so (`blocked`, with which file): there is nothing to name. The way out is
   to put the file back, or to claim the stage again as a rerun. A completion so old that it
-  names no attempt is given a `reviewOf` by the takes that the routes take. No stage that can be decided on is
-  without a `reviewOf`: the takes give it where the status does not.
+  names no attempt has a `reviewOf` that the routes take: the status, the takes and the
+  decision number it by one rule. No stage that can be decided on is without a `reviewOf`:
+  the takes give it where the status does not.
+- The bytes a spec was approved on stay when a person frees the space of what is kept
+  ([ADR-0094](0094-a-person-frees-the-space-of-what-is-kept.md)), as those a pin names do:
+  put back, the approval holds again. Those of a spec sent back can go.
 - **An episode already pinned to a source that is a link stops when the engine is
   updated.** The stage that reads it fails, naming the pin and the link; a renewal is `409
   linked-source`. The way out is to put the folder itself in `sources/`, where the link is:
