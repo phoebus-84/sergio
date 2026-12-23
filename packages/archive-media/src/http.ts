@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { checkAddress, fetchFrom, fetchPublic, guardedFetch, keysInHeaders, PublicFetchError } from "@av/public-fetch";
+import { checkAddress, fetchFrom, fetchPublic, guardedFetch, keyPattern, keysInHeaders, PublicFetchError } from "@av/public-fetch";
 import { ArchiveError } from "./errors.js";
 import type { Hosts, Http } from "./types.js";
 
@@ -55,12 +55,26 @@ function keysOf(url: string, headers: Record<string, string> = {}, key?: string)
   ].filter(Boolean);
 }
 /** A refusal of @av/public-fetch, in this package's own words for one. */
-const own = (error: unknown): unknown => (error instanceof PublicFetchError ? new ArchiveError(error.code === "too-many-redirects" ? "http" : error.code, error.message) : error);
+const OWN = { "host-refused": "host-refused", "too-large": "too-large", "too-many-redirects": "http", unresolved: "http", "bad-status": "bad-response" } as const;
+const own = (error: unknown): unknown => (error instanceof PublicFetchError ? new ArchiveError(OWN[error.code], error.message) : error);
+/** A name that may resolve if it is asked again. */
+const mayPass = (error: unknown): boolean => error instanceof PublicFetchError && (error.cause as { code?: string } | undefined)?.code === "EAI_AGAIN";
 /** Its first address held to its hosts, before anything is asked or read from the cache. */
 function mayAsk(url: string, hosts?: Hosts): void {
   try { checkAddress(url, hosts === "any-public" ? undefined : hosts); } catch (error) { throw own(error); }
 }
-const written = (key: string): string[] => [key, encodeURIComponent(key)];
+/** An answer without the keys, wherever it says them back. Shorter than six characters is no key, and would be found everywhere. */
+function without(keys: string[], answer: unknown): unknown {
+  const long = keys.filter((key) => key.length >= 6);
+  const patterns = long.map(keyPattern);
+  const clean = (value: unknown): unknown => {
+    if (typeof value === "string") return patterns.reduce((text, key) => text.replace(key, "[redacted]"), value);
+    if (typeof value === "number") return long.includes(String(value)) ? "[redacted]" : value;
+    if (Array.isArray(value)) return value.map(clean);
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, inside]) => [clean(name), clean(inside)])) : value;
+  };
+  return patterns.length ? clean(answer) : answer;
+}
 
 export interface DownloadResult {
   sha256: string;
@@ -69,8 +83,8 @@ export interface DownloadResult {
 }
 
 export interface ArchiveHttp extends Http {
-  /** `allowedHosts`, checked at every redirect: left out, only the host of `url`. */
-  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts }): Promise<DownloadResult>;
+  /** `allowedHosts`, checked at every redirect: left out, only the host of `url`. `key`, as for `json`. */
+  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts; key?: string }): Promise<DownloadResult>;
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
@@ -121,7 +135,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
         const error = own(failed);
         clearTimeout(timer);
         options.signal?.throwIfAborted();
-        if (error instanceof ArchiveError) throw error;
+        if (error instanceof ArchiveError && !(mayPass(failed) && attempt < MAX_RETRIES)) throw error;
         if (attempt < MAX_RETRIES) {
           await sleep(1000 * 2 ** attempt);
           continue;
@@ -166,9 +180,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.
-        let clean = text;
-        for (const secret of keys.filter((k) => k.length >= 6).flatMap(written)) clean = clean.split(secret).join("[redacted]");
-        parsed = JSON.parse(clean);
+        parsed = without(keys, JSON.parse(text));
       } catch {
         throw new ArchiveError("bad-response", `${new URL(url).host} did not answer JSON for ${publicUrl(url)}`);
       }
@@ -188,8 +200,8 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
-    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts } = {}) {
-      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes });
+    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts, key } = {}) {
+      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes, keys: keysOf(url, headers, key) });
       if (!response.body) throw new ArchiveError("bad-response", `${publicUrl(url)} sent no body`);
       mkdirSync(dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
