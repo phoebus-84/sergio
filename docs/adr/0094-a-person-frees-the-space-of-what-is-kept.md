@@ -237,3 +237,9 @@ told by its name; any other file in those folders is counted in nothing, left, a
   clears by hand.
 - A run killed just before a gateway starts is said once its hold on the film lapses, some 35 s
   later.
+
+## Left open
+
+- **A disk that hangs, for the rest of the gateway** (#331). It is older than this step: four calls
+  that no answer comes to, by any route, take every file route, and one keeps a gateway that was told
+  to stop from ending. This step mends only what it asks by itself.
