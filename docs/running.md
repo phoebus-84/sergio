@@ -195,7 +195,9 @@ follows the unit's choice when it is one of that provider's. `pva_list_models { 
 episode }`, and `GET /api/models` with the same, say which model a unit would use now,
 by whose word, and which tools follow the choice. What is made keeps it, as `binding`
 in the record beside it; the journal's line that closes a paid call has it too, so a
-call that failed says which model it asked.
+call that failed says which model it asked. A name in `models` that is no kind of
+work, and stops none, is said by every tool that asks a model for the unit and by its
+estimate, with the model the call uses.
 
 `pva_generate_image` and each picture of `pva_generate_images` take, besides
 the prompt, who draws and with what. All of it is optional, and without it the

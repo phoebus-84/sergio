@@ -254,6 +254,28 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, note: expect.stringMatching(/no kind of work "clip-from-still": it is one of/) });
   });
 
+  // Whatever the call and the model: what is passed over is said before it is paid, and in every answer.
+  it.each(Object.keys(SAID))("%s, in a unit whose file names no kind of work: its estimate and its answer say so, and which model is used", async (name) => {
+    const made = await make(`${name} strange`, ASKS[name]!, {}, undefined, (channel) => writeFileSync(join(channel, ASKS[name]!.film ? CHANNEL : "series/basics/episodes/one/pipeline.yaml"), says({ "still-prompt": plan! })));
+    expect(made.failed, made.said).toBe(false);
+    const [role, rule, , model] = SAID[name]!;
+    for (const [what, text] of [["answer", made.said], ["estimate", made.price], ["before", made.before]] as const) {
+      expect(text, what).toMatch(/⚠️ .*pipeline\.yaml: models \(line 2\): there is no kind of work "still-prompt": it is one of still-from-prompt, /);
+      expect(text, what).toMatch(/This call uses |own model|the one its call names/);
+    }
+    if (model) expect(made.said).toContain(`This call uses ${model} for ${role}`);
+    if (rule === "default") expect(made.said).toMatch(/This call uses .+: the studio's default/);
+  }, 60_000);
+  it("and one with nothing passed over says nothing more", async () => {
+    const made = await make("a picture and no stranger", ASKS["a picture"]!, { [CHANNEL]: says({ "speech-from-text": "local:worker" }) });
+    expect([made.said, made.price, made.before].join("\n")).not.toMatch(/no kind of work|This call uses/);
+  });
+  it("a refusal says it too", async () => {
+    const made = await make("a stranger and a model gone", ASKS["a picture"]!, { [CHANNEL]: says({ stills: plan!, "still-from-prompt": "fal:someone/gone@v1" }) });
+    expect(made.failed).toBe(true);
+    for (const text of [made.said, made.price]) expect(text).toMatch(/there is no such model[^]*no kind of work "stills"/);
+  });
+
   // No key is one: each has the shape of one.
   const KEY = "sk-live-1234", OTHER = "a1b2c3d4e5f6a7b8c9d0";
   const PLANTED: Record<string, Record<string, string>> = {

@@ -15,10 +15,12 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { chooseModel, wouldDo, type ModelBinding, type ModelRefusal, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
+import { SELF } from "@studio/contracts/src/layout.mjs";
 import type { ModelProfile, ModelProvider } from "@studio/contracts/src/model-profile.mjs";
-import { modelsSaidFor, type ModelUnit } from "@studio/runtime/models";
+import { modelsPassedOver, modelsSaidFor, type ModelUnit } from "@studio/runtime/models";
 import DEFAULTS from "@studio/pipelines/model-defaults.json" with { type: "json" };
 import { gatherModels } from "./model-list.js";
+import { modelAsked } from "./models-asked.js";
 import { olderPictureChoice } from "./image-provider.js";
 import type { Runs } from "./model-runs.js";
 
@@ -28,6 +30,8 @@ export type { ModelBinding, ModelUnit };
 export const MODEL_DEFAULTS: Readonly<Record<string, string | null>> = DEFAULTS;
 
 const BUILT_IN_PIPELINES = join(dirname(createRequire(import.meta.url).resolve("@studio/pipelines/package.json")), "pipelines");
+
+const builtInPipelines = () => process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES;
 
 /** What a call says of its model: one, named by a parameter (`from`). */
 export type CallModel = Omit<Extract<SaidModel, { model: string }>, "rule">;
@@ -40,6 +44,8 @@ export interface ModelAsk {
   /** Of a tool that is one model's: that model. */
   own?: { tool: string; model: string };
   runs?: Runs;
+  /** Not to be told to the call in progress: who asks tells it once it knows which one it uses. */
+  quiet?: boolean;
 }
 
 export interface Chosen {
@@ -59,7 +65,7 @@ export class ModelRefused extends Error {
 /** What is said of the model for a kind of work, but by a call: the unit's, its pipeline's, the default. `note`: what was passed over before it. */
 export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit, pipeline?: string): { choices: SaidModel[]; note?: string } {
   const { said, ...not }: ReturnType<typeof modelsSaidFor> = unit ? modelsSaidFor(unit.libraryRoot, unit, role, {
-    builtin: process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES, older: (doc, file, lineOf) => olderPictureChoice(role, doc, file, lineOf), ...(pipeline ? { pipeline } : {}),
+    builtin: builtInPipelines(), older: (doc, file, lineOf) => olderPictureChoice(role, doc, file, lineOf), ...(pipeline ? { pipeline } : {}),
   }) : { said: [] };
   const byDefault = MODEL_DEFAULTS[role];
   return { choices: byDefault ? [...said, { rule: "default", model: byDefault }] : said, ...not };
@@ -69,10 +75,19 @@ export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit
 export const unitOf = (p: { channel?: string | undefined; series?: string | undefined; episode?: string | undefined; source?: string | undefined }): ModelUnit | undefined =>
   p.channel === undefined ? undefined : { channel: p.channel, ...(p.source === undefined && p.series !== undefined ? { series: p.series, ...(p.episode !== undefined ? { episode: p.episode } : {}) } : {}) };
 
+const SLUG = /^(?:_|[a-z0-9][a-z0-9._-]*)$/i;
+/** What the files of the unit a call names hold that no choice follows (modelsPassedOver); nothing for a call that names no unit well, which its tool refuses. A film's tools name it `film`. */
+export function passedOver(libraryRoot: string, params: Readonly<Record<string, unknown>>): string[] {
+  const { film, channel = film, series, episode, source } = params as Record<string, string | undefined>;
+  const unit = film === undefined ? unitOf({ channel, series, episode, source }) : { channel: film, series: SELF, episode: SELF };
+  if (!unit || Object.values(unit).some((name) => typeof name !== "string" || !SLUG.test(name) || name.includes(".."))) return [];
+  return modelsPassedOver(libraryRoot, unit, { builtin: builtInPipelines() });
+}
+
 const providerOf = (id: string) => id.slice(0, id.indexOf(":")) as ModelProvider;
 
 /** The model for a kind of work. Throws ModelRefused: what was chosen is never replaced by another. */
-export function modelFor(libraryRoot: string, { role, unit, call, own, runs }: ModelAsk): Chosen {
+export function modelFor(libraryRoot: string, { role, unit, call, own, runs, quiet }: ModelAsk): Chosen {
   // Who asks by its call, or is one model's, reads nothing else.
   const { choices: said, note } = call || own ? { choices: [] } : saidFor(role, unit ? { libraryRoot, ...unit } : undefined);
   const choices: SaidModel[] = [
@@ -87,6 +102,7 @@ export function modelFor(libraryRoot: string, { role, unit, call, own, runs }: M
   // Only a refusal names what would do, whoever runs it.
   if (answer.refused && named) answer = ask();
   if (answer.refused) throw new ModelRefused(answer.refused);
+  if (!quiet) modelAsked(answer.binding);
   return { binding: answer.binding, profile: answer.profile };
 }
 

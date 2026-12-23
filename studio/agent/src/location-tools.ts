@@ -103,6 +103,9 @@ function goAhead(model: Parameters<Runs>[0]): string | null {
 const splatModel = (quality: string): string => atlasModels().find(({ id }) => id.endsWith(`.${quality}`))!.id;
 
 /** The model for a step of a film's set: what is chosen there, or what the call names. */
+export const placeModelOf = (libraryRoot: string, tool: string, { film, quality }: { film: string; quality?: string | undefined }): Chosen =>
+  placeModel(libraryRoot, tool, film, quality === undefined ? undefined : { from: "quality", model: splatModel(quality) });
+
 function placeModel(libraryRoot: string, tool: string, film: string, call?: { from: string; model: string }): Chosen {
   const [ask] = Object.values(LOCATION_ROLES[tool]!.asks);
   return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), runs: atlasHere });

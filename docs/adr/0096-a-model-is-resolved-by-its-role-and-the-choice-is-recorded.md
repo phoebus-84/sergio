@@ -59,6 +59,13 @@ and may pay, a model nobody chose:
 A name in `models` that is like no kind of work refuses none: it is named, with those
 there are, when the file is written and in the `note` of what is taken past it.
 
+**What a unit's files hold and nobody follows is said where it is paid.** While a file
+of the unit's, or of its pipeline's, has a name in `models` that is no kind of work,
+or names a pipeline that is not there, every tool that asks a model for the unit says
+it: before anything is reserved, in its answer or its refusal, and in the estimate of
+the call, with the model that call uses and why, whoever chose it. It is put round
+the tools where they are registered, so that none can leave it out.
+
 **A refusal never says back what a file holds.** It says which file, by its place in
 the library, the line, and why in the studio's words, of a closed list for a text that
 does not parse: never the system's words, a place on the machine, or the reader's,

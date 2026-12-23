@@ -510,12 +510,19 @@ export const SPEECH_ROLES: ToolRoles = {
 /** What aligning a take asks a model for, a provider's or the worker's own, which is no model of the list. */
 export const ALIGN_ROLES: ToolRoles = { asks: { "of a take and its text": { role: "words-timed", held: "the take's own sound" } }, picks: { how: "choice", by: "provider", runs: alignsHere } };
 
+const isTurbo = ({ model }: { model?: string | undefined }) => model === "h3-max-turbo";
+/** The model of an H3 clip, for its record: the tool's own, of the two there are. */
+export const h3Model = (libraryRoot: string, params: { model?: string | undefined; lastFramePath?: string | undefined; channel?: string; series?: string; episode?: string }) => modelFor(libraryRoot, {
+  role: params.lastFramePath ? "clip-between-frames" : "clip-from-first-frame", unit: unitOf(params),
+  own: { tool: H3_TOOL, model: falId(isTurbo(params) ? minimaxH3MaxTurboImageToVideo : minimaxH3ImageToVideo) },
+});
+
 /** A MiniMax H3 clip's call and price: the profile's, for the resolution and the seconds asked. Throws on what the tool refuses. */
 export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
   if (params.shotId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.shotId)) {
     throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
   }
-  const turbo = params.model === "h3-max-turbo";
+  const turbo = isTurbo(params);
   const profile = turbo ? minimaxH3MaxTurboImageToVideo : minimaxH3ImageToVideo;
   const resolution = params.resolution ?? (turbo ? "768P" : "2K");
   if (!profile.parameterSchema.find((f) => f.name === "resolution")?.enumValues?.includes(resolution)) {
@@ -1065,9 +1072,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate) {
       try {
         const { call, profile, resolution, priceUsd } = h3Price(params);
-        const chosen = modelFor(LIBRARY_ROOT, {
-          role: params.lastFramePath ? "clip-between-frames" : "clip-from-first-frame", unit: unitOf(params), own: { tool: H3_TOOL, model: falId(profile) },
-        });
+        const chosen = h3Model(LIBRARY_ROOT, params);
         const dir = episodeDir(params.channel, params.series, params.episode);
         const framePaths: string[] = [params.firstFramePath];
         if (params.lastFramePath) framePaths.push(params.lastFramePath);

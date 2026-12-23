@@ -15,7 +15,7 @@ import type { Integration } from "@av/integration";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
-import { noteToolNames, registerIntegrations } from "../src/integration-host.js";
+import { libraryRootNow, noteToolNames, registerIntegrations } from "../src/integration-host.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
@@ -47,7 +47,10 @@ import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { registerFaceTools } from "../src/face-tools.js";
 import { registerLocationTools } from "../src/location-tools.js";
 import { registerSkillTools } from "../src/skill-tools.js";
-import { noteDefinitions, registerCostTools } from "../src/cost-tools.js";
+import { ESTIMATE_COST_TOOL, noteDefinitions, registerCostTools } from "../src/cost-tools.js";
+import { passedOver } from "../src/model-choice.js";
+import { sayingPassedOver } from "../src/models-asked.js";
+import { TOOL_ROLES } from "../src/tool-roles.js";
 import { registerIssueTools } from "../src/issue-report.js";
 import { registerProducerGuard } from "../src/producer-guard.js";
 import { registerSlashCommands } from "../src/slash-commands.js";
@@ -140,7 +143,8 @@ function buildDiagnostics(): PvaDiagnostics {
 
 export default function (api: ExtensionAPI): void {
   // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
-  const pi = stepPerCall(api);
+  // And one that asks a model says what the unit's files hold of it that is passed over (ADR-0096).
+  const pi = stepPerCall(sayingPassedOver(api, { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL }));
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.

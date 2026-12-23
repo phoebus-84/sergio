@@ -31,6 +31,8 @@ export const CLEAN_VOICE_ROLES: ToolRoles = {
   besides: { outputPath: "where the voice goes" },
   picks: { how: "choice", runs: cleansHere },
 };
+/** The model that cleans a voice for a unit; throws when what is chosen there cannot. */
+export const voiceCleaner = (libraryRoot: string, unit: Parameters<typeof unitOf>[0]) => modelFor(libraryRoot, { role: "voice-isolated", unit: unitOf(unit), runs: cleansHere });
 function cleansHere(model: Parameters<ReturnType<typeof runsOnly>>[0]): string | null {
   return runsOnly(speechModelId("clean"))(model);
 }
@@ -88,7 +90,7 @@ export function registerAudioTools(pi: ExtensionAPI): void {
       try {
         const root = libraryRoot();
         const ws = workspaceOf(root, params);
-        const { binding } = modelFor(root, { role: "voice-isolated", unit: unitOf(params), runs: cleansHere });
+        const { binding } = voiceCleaner(root, params);
         const out = params.outputPath.replace(/\\/g, "/");
         if (!out.startsWith("assets/") || !out.toLowerCase().endsWith(".wav")) throw new Error("outputPath must be a .wav under assets/");
         const placed: string[] = [];

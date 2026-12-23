@@ -96,6 +96,12 @@ export async function flux3MaxLivePrice(apiKey: string, endpointId: string, sign
   return { unitPrice: price.unit_price, unit: price.unit, currency: price.currency };
 }
 
+/** The model of a FLUX 3 clip, for its record: the tool's own, by whether it starts from a picture. */
+export const flux3Model = (libraryRoot: string, params: { imagePath?: string | undefined; endImagePath?: string | undefined; channel?: string; series?: string; episode?: string }) => modelFor(libraryRoot, {
+  role: params.imagePath === undefined ? "clip-from-prompt" : params.endImagePath ? "clip-between-frames" : "clip-from-first-frame", unit: unitOf(params),
+  own: { tool: FLUX3_MAX_TOOL, model: falId(params.imagePath === undefined ? flux3MaxTextToVideo : flux3MaxImageToVideo) },
+});
+
 export async function generateFlux3MaxVideo(
   params: Flux3MaxGenerateParams,
   signal?: AbortSignal,
@@ -125,8 +131,7 @@ export async function generateFlux3MaxVideo(
   const config = await resolveConfig();
   const imageMode = params.imagePath !== undefined;
   const profile = imageMode ? flux3MaxImageToVideo : flux3MaxTextToVideo;
-  const role = params.endImagePath && imageMode ? "clip-between-frames" : imageMode ? "clip-from-first-frame" : "clip-from-prompt";
-  const chosen = modelFor(libraryRoot, { role, unit: unitOf(params), own: { tool: FLUX3_MAX_TOOL, model: falId(profile) } });
+  const chosen = flux3Model(libraryRoot, params);
   if (!config.falKeyRef) throw notHere(libraryRoot, chosen, "FAL_KEY env var not set", unitOf(params));
   if (params.endImagePath && !imageMode) throw new Error("endImagePath requires imagePath");
 
