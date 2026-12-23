@@ -476,3 +476,95 @@ test("no change of a unit's file touches what a tool is making there, whatever t
     assert.equal(await readFile(path.join(staging, "clip.mp4"), "utf-8"), "half");
   });
 });
+
+test("a dead tool's leftover that cannot be removed is left, said once, and stops no tool", async (t) => {
+  const { dir } = await library(t);
+  const id = "00000000-0000-4000-8000-000000000001";
+  await mkdir(path.join(dir, ".making", id), { recursive: true });
+  await writeFile(path.join(dir, ".making", `${id}.lock`), JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
+  const real = fsp.rm;
+  fsp.rm = async (at, ...rest) => {
+    if (path.basename(String(at)) === id) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return real(at, ...rest);
+  };
+  syncBuiltinESMExports();
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; fsp.rm = real; syncBuiltinESMExports(); });
+  for (let i = 0; i < 3; i++) assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  assert.equal(said.filter((line) => line.includes(id) && line.includes("EPERM")).length, 1);
+  assert.equal(existsSync(path.join(dir, ".making", id)), true);
+});
+
+test("a leftover that is gone by the time it is looked at is nothing to do", async (t) => {
+  const { dir } = await library(t);
+  const id = "00000000-0000-4000-8000-000000000001";
+  const lock = path.join(dir, ".making", `${id}.lock`);
+  await mkdir(path.join(dir, ".making", id), { recursive: true });
+  await writeFile(lock, JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
+  // Its owner ends between the lock being seen and being read, and between the folder being listed and removed.
+  const real = { lstat: fsp.lstat, stat: fsp.stat, rm: fsp.rm };
+  const gone = (name) => async (at, ...rest) => {
+    if (String(at) === lock || String(at) === lock.slice(0, -5)) throw Object.assign(new Error(`ENOENT: no such file or directory, ${name} '${at}'`), { code: "ENOENT", syscall: name });
+    return real[name](at, ...rest);
+  };
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; Object.assign(fsp, real); syncBuiltinESMExports(); });
+  for (const name of ["stat", "rm"]) {
+    Object.assign(fsp, real);
+    fsp[name] = gone(name);
+    syncBuiltinESMExports();
+    assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  }
+  assert.deepEqual(said, []);
+});
+
+test("a tool that begins or ends while another looks is not said to be nobody's", async (t) => {
+  const { dir } = await library(t);
+  const [began, ended] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
+  const making = path.join(dir, ".making");
+  await mkdir(path.join(making, ended), { recursive: true });
+  await writeFile(path.join(making, `${began}.lock`), ""); // made, and not yet written
+  const real = fsp.lstat;
+  fsp.lstat = async (at, ...rest) => {
+    // One writes its lock and makes its folder just before it is looked at; the other goes just after.
+    if (String(at) === path.join(making, began) && !existsSync(at)) {
+      await writeFile(`${at}.lock`, JSON.stringify({ token: "t", expiresAt: new Date(Date.now() + 60_000).toISOString(), resource: `${process.ppid}@${hostname()}` }));
+      await mkdir(at);
+    }
+    const answer = await real(at, ...rest);
+    if (String(at) === path.join(making, ended)) await rm(at, { recursive: true });
+    return answer;
+  };
+  syncBuiltinESMExports();
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; fsp.lstat = real; syncBuiltinESMExports(); });
+  assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  assert.deepEqual(said, []);
+  assert.deepEqual((await readdir(making)).sort(), [began, `${began}.lock`]);
+});
+
+test("two processes taking their staging in one unit over and over never fail for one another", async (t) => {
+  const { dir } = await library(t);
+  const each = 400; // the count reported for the change was made with 5,000 each (STAGING_RUNS)
+  const runs = Number(process.env.STAGING_RUNS ?? each);
+  const one = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { withStaging } from ${JSON.stringify(new URL("../src/unit-outputs.mjs", import.meta.url).href)};
+      let failed = 0, first = "";
+      for (let i = 0; i < ${runs}; i++) await withStaging(${JSON.stringify(dir)}, async () => undefined).catch((error) => { failed += 1; first ||= error.stack; });
+      process.stdout.write(JSON.stringify({ failed, first }));`], { stdio: ["ignore", "pipe", "pipe"] });
+    let [out, err] = ["", ""];
+    child.stdout.on("data", (data) => { out += data; });
+    child.stderr.on("data", (data) => { err += data; });
+    child.once("error", reject);
+    child.once("exit", () => resolve({ ...JSON.parse(out), err }));
+  });
+  for (const { failed, first, err } of await Promise.all([one(), one()])) assert.deepEqual([failed, first, err], [0, "", ""]);
+  assert.equal(existsSync(path.join(dir, ".making")), false);
+});

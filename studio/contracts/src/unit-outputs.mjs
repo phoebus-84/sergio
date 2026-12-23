@@ -245,27 +245,48 @@ async function ownerOf(lock) {
 /** What was left because nobody could say whose it is, said once by this process. */
 const left = new Set();
 
-/** Remove what dead owners left in the unit's `.making`, and say what is left there of no known owner. */
+/** Say once, of something in a `.making`, why it is left there. */
+function leave(at, why) {
+  if (left.has(at)) return;
+  left.add(at);
+  console.warn(`${at} is left as it is: ${why}`);
+}
+
+/**
+ * Remove what dead owners left in the unit's `.making`, and say what is left
+ * there. Only a `.making` that is a link stops the tool that asks: a leftover
+ * that cannot be read or removed is said and left, and one that is gone by the
+ * time it is looked at was another tool's, which ended.
+ */
 async function sweep(unit) {
   const making = await engineFolder(unit, STAGING_DIR);
   if (!making) return;
-  const names = await fs.readdir(making);
+  const names = await fs.readdir(making).catch(() => []);
   for (const id of new Set(names.map((name) => name.replace(/\.lock$/, "")))) {
     const at = path.join(making, id);
-    const lock = `${at}.lock`;
-    const owner = STAGING_ID.test(id) ? await ownerOf(lock) : "unknown";
-    if (owner === "alive") continue;
-    if (owner === "dead") {
-      // Looked at again just before: a link put there since is not gone through.
-      if (await engineFolder(unit, STAGING_DIR)) await fs.rm(at, { recursive: true, force: true });
-      if (await engineFolder(unit, STAGING_DIR)) await fs.rm(lock, { force: true });
-      continue;
+    try {
+      await sweepOne(unit, id, at);
+    } catch (error) {
+      if (error.code === "ENGINE_FOLDER") throw error;
+      if (error.code !== "ENOENT") leave(at, `what a tool that ended left there could not be removed (${error.message})`);
     }
-    // One that ended while this looked is gone, its folder before its lock.
-    if (left.has(at) || !(await fs.lstat(at).catch(() => null))) continue;
-    left.add(at);
-    console.warn(`${at} is left as it is: nothing says which tool made it, or that it has ended. Remove it by hand if it is nobody's`);
   }
+}
+
+async function sweepOne(unit, id, at) {
+  const lock = `${at}.lock`;
+  const owner = STAGING_ID.test(id) ? await ownerOf(lock) : "unknown";
+  if (owner === "alive") return;
+  if (owner === "dead") {
+    // Looked at again just before: a link put there since is not gone through.
+    if (await engineFolder(unit, STAGING_DIR)) await fs.rm(at, { recursive: true, force: true });
+    if (await engineFolder(unit, STAGING_DIR)) await fs.rm(lock, { force: true });
+    return;
+  }
+  // One that began while this looked has a whole lock by the time its folder is
+  // there; one that ended is gone, its folder before its lock. Neither is said.
+  const there = () => fs.lstat(at).catch(() => null);
+  if (await there() && (!STAGING_ID.test(id) || await ownerOf(lock) === "unknown") && await there()) leave(at, "nothing says which tool made it, or that it has ended. Remove it by hand if it is nobody's");
 }
 
 /** Take a place of its own in a unit's `.making`, its lock first: its folder is never there without one. */
