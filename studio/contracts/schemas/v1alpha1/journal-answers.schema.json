@@ -11,8 +11,8 @@
     },
     "Cursor": {
       "type": "string",
-      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}(@[^@#]+)?(#[0-9]+)?$",
-      "description": "Where a page ends, as `earlier` says it: an event's id, then, in a film's journal, `@` and the event's unit, then `#` and where its line starts in its journal. An event is its unit, its id and its line: a unit copied holds the ids of the one it was copied from, and a journal may hold one id twice. A bare id is still taken: the events below it, whatever their unit."
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}(@[^@#]+|(@[\\s\\S]+)?#[0-9]+)?$",
+      "description": "Where a page ends, as `earlier` says it: an event's id, then, in a film's journal, `@` and the event's unit, then `#` and where its line starts in its journal. An event is its unit, its id and its line: a unit copied holds the ids of the one it was copied from, and a journal may hold one id twice. The unit is any a folder's name makes, `@` and `#` in it or not: the first `@` begins it, and the last `#` with a number at the end is the line. A bare id is still taken: the events below it, whatever their unit."
     },
     "Limit": {
       "type": "integer",

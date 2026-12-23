@@ -26,6 +26,9 @@ import { registerFootageRoutes } from "./routes/footage.js";
 import { registerSourceRoutes } from "./routes/sources.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
+import { registerSeriesRoutes } from "./routes/series.js";
+import { sweepUnfinished } from "./workspace/create-units.js";
+import { JournalReader } from "./journal/reader.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
@@ -408,6 +411,12 @@ export async function createGateway(
     app.log.warn(`the turns left unfinished could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
   });
 
+  // A unit a killed gateway was making is still hidden beside its place (ADR-0098).
+  void sweepUnfinished(libraryRoot).then((swept) => {
+    if (swept > 0) app.log.info(`${swept} unit(s) left half made by a gateway that was killed were removed`);
+  }).catch((error: unknown) => {
+    app.log.warn(`units left half made could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
+  });
   // A run that freed space and was killed is said in its journal now
   // (ADR-0094). One that died just now may live until its hold lapses: looked
   // at once more after that.
@@ -459,7 +468,9 @@ export async function createGateway(
     principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
-  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
+  // One reader of the library's journals, for a unit's, a film's and a series'.
+  const journals = new JournalReader();
+  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager, journals);
   registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
@@ -496,6 +507,8 @@ export async function createGateway(
   registerSourceRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
   // A channel and a series made with a name and a title, as the agent makes them (#299).
   registerLibraryCreationRoutes(app, { root: libraryRoot, bus: events.bus });
+  // An episode made, its own record, and what a series says of its episodes (ADR-0098).
+  registerSeriesRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus, reader: journals });
   // Style templates, a level's style and its parameters (ADR-0054).
   registerStyleRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
 

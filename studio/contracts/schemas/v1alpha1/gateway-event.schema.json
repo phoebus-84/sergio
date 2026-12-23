@@ -243,19 +243,20 @@
         "series",
         "unit"
       ],
-      "description": "A channel or a series was made through the gateway (POST /api/channels, POST /api/channels/{channel}/series, #299): a client listing the library reads it again.",
+      "description": "A channel, a series or an episode was made through the gateway (POST /api/channels, POST /api/channels/{channel}/series, #299; POST …/series/{series}/episodes, ADR-0098): a client listing the library reads it again.",
       "properties": {
         "kind": {
           "type": "string",
           "enum": [
             "channel",
-            "series"
+            "series",
+            "episode"
           ]
         },
         "channel": {
           "type": "string",
           "minLength": 1,
-          "description": "The channel made, or the series' channel."
+          "description": "The channel made, or the channel of the series or the episode made."
         },
         "series": {
           "oneOf": [
@@ -267,14 +268,26 @@
               "type": "null"
             }
           ],
-          "description": "The series made; null for a channel."
+          "description": "The series made, or the episode's; null for a channel."
+        },
+        "episode": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The episode made; absent for a channel and a series."
         },
         "unit": {
           "type": "string",
           "minLength": 1,
-          "description": "What was made, as the library names it: `channel` or `channel/series`. Not an episode's key: a channel and a series have none."
+          "description": "What was made, as the library names it: `channel`, `channel/series`, or an episode's key, `channel/series/episode`."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "episode" } } },
+          "then": { "required": ["episode"], "properties": { "series": { "type": "string" }, "episode": { "type": "string" } } },
+          "else": { "not": { "required": ["episode"] } }
+        }
+      ]
     },
     "ArtifactWrittenData": {
       "type": "object",
@@ -1965,7 +1978,7 @@
         "timestamp",
         "data"
       ],
-      "description": "`workspace` `unit-created`: a channel or a series was made through the gateway. A film made is not said here: its folder's file-changed events are.",
+      "description": "`workspace` `unit-created`: a channel, a series or an episode was made through the gateway. A film made is not said here: its folder's file-changed events are.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2506,7 +2519,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pipeline` `unit.manifest-changed`: PUT …/manifest wrote a unit's manifest.",
+      "description": "`pipeline` `unit.manifest-changed`: PUT …/manifest wrote a unit's manifest, or an episode's own record.",
       "properties": {
         "schema": {
           "type": "string",

@@ -27,6 +27,7 @@ import {
   SERIES_CONTAINER,
   EPISODES_CONTAINER,
 } from "@studio/contracts/src/layout.mjs";
+import { newEpisodeLayout } from "@studio/episode";
 import { resolveConfig } from "./config.js";
 import { writePlace } from "./trust-guards.js";
 
@@ -260,7 +261,12 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
   // `<root>/<channel>/series/<series>/episodes/<slug>`.
   const dir = episodePath(root, input.channel, input.series, input.slug);
   assertContained(root, dir);
-  for (const relative of ["artifacts", "assets/animation", "assets/audio", "output", "production", "reviews"]) {
+  // What an episode is made of is @studio/episode's, for this and for the gateway's route (ADR-0098).
+  const { folders, files } = newEpisodeLayout({
+    channel: input.channel, series: input.series, slug: input.slug, title: input.title, description: input.description,
+    request: input.episodeRequest, pipeline: input.pipelineYaml,
+  });
+  for (const relative of folders) {
     await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
   }
 
@@ -272,44 +278,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     existingFiles: [],
   };
 
-  await writeExclusive(root, path.join(dir, "episode.json"), jsonDocument({
-    version: 1,
-    channel: input.channel,
-    series: input.series,
-    slug: input.slug,
-    title: input.title.trim(),
-    description: input.description.trim(),
-  }), result);
-  await writeExclusive(root, path.join(dir, "artifacts", "episode.json"), jsonDocument({
-    version: 1,
-    title: input.title.trim(),
-    description: input.description.trim(),
-    scenes: [],
-  }), result);
-  await createWorkspaceContract(root, dir, "episode", input.title, input.description, result);
-  const now = new Date().toISOString();
-  await writeExclusive(root, path.join(dir, "episode.yaml"), `# Episode ${input.slug}\nslug: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n`, result);
-  for (const relative of ["source", "prompts", "assets/images", "assets/graphics", "attempts", "journal"]) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
-  await writeExclusive(root, path.join(dir, "assets", "manifest.json"), jsonDocument({
-    apiVersion: "v1alpha1",
-    kind: "AssetManifest",
-    assets: [],
-  }), result);
-  await writeExclusive(root, path.join(dir, "reviews", "threads.jsonl"), "", result);
-  await writeExclusive(root, path.join(dir, "journal", "events.jsonl"), "", result);
-  await writeExclusive(root, path.join(dir, "output", "current.json"), jsonDocument({
-    apiVersion: "v1alpha1",
-    kind: "CurrentDeliverable",
-    renderId: null,
-  }), result);
-  if (input.episodeRequest !== undefined) {
-    await writeExclusive(root, path.join(dir, "artifacts", "episode-request.md"), `${input.episodeRequest.trim()}\n`, result);
-  }
-  if (input.pipelineYaml !== undefined) {
-    await writeExclusive(root, path.join(dir, "pipeline.yaml"), `${input.pipelineYaml.trim()}\n`, result);
-  }
+  for (const [relative, content] of files) await writeExclusive(root, path.join(dir, relative), content, result);
 
   return result;
 }

@@ -1,0 +1,553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/series-answers.schema.json",
+  "title": "A series and its episodes, as the gateway takes and answers them",
+  "description": "What a client sends and reads when it makes an episode, reads or changes an episode's own record, and asks a series what waits for a person in it and what happened in it (ADR-0098). Like the library's answers, these carry no `apiVersion` or `kind` of a stored document.",
+  "$defs": {
+    "EpisodeCreation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "description": "The body of POST /api/channels/{channel}/series/{series}/episodes (ADR-0098): a title, the rest optional. A field that is none of these is refused, not dropped.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "What the episode is called, trimmed; not blank."
+        },
+        "slug": {
+          "$ref": "library-answers.schema.json#/$defs/MadeName",
+          "description": "The episode's name, its folder. Left out, it is made from the title (`slugFromTitle` in src/unit-title.mjs); a title that gives none (no Latin letter or digit) is refused `bad-slug`, and one is asked."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "What it is about."
+        },
+        "request": {
+          "type": "string",
+          "maxLength": 100000,
+          "description": "The words it is asked for with, as Markdown: written in its artifacts/episode-request.md. Blank writes none."
+        },
+        "pipeline": {
+          "type": "string",
+          "description": "The text of the episode's own pipeline.yaml (`pipeline: <name>`), when it is not to run its series'. One that names a pipeline that cannot be found for it is refused."
+        }
+      }
+    },
+    "EpisodeCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "channel",
+        "series",
+        "episode",
+        "createdFiles"
+      ],
+      "description": "POST /api/channels/{channel}/series/{series}/episodes, 201: the episode, made by this call, once (ADR-0083).",
+      "properties": {
+        "kind": {
+          "const": "episode"
+        },
+        "channel": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "series": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "episode": {
+          "$ref": "library-answers.schema.json#/$defs/EpisodeSummary",
+          "description": "The episode as the listing of its series gives it: its name is `slug`."
+        },
+        "createdFiles": {
+          "$ref": "library-answers.schema.json#/$defs/CreatedFiles"
+        }
+      }
+    },
+    "EpisodeCreationRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How the making of an episode refuses, as a channel's and a series' does (UnitCreationRefusal): 400 `bad-slug` or `bad-input` with `details.field`, `BAD_REQUEST` for a channel or a series that is no unit's name (ADR-0097); 404 `CHANNEL_NOT_FOUND` (no channel, or a film) or `SERIES_NOT_FOUND`; 409 `name-taken`; 403 `outside-library`; 500 `write-failed`. Nothing the call wrote is kept.",
+      "properties": {
+        "error": {
+          "enum": [
+            "BAD_REQUEST",
+            "bad-slug",
+            "bad-input",
+            "name-taken",
+            "outside-library",
+            "write-failed",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "minLength": 1,
+              "description": "With `bad-slug` and `bad-input`: what of the request is refused."
+            },
+            "takenBy": {
+              "enum": [
+                "episode",
+                "folder"
+              ],
+              "description": "With `name-taken`: an episode the listing shows, or `folder` for anything else at its place."
+            },
+            "level": {
+              "enum": [
+                "channel",
+                "series"
+              ]
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The name refused, or what is not there."
+            },
+            "left": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "What stayed of an episode taken back, because something else wrote into it."
+            }
+          }
+        }
+      }
+    },
+    "EpisodeManifestHash": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The state an episode's record is in: one SHA-256 over the bytes of the files a change of it writes (episode.json, episode.yaml, .workspace/metadata.json), each there or not. It moves with any write of any of them. Null when none is there."
+    },
+    "EpisodeManifestProblem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "code",
+        "message"
+      ],
+      "description": "What is wrong with a file of an episode's record.",
+      "properties": {
+        "file": {
+          "enum": [
+            "episode.json",
+            "episode.yaml",
+            ".workspace/metadata.json"
+          ]
+        },
+        "code": {
+          "enum": [
+            "missing",
+            "unreadable",
+            "differs"
+          ],
+          "description": "`missing`: the file is not there. `unreadable`: it holds no mapping that parses. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "EpisodeManifestAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "title",
+        "description",
+        "manifest",
+        "identity",
+        "problems",
+        "hash"
+      ],
+      "description": "GET and PUT /api/channels/{channel}/series/{series}/episodes/{episode}/manifest: an episode's own record. A file of it that is missing or unreadable is said in `problems`, never refused.",
+      "properties": {
+        "unit": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef"
+        },
+        "level": {
+          "const": "episode"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What it is called: episode.json's title, as the listing has it; null when it has none, and a client shows the slug."
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What it is about: episode.json's; null when it says nothing."
+        },
+        "manifest": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "episode.json whole, as its file holds it, unchecked (open). Null when it is missing or unreadable."
+        },
+        "identity": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "episode.yaml whole, as its file holds it, unchecked (open). Null when it is missing or unreadable."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EpisodeManifestProblem"
+          },
+          "description": "Empty when every file of the record is there, is read, and says the same."
+        },
+        "hash": {
+          "$ref": "#/$defs/EpisodeManifestHash",
+          "description": "What a change sends back as `expectedHash`."
+        }
+      }
+    },
+    "EpisodeManifestChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The body of PUT …/episodes/{episode}/manifest, as a film's manifest takes one (UnitManifestChange). The episode's name, its channel and its series are its folders' and are not changed here.",
+      "properties": {
+        "set": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What to change; what is not named stays.",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Trimmed; not blank."
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 4000,
+              "description": "Trimmed; empty for none."
+            }
+          }
+        },
+        "expectedHash": {
+          "$ref": "#/$defs/EpisodeManifestHash",
+          "description": "The `hash` of the record as it was read. In another state, the change is refused 409 `revision-conflict` with `details: { expectedHash, hash }` and nothing is written."
+        }
+      }
+    },
+    "EpisodeManifestRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How an episode's record refuses: 400 `bad-input` for a body it does not take; 404 for what is not there (a film's unit is `CHANNEL_NOT_FOUND`: its manifest is the film routes'); 409 `revision-conflict`; 422 `bad-manifest` for a change of an episode.json that does not parse, left as it is.",
+      "properties": {
+        "error": {
+          "enum": [
+            "bad-input",
+            "BAD_REQUEST",
+            "bad-manifest",
+            "revision-conflict",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND",
+            "EPISODE_NOT_FOUND"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "expectedHash": {
+              "$ref": "#/$defs/EpisodeManifestHash"
+            },
+            "hash": {
+              "$ref": "#/$defs/EpisodeManifestHash"
+            }
+          }
+        }
+      }
+    },
+    "WaitingKind": {
+      "type": "string",
+      "enum": [
+        "review",
+        "attendance",
+        "holder",
+        "retry-limit",
+        "budget"
+      ],
+      "description": "Why a stage waits for a person, the same whoever asks, in the words of a stage's status (production-answers' StageReasonCode). `review`: its work waits for a review (`awaiting_review`); with `source` `files` and the stage `sheet` it is a layout sheet to sign, by the layout sheet's own route. `attendance`: only a person may take it, and no other stage comes first; it may be stale, or at its retry limit or over its budget too, which `stage` says to a person and not to the agent. `holder`: a person has claimed it for themselves and has not closed the claim. `retry-limit`: one the agent takes failed as many times as it may, and only a person grants another attempt. `budget`: the episode's budget refuses one the agent takes, and only a person raises it."
+    },
+    "WaitingCursor": {
+      "type": "string",
+      "pattern": "^[^/]+#[^#/]*$",
+      "description": "Where a page ends, `<episode>#<stage>`: an episode's name and the stage last given of it, or no stage when the episode was read to its end."
+    },
+    "SeriesWaitingQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET …/series/{series}/waiting takes in its query.",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50,
+          "description": "How many stages at most. 0 is refused."
+        },
+        "after": {
+          "$ref": "#/$defs/WaitingCursor",
+          "description": "What comes after this in the order of the answer: what `next` named."
+        }
+      }
+    },
+    "WaitingStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "ref",
+        "kind",
+        "source",
+        "since",
+        "stage",
+        "request",
+        "rejection"
+      ],
+      "description": "A stage of an episode that waits for a person.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "ref": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef"
+        },
+        "kind": {
+          "$ref": "#/$defs/WaitingKind"
+        },
+        "source": {
+          "enum": [
+            "journal",
+            "files"
+          ],
+          "description": "What the episode's stages follow, as its status says."
+        },
+        "since": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Since when it waits, as the records say (ISO-8601): for a review, when the work under it was made; for a claim, when it was taken; for the others, when what let the stage begin was done, or its last attempt ended. Null when nothing recorded says."
+        },
+        "stage": {
+          "$ref": "production-answers.schema.json#/$defs/StageStatusReport",
+          "description": "The stage as the episode's status gives it to the caller: its name, state, outputs, claim, and `reviewOf` to decide with."
+        },
+        "request": {
+          "oneOf": [
+            {
+              "$ref": "library-answers.schema.json#/$defs/ReviewRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stage's last request for a review; null when there is none."
+        },
+        "rejection": {
+          "oneOf": [
+            {
+              "$ref": "library-answers.schema.json#/$defs/ReviewRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The rejection that stands on the work under review; null when none does."
+        }
+      }
+    },
+    "SeriesWaiting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "series",
+        "waiting",
+        "next",
+        "episodesRead",
+        "unread"
+      ],
+      "description": "GET /api/channels/{channel}/series/{series}/waiting: the stages of the series' episodes that wait for a person (ADR-0098).",
+      "properties": {
+        "channel": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "series": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "waiting": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/WaitingStage"
+          },
+          "description": "By the episodes' names, each one's stages in its pipeline's order."
+        },
+        "next": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/WaitingCursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ask `after` with it for what comes next; null when every episode was read. A page may be short, or empty, and still have a `next`: a call reads a bounded number of episodes."
+        },
+        "episodesRead": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "How many episodes this call read the status of."
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnreadJournal"
+          },
+          "description": "The episodes of this page whose stages could not be read, and why: what waits in them is not in `waiting`."
+        }
+      }
+    },
+    "SeriesJournalQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET …/series/{series}/journal takes in its query: the filters an episode's journal takes.",
+      "properties": {
+        "limit": {
+          "$ref": "journal-answers.schema.json#/$defs/Limit"
+        },
+        "before": {
+          "$ref": "journal-answers.schema.json#/$defs/Cursor",
+          "description": "The page of the events after this one in the answer's order, newest first: what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)."
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only the events of this kind."
+        },
+        "correlationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only the events of this step. With `type`, both hold."
+        }
+      }
+    },
+    "SeriesJournal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "series",
+        "entries",
+        "earlier",
+        "unread",
+        "malformed"
+      ],
+      "description": "GET /api/channels/{channel}/series/{series}/journal: the journals of the series' episodes as one list, newest first by event id (ADR-0098).",
+      "properties": {
+        "channel": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "series": {
+          "$ref": "library-answers.schema.json#/$defs/Name"
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/FilmJournalEntry"
+          },
+          "description": "Each event with its episode (`unit`) and what puts it back (`undo`), as a film's journal has them."
+        },
+        "earlier": {
+          "oneOf": [
+            {
+              "$ref": "journal-answers.schema.json#/$defs/Cursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "This page's oldest entry when there are older ones: ask `before` with it. Lines added since are newer, and move no page. Null when the page holds the oldest."
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnreadJournal"
+          },
+          "description": "The episodes whose journal could not be read, and why: their events are in no page."
+        },
+        "malformed": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnitLines"
+          },
+          "description": "The episodes whose journal holds lines that are not an event this version reads, and how many."
+        }
+      }
+    },
+    "SeriesRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "How the two reads of a series refuse: a query they do not take (400, its problems in `details.problems`), or a series that is not there (404; a film is `CHANNEL_NOT_FOUND`, and has its own routes).",
+      "properties": {
+        "error": {
+          "enum": [
+            "BAD_REQUEST",
+            "CHANNEL_NOT_FOUND",
+            "SERIES_NOT_FOUND"
+          ]
+        }
+      }
+    }
+  }
+}
