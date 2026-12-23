@@ -25,7 +25,6 @@ import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, episodePath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
 import { modelsIn, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
-import { modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { pipelineOf } from "./declared.js";
 import { libraryPipelineFolders } from "./fs-loader.js";
 
@@ -83,10 +82,10 @@ export function unitFolders(libraryRoot: string, { channel, series, episode }: M
 
 /** What a declaration says for one kind of work: a model, or why it cannot be told. */
 function saidIn({ models, problems }: Declared, role: string, rule: SaidModel["rule"], from: string): SaidModel[] {
-  // Of a kind of work there is not, it may be this one misspelt.
-  const problem = problems.find((p) => p.role === role) ?? problems.find((p) => p.role === null || !modelRole(p.role));
-  if (problem) return [{ rule, from, problem: problem.message }];
-  return models[role] === undefined ? [] : [{ rule, from, model: models[role] }];
+  if (models[role] !== undefined) return [{ rule, from, model: models[role] }];
+  // A name that is no kind of work may be this one misspelt: when it is like it, or like none.
+  const problem = problems.find((p) => p.role === role) ?? problems.find((p) => p.role === null || (p.mayBe && (p.mayBe.length === 0 || p.mayBe.includes(role))));
+  return problem ? [{ rule, from, problem: problem.message }] : [];
 }
 
 interface Manifest { models: Declared; parent?: string }

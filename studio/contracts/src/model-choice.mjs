@@ -107,11 +107,31 @@ export function chooseModel({ role, choices, models, unusable = [], runs = () =>
 
 const brief = (value) => { const text = JSON.stringify(value) ?? String(value); return text.length > 60 ? `${text.slice(0, 57)}...` : text; };
 
+/** How many letters one word is from another: put in, left out or changed. */
+function apart(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** The kinds of work a name that is none may be, misspelt: the nearest, when a letter in four or fewer is off. */
+function mayBe(name) {
+  const near = MODEL_ROLES.map(({ id }) => ({ id, off: apart(name.toLowerCase(), id) }));
+  const least = Math.min(...near.map(({ off }) => off));
+  return least > name.length / 4 ? [] : near.filter(({ off }) => off === least).map(({ id }) => id);
+}
+
 /**
  * The models a unit's pipeline.yaml (or a pipeline) says, by role: its
  * `models` key, read once for whoever reads such a file. What in it is not a
- * kind of work, or not an id, is a problem of its role and not a choice. That
- * the model is there and fits is chooseModel's to say.
+ * kind of work, or not an id, is a problem of its role and not a choice; of a
+ * name that is no kind of work, `mayBe` says which it may be misspelt (none:
+ * it is like none of them, and may be any). That the model is there and fits
+ * is chooseModel's to say.
  */
 export function modelsIn(doc) {
   const said = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc.models : undefined;
@@ -120,7 +140,10 @@ export function modelsIn(doc) {
   const models = {};
   const problems = [];
   for (const [role, id] of Object.entries(said)) {
-    if (!modelRole(role)) problems.push({ role, message: `models: there is no kind of work "${role}": it is one of ${MODEL_ROLES.map((r) => r.id).join(", ")}` });
+    if (!modelRole(role)) {
+      const near = mayBe(role);
+      problems.push({ role, mayBe: near, message: `models: there is no kind of work "${role}": ${near.length > 0 ? `did you mean ${near.join(" or ")}? It` : "it"} is one of ${MODEL_ROLES.map((r) => r.id).join(", ")}` });
+    }
     else if (typeof id !== "string" || !MODEL_ID.test(id)) problems.push({ role, message: `models.${role}: ${brief(id)} is not a model's id: it is written as pva_list_models gives it, <provider>:<model>` });
     else models[role] = id;
   }

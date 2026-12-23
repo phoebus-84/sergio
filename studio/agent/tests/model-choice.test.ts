@@ -227,6 +227,14 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
     expect(made.said).toContain("pipelines/ours.yaml");
   });
+  it("a role said well beside one misspelt still counts; the one it may be is refused", async () => {
+    const file = says({ "still-from-promt": flux, "speech-from-text": "elevenlabs:text-to-speech" });
+    expect((await make("a line beside a misspelling", but("a line by ElevenLabs", { provider: undefined }), { [CHANNEL]: file })).failed).toBe(false);
+    const made = await make("a picture misspelt", ASKS["a picture"]!, { [CHANNEL]: file });
+    expect([made.failed, made.sent]).toEqual([true, []]);
+    expect(made.said).toMatch(/still-from-promt.*still-from-prompt/);
+  });
+
   it("a film that chose a refined splat still waits for the operator", async () => {
     const made = await make("a refined film", { ...ASKS["a place, a refined splat"]!, params: { location: "yard", set: "a" } }, {});
     expect(made.failed).toBe(true);

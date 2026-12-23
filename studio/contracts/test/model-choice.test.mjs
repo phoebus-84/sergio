@@ -93,7 +93,9 @@ test("a unit's file says a model by role; what in it is not one is said, each", 
   const { models, problems } = modelsIn({ models: { [ROLE]: 3, "still-from-promt": "fal:one@v1", "music-from-words": "ace" } });
   assert.deepEqual(models, {});
   assert.deepEqual(problems.map((p) => p.role), [ROLE, "still-from-promt", "music-from-words"]);
-  assert.match(problems[1].message, /there is no kind of work "still-from-promt"/);
+  assert.match(problems[1].message, /there is no kind of work "still-from-promt": did you mean still-from-prompt\?/);
+  const mayBe = (role) => modelsIn({ models: { [role]: "fal:a@v1" } }).problems[0].mayBe;
+  assert.deepEqual(["still-from-promt", "Speech-From-Text", "clip-from-frist-frame", "picture"].map(mayBe), [["still-from-prompt"], ["speech-from-text"], ["clip-from-first-frame"], []]);
   assert.match(problems[2].message, /"ace" is not a model's id/);
   assert.match(modelsIn({ models: ["a"] }).problems[0].message, /models is a map/);
 });

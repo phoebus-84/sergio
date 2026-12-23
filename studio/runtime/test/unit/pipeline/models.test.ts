@@ -94,9 +94,17 @@ describe("what a library says of a unit's models", () => {
     expect(nearest()).toEqual(["unit", series, expect.stringMatching(/does not parse/)]);
     put(series, "- a list\n");
     expect(nearest()).toEqual(["unit", series, expect.stringMatching(/is not a mapping/)]);
-    // A kind of work that is none may be this one misspelt: it stops every other.
+    // A kind of work that is none may be this one misspelt: it stops that one, and no other.
     put(series, models({ "still-from-promt": "fal:near@v1" }));
-    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/no kind of work "still-from-promt"/)]);
+    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/no kind of work "still-from-promt": did you mean still-from-prompt/)]);
+    expect(said(EPISODE, SPEECH)).toEqual([]);
+    // One said well beside it is said.
+    put(series, models({ "still-from-promt": "fal:near@v1", [PICTURE]: "fal:well@v1", [SPEECH]: "elevenlabs:x" }));
+    expect([nearest(), nearest(SPEECH)]).toEqual([["unit", series, "fal:well@v1"], ["unit", series, "elevenlabs:x"]]);
+    // One that is like none may be any that is not said there.
+    put(series, models({ picture: "fal:near@v1", [SPEECH]: "elevenlabs:x" }));
+    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/no kind of work "picture"/)]);
+    expect(nearest(SPEECH)).toEqual(["unit", series, "elevenlabs:x"]);
     // A bad id is of its own kind of work alone.
     put(series, models({ [SPEECH]: "someone" }));
     expect(nearest()).toEqual(["unit", "tides/pipeline.yaml", "fal:far@v1"]);

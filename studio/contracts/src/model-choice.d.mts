@@ -50,4 +50,4 @@ export declare function chooseModel(question: ModelQuestion): { binding: ModelBi
 export declare function wouldDo(question: Omit<ModelQuestion, "choices" | "unusable"> & { but?: string | undefined }): string[];
 
 /** The `models` of a unit's pipeline.yaml, or of a pipeline, as parsed: by role, with what in it is not a choice. */
-export declare function modelsIn(doc: unknown): { models: Record<string, string>; problems: { role: string | null; message: string }[] };
+export declare function modelsIn(doc: unknown): { models: Record<string, string>; problems: { role: string | null; message: string; /** Of a name that is no kind of work: those it may be misspelt; empty when it is like none. */ mayBe?: string[] }[] };
