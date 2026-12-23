@@ -326,7 +326,8 @@ test("a download is asked over https at every hop, five of them, up to a size", 
   assert.match(held, / --proto '=https' --proto-redir '=https' --max-redirs 5 --max-filesize 107374182400 /);
   // As it is, but for the address: over http nothing is asked.
   let asked = 0;
-  const server = createServer((_, res) => { asked++; res.end("x"); });
+  let sent = false;
+  const server = createServer((_, res) => { asked++; if (sent) res.writeHead(302, { location: "/elsewhere" }); res.end("x"); });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/w.bin`;
   const run = (command: string) => new Promise<number | null>((done) => spawn("bash", ["-c", command], { env: { ...process.env, SJ_ENV: tmp(), no_proxy: "127.0.0.1" }, stdio: "ignore" }).on("close", done));
@@ -336,6 +337,10 @@ test("a download is asked over https at every hop, five of them, up to a size", 
   assert.equal(asked, 0);
   assert.equal(await run(command.replace(/--proto\S* '=https'/g, "").replace("--speed-limit 1000000", "")), 0, "and without it, it is asked");
   assert.equal(asked, 1);
+  // A redirect has a rule of its own: the first hop let through, the next is not.
+  sent = true;
+  assert.equal(await run(command.replace("--proto '=https'", "--proto '=http'")), 1);
+  assert.equal(asked, 2);
   server.close();
 });
 
