@@ -150,7 +150,7 @@ kind `delete`, which only a `restored` one had; a `tool-run` line and a
 spend's carry the event's own `correlationId`; and a `spend-settled` line
 says in `note` that the money is spent for good.
 
-**0.18.0** (ADR-0090) is for what the agent writes by itself in a turn, with its
+**0.19.0** (ADR-0090) is for what the agent writes by itself in a turn, with its
 harness's own tools or a shell. `src/turn-files.mjs` takes a unit's baseline when
 a turn starts (`takeBaseline`) and, when it ends, says in the same history each
 file that is not as it was and keeps what it held (`reconcileTurn`); the gateway
@@ -162,7 +162,7 @@ for what takes a while. It costs nothing outside a person's request, and what is
 not reported is said to be the agent's. `placeOutputs` with no `origin` is for
 whoever the request in progress is made for.
 
-**What breaks for a client.** The schemas are closed, so a reader at 0.17.0 or
+**What breaks for a client.** The schemas are closed, so a reader at 0.18.0 or
 before counts these as malformed, and a client that reads journals or events must
 move with the engine:
 

@@ -162,7 +162,8 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
 - **Stop.** A stop asked while the baseline is being taken keeps the words from the agent.
 
 **Not looked at**, so never said: the engine's own records, `.revisions`, `.locks`, `.making`, a unit's
-`journal/` folder; folders named `.cache`, `.cut`, `.git` and `node_modules`; the engine's own
+`journal/` folder; folders named `.cache` (with the index of what a film's media show, ADR-0087,
+whoever builds it), `.cut`, `.git` and `node_modules`; the engine's own
 files being written (`isWriteTemporary`; another's `*.tmp` is a file like any); the kept takes
 in a unit's `attempts/`, which are copies `stage-completed` names with their hashes; and Pi's
 transcripts, which Pi writes in the unit's own folder (by that place, their name and how they
@@ -199,7 +200,7 @@ network disk is slower, and was not measured.
 - `.revisions` grows with every text an agent rewrites. ADR-0084's open question, what to
   prune, is the same one.
 - A turn that makes 500 files writes 500 lines.
-- `@studio/contracts` is 0.18.0: a `file-changed` line may say `notKept` and `revisionUnknown`,
+- `@studio/contracts` is 0.19.0: a `file-changed` line may say `notKept` and `revisionUnknown`,
   its `origin` may be `unknown`; `turn-unrecorded` is a new kind of line, and `turn-recording` a
   new event of the gateway. The schema is closed, so a reader pinned to an
   earlier version counts such lines as malformed.
