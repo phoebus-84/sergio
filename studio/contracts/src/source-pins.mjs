@@ -142,13 +142,20 @@ async function linkAbove(dir, path) {
 /**
  * Every file a source's scope covers now, and every link in it (never
  * followed), by its source-relative path, sorted, with what `lstat` says of
- * it. Hashes nothing. A path that is not there covers nothing.
+ * it. Hashes nothing. A path that is not there covers nothing; with `every`,
+ * for whoever is to record them all, one that went while they were looked at is
+ * an error. One that is there and cannot be looked at always is: what it is
+ * now is not known, and is not guessed.
  */
-async function currentPaths(dir, paths) {
+async function currentPaths(dir, paths, { every = false } = {}) {
+  const gone = (error) => {
+    if (!every && (error.code === "ENOENT" || error.code === "ENOTDIR")) return null;
+    throw error;
+  };
   const found = [];
   const folders = [];
   const look = async (rel) => {
-    const info = await lstat(rel === "" ? dir : `${dir}${sep}${rel}`).catch(() => null);
+    const info = await lstat(rel === "" ? dir : `${dir}${sep}${rel}`).catch(gone);
     if (info?.isDirectory()) folders.push({ rel, top: rel === "" });
     else if (info && (info.isFile() || info.isSymbolicLink())) found.push([rel, info]);
   };
@@ -161,7 +168,7 @@ async function currentPaths(dir, paths) {
   } else await look("");
   while (folders.length > 0) {
     const { rel, top } = folders.pop();
-    const names = (await readdir(join(dir, rel)).catch((error) => { if (error.code === "ENOENT") return []; throw error; }))
+    const names = (await readdir(join(dir, rel)).catch(gone) ?? [])
       .filter((name) => !hidden(name) && !(top && EPISODE_STATE.has(name)));
     await eachOf(names, (name) => look(rel === "" ? name : `${rel}/${name}`));
   }
@@ -181,8 +188,7 @@ async function currentPaths(dir, paths) {
  * A symlink is an error: a pin never points outside its source.
  */
 export async function inventory(dir, paths, { hash = hashFile } = {}) {
-  for (const p of paths ?? []) await lstat(join(dir, p));
-  const now = await currentPaths(dir, paths);
+  const now = await currentPaths(dir, paths, { every: true });
   for (const [path, info] of now) {
     if (info.isSymbolicLink()) throw new Error(`${path} is a symlink: a source cannot point outside itself`);
   }

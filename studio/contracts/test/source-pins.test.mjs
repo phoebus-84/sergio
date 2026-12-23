@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, utimes, symlink, readFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fsp, { mkdtemp, mkdir, rm, writeFile, utimes, symlink, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -181,6 +182,38 @@ describe("a source that is a link, or holds one", () => {
     } finally {
       await rm(away, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a file that cannot be looked at", () => {
+  /** Answer for one file as the system would when it is gone, or not to be read. */
+  const failing = async (file, code, work) => {
+    const real = fsp.lstat;
+    fsp.lstat = async (path, ...rest) => {
+      if (String(path) === file) throw Object.assign(new Error(`${code}: no, lstat '${path}'`), { code });
+      return real(path, ...rest);
+    };
+    syncBuiltinESMExports();
+    try {
+      return await work();
+    } finally {
+      fsp.lstat = real;
+      syncBuiltinESMExports();
+    }
+  };
+
+  it("is never left out of a pin: the pin is refused, whatever kept it from being seen", async () => {
+    for (const code of ["ENOENT", "EACCES", "EIO"]) {
+      await failing(join(dir, "timing", "recitazione.json"), code, () => assert.rejects(inventory(dir), { code }));
+    }
+  });
+
+  it("is gone from its source when it is gone, and no answer is made up when it cannot be told", async () => {
+    const pin = await pinOf();
+    const file = join(dir, "timing", "recitazione.json");
+    assert.deepEqual((await failing(file, "ENOENT", () => verifyPin(pin, dir))).changed, [{ path: "timing/recitazione.json", change: "removed" }]);
+    await failing(file, "EACCES", () => assert.rejects(verifyPin(pin, dir), { code: "EACCES" }));
+    await failing(file, "EACCES", () => assert.rejects(sourceState(dir), { code: "EACCES" }));
   });
 });
 
