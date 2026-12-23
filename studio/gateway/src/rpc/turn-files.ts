@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import {
-  closeUnrecorded, letBe, reconcileTurn, takeBaseline, takeOver, turnsLeft,
+  closeUnrecorded, dropGone, letBe, reconcileTurn, takeBaseline, takeOver, turnsLeft,
   type Baseline, type BaselineLimits, type TakenOver, type TurnClock,
 } from "@studio/contracts/src/turn-files.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
@@ -54,16 +54,26 @@ export const NEXT_MESSAGE_WAITS = Object.freeze({ idleMs: 5_000, mostMs: 60_000 
 const TRY_FOR_MS = 40_000;
 const TRY_EVERY_MS = 1_000;
 
+/** How long a baseline is being taken before the conversation says so. */
+const PREPARING_IS_SAID_MS = 1_000;
+
+export interface TurnWait { unit: string; turn: string; phase: "recording" | "preparing"; state: "started" | "ended" }
+
 export interface TurnKeeperOptions {
   /** The library the gateway serves. */
   root: string;
   warn?: (message: string) => void;
   limits?: Partial<BaselineLimits>;
-  /** Told when a message to a unit's agent waits for its last turn to be recorded, and when it no longer does. */
-  say?: (unit: string, data: { unit: string; turn: string; state: "started" | "ended" }) => void;
+  /**
+   * Told when a message to a unit's agent waits, and when it no longer does:
+   * for its last turn to be recorded, or for the next to be prepared, once that
+   * has taken `PREPARING_IS_SAID_MS`.
+   */
+  say?: (unit: string, data: TurnWait) => void;
   /** The lease's length and the clocks, and how long the next message waits: a test's to give. */
   clock?: TurnClock;
   nextMessageWaits?: { idleMs: number; mostMs: number };
+  preparingIsSaidMs?: number;
 }
 
 interface Unit {
@@ -73,6 +83,8 @@ interface Unit {
   ready: Promise<void>;
   /** The turn whose baseline was last taken, until it is recorded. */
   taken: Baseline | null;
+  /** The turn ended and not all recorded, if one is. */
+  ending: string | null;
   /** Everything asked for the unit so far: one thing at a time. */
   last: Promise<void>;
   /** Since when a message waits for what is being recorded, or the gateway stops, by performance.now(); null when none does. */
@@ -115,16 +127,24 @@ export class TurnKeeper implements TurnFiles {
     const id = `turn_${ulid()}`;
     unit.open = { id, by };
     unit.waiting ??= performance.now();
-    const { root, limits, clock, warn } = this.options;
+    const { root, limits, clock, warn, preparingIsSaidMs = PREPARING_IS_SAID_MS } = this.options;
+    // What is recorded now, or will be before this: the message waits from here on.
+    const recording = unit.ending ? this.saying(key, unit.ending, "recording") : null;
     unit.ready = this.then(key, async () => {
-      if (unit.taken) await this.waited(key, unit.taken.id, () => this.record(ref, unit, true));
+      if (unit.taken) await this.record(ref, unit, true);
+      recording?.();
       await this.recordLeft(ref, true);
       unit.waiting = null;
+      let prepared: (() => void) | null = null;
+      const late = setTimeout(() => { prepared = this.saying(key, id, "preparing"); }, preparingIsSaidMs);
       try {
         unit.taken = await takeBaseline(root, ref, id, { limits, clock });
         if (unit.taken && unit.taken.uncopied > 0) warn?.(`${key}: ${unit.taken.uncopied} texts of the unit were past what is copied as a turn begins: the earlier content of one the agent changes by itself in ${id} is not kept`);
       } catch (error) {
         await closeUnrecorded(root, ref, id, `What the agent writes by itself in this turn is not recorded: the unit's files could not be noted when it began (${messageOf(error)}).`, warn);
+      } finally {
+        clearTimeout(late);
+        (prepared as (() => void) | null)?.();
       }
     });
     return unit.ready;
@@ -134,6 +154,7 @@ export class TurnKeeper implements TurnFiles {
     const unit = this.units.get(key);
     const ref = unitFromKey(key);
     if (!ref || unit?.open?.by !== by) return;
+    unit.ending = unit.open.id;
     unit.open = null;
     void this.then(key, async () => {
       await gone?.catch(() => undefined);
@@ -141,8 +162,13 @@ export class TurnKeeper implements TurnFiles {
     });
   }
 
-  /** Records the turns left on disk by a gateway that died; one whose gateway lives, or may, is looked at again until it is gone. */
+  /**
+   * Records the turns left on disk by a gateway that died; one whose gateway
+   * lives, or may, is looked at again until it is gone. The mark of one whose
+   * unit is in the library no more is removed.
+   */
   async recover(units: readonly UnitRef[]): Promise<void> {
+    await dropGone(this.options.root).catch((error: unknown) => this.options.warn?.(`the marks of turns could not be looked at: ${messageOf(error)}`));
     for (const ref of units) {
       if (nothing(await this.left(ref))) continue;
       await this.then(unitKeyOf(ref), () => this.recordLeft(ref, false));
@@ -169,12 +195,18 @@ export class TurnKeeper implements TurnFiles {
 
   /** Runs what a message waits for, saying that it does. */
   private async waited(key: string, turn: string, work: () => Promise<void>): Promise<void> {
-    this.options.say?.(key, { unit: key, turn, state: "started" });
+    const done = this.saying(key, turn, "recording");
     try {
       await work();
     } finally {
-      this.options.say?.(key, { unit: key, turn, state: "ended" });
+      done();
     }
+  }
+
+  /** Says that a message waits, and answers what says that it no longer does. */
+  private saying(key: string, turn: string, phase: TurnWait["phase"]): () => void {
+    this.options.say?.(key, { unit: key, turn, phase, state: "started" });
+    return () => this.options.say?.(key, { unit: key, turn, phase, state: "ended" });
   }
 
   /**
@@ -185,7 +217,10 @@ export class TurnKeeper implements TurnFiles {
    */
   private async record(ref: UnitRef, unit: Unit, last: boolean): Promise<void> {
     const { taken } = unit;
-    if (!taken) return;
+    if (!taken) {
+      unit.ending = null;
+      return;
+    }
     const tries = performance.now() + TRY_FOR_MS;
     const late = () => last || performance.now() >= Math.min(tries, this.until(unit));
     for (;;) {
@@ -202,6 +237,7 @@ export class TurnKeeper implements TurnFiles {
     }
     taken.lease.letGo();
     unit.taken = null;
+    if (unit.ending === taken.id) unit.ending = null;
   }
 
   /** Ends a turn; false when it is left, with something to say yet. */
@@ -274,7 +310,7 @@ export class TurnKeeper implements TurnFiles {
 
   private of(key: string): Unit {
     let unit = this.units.get(key);
-    if (!unit) this.units.set(key, (unit = { open: null, ready: Promise.resolve(), taken: null, last: Promise.resolve(), waiting: null, progress: 0 }));
+    if (!unit) this.units.set(key, (unit = { open: null, ready: Promise.resolve(), taken: null, ending: null, last: Promise.resolve(), waiting: null, progress: 0 }));
     return unit;
   }
 

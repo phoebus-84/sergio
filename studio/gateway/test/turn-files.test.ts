@@ -17,6 +17,7 @@ import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { takeLock } from "@studio/contracts/src/lock-file.mjs";
 import { entryLockIn } from "@studio/contracts/src/file-place.mjs";
+import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
 import { takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
@@ -28,7 +29,7 @@ import type { AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
 import { CodexSessionManager } from "../src/rpc/codex-manager.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
-import { TurnKeeper, type TurnFiles, type TurnKeeperOptions } from "../src/rpc/turn-files.js";
+import { TurnKeeper, type TurnFiles, type TurnKeeperOptions, type TurnWait } from "../src/rpc/turn-files.js";
 import { createGateway } from "../src/server.js";
 import { workOn, type FileWork } from "./support/file-work.mjs";
 
@@ -639,6 +640,58 @@ describe("the next message to the agent", () => {
     expect((told!.data as { paths: string[] }).paths).toHaveLength(20);
   });
 
+  it("is said to wait for the turn before in the same gateway, and for its own to be prepared when that takes a while", async () => {
+    const root = library();
+    const script = join(root, ...EPISODE.dir, "script.md");
+    writeFileSync(script, "one");
+    const waits: TurnWait[] = [];
+    const keeper = new TurnKeeper({ root, preparingIsSaidMs: 0, say: (_unit, wait) => waits.push(wait) });
+    cleanups.push(() => keeper.close());
+    const turns = keeper.session(EPISODE.key);
+    drafts(root, "one");
+    await turns.begin();
+    const [first] = open(root, EPISODE);
+    expect(waits.map(({ turn, phase, state }) => [turn, phase, state])).toEqual([[first, "preparing", "started"], [first, "preparing", "ended"]]);
+    waits.length = 0;
+    drafts(root, "two");
+    turns.end();
+    await new Promise((resolve) => setTimeout(resolve, 100)); // it is being recorded when the message comes
+    const begun = turns.begin();
+    expect(waits.map(({ turn, phase, state }) => [turn, phase, state])).toEqual([[first, "recording", "started"]]);
+    await begun;
+    const [second] = open(root, EPISODE);
+    expect(waits.map(({ turn, phase, state }) => [turn, phase, state])).toEqual([
+      [first, "recording", "started"], [first, "recording", "ended"], [second, "preparing", "started"], [second, "preparing", "ended"],
+    ]);
+    // One that comes when all is recorded waits for nothing, and nothing is said.
+    turns.end();
+    await waitFor(() => open(root, EPISODE).length === 0, "the end");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    waits.length = 0;
+    await turns.begin();
+    expect(waits.filter(({ phase }) => phase === "recording")).toEqual([]);
+  });
+
+  it("waits no longer than its bound for a file held in this process", async () => {
+    const root = library();
+    const script = join(root, ...EPISODE.dir, "script.md");
+    writeFileSync(script, "one");
+    const keeper = new TurnKeeper({ root, nextMessageWaits: { idleMs: 60_000, mostMs: 300 } });
+    cleanups.push(() => keeper.close());
+    const turns = keeper.session(EPISODE.key);
+    await turns.begin();
+    writeFileSync(script, "two");
+    let letGo!: () => void;
+    const holding = withLibraryLocks(root, [await entryLockIn(root, script)], () => new Promise<void>((resolve) => { letGo = resolve; }));
+    turns.end();
+    const from = performance.now();
+    await turns.begin();
+    expect(performance.now() - from).toBeLessThan(3_000);
+    letGo();
+    await holding;
+    expect(unrecorded(root, EPISODE).map(({ data }) => (data as { paths: string[] }).paths)).toEqual([["script.md"]]);
+  });
+
   it("is said to wait, and to wait no more, by the conversation's events", async () => {
     const root = library();
     const script = join(root, ...EPISODE.dir, "script.md");
@@ -654,7 +707,7 @@ describe("the next message to the agent", () => {
     writeFileSync(script, "three");
     await running.message(EPISODE);
     await waitFor(() => agent.length === 2, "both events");
-    expect(agent.map((event) => event.data)).toEqual(["started", "ended"].map((state) => ({ unit: EPISODE.key, turn: "turn_other", state })));
+    expect(agent.map((event) => event.data)).toEqual(["started", "ended"].map((state) => ({ unit: EPISODE.key, turn: "turn_other", phase: "recording", state })));
     for (const event of agent) expect(validateGatewayEvent(event)).toEqual([]);
     expect(lines(root, EPISODE).map(({ correlationId }) => correlationId)).toEqual(["turn_dead", "turn_other"]);
   });
@@ -713,6 +766,16 @@ describe("a turn is never closed in silence", () => {
     await keeper.session(EPISODE.key).begin();
     expect(unrecorded(root, EPISODE).map(({ correlationId }) => correlationId)).toEqual(["turn_dead"]);
     expect(existsSync(markIn(root, "turn_dead"))).toBe(false);
+  });
+});
+
+describe("the mark of a turn whose unit is gone", () => {
+  it("is removed at the next start", async () => {
+    const root = library();
+    (await takeBaseline(root, ref, "turn_gone"))!.lease.letGo();
+    rmSync(join(root, ...EPISODE.dir), { recursive: true });
+    await gatewayOver(root, claude());
+    await waitFor(() => !existsSync(markIn(root, "turn_gone")), "its removal");
   });
 });
 
