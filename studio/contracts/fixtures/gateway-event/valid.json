@@ -316,6 +316,25 @@
       "episodeSlug": "_"
     }
   ],
+  "ReviewInvalidated": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800130-130-k3x9qa",
+      "channel": "pipeline",
+      "type": "review.invalidated",
+      "timestamp": "2026-12-10T10:02:00.000Z",
+      "data": {
+        "unit": "kitchen/basics/stock",
+        "stageId": "spec",
+        "code": "changed",
+        "decision": "approved",
+        "at": "2026-12-10T10:01:00.000Z",
+        "reason": "\"spec\" changed since it was approved: it is to be read again",
+        "episode": "stock"
+      },
+      "episodeSlug": "stock"
+    }
+  ],
   "JournalAppended": [
     {
       "schema": "gateway-event/v1alpha1",

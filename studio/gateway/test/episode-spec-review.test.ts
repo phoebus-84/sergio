@@ -1,0 +1,153 @@
+// ---------------------------------------------------------------------------
+// A person's decision on an episode's spec, through the gateway (ADR-0099)
+// ---------------------------------------------------------------------------
+// A spec-driven episode's stages follow its files: no claim completes its
+// spec, so the stage routes used to answer that it "has not completed" of a
+// spec the status said was complete, and no decision on it could be made.
+// ---------------------------------------------------------------------------
+
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { editSpec, specEpisode } from "@studio/episode/testing";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
+import { loadConfig } from "../src/config/index.js";
+import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
+import { createGateway } from "../src/server.js";
+
+const REF = { channel: "sample", series: "poetry", episode: "morning" };
+const BASE = `/api/channels/${REF.channel}/series/${REF.series}/episodes/${REF.episode}`;
+const cleanups: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const clean of cleanups.splice(0).reverse()) await clean();
+});
+
+interface Review { state: string; reviewOf?: string; decision?: string; note?: string; origin?: string; reason?: string; files?: { path: string; revision: string }[] }
+interface Stage { stageId: string; state: string; stateReason?: string; stateReasonCode?: string; dependenciesMet: boolean; review?: Review }
+
+async function studio() {
+  const root = mkdtempSync(join(tmpdir(), "gw-spec-review-"));
+  const keys = mkdtempSync(join(tmpdir(), "gw-spec-review-keys-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }), () => rmSync(keys, { recursive: true, force: true }));
+  const episode = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
+  specEpisode(episode, REF);
+  mkdirSync(join(episode, "journal"), { recursive: true });
+  writeFileSync(join(episode, JOURNAL_RELATIVE_PATH), "");
+  writeFileSync(join(episode, "pipeline.yaml"), "pipeline: series-production\n");
+  const config = loadConfig();
+  Object.assign(config, { port: 0, host: "127.0.0.1", libraryRoots: [root] });
+  config.token.file = join(keys, "token");
+  config.operatorKey.file = join(keys, "operator-key");
+  config.agentChoiceFile = join(keys, "agent-choice.json");
+  config.logging.level = "error";
+  const token = resolveToken(config.token);
+  const operator = resolveOperatorKey(config.operatorKey.file);
+  const gateway = await createGateway(config, token);
+  await gateway.start();
+  cleanups.push(() => gateway.stop());
+  const said: { type: string; data: Record<string, unknown> }[] = [];
+  gateway.events.bus.subscribe({ close: () => {}, isAlive: () => true, send: (event) => { said.push(event as never); } });
+  const ask = async (who: "person" | "agent", method: "GET" | "POST", url: string, payload?: object) => {
+    const answer = await gateway.app.inject({ method, url: `${BASE}${url}`, headers: { authorization: `Bearer ${who === "person" ? operator : token}` }, ...(payload ? { payload } : {}) });
+    return { status: answer.statusCode, body: answer.json() };
+  };
+  const stages = async (): Promise<Record<string, Stage>> => {
+    const { body } = await ask("person", "GET", "/status");
+    expect(validateProductionAnswer("StatusAnswer", body)).toEqual([]);
+    return Object.fromEntries(body.data.stages.map((s: Stage) => [s.stageId, s]));
+  };
+  const reviews = () => (parseJournal(readFileSync(join(episode, JOURNAL_RELATIVE_PATH), "utf-8")) as { type: string; data: Record<string, unknown> }[])
+    .filter(({ type }) => type.startsWith("approval-"));
+  const heard = async (type: string, holds: (data: Record<string, unknown>) => boolean = () => true) => {
+    for (let i = 0; i < 100; i++) {
+      const found = said.find((event) => event.type === type && holds(event.data));
+      if (found) return found.data;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`no ${type} among ${said.map((event) => event.type).join(", ")}`);
+  };
+  return { root, episode, ask, stages, reviews, heard, said };
+}
+
+describe("a person decides on an episode's spec", () => {
+  it("approves it as it was read, and the approval is signed and in the journal", async () => {
+    const s = await studio();
+    const { spec } = await s.stages();
+    expect(spec).toMatchObject({ state: "completed", review: { state: "unreviewed", reviewOf: expect.stringMatching(/^0:[0-9a-f]{64}$/) } });
+    const answer = await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: spec!.review!.reviewOf, note: "Good." });
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, outcome: { status: "approved", outputs: ["episode-spec.json"] } } });
+    expect(validateProductionAnswer("OutcomeAnswer", answer.body)).toEqual([]);
+    expect(s.reviews()).toMatchObject([{ type: "approval-granted", data: { origin: "human", stageId: "spec", signature: expect.any(String), note: "Good.", reviewOf: spec!.review!.reviewOf } }]);
+    expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved", decision: "approved", origin: "human" } });
+    expect(await s.heard("review.answered")).toMatchObject({ stageId: "spec", decision: "approved", origin: "human" });
+  });
+
+  it("sends it back with a note: the spec waits, and what its files show of the other stages is not hidden", async () => {
+    const s = await studio();
+    const before = await s.stages();
+    const answer = await s.ask("person", "POST", "/stages/spec/reject", { reviewOf: before.spec!.review!.reviewOf, note: "The second line is not in the poem." });
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, outcome: { status: "rejected" } } });
+    const after = await s.stages();
+    expect(after.spec).toMatchObject({
+      state: "awaiting_review", stateReasonCode: "review", stateReason: expect.stringContaining("The second line is not in the poem."),
+      review: { state: "rejected", note: "The second line is not in the poem.", origin: "human" },
+    });
+    expect([after.pictures!.state, after.pictures!.dependenciesMet]).toEqual([before.pictures!.state, false]);
+    expect(await s.heard("review.answered")).toMatchObject({ decision: "rejected" });
+    expect(await s.heard("stage.changed", (data) => data.stageId === "spec")).toMatchObject({ previousState: "completed", newState: "awaiting_review" });
+  });
+
+  it("is refused on a spec changed since it was read, and nothing is recorded", async () => {
+    const s = await studio();
+    const read = (await s.stages()).spec!.review!.reviewOf;
+    editSpec(s.episode, (spec) => { spec.revision = 7; });
+    for (const [route, body] of [["approve", {}], ["reject", { note: "No." }]] as const) {
+      const answer = await s.ask("person", "POST", `/stages/spec/${route}`, { ...body, reviewOf: read });
+      expect(answer).toMatchObject({ status: 409, body: { error: "CONFLICT", details: { stageId: "spec", reviewOf: read, currentReviewOf: (await s.stages()).spec!.review!.reviewOf } } });
+    }
+    expect(s.reviews()).toEqual([]);
+  });
+
+  it("no longer holds once the spec changes: by a code, and on the event stream; and again when it is put back", async () => {
+    const s = await studio();
+    const text = readFileSync(join(s.episode, "episode-spec.json"), "utf-8");
+    await s.ask("person", "POST", "/stages/spec/approve", {});
+    await s.heard("review.answered");
+    editSpec(s.episode, (spec) => { spec.revision = 7; });
+    expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", stateReasonCode: "review", review: { state: "changed", decision: "approved" } });
+    expect(await s.heard("review.invalidated")).toMatchObject({ unit: "sample/poetry/morning", stageId: "spec", code: "changed", decision: "approved" });
+    expect(await s.heard("stage.changed", (data) => data.newState === "awaiting_review")).toMatchObject({ stageId: "spec" });
+    writeFileSync(join(s.episode, "episode-spec.json"), text);
+    expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved" } });
+  });
+
+  it("does not hold a spec sent back once it was changed: it waits to be read again", async () => {
+    const s = await studio();
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter." });
+    editSpec(s.episode, (spec) => { spec.revision = 7; });
+    expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "changed", decision: "rejected", note: "Shorter." } });
+  });
+
+  it("is not made on a spec that is not finished", async () => {
+    const s = await studio();
+    writeFileSync(join(s.episode, "episode-spec.json"), readFileSync(join(s.episode, "episode-spec.json"), "utf-8").replace(/"revision": \d+/, '"revision": 1, "title": "__FILL__"'));
+    const answer = await s.ask("person", "POST", "/stages/spec/approve", {});
+    expect(answer.body.outcome).toMatchObject({ status: "blocked", reason: expect.stringContaining("placeholder") });
+    expect(s.reviews()).toEqual([]);
+  });
+});
+
+describe("the agent, by the same route", () => {
+  it("asks, and does not approve; and its asking does not undo a person's approval", async () => {
+    const s = await studio();
+    expect((await s.ask("agent", "POST", "/stages/spec/approve", { request: true })).body.outcome.status).toBe("requested");
+    expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "requested", origin: "agent" } });
+    expect((await s.ask("agent", "POST", "/stages/spec/reject", { note: "Mine." })).body.outcome).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    await s.ask("person", "POST", "/stages/spec/approve", {});
+    expect((await s.ask("agent", "POST", "/stages/spec/approve", {})).body.outcome.status).toBe("approved");
+    expect(s.reviews().map(({ type }) => type)).toEqual(["approval-requested", "approval-granted"]);
+    expect((await s.stages()).spec!.review!.state).toBe("approved");
+  });
+});

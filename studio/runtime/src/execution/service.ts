@@ -21,10 +21,10 @@ import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
-import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
-import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
+import { buildGateReview, deriveGateState, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
+import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
-import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
+import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
@@ -38,6 +38,7 @@ import { DEFAULT_ENGINE_CONFIG, type StageInstance as EngineStageInstance } from
 import { FileLock } from "../ports/file-lock.js";
 import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
+import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
@@ -46,6 +47,7 @@ import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
+  StageEvidenceVerdict, StageReviewReport,
 } from "./types.js";
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -319,7 +321,94 @@ export class ExecutionService {
         produces: (stage.definition.produces ?? []).map((artifact) => artifact.label),
       };
     });
+    await this.reviewsOfFiles(ref, stages, reports, episodeDir);
     return ok({ ref, pipeline, stages: reports, source: "files" });
+  }
+
+  /**
+   * Say where the review of each stage that has one stands (ADR-0099). A
+   * stage nobody was asked about, or decided on, keeps the state its files
+   * give it, as before a decision could be made; one that was is accepted
+   * only while the approval holds. The stages after it keep what their files
+   * show: that is there whatever is decided, and only `dependenciesMet` says
+   * that what they are built on is not accepted.
+   */
+  private async reviewsOfFiles(ref: EpisodeRef, stages: ResolvedStage[], reports: StageStatusReport[], episodeDir: string): Promise<void> {
+    const waiting = new Set<string>();
+    for (const [i, stage] of stages.entries()) {
+      const paths = this.options.stageEvidence!.reviewed?.(stage.definition.id);
+      if (!paths || stage.definition.gates.review === "none") continue;
+      const report = reports[i]!;
+      const events = await this.readJournal(episodeDir);
+      const review = events.ok
+        ? await this.reviewOfFiles(ref, stage, stages.map((s) => s.definition.id), episodeDir, paths, events.value)
+        : { state: "invalid" as const, files: [], reason: events.error.message };
+      report.review = review;
+      if (report.state !== "completed" || review.state === "unreviewed" || review.state === "approved") continue;
+      report.state = "awaiting_review";
+      report.stateReasonCode = "review";
+      report.stateReason = `"${stage.definition.id}" ${
+        review.state === "requested" ? "is awaiting review"
+          : review.state === "rejected" ? `was sent back: ${review.note ?? "no note given"}`
+          : review.reason}`;
+      waiting.add(stage.definition.id);
+    }
+    for (const report of reports) {
+      if (report.dependsOn.some((id) => waiting.has(id))) report.dependenciesMet = false;
+    }
+  }
+
+  /** Where the review of one stage's files stands, from the journal and the files as they are now. */
+  private async reviewOfFiles(
+    ref: EpisodeRef, stage: ResolvedStage, stageIds: string[], episodeDir: string, paths: string[], events: JournalEvent[],
+  ): Promise<StageReviewReport> {
+    const stageId = stage.definition.id;
+    const key = this.options.operatorKey ?? null;
+    let now: ArtifactHash[] = [];
+    let unread: string | null = null;
+    try {
+      now = await hashArtifacts(episodeDir, paths);
+    } catch (e) {
+      unread = e instanceof Error ? e.message : String(e);
+    }
+    const about = {
+      ...(unread ? {} : { reviewOf: reviewOfTake(this.attemptOf(events, stageIds, stageId, ref), now) }),
+      files: now.map(({ path: file, sha256 }) => ({ path: file, revision: sha256.slice(0, 16) })),
+    };
+    const gate = await deriveGateState(events, stageId, episodeDir, { key, planHash: planHashOf(stage.definition), episode: episodeSlug(ref) });
+    if (gate.state === "none") return { state: "unreviewed", ...about };
+    const last = [...events].reverse().find((e) => Object.values(REVIEW_EVENT_FOR).includes(e.type as never) &&
+      (e.data as { stageId?: string } | undefined)?.stageId === stageId)!;
+    const record = last.data as unknown as GateReview;
+    if (gate.state === "requested") {
+      return { state: "requested", ...about, at: gate.at ?? last.at, origin: gate.origin ?? "agent", ...(record.note ? { note: record.note } : {}) };
+    }
+    const said = {
+      ...about,
+      ...(record.decision === "approved" || record.decision === "rejected" ? { decision: record.decision } : {}),
+      at: record.at ?? last.at,
+      ...(record.origin ? { origin: record.origin } : {}),
+      ...(record.note ? { note: record.note } : {}),
+    };
+    if (gate.state === "unverifiable") return { state: "unverifiable", ...said, reason: `has a decision that cannot be verified: ${gate.reason}` };
+    // A decision is about the bytes it was made on: one that is what it says
+    // it is, on other bytes, is told from one that never held.
+    const made = new Map((record.binding?.outputs ?? []).map((o) => [o.path, o.sha256]));
+    const same = !unread && made.size === now.length && now.every((o) => made.get(o.path) === o.sha256);
+    const genuine = record.origin !== "human" || (key !== null && verifyReceipt(record, key) && record.episode === episodeSlug(ref));
+    if (!same && genuine) {
+      return { state: "changed", ...said, reason: `changed since it was ${record.decision === "rejected" ? "sent back" : "approved"}: it is to be read again` };
+    }
+    if (gate.state === "invalidated") return { state: "invalid", ...said, reason: `has a decision that does not hold: ${gate.reason}` };
+    if (gate.state === "approved" && !(REVIEW_SATISFIED_BY[stage.definition.gates.review] ?? []).includes(gate.origin ?? "agent")) {
+      return { state: "invalid", ...said, reason: `requires ${stage.definition.gates.review} review, and the approval on record is from ${gate.origin ?? "agent"}` };
+    }
+    return { state: gate.state, ...said };
+  }
+
+  /** The attempt a stage of files stands on: the journal's, when a claim made one; 0 when its files were written by no claim. */
+  private attemptOf(events: JournalEvent[], stageIds: string[], stageId: string, ref: EpisodeRef): number {
+    return deriveTakes(events, stageIds, { key: this.options.operatorKey ?? null, episode: episodeSlug(ref) }).get(stageId)?.selected?.attemptNumber ?? 0;
   }
 
   /**
@@ -1925,12 +2014,29 @@ export class ExecutionService {
 
     const episodeDir = this.episodeDir(ref);
     const stageIds = resolved.value.stages.map((s) => s.definition.id);
-    /** The journal replayed and the stage's instance in it, or the answer that there is nothing to decide. */
+    // A stage that follows the episode's files (ADR-0099): no claim completes
+    // it, so whether there is something to decide, and what, is asked of the
+    // files, as `status` asks them.
+    const evidence = this.options.stageEvidence?.appliesTo({ ref, episodeDir, stageIds }) ? this.options.stageEvidence : null;
+    const ownFiles = evidence?.reviewed?.(stageId) ?? null;
+    /** The journal replayed and what of the stage is under review, or the answer that there is nothing to decide. */
     const read = async (): Promise<
-      { events: JournalEvent[]; instance: StageInstance } | { answer: Result<StageOutcome, ExecutionError> }
+      { events: JournalEvent[]; instance: Pick<StageInstance, "attempts" | "outputArtifacts"> } | { answer: Result<StageOutcome, ExecutionError> }
     > => {
       const events = await this.readJournal(episodeDir);
       if (!events.ok) return { answer: events };
+      if (ownFiles) {
+        let verdict: StageEvidenceVerdict | undefined;
+        try {
+          verdict = (await evidence!.stages({ ref, episodeDir, operatorKey: this.options.operatorKey ?? null }))[stageId];
+        } catch (e) {
+          return { answer: err({ code: "EVIDENCE_UNREADABLE", message: `${episodeSlug(ref)}: its files cannot be read: ${e instanceof Error ? e.message : String(e)}` }) };
+        }
+        if (verdict?.state !== "completed") {
+          return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict?.reason ?? "the episode's files say nothing about it"}`) };
+        }
+        return { events: events.value, instance: { attempts: [], outputArtifacts: ownFiles } };
+      }
       let derived;
       try {
         derived = deriveExecutionState(events.value, stageIds, this.now());
@@ -1962,7 +2068,7 @@ export class ExecutionService {
     const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
     let written;
-    let instance: StageInstance;
+    let instance: Pick<StageInstance, "attempts" | "outputArtifacts">;
     try {
       const fresh = await read();
       if ("answer" in fresh) return fresh.answer;
@@ -1975,7 +2081,7 @@ export class ExecutionService {
       const selected = deriveTakes(fresh.events, stageIds, {
         key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
       }).get(stageId)!.selected;
-      const reviewed = selected?.outputs ? selected.paths : instance.outputArtifacts;
+      const reviewed = selected?.outputs && !ownFiles ? selected.paths : instance.outputArtifacts;
       const attemptNumber = selected?.attemptNumber
         ?? instance.attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
 
@@ -1991,11 +2097,11 @@ export class ExecutionService {
       const now = reviewOfTake(attemptNumber, outputs);
       if (input.reviewOf !== undefined && input.reviewOf !== now) {
         return ok({
-          stageId, status: "blocked", reasonCode: "changed", reviewOf: now, attemptNumber,
+          stageId, status: "blocked", reasonCode: "changed", reviewOf: now, ...(attemptNumber > 0 ? { attemptNumber } : {}),
           outputs: [], durationMs: Date.now() - startedAt,
           reason:
-            `"${stageId}" changed since it was shown: its take is attempt ${attemptNumber}, ` +
-            `and its files are not the ones the decision names; nothing was recorded: look at it again`,
+            `"${stageId}" changed since it was shown: ${attemptNumber > 0 ? `its take is attempt ${attemptNumber}, and ` : ""}` +
+            `its files are not the ones the decision names; nothing was recorded: look at it again`,
         });
       }
 
@@ -2057,7 +2163,8 @@ export class ExecutionService {
     // — the write this decision itself needed to protect already landed above.
     // A request (`decision === "requested"`) is never signed and never
     // changes what a dependent accepted, so it triggers nothing here.
-    if (decision !== "requested") {
+    // Nor on a stage of files: what its change makes stale is read from them.
+    if (decision !== "requested" && !ownFiles) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 

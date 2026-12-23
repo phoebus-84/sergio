@@ -37,6 +37,10 @@
 // said by nothing before. A unit's first reading outside priming says the
 // last review record of each of its stages, as it says its stages.
 //
+// A stage that follows its files is decided on too (ADR-0099), and a change
+// of those files undoes the decision with no line in the journal: said as
+// `review.invalidated`, with the code the status gives.
+//
 // It used to poll `RuntimeClient.status`, which shells out to `vpr status`,
 // and matched stages across polls with `previous.find(p => p.id === s.id)`.
 // The status report names its stages `stageId`, so `s.id` was `undefined` on
@@ -50,7 +54,7 @@ import { createEvent } from "./bus.js";
 import type { WorkspaceWatcher } from "./watcher.js";
 import type { EpisodeRef } from "../runtime/client.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
-import type { ExecutionService } from "@studio/runtime";
+import type { ExecutionService, StageReviewReport } from "@studio/runtime";
 import { readReviewRecords, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** How long after a unit's journal last changed the interval keeps reading it. */
@@ -99,7 +103,12 @@ interface StageState {
   lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string };
   /** The take it stands on, null when none: a choice of take moves no state, and is compared too (#244). */
   take: { attemptNumber: number; origin: "human" | "agent" | "policy"; locked: boolean } | null;
+  /** Where the review of a stage that follows its files stands (ADR-0099); null on any other. */
+  review: StageReviewReport | null;
 }
+
+/** The reviews that hold no longer: said when a stage's comes to be one. */
+const FALLEN = new Set<string>(["changed", "invalid"]);
 
 /** The longest a timer can wait: setTimeout's limit, about 24 days. A claim that long is read again then, and timed anew. */
 const LONGEST_WAIT_MS = 2 ** 31 - 1;
@@ -247,6 +256,7 @@ export class EventPublisher {
         state: s.state,
         lease: s.lease,
         take: s.take ?? null,
+        review: s.review ?? null,
       }));
       const key = `${target.channel}/${target.series}/${target.episode}`;
       const previous = this.knownStages.get(key);
@@ -290,6 +300,19 @@ export class EventPublisher {
               newState: s.state,
               episode: target.episode,
               timestamp: new Date().toISOString(),
+            }, target.episode));
+          }
+          // A decision that no longer holds (ADR-0099): the files it was
+          // made on changed under it, which writes nothing in the journal.
+          if (s.review && FALLEN.has(s.review.state) && prev?.review?.state !== s.review.state) {
+            this.bus.publish(createEvent("pipeline", "review.invalidated", {
+              unit: key,
+              stageId: s.stageId,
+              code: s.review.state,
+              ...(s.review.decision ? { decision: s.review.decision } : {}),
+              ...(s.review.at ? { at: s.review.at } : {}),
+              reason: `"${s.stageId}" ${s.review.reason ?? "has a decision that does not hold"}`,
+              episode: target.episode,
             }, target.episode));
           }
           // Another take chosen, by a person, the agent or a completion that

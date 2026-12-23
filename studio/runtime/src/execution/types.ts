@@ -434,6 +434,12 @@ export interface StageStatusReport {
    * gives that one).
    */
   reviewOf?: string;
+  /**
+   * On a stage that follows the unit's files and has a decision to take
+   * (ADR-0099, an episode's spec): where its review stands. Absent on every
+   * other stage, whose review `state` says.
+   */
+  review?: StageReviewReport;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
   /**
@@ -469,6 +475,29 @@ export interface StageStatusReport {
    * this is polled; `takes()` hashes every file.
    */
   take?: TakeSummary;
+}
+
+/** Where the review of a stage that follows the unit's files stands (ADR-0099). */
+export interface StageReviewReport {
+  /**
+   * `unreviewed`: nobody asked and nobody decided. `changed`: a decision was
+   * made, and the files are no longer the ones it was made on. `invalid`: the
+   * decision on record does not hold for another reason (its signature, the
+   * stage's definition, a journal that cannot be read). `unverifiable`: this
+   * reader holds no operator key.
+   */
+  state: "unreviewed" | "requested" | "approved" | "rejected" | "changed" | "invalid" | "unverifiable";
+  /** What a decision made now is about, to send back with it (#215). Absent when a file cannot be read. */
+  reviewOf?: string;
+  /** The files a decision is about, each with its revision as the file routes say it: how a reader knows it read these. */
+  files: { path: string; revision: string }[];
+  /** The last decision on record, whether or not it holds. */
+  decision?: "approved" | "rejected";
+  at?: string;
+  origin?: "human" | "agent" | "policy";
+  note?: string;
+  /** Why it is `changed`, `invalid` or `unverifiable`: a sentence to show. */
+  reason?: string;
 }
 
 /** A file of a take that is not as its record says (#232). */
@@ -621,6 +650,12 @@ export interface StageEvidence {
   appliesTo(input: { ref: EpisodeRef; episodeDir: string; stageIds: string[] }): boolean;
   /** Each stage's verdict, by stage id. */
   stages(input: { ref: EpisodeRef; episodeDir: string; operatorKey: string | null }): Promise<Record<string, StageEvidenceVerdict>>;
+  /**
+   * The files a decision on the stage is about, relative to the episode, for
+   * a stage whose review is kept in the journal like any other (ADR-0099);
+   * null for one that has none, or whose review is a file of its own.
+   */
+  reviewed?(stageId: string): string[] | null;
 }
 
 export interface ExecutionServiceOptions {

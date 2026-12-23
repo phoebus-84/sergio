@@ -43,6 +43,9 @@
           "$ref": "#/$defs/ReviewAnswered"
         },
         {
+          "$ref": "#/$defs/ReviewInvalidated"
+        },
+        {
           "$ref": "#/$defs/CutChanged"
         },
         {
@@ -536,6 +539,52 @@
         }
       }
     },
+    "ReviewInvalidatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "code",
+        "reason",
+        "episode"
+      ],
+      "description": "What a decision that no longer holds was, and why.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "enum": [
+            "changed",
+            "invalid"
+          ],
+          "description": "`changed`: the files are no longer the ones the decision was made on; `invalid`: it does not hold for another reason. As the status's `review.state`."
+        },
+        "decision": {
+          "enum": [
+            "approved",
+            "rejected"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When it was made."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
     "JournalAppendedData": {
       "type": "object",
       "additionalProperties": false,
@@ -594,9 +643,26 @@
           "description": "How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: \"file\"`."
         }
       },
-      "if": { "properties": { "by": { "const": "file" } } },
-      "then": { "properties": { "change": false } },
-      "else": { "properties": { "change": true }, "required": ["change"] }
+      "if": {
+        "properties": {
+          "by": {
+            "const": "file"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "change": false
+        }
+      },
+      "else": {
+        "properties": {
+          "change": true
+        },
+        "required": [
+          "change"
+        ]
+      }
     },
     "UnitChangedData": {
       "type": "object",
@@ -2242,6 +2308,48 @@
         },
         "data": {
           "$ref": "#/$defs/ReviewAnsweredData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "ReviewInvalidated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `review.invalidated`: the decision on a stage that follows the unit's files (an episode's spec) no longer holds (ADR-0099). The files changed, which writes no line in the journal.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "review.invalidated"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ReviewInvalidatedData"
         },
         "episodeSlug": {
           "type": "string",
