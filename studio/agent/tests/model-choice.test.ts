@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { load } from "js-yaml";
-import { chooseModel, modelsIn } from "@studio/contracts/src/model-choice.mjs";
+import { WORKERS, chooseModel, modelsIn } from "@studio/contracts/src/model-choice.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
@@ -72,7 +72,7 @@ const SAID: Record<string, [role: string, rule: string, from: string | undefined
   "a line by ComfyUI, like a recording cleaned, its words known": ["speech-like-a-transcribed-sample", "call", "provider", "comfyui:speech/clean-clone"],
   "a line by ComfyUI, a voice described": ["speech-in-a-described-voice", "call", "provider", "comfyui:speech/design"],
   "a line by ElevenLabs": ["speech-from-text", "call", "provider", "elevenlabs:text-to-speech"],
-  "a line by ElevenLabs, another model": ["speech-from-text", "call", "provider", "elevenlabs:text-to-speech"],
+  "a line by ElevenLabs, another model": ["speech-from-text", "call", "model", undefined],
   "words timed": ["words-timed", "default", undefined, worker],
   "words timed by ElevenLabs": ["words-timed", "call", "provider", "elevenlabs:forced-alignment"],
   "a voice cleaned": ["voice-isolated", "default", undefined, "comfyui:speech/clean"],
@@ -242,6 +242,11 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect(made.said).toMatch(/still-from-promt.*still-from-prompt/);
   });
 
+  it("another model asked of ElevenLabs is what the record says", async () => {
+    const { dir } = await make("flash", ASKS["a line by ElevenLabs, another model"]!);
+    expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "call", from: "model", provider: "elevenlabs", model: "elevenlabs:eleven_flash_v2_5", declared: false, note: expect.stringContaining("eleven_v3") });
+  });
+
   it("a film that chose a refined splat still waits for the operator", async () => {
     const made = await make("a refined film", { ...ASKS["a place, a refined splat"]!, params: { location: "yard", set: "a" } }, {});
     expect(made.failed).toBe(true);
@@ -267,7 +272,7 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
 });
 
 describe("what a voice worker's answer says of its model", () => {
-  const binding = { role: "speech-from-text", rule: "default", provider: "local", declared: false, note: "not said yet", where: ["this-machine"] } as const;
+  const binding = { role: "speech-from-text", rule: "default", provider: "local", declared: false, note: WORKERS[0]!.note, where: ["this-machine"] } as const;
   const held = (said: Parameters<typeof heldBy>[2]) => { const { model, declared, note } = heldBy("/nowhere", binding as never, said); return [model, declared, note]; };
   const local = gatherModels("/nowhere", { provider: "local" }).models;
 
@@ -276,11 +281,16 @@ describe("what a voice worker's answer says of its model", () => {
       expect(held({ revision: runs.version })).toEqual([id, true, undefined]);
       expect(held({ path: `/cache/models/snapshots/${runs.version}` })).toEqual([id, true, undefined]);
       expect(held({ path: `/models/${runs.name.split("/")[1]}` })).toEqual([id, true, undefined]);
+      // The folder the worker makes for it (ModelSpec.directory_name, in packages/voice).
+      const [, size, kind] = /-12Hz-([\d.]+B)-(CustomVoice|Base|VoiceDesign)/.exec(runs.name)!;
+      expect(held({ path: `/models/qwen3-tts-${size!.toLowerCase()}-${kind!.toLowerCase()}-${id.endsWith("-8bit") ? "8bit" : "torch"}` })).toEqual([id, true, undefined]);
     }
+    // What is not known of the unit's pipeline is no less so once the worker has said its model.
+    expect(heldBy("/nowhere", { ...binding, note: `${WORKERS[0]!.note}; there is no pipeline "gone"` } as never, { path: "/models/qwen3-tts-1.7b-customvoice-8bit" }).note).toBe('there is no pipeline "gone"');
     expect(held({ path: "/models/qwen3-tts-1.7b-customvoice-8bit" })).toEqual(["local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit", true, undefined]);
   });
   it("or that it is not known, and why", () => {
-    expect(held({})).toEqual([undefined, false, "not said yet"]);
+    expect(held({})).toEqual([undefined, false, WORKERS[0]!.note]);
     expect(held({ path: "/models/mine" })).toEqual([undefined, false, "the voice worker says it used mine, which no profile declares"]);
   });
 });

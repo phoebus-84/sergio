@@ -9,6 +9,8 @@
 // ---------------------------------------------------------------------------
 
 import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
+import { WORKERS } from "@studio/contracts/src/model-choice.mjs";
+import type { ModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
 import { gatherModels } from "./model-list.js";
 import { ModelRefused, modelFor, ranOn, saidFor, type Chosen, type ModelAsk, type ModelBinding, type ModelUnit } from "./model-choice.js";
@@ -21,7 +23,7 @@ export const WORKER_PROVIDER = "qwen-local";
 const WORKER = "local:worker";
 
 /** What a speech call says of the voice: as much as the kind of work turns on. */
-export interface VoiceAsk { voice?: string | undefined; referenceAudioPath?: string | undefined; referenceText?: string | undefined; cleanReference?: boolean | undefined; voiceDesign?: string | undefined; [input: string]: unknown }
+export interface VoiceAsk { voice?: string | undefined; referenceAudioPath?: string | undefined; referenceText?: string | undefined; cleanReference?: boolean | undefined; voiceDesign?: string | undefined; /** ElevenLabs alone: which of its models. */ model?: string | undefined; [input: string]: unknown }
 
 /** The kind of work a line is, by its voice. */
 export function speechWork(p: VoiceAsk): string {
@@ -45,7 +47,9 @@ export function speaksHere(model: Parameters<Runs>[0]): string | null {
 }
 
 /** The model of ElevenLabs that does a kind of work. */
-const elevenLabs = (role: string): string => elevenLabsModels().find((model) => rolesOf(model).includes(role))!.id;
+const elevenLabsModel = (role: string) => elevenLabsModels().find((model) => rolesOf(model).includes(role))!;
+const elevenLabs = (role: string): string => elevenLabsModel(role).id;
+const spokenWith = () => elevenLabsModel("speech-from-text");
 
 const NAMES = { local: WORKER_PROVIDER, comfyui: COMFYUI_PROVIDER, elevenlabs: ELEVENLABS_PROVIDER } as Record<string, string>;
 const providerOf = ({ binding }: Chosen) => NAMES[binding.provider]!;
@@ -88,6 +92,11 @@ export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: 
 
 /** What a line's record says of its model, for the provider that speaks it. `checkpoint`: of a rented machine, what it was given. */
 export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk, { provider, chosen }: Speaker, checkpoint?: string): ModelBinding {
+  if (provider === ELEVENLABS_PROVIDER && p.model !== undefined && p.model !== spokenWith().runs.name) {
+    // One of its models, by the name it gives them: the studio's declaration is of another.
+    const call = { from: "model", model: `${ELEVENLABS_PROVIDER}:${p.model}`, undeclared: `the studio has no declaration of this model of ElevenLabs, only of ${spokenWith().runs.name}: its price and its limits are not known` };
+    return modelFor(libraryRoot, { role: speechWork(p), unit, call }).binding;
+  }
   if (chosen) return chosen.binding;
   const model = checkpoint ? `local:${checkpoint}` : provider === COMFYUI_PROVIDER ? speechModelId(speechWorkflow(p)) : provider === ELEVENLABS_PROVIDER ? elevenLabs("speech-from-text") : WORKER;
   const { binding } = modelFor(libraryRoot, { role: speechWork(p), unit, call: { from: "provider", model, asItIs: true, undeclared: "the machine was given a model the studio does not declare" } });
@@ -95,16 +104,25 @@ export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: Vo
 }
 
 const bare = (name: string) => name.toLowerCase().replace("-12hz", "");
+/** The folder a checkpoint is read from: its repository's name, or the one the worker makes for it, which ends in its backend (directory_name, in packages/voice). */
+const isFolderOf = ({ name }: ModelProfile["runs"], folder: string): boolean => {
+  const own = bare(name.split("/").at(-1)!);
+  return bare(folder) === own || (!own.endsWith("-8bit") && folder.toLowerCase() === `${own}-torch`);
+};
 
 /** The voice worker's choice, now that it has said which model it holds: by the revision, or by the folder it reads it from. */
 export function heldBy(libraryRoot: string, binding: ModelBinding, { revision, path }: { revision?: string | null | undefined; path?: string | null | undefined }): ModelBinding {
   const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
   const held = gatherModels(libraryRoot, { provider: "local" }).models.find(({ runs }) =>
-    (revision ? runs.version === revision : parts.includes(runs.version ?? "") || (parts.length > 0 && bare(runs.name.split("/").at(-1)!) === bare(parts.at(-1)!))));
+    (revision ? runs.version === revision : parts.includes(runs.version ?? "") || (parts.length > 0 && isFolderOf(runs, parts.at(-1)!))));
   const { note, ...known } = binding;
-  if (held) return { ...known, model: held.id, declared: true };
+  const { note: unsaid } = WORKERS.find(({ id }) => id === WORKER)!;
+  // What else the choice's note says holds, whatever the worker says of its model.
+  const more = note?.replace(unsaid, "").replace(/^; /, "");
+  const noted = (...notes: (string | undefined)[]) => { const all = notes.filter(Boolean); return all.length > 0 ? { note: all.join("; ") } : {}; };
+  if (held) return { ...known, model: held.id, declared: true, ...noted(more) };
   const said = revision ?? parts.at(-1);
-  return { ...known, declared: false, note: said ? `the voice worker says it used ${said}, which no profile declares` : note ?? "the voice worker did not say which model it used" };
+  return { ...known, declared: false, ...noted(said ? `the voice worker says it used ${said}, which no profile declares` : unsaid, more) };
 }
 
 // ── The words' timing ──────────────────────────────────────────────────────
