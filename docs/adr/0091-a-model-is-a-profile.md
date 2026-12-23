@@ -22,7 +22,7 @@ price, and not what comes out. The speech workflows say what they save and not
 what they take. The rest were constants.
 
 So nothing could answer "which models make a clip from a first frame", and
-adding a model meant finding every place that names one: 26 files do, 273
+adding a model meant finding every place that names one: 47 files do, 327
 times.
 
 Adding a model is to become mechanical, and a model is never to be used in a
@@ -58,8 +58,10 @@ A field no declaration fills is not in the schema. There is none for a depth or
 **A package declares in its own file and exports profiles.** It has no type of
 the studio's and no copy of one: it returns plain values, and
 `studio/agent/src/model-profiles.ts`, which gathers them, assigns them to the
-contract's type. A package that moves away from the shape does not compile
-there, and a test holds every value to the schema. A limit is written once: a
+contract's type. A field of the wrong type fails the studio's
+typecheck once the package is rebuilt; a field the shape has not is not seen by
+the compiler, and `model-profiles.test.ts`, which holds every value to the
+schema, catches it. A limit is written once: a
 fal output names the parameter that holds it, and `defineProfile` refuses an
 input or a limit that names no parameter, and a file parameter nobody declared.
 
@@ -75,12 +77,14 @@ episode and for a film's shot: neither has a field for a unit, a stage or a
 pipeline, and the schema refuses one. The project's slug only says which folder
 of workflows to add.
 
-**A model is named where it is declared.** A test counts the model names in
-the strings of every workspace's code outside the declarations, and holds each
-file to the count it has today
-(`studio/agent/tests/fixtures/model-names-debt.json`). One more fails; fewer
-lowers the count. The next layers bring it to zero. Skills are prose and are
-not counted.
+**A model is named where it is declared.** A test reads the strings of every
+workspace's code, of `tools/` and `bin/`, Python among them, outside the
+declarations, and holds each file to the names it has today and how many times
+(`studio/agent/tests/fixtures/model-names-debt.json`). A new name fails, one in
+another's place fails, and one taken away asks for the debt to shrink. The next
+layers bring it to zero. An id is known by a model's name or by the shape of
+fal's ids, so one of neither is not seen. Skills are prose, and data files
+declare or choose: neither is read.
 
 ### What is not in the list
 
@@ -93,6 +97,14 @@ not counted.
 
 ### Left
 
+- **A recording to clone is held to 3–30 seconds by this machine's worker
+  only.** The batch on a rented GPU takes any length, and any length of text. The
+  profile says so (`limitsAt`); the check is still to add.
+- **`fal-ai/flux/fill` stays in the registry** though fal answered that it does
+  not exist (ADR-0089). The list says it (`notFound`); no call is refused for it.
+- **A workflow linked to a file outside the library** is not read for this list,
+  as the files' routes do not read one. `pva_comfyui_workflows` and
+  `pva_comfyui_run` read it as before.
 - **A workflow's own check does not hold an input's `min` and `max` to be
   numbers** (`checkWorkflow` in `@av/comfyui`), so a workflow of the operator's
   can pass it and break the shape. The check is as it was. Meanwhile the list
