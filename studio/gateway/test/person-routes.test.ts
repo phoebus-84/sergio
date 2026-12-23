@@ -22,7 +22,7 @@ import { musicReadiness } from "@studio/episode";
 import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit } from "@studio/film";
 import { applyStyle, listStyles } from "@studio/style";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
-import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -401,6 +401,39 @@ describe("what the engine derives as an episode is read", () => {
       expect(agents).toEqual(["artifacts/episode.json"]);
     }
   });
+});
+
+/** The stages before one, as if they had been done. */
+async function doneBefore(dir: string, episode: Ref, stages: string[]) {
+  for (const stageId of stages) {
+    const common = { episode, actor: "runtime" as const }, leaseId = `seeded-${stageId}`;
+    await appendJournalEvent(dir, { type: "stage-leased", ...common, data: { stageId, leaseId, attemptNumber: 1, ttlMs: 600_000, expiresAt: new Date(Date.now() + 600_000).toISOString(), holder: "seed" } });
+    await appendJournalEvent(dir, { type: "stage-started", ...common, data: { stageId, leaseId, attemptNumber: 1 } });
+    await appendJournalEvent(dir, { type: "stage-completed", ...common, data: { stageId, leaseId, attemptNumber: 1, outputs: [] } });
+  }
+}
+
+describe.skipIf(!hasFfmpeg)("a stage that renders, executed in the agent's turn", () => {
+  for (const [credential, origin] of [["person", "human"], ["agent", "agent"]] as const) {
+    it(`by ${credential === "person" ? "a person" : "the agent"}: each file it places is said once, as ${credential === "person" ? "the person's" : "the agent's"}`, { timeout: 120_000 }, async () => {
+      const s = await studio();
+      withCut(s);
+      const shot = shotUnit("tide", "010-shore", "020-close");
+      const dir = join(s.film, "scenes", "010-shore", "shots", "020-close");
+      writeFileSync(join(dir, "pipeline.yaml"), "pipeline: film-shot\n");
+      await doneBefore(dir, shot, ["plan", "media", "cut"]);
+      const taken = (await takeBaseline(s.root, shot, "turn_1"))!;
+      const answer = await s.ask(credential, "POST", "/api/channels/tide/series/010-shore/episodes/020-close/stages/render/execute", {}) as { outcome: { status: string } };
+      expect(answer.outcome, JSON.stringify(answer)).toMatchObject({ status: "completed" });
+      await reconcileTurn(s.root, shot, "turn_1");
+      taken.lease.letGo();
+      const said = (parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "file-changed" }) as { data: { path: string; origin: string } }[]).map(({ data }) => data);
+      const placed = said.filter(({ path }) => path.startsWith("output/"));
+      expect(placed.some(({ path }) => path.endsWith(".mp4")) && placed.some(({ path }) => path === "output/current.json"), JSON.stringify(said)).toBe(true);
+      expect(new Set(placed.map(({ path }) => path)).size).toBe(placed.length);
+      expect([...new Set(said.map((data) => data.origin))]).toEqual([origin]);
+    });
+  }
 });
 
 describe("a tool a person runs", () => {

@@ -379,10 +379,14 @@ export interface RenderUnitOptions {
   onProgress?: (progress: RenderProgress & { unit: string }) => void;
 }
 
-/** Who the files of a render are written for, and the one step they are, with those of the units below. */
+/**
+ * Who the files of a render are written for, and the one step they are, with
+ * those of the units below. The origin is left out where nobody says it: a
+ * stage's performer does not know who asked for it, and `placeOutputs` does.
+ */
 function byOf(options: Pick<RenderUnitOptions, "actor" | "by">): ChangeBy & { correlationId: string } {
   return {
-    ...options.by, origin: options.by?.origin ?? (options.actor === "human" ? "human" : "agent"), writer: options.by?.writer ?? options.actor ?? "pi",
+    ...options.by, origin: options.by?.origin ?? (options.actor === "human" ? "human" : undefined), writer: options.by?.writer ?? options.actor ?? "pi",
     correlationId: options.by?.correlationId ?? newStepId(),
   };
 }
