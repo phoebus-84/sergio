@@ -36,6 +36,18 @@ describe("where it asks", () => {
     await expect(fetchFrom([], START, { maxBytes: 10, fetch: web(() => new Response("ok")).fetch })).rejects.toMatchObject(refused);
   });
 
+  it("is not sent on to a host that is not named, public and over https though it is", async () => {
+    const w = web((url) => (url === START ? to("https://elsewhere.example/b") : new Response("ok")));
+    await expect(fetchFrom(HOSTS, START, { maxBytes: 10, fetch: w.fetch })).rejects.toMatchObject({ ...refused, message: expect.stringContaining("elsewhere.example") });
+    expect(w.asked.map(({ url }) => url)).toEqual([START]);
+  });
+
+  it("refuses at once an answer whose status is none, and says it", async () => {
+    const w = web(() => ({ status: 999, ok: false, statusText: "", headers: new Headers(), body: null }) as Response);
+    await expect(fetchPublic(START, { maxBytes: 10, fetch: w.fetch })).rejects.toMatchObject({ name: "PublicFetchError", code: "bad-status", message: expect.stringMatching(/api\.example.*999/) });
+    expect(w.asked).toHaveLength(1);
+  });
+
   it("follows as many redirects as it may, none when that is none", async () => {
     const steps = (n: number) => web((url) => { const at = Number(new URL(url).pathname.slice(1)); return at < n ? to(`/${at + 1}`) : new Response(String(at)); });
     const from = (n: number, maxRedirects?: number) => fetchPublic("https://api.example/0", { maxBytes: 10, fetch: steps(n).fetch, ...(maxRedirects === undefined ? {} : { maxRedirects }) });
@@ -78,6 +90,37 @@ describe("a key", () => {
       expect((error as Error).message).not.toContain(KEY);
       expect(w.asked).toHaveLength(1);
     }
+  });
+});
+
+describe("a key, however it is written", () => {
+  const ODD = "a/b~c(d) è%+9";
+  const refusedWith = async (location: string, key = ODD) => {
+    const w = web(() => to(location));
+    const error = await fetchPublic(START, { maxBytes: 10, fetch: w.fetch, keys: [key] }).catch((e: Error) => e);
+    expect(error, location).toMatchObject(refused);
+    expect(w.asked, location).toHaveLength(1);
+  };
+
+  it("is not sent to another port of its host", async () => {
+    const w = web((url) => (url === START ? to("https://api.example:8443/b") : new Response("ok")));
+    await fetchPublic(START, { maxBytes: 10, headers: { "X-Key": KEY }, fetch: w.fetch });
+    expect(w.asked.map(({ headers }) => headers["X-Key"])).toEqual([KEY, undefined]);
+  });
+
+  it("is seen in the next address as encodeURIComponent writes it", () => refusedWith(`https://files.cdn.example/?k=${encodeURIComponent("ab/cd/efgh")}`, "ab/cd/efgh"));
+
+  it("is seen in any other spelling of an address", async () => {
+    const every = [...Buffer.from(ODD)].map((byte) => `%${byte.toString(16).padStart(2, "0")}`).join("");
+    for (const spelt of ["a%2fb%7Ec%28d%29+%c3%a8%25%2B9", "a/b~c(d)%20%C3%A8%25%2b9", every, every.toUpperCase(), every.replaceAll("%", "%25"), every.replaceAll("%", "%2525")]) {
+      await refusedWith(`https://files.cdn.example/?k=${spelt}`);
+      await refusedWith(`https://files.cdn.example/x/${spelt}/y`);
+    }
+  });
+
+  it("is not seen where it is not", async () => {
+    const w = web((url) => (url === START ? to("https://files.cdn.example/a/b~c?d=1") : new Response("ok")));
+    expect((await fetchPublic(START, { maxBytes: 10, fetch: w.fetch, keys: [ODD] })).ok).toBe(true);
   });
 });
 

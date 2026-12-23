@@ -103,6 +103,7 @@ record describes code that has since changed.
 | [0095](./0095-research-has-a-shape) | Research has a shape: sources, citations, and pictures that are never material | Proposed; accepted when the change that implements it is merged. |
 | [0096](./0096-a-model-is-resolved-by-its-role-and-the-choice-is-recorded) | A model is resolved by its role, and the choice is recorded | Proposed; accepted when the change that implements it is merged. |
 | [0097](./0097-a-unit-is-addressed-by-names-held-in-one-place) | A unit is addressed by names, held in one place, and a link its owner made is a unit | Proposed; accepted when the change that implements it is merged. |
+| [0098](./0098-a-series-and-its-episodes-from-the-application) | A series and its episodes from the application | Proposed; accepted when the change that implements it is merged. |
 | [0100](./0100-what-the-archives-are-asked-goes-only-where-the-provider-says) | What the archives are asked goes only where the provider says | Proposed; accepted when the change that implements it is merged. |
 | [0101](./0101-what-a-providers-answer-names-is-fetched-only-as-public) | What a provider's answer names is fetched only as public, and a key stays with its host | Proposed; accepted when the change that implements it is merged. |
 

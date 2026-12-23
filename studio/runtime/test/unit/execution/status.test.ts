@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile, appendFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, appendFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -382,6 +382,29 @@ describe("status agrees with what run will do", () => {
       await journalLine(dir, "approval-granted", data as unknown as Record<string, unknown>);
 
       expect((await state(svc, "gated")).state).toBe("completed");
+    });
+
+    it("still counts an approval once an update has the stage say what it asks a model (ADR-0096), and not once the stage does something else", async () => {
+      const { root, pipelineDir, svc } = await gatedCompleted();
+      const approved = await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
+      expect(approved.ok && approved.value.status).toBe("approved");
+
+      const manifest = join(pipelineDir, "review-chain.yaml");
+      const before = await readFile(manifest, "utf-8");
+      const updated = async (from: string, to: string) => {
+        expect(before.split(from)).toHaveLength(2);
+        await writeFile(manifest, before.replace(from, to));
+        const reader = new ExecutionService({ libraryRoot: root, builtinPipelines: pipelineDir, budget: permissiveBudget, operatorKey: KEY, review: new JournalReviewGate(KEY) });
+        return [await state(reader, "gated"), await state(reader, "downstream")] as const;
+      };
+      const name = '      name: "Gated"\n';
+      const [gated, downstream] = await updated(name, `${name}      asks: [still-from-prompt]\n`);
+      expect((await gatedDefinition(root, pipelineDir)).asks).toEqual(["still-from-prompt"]);
+      expect([gated.state, downstream.state], gated.stateReason).toEqual(["completed", "runnable"]);
+
+      const [changed, waits] = await updated(name, '      name: "Something else"\n');
+      expect([changed.state, waits.state]).toEqual(["awaiting_review", "blocked"]);
+      expect(changed.stateReason).toMatch(/the stage definition changed/);
     });
 
     it("does not count an unsigned human grant: the stage stays awaiting review, with the reason", async () => {

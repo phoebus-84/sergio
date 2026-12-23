@@ -44,12 +44,13 @@ const INSIDE: Record<string, string[]> = {
   unspecified: ["0.0.0.0", "0.1.2.3", "::"],
   multicast: ["224.0.0.1", "239.255.255.255", "ff02::1"],
   "reserved, broadcast": ["240.0.0.1", "255.255.255.255"],
+  "a cloud's own, and the old 6to4 relay": ["168.63.129.16", "::ffff:168.63.129.16", "192.88.99.1"],
   "IPv4 written in IPv6": ["::ffff:127.0.0.1", "::ffff:a00:1", "::ffff:169.254.169.254", "64:ff9b::10.0.0.1", "::127.0.0.1", "2002:7f00:1::", "2001:0:a00:1::"],
   "documentation, benchmarks": ["192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", "3fff::1"],
   "not an address": ["", "localhost", "1.2.3"],
 };
 const OUTSIDE = ["1.1.1.1", "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0", "169.253.255.255", "169.255.0.0", "172.15.255.255", "172.32.0.0",
-  "192.167.255.255", "192.169.0.0", "223.255.255.255", "2606:4700:4700::1111", "2a00:1450::1", "::ffff:1.1.1.1", "64:ff9b::1.1.1.1"];
+  "192.167.255.255", "168.63.129.15", "168.63.129.17", "192.88.98.255", "192.88.100.0", "192.169.0.0", "223.255.255.255", "2606:4700:4700::1111", "2a00:1450::1", "::ffff:1.1.1.1", "64:ff9b::1.1.1.1"];
 
 describe("a public address", () => {
   it.each(Object.entries(INSIDE))("is not one of %s", (_family, addresses) => {
@@ -90,6 +91,13 @@ describe("a connection", () => {
       expect(error.message).not.toContain("127.0.0.1");
     }
     expect(seen.connections).toBe(0);
+  });
+
+  it("says of a name that does not resolve that it does not, and that no proxy is used", async () => {
+    const failing = (code: string) => createGuardedFetch({ lookup: ((_n: string, _o: unknown, done: (e: Error) => void) => done(Object.assign(new Error(`getaddrinfo ${code}`), { code }))) as unknown as typeof resolve });
+    for (const code of ["ENOTFOUND", "EAI_AGAIN"]) {
+      await expect(failing(code)("https://gone.example/")).rejects.toMatchObject({ name: "PublicFetchError", code: "unresolved", message: expect.stringMatching(/gone\.example.*did not resolve.*proxy/), cause: { code } });
+    }
   });
 
   it("is made to the address that was looked at: a name that changes is looked at again", async () => {

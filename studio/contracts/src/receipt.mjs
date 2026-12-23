@@ -43,9 +43,25 @@ function sortKeys(value) {
   return value;
 }
 
-/** Hash of a stage's resolved definition: what the approval was an approval OF. */
+/** What of a stage's definition an approval is an approval of: what it does, from what, to what, and who accepts it. */
+export const PLAN_KEYS = Object.freeze(["id", "name", "type", "capabilities", "dependsOn", "produces", "consumes", "gates"]);
+/**
+ * What it says besides, and no approval turns on: `asks`, the kinds of work it
+ * has a model do (ADR-0096), which says of a stage what it did already. A new
+ * key goes in one list or the other, decided: hashed, it asks every person who
+ * updates to approve again what they had (the runtime's plan-keys.test.ts).
+ */
+export const UNPLANNED_KEYS = Object.freeze(["asks"]);
+
+/**
+ * Hash of a stage's resolved definition: what the approval was an approval OF.
+ * What does not count is left out here alone, so that whoever signs and whoever
+ * reads leave out the same. A key on neither list is hashed: what nobody decided
+ * on asks again, and never lets an approval stand for a stage it was not of.
+ */
 export function planHashOf(definition) {
-  return createHash("sha256").update(canonicalJson(definition)).digest("hex");
+  const plan = Object.fromEntries(Object.entries(definition).filter(([key]) => !UNPLANNED_KEYS.includes(key)));
+  return createHash("sha256").update(canonicalJson(plan)).digest("hex");
 }
 
 function mac(review, key) {

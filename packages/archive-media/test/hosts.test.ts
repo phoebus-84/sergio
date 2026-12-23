@@ -1,10 +1,11 @@
 // What is asked goes only where its provider says, over https, and a key stays with its host.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive } from "../src/archive.js";
+import { PublicFetchError } from "@av/public-fetch";
 import { createHttp, type ArchiveHttp } from "../src/http.js";
 import { licenceFromName } from "../src/licence.js";
 import { createMapillary } from "../src/mapillary-api.js";
@@ -214,6 +215,46 @@ describe("a key", () => {
     expect(w.asked.map(({ headers }) => [headers["X-Api-Key"], headers.Referer])).toEqual([[KEY, "https://api.example/"], [undefined, "https://api.example/"]]);
   });
 
+  it("in the address of a download is not taken to another host", async () => {
+    for (const [url, key] of [[`https://api.example/a?token=${KEY}`], [`https://api.example/a?license=${KEY}`, KEY]]) {
+      const w = web(() => to(`https://other.example/b?was=${KEY}`));
+      const dir = temp();
+      await expect(createHttp({ ...quiet, fetch: w.fetch }).download(url!, join(dir, "a"), { allowedHosts: hosts, ...(key ? { key } : {}) })).rejects.toMatchObject(refused);
+      expect(w.hosts()).toEqual(["api.example"]);
+      expect(readdirSync(dir)).toEqual([]);
+    }
+  });
+
+  it("of a provider is known by its value, whatever the provider calls it", async () => {
+    const answer = { search: (url: string) => (url.startsWith("https://other.example") ? Response.json({}) : to("https://other.example/b")) };
+    const provider = fake({
+      keyEnv: "FAKE_KEY", hosts, downloadHosts: hosts,
+      search: async (_q, _o, http, key) => { await http.json(`https://api.example/s?licence=${key}`); return [record()]; },
+      item: async (_id, _http, key) => record({ fileUrl: `https://api.example/a.mp3?licence=${key}` }),
+    });
+    const w = web(answer.search);
+    const archive = createArchive({ ...quiet, env: { FAKE_KEY: KEY }, registry: [provider], fetch: w.fetch });
+    expect((await archive.search("wind", { mediaType: "audio" })).errors).toEqual([{ provider: "fake", message: expect.stringContaining("not the host the key is for") }]);
+    await expect(archive.fetch("fake", "1", { dir: temp(), name: "wind" })).rejects.toMatchObject(refused);
+    expect(w.hosts()).toEqual(["api.example", "api.example"]);
+  });
+
+  it("is taken out of an answer that writes it another way, and out of what is cached", async () => {
+    const key = "ab/cd~efgh";
+    const cacheDir = temp();
+    const w = web(() => new Response(`{"a":"ab\\/cd~efgh","b":["\\u0061b/cd~efgh"],"c":{"ab/cd~efgh":"https://x.example/?k=ab%2fcd%7Eefgh"},"n":12,"none":null}`));
+    const http = createHttp({ ...quiet, fetch: w.fetch, cacheDir });
+    await expect(http.json("https://api.example/a", { key })).resolves.toEqual({ a: "[redacted]", b: ["[redacted]"], c: { "[redacted]": "https://x.example/?k=[redacted]" }, n: 12, none: null });
+    const kept = readdirSync(cacheDir).map((file) => readFileSync(join(cacheDir, file), "utf-8")).join();
+    expect(kept).toContain("[redacted]");
+    expect(kept).not.toMatch(/efgh/);
+  });
+
+  it("that is a number is taken out where it is one", async () => {
+    const w = web(() => Response.json({ client: 12345678, n: 123456789 }));
+    await expect(createHttp({ ...quiet, fetch: w.fetch }).json("https://api.example/a?client_id=12345678")).resolves.toEqual({ client: "[redacted]", n: 123456789 });
+  });
+
   it("is never in what is kept of an answer, however it was sent", async () => {
     const w = web(() => Response.json({ said: KEY }));
     const http = createHttp({ ...quiet, fetch: w.fetch });
@@ -254,5 +295,20 @@ describe("the client as it is made", () => {
   it("connects only to public addresses", async () => {
     const http = createHttp({ userAgent: "test", minIntervalMs: 0 });
     for (const host of ["localhost", "127.0.0.1"]) await expect(http.json(`https://${host}/`)).rejects.toMatchObject({ name: "ArchiveError", ...refused });
+  });
+
+  it("says at once why a name does not resolve, and asks again only when that may pass", async () => {
+    for (const [code, times] of [["ENOTFOUND", 1], ["EAI_AGAIN", 4]] as const) {
+      let asked = 0;
+      const fetch = (async () => { asked++; throw new PublicFetchError("unresolved", "api.example: its name did not resolve", { cause: { code } }); }) as unknown as typeof globalThis.fetch;
+      await expect(createHttp({ ...quiet, fetch }).json("https://api.example/a")).rejects.toMatchObject({ name: "ArchiveError", code: "http", message: expect.stringContaining("did not resolve") });
+      expect(asked, code).toBe(times);
+    }
+  });
+
+  it("asks once of a server whose status is none, and says it", async () => {
+    const w = web(() => ({ status: 999, ok: false, statusText: "", headers: new Headers(), body: null }) as Response);
+    await expect(createHttp({ ...quiet, fetch: w.fetch }).json("https://api.example/a")).rejects.toMatchObject({ code: "bad-response", message: expect.stringContaining("999") });
+    expect(w.asked).toHaveLength(1);
   });
 });

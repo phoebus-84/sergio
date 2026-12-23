@@ -217,7 +217,7 @@ export function createArchive(options: ArchiveOptions) {
       await s.provider.beforeDownload?.(item, s.http, s.key);
       const retrievedAt = new Date().toISOString();
       const staging = join(opts.dir, `.${opts.name}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.download`);
-      let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), allowedHosts: s.provider.downloadHosts });
+      let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), allowedHosts: s.provider.downloadHosts, ...(s.key ? { key: s.key } : {}) });
       if (item.zipEntry) {
         // Only the one file named is kept; the rest of the archive is never written.
         try {

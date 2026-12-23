@@ -9,11 +9,9 @@ client). Supersedes nothing.
 ## Context
 
 `@av/archive-media` searches some thirty archives and downloads from them. What
-an archive answers is its own: a file's address, a redirect. The package took
-both as they came. Only some providers named the hosts their files are on, none
-the hosts it is asked at, and a redirect of a search was followed anywhere, over
-`http` too. A name was connected to wherever it resolved, a JSON answer was read
-whole, and a redirect carried on the headers the request began with.
+an archive answers is its own: a file's address, a redirect. The rule that such an
+address decides nothing by itself, neither which host is asked nor what is sent
+to it, was written nowhere, and the package did not hold it.
 
 The machine that asks is a person's, or a server, inside a network of its own.
 What an outside answer names must not decide what is asked there.
@@ -38,11 +36,13 @@ What an outside answer names must not decide what is asked there.
    `openverse`, which gathers what many sites keep and links to each file on its
    site's own host, and `illustrations`, which lists Openverse's. They keep 1 and
    2. Commons and the Internet Archive do not need it: their files are on
-   `upload.wikimedia.org`, and on `archive.org` and the hosts under it.
+   `upload.wikimedia.org`, and on `archive.org` and the machines it keeps them on
+   (`.us.archive.org`, `.ca.archive.org`).
 5. **A key stays with its host.** On a redirect to another host, though it is
    one of the provider's, only headers known to be plain go on: any other may be
    a key, whatever it is called. If the key is in the address, or the redirect
-   has put it in the next one, the request is refused. The archive tells the
+   has put it in the next one, the request is refused, a download's as a search's,
+   however the address spells it. It is taken out of an answer the same way. The archive tells the
    client the key's value, so a new provider need not call it by a known name.
 6. **A JSON answer is read up to 32 MiB**, counted while it is read. The longest
    known are whole catalogues and items of thousands of files, a few MB each.
@@ -75,6 +75,17 @@ What an outside answer names must not decide what is asked there.
   what the measure can tell. A search there takes under a millisecond; one of a
   real archive waits for the network.
 
-**Left open.** The hosts are those of the providers' code and of the answers
-recorded in the package's tests; no archive was asked for this change, so a
-redirect none of those shows would be refused until it is listed.
+**Left open.**
+
+- The hosts are those of the providers' code and of the answers recorded in the
+  package's tests. No archive was asked for this change, and a redirect none of
+  those shows is refused until it is listed: `test/live.test.ts` is to be run once
+  on an open network before a release. Connections over real IPv6 were not tried.
+- A key is found as it is or percent-encoded. Encoded otherwise, in base64 for
+  one, it is not seen.
+- Some lists of files' hosts are wide because the archive is: `.us.archive.org`
+  and `.ca.archive.org`, `upload.wikimedia.org`, `cdn.jsdelivr.net`, `.fbcdn.net`,
+  `.lottiefiles.com`, `.ccmixter.org`, `.jamendo.com`, `.pixabay.com` and
+  iNaturalist's bucket hold what many people put there. That matters for what
+  becomes a file of the library, not for what is asked: a file is still held to
+  its licence, and to being the medium it says.

@@ -30,3 +30,21 @@ export function unitTitle(manifest) {
 export function unitName(unit) {
   return unit.title ?? unit.slug;
 }
+
+/**
+ * The name made of a title, by the engine's rule for one: lowercase words
+ * joined by single hyphens, accents dropped, at most 64 characters. Empty
+ * when the title has no Latin letter and no digit: a name is asked for then.
+ * @param {string} title
+ * @returns {string}
+ */
+export function slugFromTitle(title) {
+  return title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+}

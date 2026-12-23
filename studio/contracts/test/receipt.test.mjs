@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { createHash, createHmac } from "node:crypto";
-import { canonicalJson, planHashOf, signReceipt, verifyReceipt, SIGNED_FIELDS } from "../src/receipt.mjs";
+import { PLAN_KEYS, UNPLANNED_KEYS, canonicalJson, planHashOf, signReceipt, verifyReceipt, SIGNED_FIELDS } from "../src/receipt.mjs";
 
 const KEY = "k".repeat(43);
 const review = () => ({
@@ -32,6 +32,26 @@ describe("planHashOf", () => {
   it("is the sha256 of the canonical JSON", () => {
     const def = { id: "script", gates: { review: "human", autopilot: false } };
     assert.equal(planHashOf(def), createHash("sha256").update(canonicalJson(def)).digest("hex"));
+  });
+  /** A stage as v0.8.0 resolved it (film-shot's takes), and the hash a person's approval of it was signed with. */
+  const TAKES = {
+    id: "media", name: "Takes", type: "editorial", capabilities: [], dependsOn: ["plan"], produces: [{ kind: "json", label: "shot-takes.json" }],
+    consumes: [{ kind: "markdown", label: "shot-plan.md" }], gates: { autopilot: false, review: "human", retryOnFailure: 2 },
+  };
+  const SIGNED = "b165896e06fbdf9d8881167019d4ab04f2935e752b7051396c128296e17a6834";
+  it("is the one an approval was signed with before a stage said which kinds of work it asks (ADR-0096)", () => {
+    assert.equal(planHashOf(TAKES), SIGNED);
+    assert.equal(planHashOf({ ...TAKES, asks: ["still-from-prompt", "clip-from-first-frame"] }), SIGNED);
+    assert.equal(planHashOf({ ...TAKES, asks: [] }), SIGNED);
+  });
+  it("still changes with everything else a stage says, and with a key nobody decided on", () => {
+    const changed = { id: "takes", name: "Shots", type: "capability", capabilities: [{ capability: "video.generate" }], dependsOn: [], produces: [], consumes: [], gates: { ...TAKES.gates, review: "none" } };
+    assert.deepEqual(Object.keys(changed).sort(), [...PLAN_KEYS].sort());
+    for (const [key, value] of Object.entries(changed)) assert.notEqual(planHashOf({ ...TAKES, [key]: value }), SIGNED, key);
+    assert.notEqual(planHashOf({ ...TAKES, somethingNew: true }), SIGNED);
+    // Only a stage's own `asks`: the same word further in is the plan's.
+    assert.notEqual(planHashOf({ ...TAKES, gates: { ...TAKES.gates, asks: ["x"] } }), SIGNED);
+    assert.deepEqual(PLAN_KEYS.filter((key) => UNPLANNED_KEYS.includes(key)), []);
   });
   it("changes when the definition changes", () => {
     assert.notEqual(planHashOf({ id: "s", gates: { review: "human" } }), planHashOf({ id: "s", gates: { review: "none" } }));
