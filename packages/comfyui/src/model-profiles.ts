@@ -4,7 +4,7 @@
 // The shape is the reader's, who holds this to its own type.
 
 import { installPlan } from "./install.js";
-import { isFileInput, requiredModels, type DeclaredWorkflow, type InputDeclaration, type WorkflowEntry } from "./workflows.js";
+import { INPUT_ROLES, isFileInput, requiredModels, type DeclaredWorkflow, type InputDeclaration, type WorkflowEntry } from "./workflows.js";
 
 /** A value a graph is given, as a property of a JSON Schema. */
 function propertyOf(d: InputDeclaration): Record<string, unknown> {
@@ -49,10 +49,14 @@ export function modelProfileOf(entry: WorkflowEntry) {
       name: input,
       kind: d.type as "text" | "image" | "audio" | "video",
       required: needed(d),
+      ...(d.role && INPUT_ROLES.includes(d.role) ? { role: d.role } : {}),
       ...(typeof d.default === "string" ? { default: d.default } : {}),
       ...(d.description ? { description: d.description } : {}),
     })),
-    outputs: Object.values(workflow.outputs).map((kind) => ({ kind })),
+    // A sound is speech or music by the workflow's kind; of any other, nobody says what it is.
+    outputs: Object.values(workflow.outputs).map((kind) => ({
+      kind, ...(kind === "audio" && (workflow.kind === "speech" || workflow.kind === "music") ? { role: workflow.kind } : {}),
+    })),
     parameters: {
       type: "object" as const,
       properties: Object.fromEntries(settings.map(([input, d]) => [input, propertyOf(d)])),

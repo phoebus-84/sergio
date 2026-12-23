@@ -9,7 +9,7 @@
 //       "width":  { "type": "integer", "default": 1024, "min": 256, "max": 2048 },
 //       "seed":   { "type": "seed" },          absent: a random one, returned
 //       "vae":    { "type": "model", "default": "ae.safetensors" },   a file a loader reads
-//       "image":  { "type": "image" },         a file: uploaded, its input name filled in
+//       "image":  { "type": "image", "role": "source" },   a file: uploaded, its input name filled in; role: what it is for
 //       "start":  { "type": "image", "optional": true }   leaves its optionalNodes out when absent
 //     },
 //     "outputs": { "9": "image" },             node id → image | video | audio
@@ -62,8 +62,16 @@ export const FILE_EXTENSIONS: Record<FileInputType, readonly string[]> = {
   video: ["mp4", "mov", "mkv", "webm", "avi", "gif"],
 };
 
+/** What a text or a file is for, where its type does not say: what whoever chooses among workflows reads. */
+export const INPUT_ROLES = [
+  "first-frame", "last-frame", "reference", "source", "mask", "speech", "voice-sample", "transcript", "voice-description", "manner",
+] as const;
+export type InputRole = typeof INPUT_ROLES[number];
+
 export interface InputDeclaration {
   type: InputType;
+  /** Of a text or a file. Absent: it is the one the workflow is about, or nobody said. */
+  role?: InputRole;
   description?: string;
   /** Not for a file, nor a seed. */
   default?: WorkflowValue;
@@ -195,6 +203,7 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
     if (!PLACEHOLDER.test(`{{${name}}}`)) error(`${at}: a name is letters and digits, starting with a letter`);
     if (!isObject(d) || !INPUT_TYPES.includes(d.type)) { error(`${at}.type: one of ${INPUT_TYPES.join(", ")}`); continue; }
     const file = (FILE_INPUT_TYPES as readonly string[]).includes(d.type);
+    if (d.role !== undefined && !((file || d.type === "text") && INPUT_ROLES.includes(d.role))) warn(`${at}.role: of a text or a file, one of ${INPUT_ROLES.join(", ")}; it is not read`);
     if (d.default !== undefined) {
       if (file || d.type === "seed") error(`${at}: a ${d.type} has no default`);
       else if (problemOfValue(d, d.default)) error(`${at}.default: ${problemOfValue(d, d.default)}`);

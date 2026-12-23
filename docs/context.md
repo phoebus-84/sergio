@@ -148,6 +148,10 @@ _Avoid_: Working copy, current repository
 What a model is, as its provider's package declares it, in one shape whoever runs it: what it takes, what it makes, its parameters, its price and where it runs. It says nothing of what a stage should use it for (ADR-0091).
 _Avoid_: Model entry, endpoint, preset
 
+**Model Role**:
+A kind of work a model is asked for, typed: what it is given and what it must make, as a clip from words and a first frame. It refines a capability and names no model. That a model fits one is computed from its profile, and is no leave to use it (ADR-0092).
+_Avoid_: Mode, task, operation; a film crew's role; an input's role in a profile, which is what one input is for
+
 **Capability**:
 A provider-neutral production operation required by a stage, such as speech synthesis, illustration generation, deterministic graphics rendering, or video composition.
 _Avoid_: Tool name, provider, model endpoint

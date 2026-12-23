@@ -38,6 +38,15 @@ describe("a workflow read as a model", () => {
     expect(of("ace-step-v1-music")).not.toHaveProperty("verifiedOn");
   });
 
+  it("says what a file is for where the workflow does, and what a sound is by the workflow's kind", () => {
+    expect(of("wan22-ti2v-5b").inputs.find((i) => i.name === "image")).toMatchObject({ role: "first-frame" });
+    expect(of("flux2-klein-edit").inputs.find((i) => i.name === "image")).toMatchObject({ role: "source" });
+    expect(of("ace-step-v1-music").outputs).toEqual([{ kind: "audio", role: "music" }]);
+    const odd = changed("flux2-klein-edit", (w) => { (w.inputs.image as { role: string }).role = "hero"; });
+    expect(odd.problems).toEqual([{ level: "warning", message: expect.stringContaining("inputs.image.role") }]);
+    expect(modelProfileOf(odd)!.inputs.find((i) => i.name === "image")).not.toHaveProperty("role");
+  });
+
   it("carries the files, the first guess for a rented GPU and where it can run", () => {
     const picture = of("z-image-turbo");
     expect(picture.where.places).toEqual(["own-server", "rented"]);

@@ -1337,7 +1337,7 @@ runs.
 
 | Route | Query | Answer |
 |---|---|---|
-| `GET /api/models` | `channel`, `provider`, `input`, `output`, each optional, each once | `200 ModelList`: `{ models, unusable }` |
+| `GET /api/models` | `channel`, `provider`, `input`, `output`, `role`, each optional, each once | `200 ModelList`: `{ models, roles, unusable }` |
 
 What `pva_list_models` answers, by the same function (ADR-0091): every model the
 studio's packages declare, whoever runs it, with what it takes and makes, its
@@ -1347,6 +1347,11 @@ kind of medium (`text`, `image`, `video`, `audio`, `model3d`, `motion`, `splat`,
 `posed-frames`, `word-timing`). `channel` is a channel's or a film's slug, and
 adds its own ComfyUI workflows, which hide the library's and the built-in ones of
 the same name. A workflow that cannot be used is in `unusable`, with why.
+
+`roles` is every kind of work a tool asks a model for (ADR-0092), with the tools
+that ask (`askedBy`), whatever the query was; each model has the ids of those its
+types fit, and `role` narrows the models to those that fit one. That is a filter,
+not advice: fitting types do not say that a model is good at the work.
 
 No provider is asked: a model in the list may lack its key, its server or its
 files. What a call costs is `pva_estimate_cost`'s to say. The answer and the

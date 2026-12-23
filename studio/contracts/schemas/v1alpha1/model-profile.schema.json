@@ -108,16 +108,7 @@
           "type": "boolean"
         },
         "role": {
-          "enum": [
-            "first-frame",
-            "last-frame",
-            "reference",
-            "source",
-            "mask",
-            "speech",
-            "voice-sample"
-          ],
-          "description": "What it is for, where the declaration says so. source: what is changed, or made into something else. speech: a sound a person is made to say. voice-sample: a recording a voice is learned from."
+          "$ref": "#/$defs/InputRole"
         },
         "default": {
           "type": "string",
@@ -913,6 +904,14 @@
               "minLength": 1
             }
           }
+        },
+        "roles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/RoleId"
+          },
+          "description": "Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them."
         }
       }
     },
@@ -954,6 +953,7 @@
       "additionalProperties": false,
       "required": [
         "models",
+        "roles",
         "unusable"
       ],
       "description": "What pva_list_models and GET /api/models answer.",
@@ -963,6 +963,13 @@
           "items": {
             "$ref": "#/$defs/ModelProfile"
           }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelRole"
+          },
+          "description": "Every kind of work a tool asks a model for, whatever the question was."
         },
         "unusable": {
           "type": "array",
@@ -992,6 +999,10 @@
         "output": {
           "$ref": "#/$defs/MediaKind",
           "description": "Only those that make this."
+        },
+        "role": {
+          "$ref": "#/$defs/RoleId",
+          "description": "Only those that satisfy this kind of work."
         }
       }
     },
@@ -1004,6 +1015,135 @@
         "rented"
       ],
       "description": "cloud: the provider's machines. this-machine: where the engine runs. own-server: the operator's ComfyUI. rented: a machine the studio rents and installs."
+    },
+    "InputRole": {
+      "type": "string",
+      "enum": [
+        "first-frame",
+        "last-frame",
+        "reference",
+        "source",
+        "mask",
+        "speech",
+        "voice-sample",
+        "transcript",
+        "voice-description",
+        "manner"
+      ],
+      "description": "What it is for, where the declaration says so. source: what is changed, or made into something else. speech: a sound a person is made to say. voice-sample: a recording a voice is learned from. transcript: what a voice sample says. voice-description: who speaks, for a voice made from words. manner: how a text is to be said."
+    },
+    "RoleId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "RoleGiven": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "required"
+      ],
+      "description": "What the work gives the model.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "role": {
+          "$ref": "#/$defs/InputRole",
+          "description": "What it is for. Absent: the one text, or medium, the work is about."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "true: it is always given. false: it may be, and a model that cannot take it does the work without it."
+        },
+        "atLeast": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many are always given at once. Absent: one."
+        }
+      }
+    },
+    "RoleMade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "description": "What the work is to have from the model.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MediaKind"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What it is among what a model makes: speech, music, rig."
+        }
+      }
+    },
+    "RoleAsked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "when"
+      ],
+      "description": "A tool that asks for the work today, and when it does.",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "capability",
+        "description",
+        "gives",
+        "makes"
+      ],
+      "description": "A named kind of work, typed: what a model is given and what it must make (ADR-0092). It refines a capability, and names no model, no pipeline and no kind of unit.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RoleId"
+        },
+        "capability": {
+          "$ref": "https://video.studio/schemas/v1alpha1/vocabulary.schema.json#/$defs/Capability"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "gives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/RoleGiven"
+          }
+        },
+        "makes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/RoleMade"
+          }
+        },
+        "askedBy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoleAsked"
+          },
+          "description": "Only in the list: the tools that ask for it. No declaration of a role has it."
+        }
+      }
     }
   }
 }

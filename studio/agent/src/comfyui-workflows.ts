@@ -54,6 +54,7 @@ import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
 /** Under the library's .render/: the operator's workflows. */
@@ -63,6 +64,21 @@ export const PROJECT_WORKFLOWS_RELATIVE = join("comfyui", "workflows");
 export const RECEIPT_SUFFIX = ".comfyui.json";
 /** How long a workflow may take, queue included, unless comfyui.json says (workflowTimeoutSeconds). */
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 1800;
+/**
+ * What a run asks a model for (ADR-0092), by the kind of the workflow the
+ * caller names. A workflow of the operator's may do other work: one that makes
+ * speech, or a sound of no kind, asks for nothing any tool asks for this way.
+ */
+export const COMFYUI_RUN_ROLES: ToolRoles = {
+  asks: {
+    "with a workflow of kind image": { role: "still-from-prompt" },
+    "with a workflow of kind image-edit": { role: "picture-edited", held: "the picture, in inputs" },
+    "with a workflow of kind video": { role: "clip-from-prompt" },
+    "with a workflow of kind video, and a first frame": { role: "clip-from-first-frame", held: "the picture, in inputs" },
+    "with a workflow of kind music": { role: "music-from-words" },
+  },
+  besides: { inputs: "the workflow's inputs, files among them, by the names it gives them", folder: "where the outputs go" },
+};
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** Where a workflow's outputs go in a workspace, unless the call says: music in music/, as a Strudel render may be. */

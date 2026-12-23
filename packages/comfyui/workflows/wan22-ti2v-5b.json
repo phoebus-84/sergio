@@ -4,7 +4,7 @@
   "inputs": {
     "prompt": { "type": "text", "description": "What happens: the subject, its motion, the camera" },
     "negativePrompt": { "type": "text", "default": "blurry, low quality, still image, static, frozen, subtitles, text, watermark, logo, jpeg artifacts, deformed, extra fingers, poorly drawn hands, poorly drawn face, distorted limbs, cluttered background", "description": "What to avoid" },
-    "image": { "type": "image", "optional": true, "description": "The first frame; without it the clip is made from the prompt alone" },
+    "image": { "type": "image", "role": "first-frame", "optional": true, "description": "The first frame; without it the clip is made from the prompt alone" },
     "width": { "type": "integer", "default": 1280, "min": 256, "max": 1280, "description": "Pixels, a multiple of 32" },
     "height": { "type": "integer", "default": 704, "min": 256, "max": 1280, "description": "Pixels, a multiple of 32" },
     "length": { "type": "integer", "default": 121, "min": 5, "max": 241, "description": "Frames, 4n+1" },

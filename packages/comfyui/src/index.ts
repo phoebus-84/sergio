@@ -5,11 +5,11 @@ export type { ComfyUiErrorCode } from "./errors.js";
 export { fillWorkflow, nodeClassesOf, PLACEHOLDER, placeholdersOf, readTemplateFile } from "./templates.js";
 export type { GraphTemplate, WorkflowValue } from "./templates.js";
 export {
-  BUILT_IN, BUILT_IN_WORKFLOWS_DIR, checkWorkflow, FILE_EXTENSIONS, FILE_INPUT_TYPES, INPUT_TYPES, isFileInput, listWorkflows, OUTPUT_PREFIX,
+  BUILT_IN, BUILT_IN_WORKFLOWS_DIR, checkWorkflow, FILE_EXTENSIONS, FILE_INPUT_TYPES, INPUT_ROLES, INPUT_TYPES, isFileInput, listWorkflows, OUTPUT_PREFIX,
   OUTPUT_ROLES, packName, problemOfValue, readWorkflowDir, readWorkflowFile, requiredModels, requiredNodes, VALUE_INPUT_TYPES, withDefaults, WORKFLOW_KINDS, WORKFLOW_NAME,
 } from "./workflows.js";
 export type {
-  DeclaredWorkflow, FileInputType, InputDeclaration, InputType, ModelRequirement, OutputRole, PackRequirement, RentedHints, WorkflowEntry, WorkflowKind, WorkflowProblem,
+  DeclaredWorkflow, FileInputType, InputDeclaration, InputRole, InputType, ModelRequirement, OutputRole, PackRequirement, RentedHints, WorkflowEntry, WorkflowKind, WorkflowProblem,
   WorkflowRequirements,
 } from "./workflows.js";
 export {

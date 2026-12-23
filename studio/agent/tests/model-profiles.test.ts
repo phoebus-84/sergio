@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { listWorkflows } from "@av/comfyui";
 import { listProfiles, priceOf } from "@av/fal-media";
 import { MODEL_PROVIDERS, validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
+import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { listModels } from "../src/model-profiles.js";
 import { listModels as throughTheDoor } from "../mcp/models.mjs";
 import { describeModels, registerModelProfileTools } from "../src/model-profile-tools.js";
@@ -50,9 +51,9 @@ async function call(params: Record<string, unknown> = {}): Promise<{ text: strin
 
 describe("every declaration is a profile", () => {
   it("of every provider, each valid, each id once", () => {
-    const { models, unusable } = listModels(root);
+    const { models, roles, unusable } = listModels(root);
     for (const model of models) expect(validateModelProfile("ModelProfile", model), model.id).toEqual([]);
-    expect(validateModelProfile("ModelList", { models, unusable })).toEqual([]);
+    expect(validateModelProfile("ModelList", { models, roles, unusable })).toEqual([]);
     expect(unusable).toEqual([]);
     expect([...new Set(models.map((m) => m.provider))].sort()).toEqual([...MODEL_PROVIDERS].sort());
   });
@@ -188,6 +189,39 @@ describe("the library's and a project's own workflows", () => {
   it("are asked of a project that is there", () => {
     expect(() => listModels(root, { channel: "nowhere" })).toThrow("there is no channel or film nowhere");
     expect(() => listModels(root, { channel: "../x" })).toThrow("is not a slug");
+  });
+});
+
+describe("the kinds of work", () => {
+  it("are on each model and in the list whole, with who asks, whatever was asked", () => {
+    const { roles } = listModels(root);
+    expect(roles.map((r) => r.id)).toEqual(MODEL_ROLES.map((r) => r.id));
+    for (const role of roles) expect(role.askedBy!.length, role.id).toBeGreaterThan(0);
+    const narrowed = listModels(root, { role: "clip-between-frames" });
+    expect(narrowed.roles).toEqual(roles);
+    expect(narrowed.models.map((m) => m.id)).toEqual(listModels(root).models.filter((m) => m.roles!.includes("clip-between-frames")).map((m) => m.id));
+    expect(narrowed.models.length).toBeGreaterThan(0);
+    expect(listModels(root, { role: "clip-between-frames", provider: "comfyui" }).models).toEqual([]);
+    expect(() => listModels(root, { role: "nothing" })).toThrow(/there is no kind of work "nothing": it is one of still-from-prompt/);
+  });
+
+  it("are computed for a project's own workflow, by what its inputs are said to be for", () => {
+    const clip = (role?: string) => workflow("A clip", {
+      kind: "video", inputs: { prompt: { type: "text" }, start: { type: "image", ...(role ? { role } : {}) } }, outputs: { "9": "video" },
+      prompt: { "9": { class_type: "SaveVideo", inputs: { text: "{{prompt}}", start: "{{start}}", filename_prefix: "{{outputPrefix}}" } } },
+    });
+    file("a-film/comfyui/workflows/said.json", clip("first-frame"));
+    file("a-film/comfyui/workflows/unsaid.json", clip());
+    const film = listModels(root, { channel: "a-film" });
+    expect(byId(film, "comfyui:said")!.roles).toEqual(["clip-from-first-frame"]);
+    expect(byId(film, "comfyui:unsaid")!.roles).toEqual([]);
+  });
+
+  it("are in the tool's text: what each model fits, and how many fit each", async () => {
+    const { text, details } = await call({ role: "model-from-picture" });
+    expect(details.models).toHaveLength(1);
+    expect(text).toContain("fits: model-from-picture");
+    expect(text).toMatch(/- model-from-picture: .* 1 of these fit\. Asked by pva_generate_model\./);
   });
 });
 

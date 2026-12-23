@@ -21,6 +21,7 @@ import { listProfiles } from "@av/fal-media";
 import { workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
 import { CODEX_PROVIDER, DEFAULT_CODEX_MODEL, DEFAULT_FAL_MODEL, resolveImageProvider, type ImageProvider } from "./image-provider.js";
 import { falEstimate, type PaidPrice, type PricedCall } from "./spend.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 /** Who can draw for pva_generate_image, by the name its `provider` takes and its record keeps. */
 export const IMAGE_PROVIDERS = ["fal", CODEX_PROVIDER] as const;
@@ -65,6 +66,14 @@ export type ImagePlan = {
   | { provider: "fal"; aspectRatio: ImageAspect; seed?: number; call: PaidPrice }
   | { provider: typeof CODEX_PROVIDER; call: PricedCall }
 );
+
+/** What the picture tools ask a model for (ADR-0092). */
+export const IMAGE_ROLES: ToolRoles = {
+  asks: {
+    "from the prompt": { role: "still-from-prompt" },
+    "with reference pictures": { role: "still-from-references", files: { referenceImagePaths: "reference" } },
+  },
+};
 
 /** owner/name, with more segments allowed; nothing that could change the address it is put in. */
 const FAL_MODEL_ID = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9._-]*)+$/i;
