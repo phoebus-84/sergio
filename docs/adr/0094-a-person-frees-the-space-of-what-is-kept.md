@@ -116,8 +116,22 @@ alone, and the way through the outside is not followed to read what is on it:
   it, is dropped, for good. It is the one case of this step where something kept that a record
   names can go.
 
-No folder is listed on the thread's own time, in the library or out of it: three at once, so that a
-disk that does not answer holds neither the gateway nor all of its four file threads.
+**A disk that does not answer ends the plan, not the gateway.** No folder is listed on the thread's
+own time, in the library or out of it. A call on such a disk holds one of the four file threads of
+the process, and Node cannot take it back. So all that looking for links and reading records asks
+of a disk goes through one gate (`disk-gate.mjs`), one for the process:
+
+- three calls are out at once, of all plans and runs together, and each counts until it really
+  returns, waited for or not: a thread is always left for the rest of the gateway;
+- one that has not answered in 10 seconds ends the plan, or the run before anything is removed:
+  `409 LINK_NOT_TOLD`, with the link, the time, and what to do (bring the disk back, or remove the
+  link). A folder of 200,000 files, the largest measured, is listed in 0.17 to 0.24 s; the rest is
+  left to a disk that slept and has to turn. A long record is waited for as long as it comes;
+- what is known not to answer is not asked again while its call is out, so that asking again takes
+  no thread more; and while all three are held so, a new plan is refused at once, with the disk named;
+- a dry run ends when its client goes away, as when the gateway stops. A drop goes on without its
+  client: what it removed is in the journal.
+
 The run holds each channel and film it drops files of, by where they really
 are, so that two names of one are one: taken in one order, and refused at once (`409 FILE_BUSY`)
 when another run has any, so no run waits for one that waits for it.
@@ -189,6 +203,11 @@ told by its name; any other file in those folders is counted in nothing, left, a
   waits for a step that holds the locks and reads the records of where it is.
 - While a disk that something in a channel or a film links to is off, none of its kept versions
   can be freed: records can be on it. Previews and the index can go all the same.
+- A disk that never answers keeps the file threads it took, up to three, until it does or the
+  gateway is started again: Node cannot cancel a call. Until then the gateway answers with the
+  threads left, and with three held nothing that needs the library looked through is planned or freed.
+  Only what the plan and the run ask by themselves is held to this: another route that is asked for
+  a file on that disk, the read of a film with a unit there among them, waits for it as before.
 - What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
   the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
   8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a

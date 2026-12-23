@@ -118,10 +118,10 @@ export function registerKeptTools(pi: ExtensionAPI): void {
       previews: Type.Optional(Type.Boolean({ description: "The editor's previews too. Default false" })),
       mediaIndex: Type.Optional(Type.Boolean({ description: "The channel's or the film's media index too. Default false" })),
     }),
-    async execute(_id, { channel, series, episode, ...asked }) {
+    async execute(_id, { channel, series, episode, ...asked }, signal) {
       const root = libraryRoot();
       const { label } = workspaceOf(root, { channel, series, episode });
-      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml }), label);
+      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml, signal }), label);
       return { content: [{ type: "text" as const, text: describePlan(plan) }], details: plan };
     },
   });

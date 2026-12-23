@@ -46,10 +46,11 @@ import * as fs from "node:fs/promises";
 import { constants, createReadStream, readdir } from "node:fs";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
+import { AT_ONCE, ask, asked, notTold } from "./disk-gate.mjs";
 import { LOCKS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
 import { ATTEMPTS_DIR } from "./takes.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
-import { CONTAINERS, projectKind } from "./layout.mjs";
+import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
 import { isWithin, realPathOf } from "./path-guard.mjs";
 
 const NOT_READ = new Set([REVISIONS_DIR, LOCKS_DIR, STAGING_DIR, ".cache", ".cut", ".git", "node_modules"]);
@@ -100,9 +101,10 @@ function inLevel([, ...names], outer, inner) {
 const revisionIn = (sha) => sha.slice(0, 16).toLowerCase();
 
 /** Every SHA-256 a file says, read a piece at a time. */
-async function hashesIn(file, found) {
+async function hashesIn(file, found, alive) {
   let left = "";
   for await (const piece of createReadStream(file, { encoding: "utf-8" })) {
+    alive();
     const text = left + piece;
     // A hash the piece cuts is read whole with the next one, with the character before it.
     const end = text.length - 66;
@@ -116,9 +118,12 @@ async function hashesIn(file, found) {
 const boundBy = (data) => [...(data?.binding?.outputs ?? data?.outputs ?? []), ...(data?.binding?.inputs ?? data?.inputs ?? [])]
   .flatMap((one) => (typeof one?.sha256 === "string" ? [one.sha256] : []));
 
-async function journalPointers(file, say, attempt) {
+async function journalPointers(file, say, attempt, alive) {
   const reviewed = new Map(), approved = new Map(), selected = new Map();
-  for await (const line of createInterface({ input: createReadStream(file, { encoding: "utf-8" }), crlfDelay: Infinity })) {
+  const input = createReadStream(file, { encoding: "utf-8" });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  input.on("data", alive);
+  for await (const line of lines) {
     if (!/"(approval-|take-selected|stage-completed)/.test(line)) continue;
     let event;
     try {
@@ -158,12 +163,14 @@ async function releasesOf(file, character, parseYaml) {
   return folders;
 }
 
-/**
- * How many folders are listed at once as links are looked for. A disk that does
- * not answer keeps each for as long as it likes, and the process has four
- * threads for all its files: one is left to the rest of it.
- */
-const AT_ONCE = 3;
+/** Which containers a channel or a film has, as `projectKind` tells it, by a call that is waited for no longer than any. */
+const containersOf = (root, project, disk) => {
+  const at = path.join(root, project, FILM_MANIFEST);
+  return asked({ at, link: () => project, ...disk }, () => fs.stat(at)).then(() => CONTAINERS.film, (error) => {
+    if (notTold(error)) throw error;
+    return CONTAINERS.channel;
+  });
+};
 
 const gone = (error) => error.code === "ENOENT" || error.code === "ENOTDIR";
 
@@ -175,50 +182,47 @@ export const topOf = (library, real) => (real !== library && isWithin(library, r
  * none held. `each` is handed what one holds, and answers the folders to look in after, or a promise of them; `untold` is
  * told of one that cannot be listed, and why. The first that throws ends it.
  *
+ * Each is asked by disk-gate.mjs: `linkTo` says what it is called there, and
+ * `disk` is until when it is waited for (`signal`, `answerMs`).
+ *
  * By the call that answers to a callback: a library has tens of thousands of
  * folders, and a promise for each costs more than its listing.
  */
-async function lookIn(left, { each, untold, signal }) {
+async function lookIn(left, { each, untold, linkTo, disk }) {
   let busy = 0, failed = false;
   await new Promise((resolve, reject) => {
+    const fail = (error) => {
+      failed = true;
+      reject(error);
+    };
+    const goOn = (more) => {
+      busy -= 1;
+      for (const one of more) left.push(one);
+      next();
+    };
+    const look = (folder) => ask({ at: folder.at, link: () => linkTo(folder), ...disk }, (done) => readdir(folder.at, { withFileTypes: true }, done), (error, entries) => {
+      if (failed) return;
+      if (notTold(error)) return fail(error);
+      if (error) {
+        whyNotListed(folder.at, error, () => linkTo(folder), disk).then((why) => goOn(why === null ? [] : untold(folder, why, error) ?? [])).catch(fail);
+        return;
+      }
+      try {
+        const more = each(folder, entries);
+        if (Array.isArray(more)) goOn(more);
+        else more.then(goOn).catch(fail);
+      } catch (thrown) {
+        fail(thrown);
+      }
+    });
     const next = () => {
       if (failed) return;
       if (left.length === 0 && busy === 0) return resolve();
-      while (busy < AT_ONCE && left.length > 0) {
-        if (signal?.aborted) break;
+      while (!failed && busy < AT_ONCE && left.length > 0) {
         busy += 1;
-        const folder = left.pop();
-        const goOn = (more) => {
-          busy -= 1;
-          for (const one of more) left.push(one);
-          next();
-        };
-        const fail = (error) => {
-          failed = true;
-          reject(error);
-        };
-        readdir(folder.at, { withFileTypes: true }, (error, entries) => {
-          if (failed) return;
-          if (error) {
-            whyNotListed(folder.at, error).then((why) => goOn(why === null ? [] : untold(folder, why, error) ?? [])).catch(fail);
-            return;
-          }
-          try {
-            const more = each(folder, entries);
-            if (Array.isArray(more)) goOn(more);
-            else more.then(goOn).catch(fail);
-          } catch (thrown) {
-            fail(thrown);
-          }
-        });
-      }
-      if (signal?.aborted) {
-        failed = true;
-        reject(signal.reason);
+        look(left.pop());
       }
     };
-    // A disk that does not answer is not waited for once the run is stopped.
-    signal?.addEventListener("abort", next, { once: true });
     next();
   });
 }
@@ -231,11 +235,14 @@ async function lookIn(left, { each, untold, signal }) {
  * through it. Else that it can be entered: by a name it is not seen to have,
  * something behind it can be reached.
  */
-async function whyNotListed(at, error) {
+async function whyNotListed(at, error, link, disk) {
   if (gone(error)) return null;
   if (error.code !== "EACCES" && error.code !== "EPERM") return "cannot be read";
   if (path.basename(at).startsWith(".")) return null;
-  return fs.access(at, constants.X_OK).then(() => "can be entered but not listed", () => null);
+  return asked({ at, link, ...disk }, () => fs.access(at, constants.X_OK)).then(() => "can be entered but not listed", (refused) => {
+    if (notTold(refused)) throw refused;
+    return null;
+  });
 }
 
 /**
@@ -247,18 +254,20 @@ async function whyNotListed(at, error) {
  * Of one that is not read, a link out of the library is looked behind for links
  * alone too, up to `most` folders, and no further is it followed: one that comes
  * back in to any of these throws LinkComesBack, and one of which that could not
- * be told, LinkNotTold.
+ * be told, LinkNotTold. A folder that does not answer throws NotAnswering
+ * (disk-gate.mjs).
  */
-export async function projectsAbout(root, about, { signal, most = MOST_OUTSIDE } = {}) {
+export async function projectsAbout(root, about, { signal, answerMs, most = MOST_OUTSIDE } = {}) {
+  const disk = { signal, answerMs };
   const library = await realPathOf(path.resolve(root));
   const into = new Map();
   const outside = new Map();
   const left = [];
   for (const project of await fs.readdir(library)) {
     if (project.startsWith(".")) continue;
-    const [outer, inner] = CONTAINERS[projectKind(root, project)];
+    const [outer, inner] = await containersOf(root, project, disk);
     const at = path.join(library, project);
-    const top = await realPathOf(at);
+    const top = await asked({ at, link: () => project, ...disk }, () => realPathOf(at));
     const tops = new Set(), outs = [];
     if (top !== at && isWithin(library, top)) tops.add(top === library ? ALL : topOf(library, top));
     into.set(project, tops);
@@ -280,7 +289,7 @@ export async function projectsAbout(root, about, { signal, most = MOST_OUTSIDE }
     if (links.length === 0) return more;
     return (async () => {
       for (const { named, to } of links) {
-        const led = await realPathOf(to);
+        const led = await asked({ at: to, link: () => named.join("/"), ...disk }, () => realPathOf(to));
         if (isWithin(library, led)) tops.add(led === library ? ALL : topOf(library, led));
         else if (!isWithin(top, led)) outs.push({ link: named.join("/"), to: led });
       }
@@ -288,7 +297,7 @@ export async function projectsAbout(root, about, { signal, most = MOST_OUTSIDE }
     })();
   };
   await lookIn(left, {
-    each, signal,
+    each, disk, linkTo: ({ names }) => names.join("/"),
     untold: ({ names }, why, cause) => { throw new RecordUnreadable(names.join("/"), why, { cause }); },
   });
   const all = new Set(about);
@@ -300,7 +309,7 @@ export async function projectsAbout(root, about, { signal, most = MOST_OUTSIDE }
   for (const [project, outs] of outside) {
     if (all.has(project)) continue;
     for (const { link, to } of outs) {
-      if (!looked.has(to)) looked.set(to, await comesBack(library, to, most, signal));
+      if (!looked.has(to)) looked.set(to, await comesBack(library, link, to, most, disk));
       const { tops, untold } = looked.get(to);
       if (reaches(tops, all)) throw new LinkComesBack(link);
       if (untold) throw new LinkNotTold(link, untold);
@@ -336,7 +345,7 @@ export class LinkNotTold extends Error {
  * it: `tops`, the folders at the library's top; and, when it could not all be
  * looked at, `untold`, why. Nothing there, a disk that is off, leads nowhere.
  */
-async function comesBack(library, from, most, signal) {
+async function comesBack(library, link, from, most, disk) {
   const found = { tops: new Set(), untold: null };
   if (isWithin(from, library)) {
     found.tops.add(ALL);
@@ -345,7 +354,7 @@ async function comesBack(library, from, most, signal) {
   const seen = new Set([from]);
   let folders = 0;
   await lookIn([{ at: from }], {
-    signal,
+    disk, linkTo: () => link,
     untold: ({ at }, why) => {
       found.untold ??= at === from ? `it ${why}` : `${path.relative(from, at).split(path.sep).join("/")} in it ${why}`;
     },
@@ -357,7 +366,8 @@ async function comesBack(library, from, most, signal) {
       }
       for (const entry of entries) {
         if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-        const to = entry.isDirectory() ? path.join(at, entry.name) : await realPathOf(path.join(at, entry.name));
+        const there = path.join(at, entry.name);
+        const to = entry.isDirectory() ? there : await asked({ at: there, link: () => link, ...disk }, () => realPathOf(there));
         if (isWithin(to, library)) found.tops.add(ALL);
         else if (isWithin(library, to)) found.tops.add(topOf(library, to));
         else if (!seen.has(to) && folders <= most) {
@@ -382,7 +392,9 @@ const isLevel = ([, ...names], outer, inner) => names[0] === outer && (names.len
  * be read. `parseYaml` is the engine's YAML parser, which this package has none of;
  * one that refuses a document whose aliases multiply. `most` and `mostBytes` are for a test.
  */
-export async function keptPointers(root, projects, { parseYaml, signal, most = MOST_OUTSIDE, mostBytes = MOST_OUTSIDE_BYTES }) {
+export async function keptPointers(root, projects, { parseYaml, signal, answerMs, most = MOST_OUTSIDE, mostBytes = MOST_OUTSIDE_BYTES }) {
+  /** What the disk says of `at`, by the name it has in the library: every call goes this way (disk-gate.mjs). */
+  const told = (names, at, work) => asked({ at, link: () => names.join("/"), signal, answerMs }, work);
   const why = new Map();
   const attempts = new Set();
   const releases = { dirs: new Set(), files: new Set() };
@@ -397,11 +409,11 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
   const library = await realPathOf(path.resolve(root));
   // Named together, for a person to mend them at once.
   const missing = [];
-  const read = async (names, work) => {
+  const read = async (names, at, work) => {
     try {
-      return await work();
+      return await told(names, at, work);
     } catch (error) {
-      if (error.name === "AbortError" || error instanceof RecordUnreadable) throw error;
+      if (notTold(error) || error instanceof RecordUnreadable) throw error;
       if (gone(error)) return undefined; // gone since it was listed: it says nothing
       throw new RecordUnreadable(names.join("/"), "cannot be read", { cause: error });
     }
@@ -414,8 +426,9 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
    * library, and in a level's folder. `far`: a file there is no library's.
    */
   const follow = async (names, at, bounds, outside, level = false) => {
-    const to = await realPathOf(at);
-    const stat = await fs.stat(to).catch((error) => {
+    const to = await told(names, at, () => realPathOf(at));
+    const stat = await told(names, to, () => fs.stat(to)).catch((error) => {
+      if (notTold(error)) throw error;
       if (gone(error)) return null;
       throw new RecordUnreadable(names.join("/"), "cannot be read", { cause: error });
     });
@@ -437,9 +450,9 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
 
   /** What a folder holds. One out of the library that cannot be listed may be no one's here to read (`whyNotListed`); in the library, it is a record's. */
   const listed = async (names, at, outside) => {
-    signal?.throwIfAborted();
-    return fs.readdir(at, { withFileTypes: true }).catch(async (error) => {
-      const why = outside ? await whyNotListed(at, error) : gone(error) ? null : "cannot be read";
+    return told(names, at, () => fs.readdir(at, { withFileTypes: true })).catch(async (error) => {
+      if (notTold(error)) throw error;
+      const why = outside ? await whyNotListed(at, error, () => names.join("/"), { signal, answerMs }) : gone(error) ? null : "cannot be read";
       if (why === null) return [];
       throw new RecordUnreadable(names.join("/"), why, { cause: error });
     });
@@ -474,21 +487,22 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
     const isJournal = names.slice(-2).join(path.sep) === JOURNAL_RELATIVE_PATH;
     if (!isJournal && !RECORD.test(names.at(-1)) && !RECORD.test(at)) return;
     looked(within.outside);
-    if (far && ((await read(names, () => fs.stat(at)))?.size ?? 0) > mostBytes) throw new RecordUnreadable(names.join("/"), `is out of the library, and more than ${mostBytes} bytes`);
+    if (far && ((await read(names, at, () => fs.stat(at)))?.size ?? 0) > mostBytes) throw new RecordUnreadable(names.join("/"), `is out of the library, and more than ${mostBytes} bytes`);
     if (isJournal) {
-      await read(names, () => journalPointers(at, say, (sha) => attempts.add(revisionIn(sha))));
+      await read(names, at, (alive) => journalPointers(at, say, (sha) => attempts.add(revisionIn(sha)), alive));
     } else {
-      await read(names, () => hashesIn(at, (sha) => say(sha, "record")));
+      await read(names, at, (alive) => hashesIn(at, (sha) => say(sha, "record"), alive));
       if (names.at(-1).toLowerCase() !== CHARACTER) return;
-      await read(names, async () => {
-        for (const release of await releasesOf(at, folder, parseYaml)) await hold(names, release, within);
-      });
+      for (const release of await read(names, at, () => releasesOf(at, folder, parseYaml)) ?? []) await hold(names, release, within);
     }
   };
   /** Hold the real folders a release's hash is of, and the real files a link in it leads to: what @studio/cast's hashTree follows. */
   const hold = async (names, folder, { bounds, outside }) => {
-    const there = await fs.lstat(folder).catch(() => null);
-    const one = there ? await follow(names, folder, bounds, outside) : { to: await realPathOf(folder), outside };
+    const there = await told(names, folder, () => fs.lstat(folder)).catch((error) => {
+      if (notTold(error)) throw error;
+      return null;
+    });
+    const one = there ? await follow(names, folder, bounds, outside) : { to: await told(names, folder, () => realPathOf(folder)), outside };
     if (!one) return;
     if (releases.dirs.has(one.to)) return;
     releases.dirs.add(one.to);
@@ -504,8 +518,9 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
     }
   };
   for (const project of projects) {
-    const real = await realPathOf(path.join(root, project));
-    await walk([project], real, [library, real], null, CONTAINERS[projectKind(root, project)]);
+    const at = path.join(root, project);
+    const real = await told([project], at, () => realPathOf(at));
+    await walk([project], real, [library, real], null, await containersOf(root, project, { signal, answerMs }));
   }
   if (missing.length > 0) throw new RecordUnreadable(missing[0], missing.length === 1 ? "is a link to what is not there" : "are links to what is not there", { records: missing });
   return (revision, at) => {

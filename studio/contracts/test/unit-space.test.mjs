@@ -1074,3 +1074,38 @@ for (const [what, { name, mode, said }] of Object.entries({
     assert.match(plan.message, said);
   });
 }
+
+// A link is listed behind when another channel has it, and asked what it leads to when the unit's own has it.
+for (const [call, whose] of [["readdir", "another channel"], ["realpath", "another channel"], ["stat", "the unit's own channel"]]) {
+  for (const folders of [1, 5]) {
+    test(`a disk that never answers a ${call}, by ${folders} link${folders === 1 ? "" : "s"} of ${whose}: every plan ends with the reason, and what else is asked is answered`, { skip: process.platform === "win32", timeout: 60_000 }, async (t) => {
+      const at = await library(t);
+      const disk = await elsewhere(t);
+      const moons = path.join(at.root, "other/series/physics/episodes/moons");
+      await mkdir(moons, { recursive: true });
+      await at.write(EPISODE, "a.md", "1", "2", "3");
+      await fsp.cp(path.join(at.dirOf(EPISODE), ".revisions"), path.join(moons, ".revisions"), { recursive: true });
+      for (let i = 0; i < folders; i++) {
+        await mkdir(path.join(disk, `hung-${i}`));
+        for (const link of call === "stat" ? [`lessons/hung-${i}`, `other/hung-${i}`] : [`c${i}/hung-media`]) {
+          await mkdir(path.dirname(path.join(at.root, link)), { recursive: true });
+          await symlink(path.join(disk, `hung-${i}`), path.join(at.root, link));
+        }
+      }
+      const pipe = path.join(disk, "pipe");
+      await new Promise((resolve, reject) => execFile("mkfifo", [pipe], (error) => (error ? reject(error) : resolve())));
+      const said = await new Promise((resolve, reject) => execFile(process.execPath, [fileURLToPath(new URL("../scripts/lib/hung-disk.mjs", import.meta.url)), at.root, pipe, call], (_killed, stdout, stderr) => (stdout ? resolve(JSON.parse(stdout)) : reject(new Error(stderr)))));
+      for (const [name, value] of [["revisions", 2], ["space", 2], ["after", 2]]) assert.deepEqual([name, said[name].ended, said[name].value], [name, true, value]);
+      for (const name of ["first", "second", "again0", "again1", "again2", "again3", "again4", "drop"]) {
+        const { ended, code, message, link, unit } = said[name];
+        assert.deepEqual([name, ended, code], [name, true, "LINK_NOT_TOLD"], message);
+        assert.match(link, /^(c\d\/hung-media|(lessons|other)\/hung-\d)$/);
+        assert.ok(message.includes(`: ${link} did not answer in 1 s`) && message.includes("remove the link"), message);
+        assert.match(unit, /^(lessons\/physics\/tides|other\/physics\/moons)$/);
+      }
+      assert.deepEqual([said.left.ended, said.left.kind], [true, "AbortError"]);
+      // Once it is known not to answer, a plan is refused at once: in less than a quarter of what the first waited.
+      assert.ok(Math.min(said.again3.took, said.again4.took) < said.first.took / 4, `${said.again3.took} and ${said.again4.took} of ${said.first.took}`);
+    });
+  }
+}

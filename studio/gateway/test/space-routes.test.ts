@@ -4,7 +4,10 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify from "fastify";
@@ -233,6 +236,52 @@ describe("the route that frees space", () => {
     expect([freed.stopped, left()]).toEqual([true, 60 - freed.keptVersions.count]);
     const [line] = parseJournal(readFileSync(join(dirs[EPISODE]!, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "space-freed" });
     expect(line!.data).toMatchObject({ partial: "stopped", keptVersions: { count: freed.keptVersions.count } });
+  });
+
+  /** A plan that waits for a link's disk: `answer` lets the listing end; `listed` are those asked of that disk. */
+  async function waiting() {
+    const lib = await ahead();
+    const disk = scratch();
+    mkdirSync(join(disk, "hung-0/below"), { recursive: true });
+    mkdirSync(join(lib.root, "other"));
+    symlinkSync(join(disk, "hung-0"), join(lib.root, "other/media"));
+    await lib.write(EPISODE, "a.md", "1", "2", "3");
+    const real = fs.readdir;
+    const listed: string[] = [];
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+      fs.readdir = ((at: string, ...rest: [never, never]) => {
+        if (!String(at).includes("hung-")) return real(at, ...rest);
+        listed.push(String(at));
+        answer = () => real(at, ...rest);
+        resolve();
+      }) as never;
+    });
+    syncBuiltinESMExports();
+    cleanups.push(() => { answer(); fs.readdir = real; syncBuiltinESMExports(); });
+    return { ...lib, asked, listed, answer: () => answer(), url: `${EPISODE}/space/free`, plan: { dryRun: true, keepLast: 1 } };
+  }
+
+  it("a dry run whose client goes away ends: no folder more is looked in", async () => {
+    const { app, asked, listed, answer, url, plan } = await waiting();
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const closed = new Promise<void>((resolve) => app.server.once("connection", (socket) => socket.once("close", () => resolve())));
+    const client = request({ port: (app.server.address() as AddressInfo).port, host: "127.0.0.1", path: url, method: "POST", headers: { "content-type": "application/json" } });
+    client.on("error", () => undefined).end(JSON.stringify(plan));
+    await asked;
+    client.destroy();
+    await closed;
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(listed).toHaveLength(1);
+  });
+
+  it("a gateway that stops ends a dry run that waits for a disk, and says so", async () => {
+    const { ask, asked, space, url, plan } = await waiting();
+    const answered = ask("POST", url, plan, 503);
+    await asked;
+    await space.stop();
+    expect((await answered).error).toBe("GATEWAY_NOT_READY");
   });
 
   it("a gateway that starts says what a run that was killed had dropped", async () => {

@@ -24,6 +24,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { NotAnswering, asked, notTold } from "./disk-gate.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { LOCKS_DIR, REVISIONS_DIR } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
@@ -72,31 +73,37 @@ const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(
 // ── The units asked about ───────────────────────────────────────────────────
 
 /** The units in a container, as @studio/film lists them: a folder, or a link to one. */
-async function foldersIn(dir) {
-  const names = (await fs.readdir(dir).catch(() => [])).filter((name) => !/^[._]/.test(name)).sort();
-  const are = await Promise.all(names.map((name) => fs.stat(path.join(dir, name)).then((stat) => stat.isDirectory(), () => false)));
+async function foldersIn(dir, told) {
+  const or = (value) => (error) => {
+    if (notTold(error)) throw error;
+    return value;
+  };
+  const names = (await told(dir, () => fs.readdir(dir)).catch(or([]))).filter((name) => !/^[._]/.test(name)).sort();
+  const are = await Promise.all(names.map((name) => path.join(dir, name)).map((at) => told(at, () => fs.stat(at)).then((stat) => stat.isDirectory(), or(false))));
   return names.filter((_, i) => are[i]);
 }
 
-/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. */
-async function scopeOf(root, ref) {
-  const dir = episodePath(root, ref.channel, ref.series, ref.episode);
-  if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
-  const level = unitLevel(root, ref);
+/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. With `disk`, how long each is waited for (disk-gate.mjs). */
+async function scopeOf(root, ref, disk) {
   const address = (at) => path.relative(path.resolve(root), path.resolve(at)).split(path.sep).join("/");
-  const units = [{ key: `${ref.channel}/${ref.series}/${ref.episode}`, dir: await realPathOf(dir), at: address(dir) }];
+  const told = disk ? (at, work) => asked({ at, link: () => address(at), ...disk }, work) : (_at, work) => work();
+  const realOf = (at) => told(at, () => realPathOf(at));
+  const dir = episodePath(root, ref.channel, ref.series, ref.episode);
+  if (!(await told(dir, () => fs.stat(dir)).then((stat) => stat.isDirectory(), (error) => { if (notTold(error)) throw error; return false; }))) return null;
+  const level = unitLevel(root, ref);
+  const units = [{ key: `${ref.channel}/${ref.series}/${ref.episode}`, dir: await realOf(dir), at: address(dir) }];
   const add = async (series, episode) => {
     const at = episodePath(root, ref.channel, series, episode);
-    const real = await realPathOf(at);
+    const real = await realOf(at);
     if (!units.some((unit) => unit.dir === real)) units.push({ key: `${ref.channel}/${series}/${episode}`, dir: real, at: address(at) });
   };
   if (level === "film" || level === "scene") {
-    for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER))) {
+    for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER), told)) {
       if (level === "film") await add(scene, SELF);
-      for (const shot of await foldersIn(path.join(episodePath(root, ref.channel, scene, SELF), SHOTS_CONTAINER))) await add(scene, shot);
+      for (const shot of await foldersIn(path.join(episodePath(root, ref.channel, scene, SELF), SHOTS_CONTAINER), told)) await add(scene, shot);
     }
   }
-  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units });
+  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realOf(path.join(root, ref.channel)), units });
 }
 
 /**
@@ -328,10 +335,10 @@ function withHeld(root, scope, work) {
   return hold(0);
 }
 
-/** Whether a link of another channel leads back to the unit could not be told, and why: what its records name of it is not known. */
+/** Where a link leads could not be told, or a disk did not answer, and why: what is named there is not known. */
 export class LinkUntold extends Error {
-  constructor(unit, { message, link }) {
-    super(`The space of ${unit} is not freed: ${message}. Link to the folder that holds what is used rather than to more, make it listable, or remove the link, and ask again`);
+  constructor(unit, { message, link, remedy = "Link to the folder that holds what is used rather than to more, make it listable, or remove the link, and ask again" }) {
+    super(`The space of ${unit} is not freed: ${message}. ${remedy}`);
     this.name = "LinkUntold";
     this.code = "LINK_NOT_TOLD";
     this.unit = unit;
@@ -352,6 +359,12 @@ export class UnitElsewhere extends Error {
   }
 }
 
+/** What could not be told of the disks as the space of `unit` was asked about, as its refusal. */
+const untoldOf = (unit) => (error) => {
+  if (error instanceof LinkNotTold || error instanceof NotAnswering) throw new LinkUntold(unit, error);
+  throw error instanceof LinkComesBack ? new UnitElsewhere(unit, error.link) : error;
+};
+
 /** Another run is freeing space of the same channel or film. */
 export class FreeingUnderWay extends FilesBusyError {
   constructor() {
@@ -366,7 +379,9 @@ export class FreeingUnderWay extends FilesBusyError {
  * and nothing changes. Null when the unit is not in the library.
  *
  * Only a person drops: a run whose `origin` is not `human` throws. `signal`
- * stops it after the file it is at; what was dropped until then is said.
+ * stops it after the file it is at; what was dropped until then is said. It
+ * ends a dry run with its reason. A disk that does not answer in `answerMs`
+ * ends either before anything is dropped (LinkUntold).
  * `parseYaml` reads the records written in YAML, as the engine does.
  * `removeMediaIndex` removes the index in a folder under the index's own lock
  * (@av/media-index, which this package does not know).
@@ -374,36 +389,38 @@ export class FreeingUnderWay extends FilesBusyError {
 export async function freeSpace(root, ref, {
   dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
   keptVersions = true, previews = false, mediaIndex = false,
-}, { origin, correlationId, parseYaml, removeMediaIndex, signal, warn, now = Date.now } = {}) {
+}, { origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, now = Date.now } = {}) {
   if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
   if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
   if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
   if (keptVersions && !parseYaml) throw new TypeError("no way to read the YAML records was given");
   if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
-  const found = await scopeOf(root, ref);
+  const key = `${ref.channel}/${ref.series}/${ref.episode}`;
+  const found = await scopeOf(root, ref, { answerMs, signal: dryRun ? signal : undefined }).catch(untoldOf(key));
   if (!found) return null;
   if (found.units[0].top === null) throw new UnitElsewhere(found.key);
   const scope = freeable(found);
   const rule = { olderThanDays, keepLast, keptVersions, previews, mediaIndex };
   const at = now();
-  const run = { root, ref, scope, rule, at, origin, correlationId, parseYaml, removeMediaIndex, signal, warn, cutoff: at - olderThanDays * DAY_MS };
+  const run = { root, ref, scope, rule, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, cutoff: at - olderThanDays * DAY_MS };
   if (dryRun) return answerOf(run, await drop(run, null));
   await sayLeftFreeing(root, { warn });
   return withHeld(root, scope, () => dropAndSay(run));
 }
 
 /** Drop what the rule says, or, with no `id`, say what it would. */
-async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, warn }, id) {
-  const stop = id ? { signal } : {};
-  const pointers = once(async () => {
-    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], stop).catch((error) => {
-      if (error instanceof LinkNotTold) throw new LinkUntold(scope.key, error);
-      throw error instanceof LinkComesBack ? new UnitElsewhere(scope.key, error.link) : error;
-    });
-    return keptPointers(root, projects, { parseYaml, ...stop });
-  });
+async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, answerMs, warn }, id) {
+  const disk = { signal, answerMs };
+  const pointers = once(() => pointersOf().catch(untoldOf(scope.key)));
+  const pointersOf = async () => {
+    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], disk);
+    return keptPointers(root, projects, { parseYaml, ...disk });
+  };
   const result = { files: [], stays: [], skipped: scope.left.map((unit) => ({ what: "unit", unit, why: "elsewhere" })), strays: [], previews: null, mediaIndex: null, stopped: false };
-  const stopped = () => id !== null && signal?.aborted === true && (result.stopped = true);
+  const stopped = () => {
+    if (id === null) signal?.throwIfAborted(); // a dry run leaves nothing half done: it just ends
+    return signal?.aborted === true && (result.stopped = true);
+  };
   const leave = (what, why, error) => {
     result.skipped.push({ ...what, why });
     if (error) warn?.(`${what.path ?? what.what} was left as it is, its space not freed: ${error.message}`);

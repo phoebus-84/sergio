@@ -22,7 +22,7 @@ import { FreeingUnderWay, LinkUntold, UnitElsewhere, freeSpace, unitSpace } from
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "../contracts/types.js";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { refuse as refuseInOneShape } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf, stepOf } from "../journal/edits.js";
 
 export interface SpaceRouteOptions {
@@ -87,8 +87,12 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
     }
     const ref = unitOf(request.params, reply);
     if (!ref) return reply;
+    // A dry run is for who waits for it. A drop goes on: what went is said in the journal, to whoever comes after.
+    const left = new AbortController();
+    if (asked.dryRun) reply.raw.once("close", () => { if (!reply.raw.writableEnded) left.abort(); });
     const freeing = freeSpace(root, ref, asked, {
-      origin: originOf(request), correlationId: stepOf(request), parseYaml, removeMediaIndex, signal: stopping.signal,
+      origin: originOf(request), correlationId: stepOf(request), parseYaml, removeMediaIndex,
+      signal: asked.dryRun ? AbortSignal.any([stopping.signal, left.signal]) : stopping.signal,
       warn: (message) => request.log.warn(message), ...(now ? { now } : {}),
     });
     const ended = freeing.catch(() => undefined).finally(() => underWay.delete(ended));
@@ -97,6 +101,8 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
       const answer: SpaceFreed | null = await freeing;
       return answer ?? gone(reply, ref);
     } catch (error) {
+      if (left.signal.aborted) return reply.hijack();
+      if (stopping.signal.aborted && (error as Error).name === "AbortError") throw new GatewayError({ code: ErrorCode.GATEWAY_NOT_READY, message: "The gateway is stopping: what would go was not told." });
       if (error instanceof RecordUnreadable) {
         request.log.warn({ err: error }, "no space was freed: a record cannot be read");
         return refuse(reply, 409, "RECORD_UNREADABLE", `${error.message}. Nothing more was dropped.`, { record: error.record, records: error.records });

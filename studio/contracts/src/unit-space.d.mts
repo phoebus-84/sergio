@@ -26,9 +26,9 @@ export declare class UnitElsewhere extends Error {
   readonly link?: string;
 }
 
-/** Whether a link of another channel leads back to the unit could not be told, and the message says why. */
+/** What a link leads to could not be told, or a disk did not answer, and the message says why and what to do. */
 export declare class LinkUntold extends Error {
-  constructor(unit: string, untold: { message: string; link: string });
+  constructor(unit: string, untold: { message: string; link: string; remedy?: string });
   readonly code: "LINK_NOT_TOLD";
   readonly unit: string;
   readonly link: string;
@@ -55,8 +55,10 @@ export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFree
   parseYaml?: (text: string) => unknown;
   /** Remove the media index in a folder, under its own lock: needed for a drop that asks it. An error whose `code` is `busy` is said as such. */
   removeMediaIndex?: (dir: string) => Promise<void>;
-  /** Stops it after the file it is at; what went until then is said. */
+  /** Stops it after the file it is at; what went until then is said. A dry run is ended with its reason. */
   signal?: AbortSignal;
+  /** How long a disk is waited for, for a test: ANSWER_MS of disk-gate.mjs. */
+  answerMs?: number;
   warn?: (message: string) => void;
   /** The time, for a test. */
   now?: () => number;

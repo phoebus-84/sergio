@@ -27,8 +27,8 @@ export declare class LinkNotTold extends Error {
   constructor(link: string, why: string);
   readonly link: string;
 }
-/** The channels and films whose records can name a file of those in `about`: themselves, and every one with a link into one of these. Throws LinkComesBack and LinkNotTold. */
-export declare function projectsAbout(root: string, about: Iterable<string>, options?: { signal?: AbortSignal; most?: number }): Promise<string[]>;
+/** The channels and films whose records can name a file of those in `about`: themselves, and every one with a link into one of these. Throws LinkComesBack, LinkNotTold, and NotAnswering (disk-gate.mjs) when a disk does not answer. */
+export declare function projectsAbout(root: string, about: Iterable<string>, options?: { signal?: AbortSignal; answerMs?: number; most?: number }): Promise<string[]>;
 
 /** Read every record of some channels and films, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */
-export declare function keptPointers(root: string, projects: readonly string[], options: { parseYaml: (text: string) => unknown; signal?: AbortSignal; most?: number; mostBytes?: number }): Promise<(revision: string, real: string) => "history" | "approval" | "take" | "release" | "record" | null>;
+export declare function keptPointers(root: string, projects: readonly string[], options: { parseYaml: (text: string) => unknown; signal?: AbortSignal; answerMs?: number; most?: number; mostBytes?: number }): Promise<(revision: string, real: string) => "history" | "approval" | "take" | "release" | "record" | null>;
