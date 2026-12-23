@@ -177,9 +177,10 @@ What follows from it, in `packages/reference-stills/src/film-grab.ts`:
   films it answered has them, or one could not be read, the answer says so. Saving a still reads its film's page
   again and downloads that one picture. Nothing is followed, listed ahead or fetched to be ready.
 - **One request a second**, since its robots file names no pace. It is the provider's own
-  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect, counted from when
-  the request before left; whoever uses the package can only make it slower. It is one for a
-  process and a host: two processes each keep their own.
+  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect. The site is
+  asked one thing at a time, and the second is counted from when the request before was answered or
+  failed, so that at the site it can only be longer; whoever uses the package can only make it
+  slower. It is one for a process: two processes each keep their own.
 - **What it answers is a stranger's.** A search and a page are asked of `film-grab.com` alone, over
   https, at every redirect, as a picture is; no more than 4 MB of an answer is read, where the
   largest seen is under 1 MB; a title or a name is given with no markup and no control character;
@@ -243,6 +244,13 @@ bear on the decision above that a reference may guide a generated picture, "for 
 
 - **Who asks film-grab.com is told by the tool's `User-Agent`**, which names this project, as every
   provider of `@av/archive-media` is told. Its author has not been written to.
+- **Some films film-grab.com has are not found by a name it writes another way**, and the answer says
+  that none matched: one of two people who share a surname written once ("Joel & Ethan Coen", asked
+  "Joel Coen"), initials with no point between them ("JJ Abrams" for "J.J. Abrams"), a surname
+  given first. Two people joined by "with" are read as one.
+- **The words sent to it are looser than what is asked**: the last "s" of a title's words is left
+  out, since it may have an apostrophe before it ("Paris Texas" is sent as "Pari Texa"). What comes
+  back is held to the whole title. It was not tried on the live site.
 - **A person's own approval of a library job's shell.** Today it is a word in the agent's call.
   Holding it to a person, by the operator's signature on the declaration's hash, is a step of its
   own.

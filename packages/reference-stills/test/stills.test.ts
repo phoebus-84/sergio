@@ -1,4 +1,6 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { connect, createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -109,7 +111,7 @@ describe("a provider's own pace", () => {
     expect(Math.min(...moved.gaps())).toBeGreaterThanOrEqual(1000);
   });
 
-  it("is counted from when the request before really left, for one that asks and for several, when the process was busy", async () => {
+  it("is kept when the process was busy and every wait ends at once, for one that asks and for several", async () => {
     for (const several of [true, false]) {
       let time = 0;
       let sleepers: { due: number; wake: () => void }[] = [];
@@ -136,6 +138,68 @@ describe("a provider's own pace", () => {
       expect(left[0]).toBe(0);
       expect(Math.min(...left.slice(1).map((at, i) => at - left[i]!)), `${several}: ${left}`).toBeGreaterThanOrEqual(1000);
     }
+  });
+
+  it("is kept where the site sees it, when a connection is slow to open and the next request finds it open", async () => {
+    const arrived: number[] = [];
+    const site = createServer((_request, answer) => { arrived.push(performance.now()); answer.end("[]"); });
+    // What a request goes through first: a connection waits here before it reaches the site.
+    const door = createTcpServer((from) => {
+      from.pause();
+      setTimeout(() => { const to = connect((site.address() as AddressInfo).port, "127.0.0.1"); from.pipe(to).pipe(from); for (const one of [from, to]) one.on("error", () => undefined); }, 200);
+    });
+    await Promise.all([site, door].map((one) => new Promise<void>((resolve) => { one.listen(0, "127.0.0.1", resolve); })));
+    const through = ((url: string, init?: RequestInit) => fetch(`http://127.0.0.1:${(door.address() as AddressInfo).port}${new URL(url).pathname}`, init)) as typeof fetch;
+    try {
+      const provider: StillsProvider = { ...slow, minIntervalMs: 300 };
+      const [one, other] = [0, 1].map(() => createStills({ userAgent: "test/1", registry: [provider], fetch: through }));
+      const ask = (own: typeof one) => own!.search({ words: "lamp" }).then((found) => expect(found.errors).toEqual([]));
+      await ask(one);
+      await Promise.all([ask(one), ask(other)]);
+      expect(arrived).toHaveLength(3);
+      for (const gap of arrived.slice(1).map((at, i) => at - arrived[i]!)) expect(gap).toBeGreaterThanOrEqual(300);
+    } finally {
+      site.closeAllConnections();
+      site.close();
+      door.close();
+    }
+  });
+
+  it("is waited for again when a wait ends early, and after a request that failed", async () => {
+    let time = 0;
+    const left: number[] = [];
+    const own = createStills({
+      userAgent: "test/1", now: () => time, registry: [slow], sleep: async (ms) => { time += Math.max(1, Math.floor(ms / 2)); },
+      fetch: (async () => { left.push(time); time += 50; if (left.length === 1) throw new Error("no line"); return Response.json([]); }) as typeof fetch,
+    });
+    await own.search({ words: "lamp" });
+    await own.search({ words: "lamp" });
+    expect(left).toHaveLength(3);
+    for (const gap of left.slice(1).map((at, i) => at - left[i]!)) expect(gap).toBeGreaterThanOrEqual(1050);
+  });
+
+  it("lets the next be asked after one that was refused", async () => {
+    const clock = made({}, (url, n) => (n === 1 ? new Response(null, { status: 404 }) : list(url)));
+    const own = createStills({ ...clock.options, registry: [slow] });
+    expect((await own.search({ words: "lamp" })).errors).toHaveLength(1);
+    expect((await own.search({ words: "lamp" })).errors).toEqual([]);
+    expect(clock.gaps()).toEqual([1000]);
+  });
+
+  it("is waited for before a request's own time to be answered begins", async () => {
+    const provider: StillsProvider = { ...slow, minIntervalMs: 150 };
+    let asked = 0;
+    const options = {
+      userAgent: "test/1", registry: [provider], timeoutMs: 100,
+      fetch: (async (_url: string, init?: RequestInit) => {
+        asked++;
+        init?.signal?.throwIfAborted();
+        return Response.json([]);
+      }) as typeof fetch,
+    };
+    const all = await Promise.all([0, 1, 2].map(() => createStills(options).search({ words: "lamp" })));
+    expect(all.flatMap((found) => found.errors)).toEqual([]);
+    expect(asked).toBe(3);
   });
 
   it("may be made slower by whoever asks, and never faster", async () => {

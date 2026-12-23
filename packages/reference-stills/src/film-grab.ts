@@ -76,8 +76,11 @@ interface Page { id: number; link: string; title: { rendered: string }; content:
 interface Shown { image: string; preview: string; picture: string; place: number }
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+const ACCENTS: Readonly<Record<string, string>> = { grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308", ring: "\u030a", cedil: "\u0327", caron: "\u030c" };
+/** `oacute` and its like: a letter and its accent. */
+const accented = (name: string): string | undefined => (ACCENTS[name.slice(1)] ? `${name[0]}${ACCENTS[name.slice(1)]}`.normalize("NFC") : undefined);
 const decoded = (text: string): string => text.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,8}));/gi, (whole, hex?: string, number?: string, name?: string) => {
-  if (name) return ENTITIES[name.toLowerCase()] ?? whole;
+  if (name) return ENTITIES[name.toLowerCase()] ?? accented(name) ?? whole;
   const code = hex ? parseInt(hex, 16) : Number(number);
   return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
 });
@@ -104,7 +107,7 @@ const within = (words: readonly string[], sought: readonly string[], same: (word
 };
 /** The people of a credit, or of what is asked, each by the words of their name. */
 const peopleOf = (credit: string): string[][] =>
-  credit.replace(/,(?=\s?(?:jr|sr)\b)/gi, " ").split(/[&,]|\sand\s/i).map(wordsOf).filter((name) => name.length > 0);
+  credit.replace(/,(?=\s?(?:jr|sr)\b)/gi, " ").split(/[&,/]|\sand\s/i).map(wordsOf).filter((name) => name.length > 0);
 
 /** Whether each person sought is one of a credit's: a letter alone is an initial, so "P. T. Anderson" is Paul Thomas Anderson. */
 const names = (credit: string | undefined, sought: string | undefined): boolean => {
@@ -137,7 +140,7 @@ function own(address: unknown): string | undefined {
   if (typeof address !== "string") return undefined;
   try {
     const url = new URL(decoded(address));
-    return url.protocol === "https:" && url.hostname === HOST ? url.href : undefined;
+    return url.protocol === "https:" && url.host === HOST && !url.username && !url.password ? url.href : undefined;
   } catch {
     return undefined;
   }

@@ -65,7 +65,7 @@ export interface StillsProvider {
   /** The only hosts a picture is downloaded from, at every redirect. */
   downloadHosts: readonly string[];
   /**
-   * The least time between two requests to one of its hosts, of any kind: what its robots
+   * The least time from the answer of one request to it to the next, of any kind: what its robots
    * file asks, or what is polite where that says nothing. Whoever uses the
    * package may ask for a slower pace, never a faster one.
    */

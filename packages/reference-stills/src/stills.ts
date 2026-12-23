@@ -66,55 +66,60 @@ function checked(provider: StillsProvider, still: Still): Still {
   return { ...still, provider: provider.id };
 }
 
-/** The last request that left for each host, by the clock it is told by: the process's own is one for all. */
-const lastLeft = new WeakMap<() => number, Map<string, Promise<number>>>();
+interface Pace {
+  /** When the last request was answered, or failed. */
+  last: number;
+  queue: Promise<unknown>;
+}
+const monotonic = (): number => performance.now();
+/** Each site's, by the clock it is told by: the process's own is one for all. */
+const paces = new WeakMap<() => number, Map<string, Pace>>();
 
 /**
- * A provider's own pace, held where a request leaves: a search, a still read
- * again, a retry, a redirect and a picture all wait their turn, and so do two
- * `createStills` of one process. The time is counted from when the request
- * before left, and looked at again after each wait: a busy process wakes its
- * waits late and all at once.
+ * A provider's own pace, one for every `createStills` of a process. What is
+ * asked of its site is asked one at a time (`inTurn`), and each request that
+ * leaves, a retry, a redirect and a picture among them (`fetch`), waits from
+ * when the one before was answered: when it was only asked for, it may still
+ * have been waiting for its connection.
  */
-function paced(interval: number, { fetch: send, now = Date.now, sleep = delay }: HttpOptions): typeof fetch {
-  const hosts = lastLeft.get(now) ?? new Map<string, Promise<number>>();
-  lastLeft.set(now, hosts);
-  return (input, init) => new Promise<Response>((answer, refuse) => {
-    const { host } = new URL(input instanceof Request ? input.url : input);
-    const before = hosts.get(host) ?? Promise.resolve(Number.NEGATIVE_INFINITY);
-    hosts.set(host, before.then(async (last) => {
+function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now = monotonic, sleep = delay }: HttpOptions) {
+  const sites = paces.get(now) ?? new Map<string, Pace>();
+  paces.set(now, sites);
+  const pace = sites.get(site) ?? { last: Number.NEGATIVE_INFINITY, queue: Promise.resolve() };
+  sites.set(site, pace);
+  const wait = async (): Promise<void> => {
+    while (pace.last + interval > now()) await sleep(pace.last + interval - now());
+  };
+  return {
+    fetch: (async (input, init) => {
+      await wait();
       try {
-        // A clock set back is not waited for.
-        for (let from = last; now() - from < interval;) {
-          from = Math.min(from, now());
-          await sleep(from + interval - now());
-        }
-        init?.signal?.throwIfAborted();
-      } catch (error) {
-        refuse(error);
-        return last;
+        return await (send ?? fetch)(input, init);
+      } finally {
+        pace.last = now();
       }
-      const sent = (send ?? fetch)(input, init);
-      sent.then(answer, refuse);
-      // It leaves when the process next looks at its network, not when it is asked for; an answer says it has.
-      await Promise.race([sent.catch(() => undefined), new Promise((resolve) => setImmediate(resolve))]);
-      return now();
-    }));
-  });
+    }) as typeof fetch,
+    /** The wait is here too, before the request's own time to be answered begins. */
+    inTurn: <T>(ask: () => Promise<T>): Promise<T> => {
+      const mine = pace.queue.then(wait).then(ask);
+      pace.queue = mine.catch(() => undefined);
+      return mine;
+    },
+  };
 }
 
 export function createStills(options: HttpOptions & { registry?: readonly StillsProvider[] }) {
   const { registry = PROVIDERS, ...httpOptions } = options;
   const shared = createHttp(httpOptions);
-  const https = new Map(registry.map((provider) => {
-    const pace = provider.minIntervalMs && Math.max(provider.minIntervalMs, httpOptions.minIntervalMs ?? 0);
-    return [provider, pace ? createHttp({ ...httpOptions, minIntervalMs: pace, fetch: paced(pace, httpOptions) }) : shared] as const;
+  /** What a provider is asked with, and saved from: its own hosts and no other, wherever an answer sends it. */
+  const reaches = new Map(registry.map((provider) => {
+    const pace = provider.minIntervalMs ? paceOf(provider, Math.max(provider.minIntervalMs, httpOptions.minIntervalMs ?? 0), httpOptions) : null;
+    const http = pace ? createHttp({ ...httpOptions, fetch: pace.fetch }) : shared;
+    const inTurn = pace?.inTurn ?? (<T>(ask: () => Promise<T>) => ask());
+    const asking: StillsHttp = { userAgent: http.userAgent, json: (url, more) => inTurn(() => http.json(url, { ...more, allowedHosts: [...provider.hosts], maxBytes: MAX_ANSWER_BYTES })) };
+    const download = (url: string, file: string, maxBytes: number) => inTurn(() => http.download(url, file, { maxBytes, allowedHosts: [...provider.downloadHosts] }));
+    return [provider, { asking, download }] as const;
   }));
-  /** What a provider asks with: its own hosts and no other, wherever an answer sends it. */
-  const reach = (provider: StillsProvider): StillsHttp => {
-    const http = https.get(provider)!;
-    return { userAgent: http.userAgent, json: (url, more) => http.json(url, { ...more, allowedHosts: [...provider.hosts], maxBytes: MAX_ANSWER_BYTES }) };
-  };
   const isReady = (provider: StillsProvider): boolean => !provider.unverified?.length;
   const whyNot = (provider: StillsProvider): string => `${provider.label} cannot be asked yet. To be found out first: ${provider.unverified!.join("; ")}`;
 
@@ -144,7 +149,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
           try {
             const most = Math.min(Math.max(Math.trunc(limit), 1), 50);
             const asked = Object.fromEntries(sought.map((field) => [field, query[field]])) as StillsQuery;
-            const { stills, said = [] } = await provider.search(asked, { limit: most }, reach(provider));
+            const { stills, said = [] } = await provider.search(asked, { limit: most }, reaches.get(provider)!.asking);
             const held = stills.slice(0, most).map((still) => checked(provider, still));
             found.said.push(...said.map((message) => ({ provider: provider.id, message })));
             return held;
@@ -162,10 +167,10 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) throw new StillsError("bad-answer", `"${name}" is not a file name (letters, digits, _ -)`);
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
-      const still = checked(provider, await provider.item(id, reach(provider)));
+      const still = checked(provider, await provider.item(id, reaches.get(provider)!.asking));
       if (!still.imageUrl) throw new StillsError("no-file", `${provider.label} ${id} names no picture`);
       const staged = join(dir, `${name}.download`);
-      const got = await https.get(provider)!.download(still.imageUrl, staged, { maxBytes, allowedHosts: [...provider.downloadHosts] });
+      const got = await reaches.get(provider)!.download(still.imageUrl, staged, maxBytes);
       // The bytes say what it is, not the header: a 200 with a login page is not a still.
       const size = imageSize(staged);
       if (!size) {

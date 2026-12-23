@@ -125,6 +125,13 @@ describe("the films of film-grab that are what was asked for", () => {
     for (const director of ["Paul Anderson", "P. T. Anderson", "Winton Hoch", "Robert Downey Jr.", "Robert Downey, Jr."]) expect(await found({ director }), director).toEqual(["Schindler’s List"]);
   });
 
+  it("are found by a name whose accents the site writes as entities", async () => {
+    const accented = [page(9, "Volver a &Eacute;l", { Director: "Pedro Almod&oacute;var &amp; Fran&ccedil;ois Nu&ntilde;ez" })];
+    for (const director of ["Almodóvar", "almodovar", "François Nunez"]) {
+      expect((await search({ director }, accented)).stills[0]?.film, director).toEqual({ title: "Volver a Él", director: "Pedro Almodóvar & François Nuñez" });
+    }
+  });
+
   it("are asked for by words the site has either way", async () => {
     const sought = async (query: StillsQuery) => (await search(query, [])).parameters[0]!.search;
     expect(await sought({ film: "Thelma and Louise" })).toBe("Thelma Louise");
@@ -137,6 +144,9 @@ describe("the films of film-grab that are what was asked for", () => {
     expect(await found({ cinematographer: "Ang Lee" })).toEqual([]);
     for (const director of ["Ross Moore", "Tomm Stewart", "Ethan Coen Joel", "Anderson Paul"]) expect(await found({ director }), director).toEqual([]);
     expect(await found({ film: "Her" })).toEqual([]);
+    const slashed = [page(9, "Slashed", { Director: "Tomm Moore / Ross Stewart" })];
+    expect(titles(await search({ director: "Tomm Stewart" }, slashed))).toEqual([]);
+    expect(titles(await search({ director: "Ross Stewart" }, slashed))).toEqual(["Slashed"]);
   });
 
   it("are said to be none of those the site answered, when they are", async () => {
@@ -162,6 +172,7 @@ describe("a page of film-grab that is not what it should be", () => {
     const { stills } = await search({ genre: "drama" }, [odd]);
     expect(stills[0]!.film).toEqual({ title: "A alert(1)[31m Film & iCo", director: "John Doe" });
     expect((await search({ genre: "drama" }, [page(1, "X", {}, { link: "https://evil.example/x" })])).stills).toEqual([]);
+    for (const link of ["https://u:p@film-grab.com/x", "https://film-grab.com:8443/x", "http://film-grab.com/x"]) expect((await search({ genre: "drama" }, [page(1, "X", {}, { link })])).stills, link).toEqual([]);
     const elsewhere = clocked((async () => Response.json(page(1, "X", {}, { link: "https://evil.example/x" }))) as typeof fetch);
     await expect(elsewhere.stills.save("film-grab", "1-11", { dir, name: "a" })).rejects.toThrow(/did not answer a film's page/);
   });
