@@ -51,16 +51,17 @@ const FILTER_PARAMS = {
   scope: Type.Optional(StringEnum(["footage", "held", "both"], { description: "Where to look: footage (a film's footage log; an episode has none), held (pictures and videos fetched from archives, with a record of their licence: the unit's own and those of the rest of its channel or film), or both. Default both" })),
   kind: Type.Optional(StringEnum(["video", "image"], { description: "Only videos, or only still pictures. Default both" })),
   origin: Type.Optional(StringEnum([...FOOTAGE_ORIGINS], { description: "Only material of this origin, as the footage log says it. Held media count as stock" })),
-  scene: Type.Optional(Type.String({ description: "In a film, only footage shot for this scene and media held in the scene's folder: the scene's slug" })),
+  // Not `scene`: that names the unit asked from, to every tool and to the gateway, which fills it in.
+  forScene: Type.Optional(Type.String({ description: "In a film, only footage shot for this scene and media held in the scene's folder: the scene's slug" })),
   onlyAllowed: Type.Optional(Type.Boolean({ description: "Leave out what the licence policy of the series, the channel or the film does not admit, or whose licence cannot be told (default false: each answer says whether it is admitted, and why not)" })),
   without: Type.Optional(Type.Array(Type.String(), { maxItems: 500, description: "Ids to leave out: what was seen already" })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50, description: "How many answers at most. Default 10" })),
 };
 
-type FilterParams = { scope?: string; kind?: string; origin?: string; scene?: string; onlyAllowed?: boolean; without?: string[]; limit?: number };
+type FilterParams = { scope?: string; kind?: string; origin?: string; forScene?: string; onlyAllowed?: boolean; without?: string[]; limit?: number };
 const filtersOf = (p: FilterParams): MediaFilters & { limit?: number } => ({
   ...(p.scope ? { scope: p.scope as MediaScope } : {}), ...(p.kind ? { kind: p.kind as "video" | "image" } : {}), ...(p.origin ? { origin: p.origin as FootageOrigin } : {}),
-  ...(p.scene ? { scene: p.scene } : {}), ...(p.onlyAllowed ? { onlyAllowed: true } : {}), ...(p.without ? { without: p.without } : {}), ...(p.limit ? { limit: p.limit } : {}),
+  ...(p.forScene ? { scene: p.forScene } : {}), ...(p.onlyAllowed ? { onlyAllowed: true } : {}), ...(p.without ? { without: p.without } : {}), ...(p.limit ? { limit: p.limit } : {}),
 });
 
 function refusalOf(error: unknown): MeaningRefusal {

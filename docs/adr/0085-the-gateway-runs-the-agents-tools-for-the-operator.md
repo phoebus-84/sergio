@@ -125,6 +125,8 @@ same registration, for a person instead of a model.
   - `pva_release_model` writes into the character it is told, which may be another channel's;
   - `pva_blender_create_scene` runs a unit's Python with no sandbox, in a process whose
     environment holds the gateway's token and may name the operator's key;
+  - `pva_index_media_meaning` reads every held file whole, one after another, to check it
+    (ADR-0087);
   - `pva_stitch_video_clips` and `pva_render_graphics` wait for FFmpeg, and
     `pva_synthesize_sound` computes, with the whole gateway waiting for them.
 - What is on the list may still hold the gateway for moments: a program asked its version or a

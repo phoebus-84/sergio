@@ -75,7 +75,7 @@ describe("the list of a person's tools", () => {
 
   it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands or code, or that blocks the gateway", () => {
     expect(Object.keys(LEFT_OUT).sort()).toEqual([
-      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_graphics", "pva_render_terminal", "pva_stitch_video_clips", "pva_synthesize_sound",
+      "pva_blender_create_scene", "pva_index_media_meaning", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_graphics", "pva_render_terminal", "pva_stitch_video_clips", "pva_synthesize_sound",
     ]);
     for (const [name, why] of Object.entries(LEFT_OUT)) {
       expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
@@ -251,6 +251,31 @@ describe("what a tool is called with", () => {
       if (!prepared.ok) throw new Error(JSON.stringify(prepared));
       const result = await tools.run(name, prepared.params, { signal: new AbortController().signal, context: { origin: "human", actor: "human", correlationId: "run_1" }, onUpdate: () => {} });
       expect([name, result.isError, result.content], name).toEqual([name, false, expect.anything()]);
+    }
+  });
+
+  it("asks for media by what they show from the unit of the address, a scene looked for apart from the scene asked from", async () => {
+    const find = tool("pva_find_by_meaning");
+    expect(find).toMatchObject({ kind: "read", readOnly: true, episodeOnly: false });
+    const shot: RunUnit = { channel: "tide", series: "010-shore", episode: "010-sky", film: true };
+    const episode: RunUnit = { channel: "sample", series: "one", episode: "today", film: false };
+    for (const [unit, sent] of [[FILM, { description: "rain" }], [shot, { description: "rain", forScene: "020-wood" }], [episode, { description: "rain" }]] as const) {
+      const { film: _film, ...names } = unit;
+      expect(prepareParams(find, unit, sent)).toEqual({ ok: true, params: { ...names, ...sent } });
+    }
+    expect(prepareParams(find, episode, { description: "rain", film: "tide" })).toMatchObject({ ok: false });
+    const id = "held:assets/images/x.source.json";
+    expect(prepareParams(tool("pva_find_similar_media"), shot, { id })).toMatchObject({ ok: true });
+    expect(prepareParams(tool("pva_pick_different_media"), shot, { ids: [id], keep: 1 })).toMatchObject({ ok: true });
+
+    const before = process.env.SERGIO_MODELS_DIR;
+    process.env.SERGIO_MODELS_DIR = "/no/models";
+    try {
+      const said = await tools.run("pva_find_by_meaning", { channel: "tide", series: "_", episode: "_", description: "rain" }, { signal: new AbortController().signal, context: { origin: "human", actor: "human", correlationId: "run_1" }, onUpdate: () => {} });
+      expect(said).toMatchObject({ isError: true, details: { code: "model-missing", message: expect.stringContaining("sergio meaning install") } });
+    } finally {
+      if (before === undefined) delete process.env.SERGIO_MODELS_DIR;
+      else process.env.SERGIO_MODELS_DIR = before;
     }
   });
 

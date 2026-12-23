@@ -91,6 +91,19 @@ finds nothing in two hundred clips that hold it.
   in an install as in an engine package (measured in one built for Linux x64,
   which starts and lists its tools without the runtime): the package, a
   tokenizer in JavaScript and the tools.
+- **The model works in threads of its own**, the picture and the text half
+  each. ONNX Runtime loads and runs without giving its thread back: measured
+  with the stand-in below, an index held its process 1.3 s at a time for as
+  long as it ran, and a first question 1.06 s. With threads it is 0.11 s and
+  0.01 s.
+- **A person finds through the gateway, and does not index there**
+  ([ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md)).
+  The three tools that find are on its list: they build no command, use an id
+  only to look it up in the index, write nothing and do not hold the process.
+  `pva_index_media_meaning` is left out: before the model reads anything,
+  `findLocalMedia` reads every held file whole without a pause, which is
+  seconds in a channel with long videos. The agent has it. A search in a scene
+  is asked with `forScene`, since `scene` names the unit that asks.
 - **The model is SigLIP 2, ViT-B/16 at 224 px** (`siglip2-base-patch16-224`,
   768 numbers), as exported to ONNX by `onnx-community`. Its authors
   ([arXiv 2502.14786](https://arxiv.org/abs/2502.14786)) train it on many
@@ -148,7 +161,9 @@ clips of a dozen frames are some eight minutes, once.
   fetch to hold them to; previews often come from another host than the files.
   It is a cache of its own, apart from any film's index.
 - **Held media are verified by reading them** (`findLocalMedia`), so a refresh
-  reads every held file once even when none is embedded. A question checks
+  reads every held file once even when none is embedded, and cannot yet be run
+  by a person through the gateway: a verification that pauses between files
+  would let it. A question checks
   that a held file is there with the size and time it had, not its bytes;
   `pva_reuse_local_media` verifies them before copying.
 - **Files are answered from this machine's index only.** Nothing refreshes it

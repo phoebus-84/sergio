@@ -125,6 +125,9 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
   pva_fetch_media: { kind: "research", why: "brings an archive's file into the unit, with its licence" },
   pva_search_local_media: { kind: "read", readOnly: true, why: "what the channel has, for pva_reuse_local_media" },
+  pva_find_by_meaning: { kind: "read", readOnly: true, why: "what the unit can use that shows what a person describes, for pva_reuse_local_media or the cut" },
+  pva_find_similar_media: { kind: "read", readOnly: true, why: "alternatives to one of those" },
+  pva_pick_different_media: { kind: "read", readOnly: true, why: "the most varied of a list of those" },
   pva_reuse_local_media: { kind: "research", why: "brings a file the channel has already into the unit" },
   pva_derive_media: { kind: "research", why: "trims or converts a fetched file, its licence kept" },
   pva_check_provenance: { kind: "read", readOnly: true, why: "whether every fetched file is still the one its record names" },
@@ -162,6 +165,7 @@ export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_blender_create_scene: "runs a script of the unit with no sandbox, in a process whose environment holds the gateway's credentials",
   pva_stitch_video_clips: "blocks the gateway while it works: FFmpeg is waited for with no bound, and no route answers and no stop arrives until it ends",
   pva_render_graphics: "blocks the gateway while it works: FFmpeg is waited for with no bound",
+  pva_index_media_meaning: "blocks the gateway while it works: before the model reads anything, every held file of the channel or the film is read whole to check it, one after another with nothing between",
   pva_synthesize_sound: "blocks the gateway while it works: the sound is computed in one go, 14 s for three minutes of `shimmer`",
 });
 

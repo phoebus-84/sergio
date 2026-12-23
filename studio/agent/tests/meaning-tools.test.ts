@@ -193,14 +193,14 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     expect(await with_({ kind: "video" })).toEqual(["DSC 0001.mp4"]);
     expect(await with_({ origin: "camera" })).toEqual(["DSC 0001.mp4"]);
     expect(await with_({ origin: "stock", scope: "footage" })).toEqual(["wall.png"]);
-    expect(await with_({ scene: "010-shore" })).toEqual(["DSC 0001.mp4", "The sky"]);
+    expect(await with_({ forScene: "010-shore" })).toEqual(["DSC 0001.mp4", "The sky"]);
     expect(await with_({ without: [CLIP(), SKY] })).toEqual(["The leaf", "The rose", "wall.png"]);
     expect(await with_({ limit: 1, wordsWeight: 0, scope: "held" })).toEqual(["The rose"]);
     // The film's own policy, not this tool's: the default takes no NC, and a stock clip with no licence cannot be told.
     expect(await with_({ onlyAllowed: true })).toEqual(["DSC 0001.mp4", "The leaf", "The sky"]);
     writeFileSync(film("settings.yaml"), "archiveMedia:\n  licences: [CC-BY-NC]\n");
     expect(await with_({ onlyAllowed: true, scope: "held" })).toEqual(["The rose"]);
-    const none = await run("pva_find_by_meaning", { channel: "tide", description: "red", scene: "nowhere" });
+    const none = await run("pva_find_by_meaning", { channel: "tide", description: "red", forScene: "nowhere" });
     expect([none.isError, none.details.hits, none.details.searched]).toEqual([undefined, [], 0]);
   });
 
