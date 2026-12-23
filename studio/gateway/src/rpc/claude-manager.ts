@@ -86,7 +86,7 @@ export interface ClaudeManagerOptions {
  * reading and editing files, the shell and skills — what Pi has. Anything
  * else is denied ("dontAsk"), since nobody is there to approve it.
  */
-export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash"];
+export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"];
 
 /** Variables naming the Claude Code session a process runs in; never passed on. */
 export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];

@@ -550,6 +550,8 @@ describe("what the agent runs with", () => {
     expect(options.strictMcpConfig).toBe(true);
     expect(options.permissionMode).toBe("dontAsk");
     expect(options.allowedTools).toEqual(DEFAULT_ALLOWED_TOOLS);
+    // A person at the window has no other way to have the web searched, or a page read (ADR-0095).
+    expect(options.allowedTools).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
     expect(options.model).toBe("claude-opus-5-5");
     const pva = options.mcpServers!.pva as { command: string; args: string[]; env: Record<string, string> };
     expect(pva.args).toEqual(["/repo/bin/sergio", "mcp"]);
