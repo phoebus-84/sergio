@@ -90,11 +90,11 @@ runs:
 
 | | |
 |---|---|
-| Taking the baseline, which the first message waits for | 150 to 210 ms |
+| Taking the baseline, which the first message waits for | 200 to 240 ms |
 | Disk, until the turn ends | 59 MB (the texts; the clips take a line each) |
-| The event loop held, at most | 4 ms |
-| Ending a turn that changed 20 files | 380 to 420 ms |
-| A person's write during the turn | 12 to 20 ms (3 ms with no turn open) |
+| The event loop held, at most | 6 ms |
+| Ending a turn that changed 20 files | 480 to 570 ms |
+| A person's write during the turn | 16 to 28 ms (5 ms with no turn open) |
 
 The disk is bounded by 256 MiB a turn, plus a copy of each text a person or a tool changes in
 it. The time to copy is bounded by 5 s; the walk is not bounded, and grows with the number of
