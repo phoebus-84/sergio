@@ -2,7 +2,7 @@
 // Derivation evidence embeds verified parent records and their evidence bytes, so
 // a copied derivative never depends on mutable paths in another episode.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_QUALITY, licenceAllowed, tooSmall, type LicencePolicy, type Quality } from "@av/archive-media";
 import { PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
@@ -66,8 +66,11 @@ export function derivationEvidence(operation: object, sources: MediaSource[]): s
   return `${JSON.stringify({ kind: "studio-media-derivation", version: 1, operation, sources }, null, 2)}\n`;
 }
 
-/** Read the asset AND the evidence it names before deriving, copying or deduplicating. */
-export function verifiedMedia(workspace: string, recordPath: string): MediaSource {
+/**
+ * The checks of a record, its asset and its evidence, once for who can wait
+ * and who cannot: it yields a file whose hash it needs and is given it.
+ */
+export function* verifyingMedia(workspace: string, recordPath: string): Generator<string, MediaSource, string> {
   const file = mediaPath(workspace, recordPath);
   const record = JSON.parse(readFileSync(file, "utf-8")) as MediaProvenance;
   const problems = validateMediaProvenance(record);
@@ -75,6 +78,53 @@ export function verifiedMedia(workspace: string, recordPath: string): MediaSourc
   const expected = record.file.path.slice(0, record.file.path.lastIndexOf(".")) + PROVENANCE_SUFFIX;
   if (recordPath.replaceAll("\\", "/") !== expected) throw new Error("source record does not name its adjacent asset");
   const asset = mediaPath(workspace, record.file.path);
-  if (!statSync(asset).isFile() || mediaHash(readFileSync(asset)) !== record.file.hash) throw new Error("source asset no longer matches its provenance hash");
+  if (!statSync(asset).isFile() || (yield asset) !== record.file.hash) throw new Error("source asset no longer matches its provenance hash");
   return mediaSource(record, readFileSync(mediaPath(workspace, record.evidence.path), "utf-8"));
+}
+
+/** Read the asset AND the evidence it names before deriving, copying or deduplicating. */
+export function verifiedMedia(workspace: string, recordPath: string): MediaSource {
+  return hashingAtOnce(verifyingMedia(workspace, recordPath));
+}
+
+/** Run a check to its end, each file it asks for read whole. */
+export function hashingAtOnce<T>(check: Generator<string | undefined, T, string>): T {
+  for (let step = check.next(); ;) {
+    if (step.done) return step.value;
+    let hash = "";
+    try {
+      if (step.value !== undefined) hash = mediaHash(readFileSync(step.value));
+    } catch (error) {
+      step = check.throw(error);
+      continue;
+    }
+    step = check.next(hash);
+  }
+}
+
+/** The same for a thread that others wait for: each file is hashed as it is read, and between two steps the thread is given back. */
+export async function hashingAsItReads<T>(check: Generator<string | undefined, T, string>, signal?: AbortSignal): Promise<T> {
+  let since = performance.now();
+  for (let step = check.next(); ;) {
+    if (step.done) return step.value;
+    if (performance.now() - since > 5) {
+      await new Promise((on) => { setImmediate(on); });
+      since = performance.now();
+    }
+    signal?.throwIfAborted();
+    let hash = "";
+    try {
+      if (step.value !== undefined) {
+        const reading = createHash("sha256");
+        for await (const chunk of createReadStream(step.value, { highWaterMark: 1 << 20, ...(signal ? { signal } : {}) })) reading.update(chunk as Buffer);
+        hash = `sha256:${reading.digest("hex")}`;
+        since = performance.now();
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      step = check.throw(error);
+      continue;
+    }
+    step = check.next(hash);
+  }
 }

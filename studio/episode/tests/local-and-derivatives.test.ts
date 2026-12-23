@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createArchive, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
 import { checkProvenance, fetchIntoWorkspace, writeAttributions } from "../src/archive-media.js";
 import { deriveMedia } from "../src/media-derivatives.js";
-import { findLocalMedia, reuseLocalMedia } from "../src/local-media.js";
+import { findLocalMedia, findLocalMediaAsItReads, reuseLocalMedia } from "../src/local-media.js";
 import { mediaHash, verifyMediaEvidence } from "../src/media-integrity.js";
 import { mediaCommand } from "../src/media-process.js";
 
@@ -33,6 +33,27 @@ describe("local library lookup and reuse", () => {
     expect(checkProvenance(second).ok).toBe(true);
     expect(readFileSync(join(second, "ATTRIBUTIONS.md"), "utf-8")).toContain("Hokusai");
     expect(await reuseLocalMedia(channel, hits[0]!.recordPath, second, "two")).toMatchObject({ deduplicated: true, path: got.path });
+  });
+  it("finds the same as it reads, giving the thread back, and stops when told", async () => {
+    await fetched(ws("first")); await fetched(ws("second"));
+    const broken = join(ws("second"), "assets/images/wave.png");
+    writeFileSync(broken, "not what its record says");
+    expect(await findLocalMediaAsItReads(channel, "hokusai")).toEqual(findLocalMedia(channel, "hokusai"));
+    expect(await findLocalMediaAsItReads(channel)).toHaveLength(1);
+    expect(await findLocalMediaAsItReads(channel, "nobody")).toEqual([]);
+    // A long file, right by its record: hashed as it is read, never held whole nor in one go.
+    const record = JSON.parse(readFileSync(join(channel, relativeRecord), "utf-8"));
+    const long = Buffer.alloc(96 << 20, 7);
+    writeFileSync(join(channel, "series/first/assets/images/wave.png"), long);
+    record.file.hash = mediaHash(long); record.file.bytes = long.length;
+    writeFileSync(join(channel, relativeRecord), JSON.stringify(record));
+    let turns = 0, going = true;
+    const others = () => { turns++; if (going) setImmediate(others); };
+    setImmediate(others);
+    expect(await findLocalMediaAsItReads(channel)).toHaveLength(1);
+    going = false;
+    expect(turns).toBeGreaterThan(20);
+    await expect(findLocalMediaAsItReads(channel, "", 50, AbortSignal.abort())).rejects.toThrow();
   });
   it("checks the destination policy instead of inheriting another series' permission", async () => {
     await fetched(ws("first"), { ...ITEM, licence: licenceFromName("CC BY-NC 4.0")! });

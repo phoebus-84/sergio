@@ -52,6 +52,7 @@ Reusable outside this project. They know nothing about episodes or pipelines.
 | [terminal-recorder](./packages/terminal-recorder) | `terminal.record` |
 | [blender](./packages/blender) | `scene.create`, `scene.render` |
 | [video-composer](./packages/video-composer) | `video.compose` (multitrack), `media.probe` |
+| [media-index](./packages/media-index) | pictures and moments of video found by what they show: by description, like this one, the most different |
 | [media-measure](./packages/media-measure) | measures of a delivered file: what was promised, defects, what a correction changed, consistency with references |
 
 Three more packages are used by the studio's tools but not yet listed in

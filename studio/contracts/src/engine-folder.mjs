@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // A folder of a level the engine makes for itself (ADR-0088)
 // ---------------------------------------------------------------------------
-// `.making/`, `.revisions/`, `.cut/`, `.cache/recovered/`, `.cache/previews/`:
+// `.making/`, `.revisions/`, `.cut/`, `.cache/recovered/`, `.cache/previews/`,
+// and a channel's or a film's `.cache/media-index/` (ADR-0087):
 // the engine makes them, writes in them and removes what is in them, and no
 // person has a reason to point one elsewhere. A link at any of their names
 // leads a tool's working files, a kept version, or the removal of a dead

@@ -202,7 +202,9 @@ Read `artifacts/screenplay.md`, `artifacts/bible.md` and the footage log
 
 4. **Assign footage.** When footage exists, a shot it can serve is
    `source: footage`, and the clip is marked for it:
-   `pva_footage { film, annotate: { id, scene, shot } }`. Use what was shot
+   `pva_footage { film, annotate: { id, scene, shot } }`. For material nobody
+   logged, `pva_find_by_meaning { channel: film, description }` with the shot's
+   description finds what could serve it; look at it first. Use what was shot
    before generating what was not.
 
 Start each shot's `source` and `sound` from the approach in force for its

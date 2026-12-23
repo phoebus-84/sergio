@@ -325,7 +325,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED)].sort()).toEqual(writing);
     for (const [name, why] of Object.entries(WRITES_UNJOURNALED)) {
       expect(why.length, name).toBeGreaterThan(20);
-      // Only the tools that bring material in: what makes or transforms a file is never let off.
+      // Only the tools that bring material in, or index it: what makes or transforms a file is never let off.
       expect(OPERATOR_TOOLS[name]!.kind, name).toBe("research");
     }
     for (const [name, { on }] of Object.entries(CASES)) if (OPERATOR_TOOLS[name]!.episodeOnly) expect(on, name).toEqual(["episode"]);

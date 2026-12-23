@@ -4,12 +4,15 @@
 // anything else asked of the network fails the test.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFilm } from "@studio/film";
+import { fileURLToPath } from "node:url";
+import { createFilm, ingestFootage } from "@studio/film";
+import { validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
 import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -244,5 +247,137 @@ describe("what a call would cost, asked first", () => {
     expect(await ask({ tool: "pva_compose_video" }, FILM)).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
     // A value the tool would not take is an answer, and not a refusal of the question.
     expect((await ask({ tool: "pva_generate_image", params: { aspectRatio: "5:1" } })).body.result.details).toMatchObject({ answer: "would-be-refused" });
+  });
+});
+
+describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by what they show", () => {
+  const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+  const sha256 = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+  const picture = (file: string, colour: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${colour}:s=64x36`, "-frames:v", "1", file]);
+
+  /** A picture held with its record, as the archive's tools leave one. */
+  function hold(unit: string, name: string, colour: string): void {
+    for (const folder of ["assets/images", "artifacts/provenance"]) mkdirSync(join(unit, folder), { recursive: true });
+    const file = join(unit, "assets/images", `${name}.png`);
+    picture(file, colour);
+    const evidence = JSON.stringify({ id: name });
+    writeFileSync(join(unit, "artifacts/provenance", `${sha256(evidence)}.json`), evidence);
+    writeFileSync(join(unit, "assets/images", `${name}.source.json`), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "MediaProvenance",
+      file: { path: `assets/images/${name}.png`, hash: `sha256:${sha256(readFileSync(file))}`, bytes: statSync(file).size, mime: "image/png", width: 64, height: 36 },
+      provider: { id: "commons", label: "Commons" }, item: { id: name, title: `The ${name}`, landingUrl: "https://example.org/x", fileUrl: "https://example.org/x.png" },
+      licence: { id: "CC0-1.0", url: "https://creativecommons.org/publicdomain/zero/1.0/", attributionRequired: false, statement: "CC0" },
+      attribution: `The ${name}`, retrievedAt: "2026-01-02T03:04:05Z", evidence: { path: `artifacts/provenance/${sha256(evidence)}.json`, hash: `sha256:${sha256(evidence)}` },
+    }));
+  }
+
+  /** What `sergio meaning install` leaves, as a stand-in: a picture is its mean colour, and r, g and b name one. */
+  function installModel(models: string): void {
+    const { packages: [{ version }] } = JSON.parse(readFileSync(join(ROOT, "packages/media-index/runtime-pins.json"), "utf-8"));
+    const runtime = join(models, `onnxruntime-${version}-${process.platform}-${process.arch}`);
+    mkdirSync(join(runtime, "node_modules/onnxruntime-node"), { recursive: true });
+    writeFileSync(join(runtime, "runtime.json"), "{}");
+    writeFileSync(join(runtime, "node_modules/onnxruntime-node/index.js"), `
+      exports.Tensor = class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } };
+      exports.InferenceSession = { create: async (file) => ({ inputNames: ["input_ids"], release: async () => {}, run: async (feeds) => {
+        const { data, dims } = Object.values(feeds)[0], each = data.length / dims[0], out = new Float32Array(dims[0] * 3);
+        for (let k = 0; k < dims[0]; k++) for (let c = 0; c < 3; c++) out[k * 3 + c] = file.endsWith("v.onnx") ? data[k * each + c * each / 3] + 1.1 : Number(data[k * each]) === 3 + c ? 1 : 0.1;
+        return { pooler_output: { data: out } };
+      } }) };`);
+    const dir = join(models, "siglip2-base-patch16-224");
+    mkdirSync(dir);
+    const files = Object.entries({
+      vision: ["v.onnx", "v"], text: ["t.onnx", "t"],
+      tokenizer: ["tokenizer.json", JSON.stringify({ version: "1.0", added_tokens: [], normalizer: null, pre_tokenizer: null, post_processor: null, decoder: null, model: { type: "BPE", unk_token: "<unk>", fuse_unk: true, byte_fallback: false, vocab: { "<pad>": 0, "<eos>": 1, "<unk>": 2, r: 3, g: 4, b: 5 }, merges: [] } })],
+    }).map(([part, [name, body]]) => {
+      writeFileSync(join(dir, name!), body!);
+      return [part, { name, path: name, bytes: body!.length, sha256: sha256(body!) }];
+    });
+    writeFileSync(join(dir, "model.json"), JSON.stringify({ format: 1, name: "stand-in", id: "stand-in@1", repository: "", revision: "", licence: "apache-2.0", dimension: 3, side: 8, tokens: 4, files: Object.fromEntries(files), installedAt: "" }));
+  }
+
+  const index = async (unit: string) => {
+    const ran = await done(unit, "pva_index_media_meaning", {});
+    expect([ran.state, ran.error], JSON.stringify(ran)).toEqual(["completed", null]);
+    const details = (ran.result as { details: any }).details;
+    expect(validateMeaningAnswer("MediaIndexRefreshed", details)).toEqual([]);
+    return details;
+  };
+  const find = async (unit: string, tool: string, params: Record<string, unknown>) => {
+    const ran = await done(unit, tool, params);
+    expect([ran.state, ran.error], JSON.stringify(ran)).toEqual(["completed", null]);
+    const details = (ran.result as { details: any }).details;
+    expect(validateMeaningAnswer(tool === "pva_pick_different_media" ? "MediaPicked" : "MediaFound", details)).toEqual([]);
+    return details;
+  };
+
+  beforeAll(async () => {
+    const models = join(dir, "models");
+    installModel(models);
+    vi.stubEnv("SERGIO_MODELS_DIR", models);
+    hold(episode, "rose", "red");
+    hold(join(library, "kitchen/series/basics/episodes/ep-two"), "sky", "blue");
+    picture(join(dir, "wood.png"), "lime");
+    picture(join(dir, "sea.png"), "blue");
+    for (const [name, scene] of [["wood", "010-wood"], ["sea", "020-shore"]] as const) await ingestFootage(library, "tide", join(dir, `${name}.png`), { scene });
+    expect(await index(EPISODE)).toMatchObject({ project: "kitchen", unit: "kitchen/basics/ep-one", items: 2, inUnit: 1, problems: [] });
+    expect(await index(FILM)).toMatchObject({ project: "tide", items: 2, problems: [] });
+  }, 60_000);
+
+  it("answers an episode with its own and its channel's, and says which it has", async () => {
+    const found = await find(EPISODE, "pva_find_by_meaning", { description: "b", wordsWeight: 0 });
+    expect(found).toMatchObject({ project: "kitchen", unit: "kitchen/basics/ep-one" });
+    expect(found.hits.map(({ media }: any) => [media.title, media.inUnit])).toEqual([["The sky", false], ["The rose", true]]);
+    const ids = found.hits.map(({ media }: any) => media.id);
+    expect((await find(EPISODE, "pva_find_similar_media", { id: ids[0] })).hits.map(({ media }: any) => media.id)).toEqual([ids[1]]);
+    expect((await find(EPISODE, "pva_pick_different_media", { ids, keep: 2 })).picks).toHaveLength(2);
+  });
+
+  it("answers a film on the film itself, a scene looked for by its own name", async () => {
+    const found = await find(FILM, "pva_find_by_meaning", { description: "b", wordsWeight: 0 });
+    expect(found.unit).toBe("tide/_/_");
+    expect(found.hits.map(({ media }: any) => media.title)).toEqual(["sea.png", "wood.png"]);
+    expect((await find(FILM, "pva_find_by_meaning", { description: "b", forScene: "010-wood" })).hits.map(({ media }: any) => media.title)).toEqual(["wood.png"]);
+  });
+
+  it("is refused another unit, in the making of the index too", async () => {
+    expect(await run(EPISODE, "pva_find_by_meaning", { description: "b", episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
+    const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string }[] };
+    expect(tools.map(({ name }) => name).filter((name) => /meaning|similar|different/.test(name))).toEqual(["pva_index_media_meaning", "pva_find_by_meaning", "pva_find_similar_media", "pva_pick_different_media"]);
+    expect(await run(EPISODE, "pva_index_media_meaning", { episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
+  });
+
+  it("keeps the index out of what is the unit's: its files, its listing, its history and its journal", async () => {
+    // Made again whole, it changes no file of a unit and keeps none (ADR-0088): but its cache, only the run's own line.
+    const outside = () => Object.fromEntries(Object.entries(tree()).filter(([file]) => !file.includes("media-index")));
+    for (const [unit, folder] of [[EPISODE, "kitchen"], [FILM, "tide"]] as const) {
+      await rm(join(library, folder, ".cache/media-index"), { recursive: true });
+      const [before, lines] = [outside(), journal().length];
+      expect(await index(unit)).toMatchObject({ items: 2, embedded: 2 });
+      const after = outside();
+      expect([...new Set([...Object.keys(before), ...Object.keys(after)])].filter((file) => before[file] !== after[file]).map((file) => file.endsWith(JOURNAL_RELATIVE_PATH))).toEqual([true]);
+      if (unit === EPISODE) expect(journal().slice(lines).map(({ type, data }) => [type, (data as { files?: number }).files ?? 0])).toEqual([["tool-run", 0]]);
+    }
+    for (const [level, folder] of [["/api/channels/kitchen", "kitchen"], ["/api/channels/tide", "tide"]] as const) {
+      const listed = async (query: string) => (await gateway.app.inject({ method: "GET", url: `${level}/files?recursive=true${query}`, headers: operator })).body;
+      const shown = await listed("");
+      expect(shown).toContain('"entries"');
+      expect(shown).not.toMatch(/\.cache|media-index|writer\.lock/);
+      const places = readdirSync(join(library, folder), { recursive: true, encoding: "utf-8" }).map((path) => path.replaceAll("\\", "/"));
+      // Its files are where they are looked for, and no lock of it is left.
+      expect(places.filter((path) => path.includes("media-index")).sort()).toEqual([".cache/media-index", ".cache/media-index/index.json", ".cache/media-index/rows.1.jsonl", ".cache/media-index/vectors.1.f32"]);
+    }
+    const about = journal().filter((line) => JSON.stringify(line).includes("meaning"));
+    expect(new Set(about.map((line) => line.type))).toEqual(new Set(["tool-run"]));
+  });
+
+  it("ends the model's process when the gateway stops", async () => {
+    await find(EPISODE, "pva_find_by_meaning", { description: "b" });
+    // Whichever children this process has, by the argument the model's is started with.
+    const children = () => execFileSync("ps", ["-o", "pid=,ppid=,stat=,args=", "-A"], { encoding: "utf-8" }).split("\n").map((line) => line.trim().split(/\s+/))
+      .filter(([, parent, state, ...args]) => parent === String(process.pid) && !state!.startsWith("Z") && args.includes("media-index-model")).map(([pid]) => pid);
+    expect(children()).toHaveLength(1);
+    await gateway.stop();
+    expect(children()).toEqual([]);
   });
 });
