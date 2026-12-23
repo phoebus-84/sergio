@@ -258,7 +258,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 
 | Channel | Types |
 |---|---|
-| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel or a series made through the gateway, #299) |
+| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098) |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits, in `phase` `recording` for what its last turn changed to be recorded, in `phase` `preparing` for the unit's files to be noted before it has the words, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
@@ -419,10 +419,11 @@ channel, a film or a series is what the listing shows: a series can be made
 in any channel `GET /api/channels` lists, and a name it lists is taken by
 what it lists it as. Two clients making the same unit at once get one 201
 and one 409. A refused call keeps nothing it wrote, and removes nothing it
-did not write: on a refusal after the unit was begun (another writer making
-it, a write the system refused, a style that cannot be applied to it), the
-unit's files and the style's copy are taken back, and whatever something
-else wrote into it meanwhile stays, named in `details.left`. A channel and a
+did not write: a unit is built whole beside its place and given its name
+in one step, so another writer making it, or a write the system refused, is
+found before any of it is there (ADR-0098). On a style that cannot be applied
+to it, the unit's files and the style's copy are taken back, and whatever
+something else wrote into it meanwhile stays, named in `details.left`. A channel and a
 series keep no journal; their making is said on the event stream,
 `workspace` `unit-created` with `{ kind, channel, series, unit }`.
 
@@ -430,6 +431,23 @@ series keep no journal; their making is said on the event stream,
 |---|---|
 | `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
 | `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
+
+### A series and its episodes (authenticated)
+
+What a person does with a series and its episodes from an application
+(ADR-0098). Only a channel's: a film's scenes and shots, which the unit
+routes spell the same way, are `404 CHANNEL_NOT_FOUND` here and have the
+film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
+(ADR-0097). Bodies, queries, answers and refusals are
+`series-answers.schema.json` in `@studio/contracts`
+(`src/series-answers.mjs`). `…` is `/api/channels/:channel/series/:series`.
+
+| Route | Answer |
+|---|---|
+| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles }`, `episode` as the listing gives it. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
+| `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
+| `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered` and the stages' events say when to ask again |
+| `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed }`: the episodes' journals as one list, newest first by event id, paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId` |
 
 ### Films (authenticated)
 

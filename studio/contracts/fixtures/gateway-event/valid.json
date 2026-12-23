@@ -47,6 +47,20 @@
         "series": "tides",
         "unit": "harbour/tides"
       }
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800092-92-k3x9qa",
+      "channel": "workspace",
+      "type": "unit-created",
+      "timestamp": "2026-12-10T10:01:32.000Z",
+      "data": {
+        "kind": "episode",
+        "channel": "harbour",
+        "series": "tides",
+        "episode": "first-light",
+        "unit": "harbour/tides/first-light"
+      }
     }
   ],
   "FileChanged": [

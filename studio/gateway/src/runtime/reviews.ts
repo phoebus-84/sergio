@@ -61,10 +61,10 @@ export function reviewRecordsOf(events: readonly { type?: unknown; at?: unknown;
   return records;
 }
 
-type ParsedEvent = { type?: unknown; at?: unknown; actor?: unknown; data?: unknown };
+export type ParsedEvent = { type?: unknown; at?: unknown; actor?: unknown; data?: unknown };
 
 /** A unit's parsed journal; empty when it keeps none. */
-async function readEvents(libraryRoot: string, ref: EpisodeRef): Promise<ParsedEvent[]> {
+export async function readEvents(libraryRoot: string, ref: EpisodeRef): Promise<ParsedEvent[]> {
   const file = path.join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), "journal", "events.jsonl");
   let contents: string;
   try {
@@ -93,7 +93,11 @@ const WORK_EVENTS = new Set(["stage-completed", "take-selected"]);
  * Compared by place in the journal, which only grows, not by `at`.
  */
 export async function readStandingRejections(libraryRoot: string, ref: EpisodeRef): Promise<Map<string, UnitReviewRecord>> {
-  const events = await readEvents(libraryRoot, ref);
+  return standingRejectionsOf(await readEvents(libraryRoot, ref));
+}
+
+/** The same, of a journal read already. */
+export function standingRejectionsOf(events: readonly ParsedEvent[]): Map<string, UnitReviewRecord> {
   const answers = new Map<string, { index: number; record: UnitReviewRecord }>();
   const work = new Map<string, number>();
   events.forEach((event, index) => {

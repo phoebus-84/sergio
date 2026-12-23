@@ -56,13 +56,13 @@ function refuse(reply: FastifyReply, status: number, error: JournalErrorCode, me
 }
 
 /** The query as the schema reads it: `limit` a number when it is written as one. */
-function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
+export function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
   const query: Record<string, unknown> = { ...raw };
   if (typeof query.limit === "string" && /^-?[0-9]+$/.test(query.limit)) query.limit = Number(query.limit);
   return query;
 }
 
-const problems = (found: Array<{ path: string; message: string }>) =>
+export const problems = (found: Array<{ path: string; message: string }>) =>
   ({ problems: found.map(({ path, message }) => ({ path, message })) });
 
 const segment = encodeURIComponent;
@@ -223,9 +223,10 @@ interface Cursor {
   offset?: number;
 }
 
+/** A cursor read back. Its unit may have `@` and `#` in it: the first `@` begins it, and only a number at the very end is where the line starts. */
 function cursorOf(text: string | undefined): Cursor | undefined {
   if (text === undefined) return undefined;
-  const [, id, unit, offset] = /^(evt_[0-9A-HJKMNP-TV-Z]{26})(?:@([^@#]+))?(?:#([0-9]+))?$/.exec(text) ?? [];
+  const [, id, unit, offset] = /^(evt_[0-9A-HJKMNP-TV-Z]{26})(?:@([^]+?))?(?:#([0-9]+))?$/.exec(text) ?? [];
   if (!id) return undefined;
   return { id, ...(unit !== undefined ? { unit } : {}), ...(offset !== undefined ? { offset: Number(offset) } : {}) };
 }
@@ -253,6 +254,15 @@ function belowCursor(index: JournalIndex, unit: string, cursor: Cursor | undefin
 /** Whether a line comes before another in a unit's order: by id, then by where it starts, highest first. */
 const higher = (a: ScannedLine, b: ScannedLine) => (a.id !== b.id ? a.id > b.id : a.offset > b.offset);
 
+/** The events a page is asked for alone: of a step, of a kind, or of both. */
+interface Only {
+  step?: string | undefined;
+  type?: string | undefined;
+}
+
+const isAmong = (line: ScannedLine, { step, type }: Only): boolean =>
+  (step === undefined || line.isOf(step)) && (type === undefined || line.event()?.type === type);
+
 /**
  * The `limit` highest events after the cursor of a journal whose lines are
  * not kept, read from its file. Its ids are not taken to grow along the file
@@ -260,9 +270,10 @@ const higher = (a: ScannedLine, b: ScannedLine) => (a.id !== b.id ? a.id > b.id 
  * its blocks are read highest first by their highest id, those whose ids are
  * all above the cursor not at all, and the reading stops at the first block
  * whose ids are all below the lowest kept, once the page is full. With a
- * step, only its events: a block says nothing of the steps in it.
+ * step or a kind, only its events: a block says nothing of those in it.
  */
-async function topFromFile(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined, step?: string) {
+async function topFromFile(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined, only: Only = {}) {
+  const { step } = only;
   const lines: ScannedLine[] = [];
   let more = false;
   const blocks = index.blocks()
@@ -273,7 +284,7 @@ async function topFromFile(reader: JournalReader, index: JournalIndex, unit: str
     const block = blocks[next]!;
     if (lines.length >= limit && block.max < lines.at(-1)!.id) break;
     for await (const line of reader.block(index, block)) {
-      if (!afterCursor(line.id, unit, line.offset, cursor) || (step !== undefined && !line.isOf(step))) continue;
+      if (!afterCursor(line.id, unit, line.offset, cursor) || !isAmong(line, only)) continue;
       let at = lines.length;
       while (at > 0 && higher(line, lines[at - 1]!)) at -= 1;
       if (at >= limit) {
@@ -291,12 +302,12 @@ async function topFromFile(reader: JournalReader, index: JournalIndex, unit: str
   for (; !more && next < blocks.length; next += 1) {
     const block = blocks[next]!;
     // Its lowest id is an event's, and below the cursor's: it is one.
-    if (step === undefined && (!cursor || block.min < cursor.id)) {
+    if (step === undefined && only.type === undefined && (!cursor || block.min < cursor.id)) {
       more = true;
       break;
     }
     for await (const line of reader.block(index, block)) {
-      if (afterCursor(line.id, unit, line.offset, cursor) && (step === undefined ? line.event() : line.isOf(step))) {
+      if (afterCursor(line.id, unit, line.offset, cursor) && isAmong(line, only) && line.event()) {
         more = true;
         break;
       }
@@ -305,12 +316,22 @@ async function topFromFile(reader: JournalReader, index: JournalIndex, unit: str
   return { lines, more };
 }
 
-/** The same of a journal whose lines are kept, of one step: found by the marks in its table. */
-async function topOfStep(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined, step: string) {
+/** The same of a journal whose lines are kept, of a step, a kind or both: found by the marks and the kinds in its table. */
+async function topOf(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined, { step, type }: Only) {
   const ranks = function* () {
-    for (let rank = belowCursor(index, unit, cursor) - 1; rank >= 0; rank -= 1) yield index.byRank(rank);
+    for (let rank = belowCursor(index, unit, cursor) - 1; rank >= 0; rank -= 1) {
+      const place = index.byRank(rank);
+      if (type === undefined || index.kindAt(place) === type) yield place;
+    }
   };
-  const found = await reader.ofStep(index, ranks(), step, limit + 1);
+  let found: { place: number; event: JournalEvent }[];
+  if (step !== undefined) found = await reader.ofStep(index, ranks(), step, limit + 1);
+  else {
+    const places: number[] = [];
+    for (const place of ranks()) if (places.push(place) > limit) break;
+    const events = await reader.events(index, places);
+    found = places.map((place, i) => ({ place, event: events[i]! }));
+  }
   const lines = found.slice(0, limit).map(({ place, event }): ScannedLine => ({
     offset: index.offsetAt(place), id: event.id, event: () => event, isOf: () => true,
   }));
@@ -375,6 +396,105 @@ async function unitsBeside(root: string, ref: UnitRef): Promise<UnitRef[]> {
     }
   }
   return units.filter((unit) => unitKeyOf(unit) !== unitKeyOf(ref) && unitFolder(root, unit) !== null);
+}
+
+/** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a series' episodes' (ADR-0098). */
+export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed">;
+
+/**
+ * A page of the units' journals as one list, newest first by event id, each
+ * event with its unit and what puts it back: the events after `before`, those
+ * of the step and of the kind asked only.
+ */
+export async function mergedJournal(
+  reader: JournalReader, root: string, units: readonly UnitRef[],
+  { limit, before, step, type }: { limit: number; before?: string | undefined; step?: string | undefined; type?: string | undefined },
+): Promise<MergedJournal> {
+  const cursor = cursorOf(before);
+  const answer: MergedJournal = { entries: [], earlier: null, unread: [], malformed: [] };
+  // Each unit's events below `before`: by rank from its table, or, when the
+  // reader's bound left it its summary only, the `limit` highest read from
+  // the end of its file.
+  const read: Source[] = [];
+  for (const ref of units) {
+    // A shot listed in its scene's manifest whose folder is not there has no journal to read.
+    if (!unitFolder(root, ref)) continue;
+    try {
+      const index = await reader.current(join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH));
+      if (!index) continue;
+      if (index.malformed > 0) answer.malformed.push({ unit: unitKeyOf(ref), lines: index.malformed });
+      const key = unitKeyOf(ref);
+      if (index.indexed && (step !== undefined || type !== undefined)) read.push({ ref, key, index, ...(await topOf(reader, index, key, limit, cursor, { step, type })), taken: 0 });
+      else if (index.indexed) read.push({ ref, key, index, below: belowCursor(index, key, cursor), taken: 0 });
+      else read.push({ ref, key, index, ...(await topFromFile(reader, index, key, limit, cursor, { step, type })), taken: 0 });
+    } catch (error) {
+      if (!(error instanceof JournalUnreadable)) throw error;
+      answer.unread.push({ unit: unitKeyOf(ref), reason: error.reason });
+    }
+  }
+  // The page: the highest ids below `before` across the units, merged one
+  // event at a time from each unit's own order, so a page costs its length
+  // and the number of units, not every unit's `limit` events sorted.
+  // An event is its unit, its id and its line: the order is by id, then
+  // unit, then line, so that a unit copied, whose ids are those of the one
+  // it was copied from, loses and repeats none of them across pages.
+  type Head = { unit: number; at: number; id: string; key: string; offset: number };
+  const heads = new Heap<Head>((a, b) =>
+    a.id !== b.id ? a.id > b.id : a.key !== b.key ? a.key > b.key : a.offset > b.offset);
+  const headOf = (unit: number, at: number) => {
+    const source = read[unit]!;
+    if (source.lines) {
+      const line = source.lines[at];
+      if (line) heads.push({ unit, at, id: line.id, key: source.key, offset: line.offset });
+    } else if (at < source.below!) {
+      const place = source.index.byRank(source.below! - 1 - at);
+      heads.push({ unit, at, id: source.index.idAt(place), key: source.key, offset: source.index.offsetAt(place) });
+    }
+  };
+  for (const unit of read.keys()) headOf(unit, 0);
+  const page: Head[] = [];
+  while (page.length < limit && heads.size > 0) {
+    const head = heads.pop();
+    const { unit, at } = head;
+    const source = read[unit]!;
+    // A line read from a file whose head names an id and that is no event after all is not one: passed over.
+    if (!source.lines || source.lines[at]!.event()) page.push(head);
+    source.taken += 1;
+    headOf(unit, at + 1);
+  }
+  const remaining = read.some((source) =>
+    source.lines ? source.more || source.lines.slice(source.taken).some((line) => line.event()) : source.taken < source.below!);
+
+  // Read each unit's lines of the page together.
+  const events = new Map<string, JournalEvent>();
+  for (const [unit, source] of read.entries()) {
+    const mine = page.filter((c) => c.unit === unit);
+    if (mine.length === 0) continue;
+    if (source.lines) {
+      for (const { at } of mine) {
+        const event = source.lines[at]!.event();
+        if (event) events.set(`${unit}:${at}`, event);
+      }
+      continue;
+    }
+    try {
+      const got = await reader.events(source.index, mine.map(({ at }) => source.index.byRank(source.below! - 1 - at)));
+      got.forEach((event, i) => events.set(`${unit}:${mine[i]!.at}`, event));
+    } catch (error) {
+      if (!(error instanceof JournalUnreadable)) throw error;
+      answer.unread.push({ unit: unitKeyOf(source.ref), reason: error.reason });
+    }
+  }
+  for (const { unit, at } of page) {
+    const event = events.get(`${unit}:${at}`);
+    if (!event) continue;
+    const ref = read[unit]!.ref;
+    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event)) };
+    answer.entries.push(entry);
+  }
+  const last = page.at(-1);
+  answer.earlier = remaining && last && answer.entries.length > 0 ? `${last.id}@${last.key}#${last.offset}` : null;
+  return answer;
 }
 
 /** How many events of a step a journal holds. */
@@ -528,91 +648,6 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     const found = validateJournalAnswer("FilmJournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = JOURNAL_PAGE_LIMIT.default, before, correlationId: step } = query as FilmJournalQuery;
-    const cursor = cursorOf(before);
-
-    const answer: FilmJournal = { film, entries: [], earlier: null, unread: [], malformed: [] };
-    // Each unit's events below `before`: by rank from its table, or, when the
-    // reader's bound left it its summary only, the `limit` highest read from
-    // the end of its file.
-    const read: Source[] = [];
-    for (const ref of units) {
-      // A shot listed in its scene's manifest whose folder is not there has no journal to read.
-      if (!unitFolder(root, ref)) continue;
-      try {
-        const index = await reader.current(journalOf(ref));
-        if (!index) continue;
-        if (index.malformed > 0) answer.malformed.push({ unit: unitKeyOf(ref), lines: index.malformed });
-        const key = unitKeyOf(ref);
-        if (index.indexed && step !== undefined) read.push({ ref, key, index, ...(await topOfStep(reader, index, key, limit, cursor, step)), taken: 0 });
-        else if (index.indexed) read.push({ ref, key, index, below: belowCursor(index, key, cursor), taken: 0 });
-        else read.push({ ref, key, index, ...(await topFromFile(reader, index, key, limit, cursor, step)), taken: 0 });
-      } catch (error) {
-        if (!(error instanceof JournalUnreadable)) throw error;
-        answer.unread.push({ unit: unitKeyOf(ref), reason: error.reason });
-      }
-    }
-    // The page: the highest ids below `before` across the units, merged one
-    // event at a time from each unit's own order, so a page costs its length
-    // and the number of units, not every unit's `limit` events sorted.
-    // An event is its unit, its id and its line: the order is by id, then
-    // unit, then line, so that a unit copied, whose ids are those of the one
-    // it was copied from, loses and repeats none of them across pages.
-    type Head = { unit: number; at: number; id: string; key: string; offset: number };
-    const heads = new Heap<Head>((a, b) =>
-      a.id !== b.id ? a.id > b.id : a.key !== b.key ? a.key > b.key : a.offset > b.offset);
-    const headOf = (unit: number, at: number) => {
-      const source = read[unit]!;
-      if (source.lines) {
-        const line = source.lines[at];
-        if (line) heads.push({ unit, at, id: line.id, key: source.key, offset: line.offset });
-      } else if (at < source.below!) {
-        const place = source.index.byRank(source.below! - 1 - at);
-        heads.push({ unit, at, id: source.index.idAt(place), key: source.key, offset: source.index.offsetAt(place) });
-      }
-    };
-    for (const unit of read.keys()) headOf(unit, 0);
-    const page: Head[] = [];
-    while (page.length < limit && heads.size > 0) {
-      const head = heads.pop();
-      const { unit, at } = head;
-      const source = read[unit]!;
-      // A line read from a file whose head names an id and that is no event after all is not one: passed over.
-      if (!source.lines || source.lines[at]!.event()) page.push(head);
-      source.taken += 1;
-      headOf(unit, at + 1);
-    }
-    const remaining = read.some((source) =>
-      source.lines ? source.more || source.lines.slice(source.taken).some((line) => line.event()) : source.taken < source.below!);
-
-    // Read each unit's lines of the page together.
-    const events = new Map<string, JournalEvent>();
-    for (const [unit, source] of read.entries()) {
-      const mine = page.filter((c) => c.unit === unit);
-      if (mine.length === 0) continue;
-      if (source.lines) {
-        for (const { at } of mine) {
-          const event = source.lines[at]!.event();
-          if (event) events.set(`${unit}:${at}`, event);
-        }
-        continue;
-      }
-      try {
-        const got = await reader.events(source.index, mine.map(({ at }) => source.index.byRank(source.below! - 1 - at)));
-        got.forEach((event, i) => events.set(`${unit}:${mine[i]!.at}`, event));
-      } catch (error) {
-        if (!(error instanceof JournalUnreadable)) throw error;
-        answer.unread.push({ unit: unitKeyOf(source.ref), reason: error.reason });
-      }
-    }
-    for (const { unit, at } of page) {
-      const event = events.get(`${unit}:${at}`);
-      if (!event) continue;
-      const ref = read[unit]!.ref;
-      const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event)) };
-      answer.entries.push(entry);
-    }
-    const last = page.at(-1);
-    answer.earlier = remaining && last && answer.entries.length > 0 ? `${last.id}@${last.key}#${last.offset}` : null;
-    return answer;
+    return { film, ...(await mergedJournal(reader, root, units, { limit, before, step })) } satisfies FilmJournal;
   });
 }

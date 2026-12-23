@@ -30,7 +30,7 @@ ADR-0090).
 | `workspace.schema.json` | Channel, series, episode profiles; settings, policy, snapshots |
 | `pipeline-manifest.schema.json` | Pipeline definition with editorial/capability stage types |
 | `vocabulary.schema.json` | Canonical capability names and artifact kinds |
-| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070), and so is that of `tool-run`, a tool a person ran through the gateway (ADR-0085); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
+| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070), and so is that of `tool-run`, a tool a person ran through the gateway (ADR-0085), and `unit-created`, the episode made (ADR-0098); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
 | `edit-timeline.schema.json` | Edit timeline. `v1alpha2/`: NLE tracks of kit instances and audio, sections with spec provenance, integer frames, and a copy of its output profile (size, safe zone, loudness; catalog in `src/output-profiles.json`) (ADR-0034), checked by `src/edit-timeline.mjs`. `v1alpha1/`: deprecated segment list |
 | `word-timing.schema.json` | When each word of one audio take is spoken, in seconds of that audio: written words with their spoken form where it differs, lines as word ranges, speech spans, lip-sync energy; provider-neutral; checked by `src/word-timing.mjs` |
 | `face-timeline.schema.json` | How one role's face moves while it says its takes, in seconds of the timeline: studio-9 mouths, how open, feelings, gaze, blinks; one file for every form that draws a face, bound to its takes' audio by hash; checked by `src/face-timeline.mjs` |
@@ -60,6 +60,7 @@ ADR-0090).
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
+| `series-answers.schema.json` | What a client sends and reads to make an episode, change its record, and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
 
 ## How the gateway refuses
 
@@ -251,6 +252,13 @@ a model's name is refused, where it was sent to fal as one: with a space, a `?`,
 than 24 letters and digits, or 16 with two digits among them. A client that writes the
 file writes a name that can be one.
 
+**0.26.0** (ADR-0098) adds what a client sends and reads to make an episode, change its
+record and ask a series what waits and what happened (`series-answers.schema.json`;
+[below](#a-series-and-its-episodes)), and `slugFromTitle`. **What breaks for a client:** a
+journal has a new kind of line, `unit-created`, which an earlier reader counts as malformed;
+`workspace` `unit-created` is said of an episode too, with `episode`, which that reader's
+closed schema refuses; and a journal's cursor may name a unit with `@` or `#` in it.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
@@ -389,6 +397,19 @@ content, restored by `POST {level}/revisions/restore`; the take a stage stood
 on before, selected by `…/stages/:stage/select`), or null. A cut keeps no
 earlier state, so its entries have none. `validateJournalAnswer(definition,
 doc)` holds a document to one of `JOURNAL_DEFINITIONS`.
+
+## A series and its episodes
+
+`src/series-answers.mjs` (ADR-0098) names, for each route by which a person
+makes an episode, reads or changes its record and asks a series what waits
+and what happened, its answer (`SERIES_ROUTES`), what it takes
+(`SERIES_REQUESTS`) and how it refuses (`SERIES_REFUSALS`). What waits is a
+stage as its status gives it, with a `kind` from the status' own reason
+codes; what happened is entries as a film's journal has them.
+`SERIES_WAITING_LIMITS` bounds a page in stages and in episodes read.
+`validateSeriesAnswer(definition, doc)` holds a document to one of
+`SERIES_DEFINITIONS`. `slugFromTitle` (`src/unit-title.mjs`) is the name an
+episode gets when none is given.
 
 ## What the gateway answers about a unit's stages
 

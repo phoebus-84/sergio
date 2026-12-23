@@ -1,0 +1,18 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01J00000000000000000000105",
+  "episodeRef": {
+    "channel": "harbour",
+    "series": "tides",
+    "episode": "first-light"
+  },
+  "at": "2026-12-10T10:00:00.000Z",
+  "actor": "human",
+  "type": "unit-created",
+  "data": {
+    "kind": "episode",
+    "title": "First light",
+    "origin": "human"
+  }
+}
