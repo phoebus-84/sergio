@@ -26,6 +26,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import { fetchPublic } from "@av/public-fetch";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { revisionOfFile } from "@studio/contracts/src/file-revisions.mjs";
 import { openStaging, rescueOutputs, stagingIn, withStaging as stagedAlone, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
@@ -152,9 +153,19 @@ export function filesIn(value: unknown, what: string, sent?: unknown): OwedFile[
   return files;
 }
 
-/** Fetch a file a provider made and gave an address of: what comes is owed, as its address was. */
+/** The most a file a provider made may be: 2 GiB, as an archive's download. A video of a minute at 100 Mbit/s, more than models give, is 750 MB. */
+export const MOST_OWED_BYTES = 2 * 1024 ** 3;
+
+/**
+ * Fetch a file a provider made and gave an address of: what comes is owed, as
+ * its address was. The address is the provider's word, so it is asked over
+ * https and at a public address alone, every redirect too (ADR-0101).
+ */
 export async function fetchOwed(address: string, signal?: AbortSignal): Promise<Buffer> {
-  const answer = await fetch(address, signal ? { signal } : {}).catch((error: unknown) => {
+  const answer = await fetchPublic(address, { maxBytes: MOST_OWED_BYTES, ...(signal ? { signal } : {}) }).catch((error: unknown) => {
+    // "fetch failed" is all fetch says when nothing answered: why is in its cause.
+    const cause = error instanceof Error ? error.cause as { message?: string; code?: string } | undefined : undefined;
+    if (error instanceof Error && error.message === "fetch failed" && (cause?.message || cause?.code)) error.message += `: ${cause.message || cause.code}`;
     errorWithout(error, [address]);
     throw error;
   });
