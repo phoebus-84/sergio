@@ -182,6 +182,7 @@ describe("reference pictures", () => {
     expect(found.said).toMatch(/^2 stills from film-grab \(references only: never material\)\n- film-grab "147579-\d+": «1917», Sam Mendes, ph\. Roger Deakins, 2019 — still \d of its page\n  preview https:\/\/film-grab\.com\/\S+\/thumb\/1917_\d+\.jpg\S* · page https:\/\/film-grab\.com\/2020\/09\/01\/1917\//);
     expect(found.said).toContain("film-grab does not search by words");
     expect(asked).toHaveLength(1);
+    expect((await run("pva_search_reference_pictures", { director: "Deakins" })).said).toMatch(/^0 stills from film-grab\n⚠️ film-grab: it answered 3 films, and none has the credits asked for \(director Deakins\)/);
 
     const still = found.details.stills[0].id;
     await run("pva_save_reference_picture", { ...ref, provider: "film-grab", still });

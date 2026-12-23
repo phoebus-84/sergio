@@ -25,8 +25,8 @@ function clocked(fetch: typeof globalThis.fetch = filmGrabFetch(asked)) {
 /** What a search finds in an answer, and the one address it asked. */
 async function search(query: StillsQuery, answer: unknown = recordedFilmGrab("search-cinematographer"), limit = 12) {
   const urls: string[] = [];
-  const { stills, asked: who, errors } = await clocked((async (url: string) => { urls.push(url); return Response.json(answer); }) as typeof fetch).stills.search(query, { limit });
-  return { stills, who, errors, urls, parameters: urls.map((url) => Object.fromEntries(new URL(url).searchParams)) };
+  const { stills, asked: who, errors, said } = await clocked((async (url: string) => { urls.push(url); return Response.json(answer); }) as typeof fetch).stills.search(query, { limit });
+  return { stills, who, errors, said: said?.map((one) => one.message), urls, parameters: urls.map((url) => Object.fromEntries(new URL(url).searchParams)) };
 }
 const titles = (found: { stills: { film: { title: string } }[] }): string[] => [...new Set(found.stills.map((still) => still.film.title))];
 
@@ -89,7 +89,7 @@ describe("searching film-grab", () => {
     const sought = async (query: StillsQuery) => (await search(query)).parameters.map((one) => one.search);
     expect(await sought({ film: "Spider-Man", director: "\"Sam\" -Raimi" })).toEqual(["Spider Man Sam Raimi"]);
     expect(await sought({ director: "Paul T. Anderson" })).toEqual(["Paul Anderson"]);
-    expect(await sought({ film: "The Assassination of Jesse James by the Coward Robert Ford", director: "Andrew Dominik" })).toEqual(["The Assassination of Jesse James by the Coward Robert"]);
+    expect(await sought({ film: "The Assassination of Jesse James by the Coward Robert Ford", director: "Andrew Dominik" })).toEqual(["The Assassination of Jesse Jame by the Coward Robert"]);
     expect(await sought({ film: "M" })).toEqual(["M"]);
     expect(await sought({ film: "?!" })).toEqual([]);
   });
@@ -99,8 +99,91 @@ describe("searching film-grab", () => {
     expect(found).toMatchObject({ stills: [], asked: [], notAsked: [{ provider: "film-grab", why: expect.stringContaining("searched by film, director, cinematographer, year, genre") }] });
     expect(asked).toEqual([]);
     expect((await search({ film: "x" }, { code: "odd" })).errors).toEqual([{ provider: "film-grab", message: "film-grab.com did not answer a list of films" }]);
-    expect((await search({ film: "x" }, [{ id: 1 }])).errors).toHaveLength(1);
     expect((await search({ film: "x" }, []))).toMatchObject({ stills: [], errors: [] });
+  });
+});
+
+/** A film's page as the site writes one, made up. */
+const page = (id: number, title: string, credits: Record<string, string>, more: Record<string, unknown> = {}) => ({
+  id, link: `https://film-grab.com/2020/01/01/film-${id}/`, title: { rendered: title },
+  content: { rendered: `${Object.entries(credits).map(([label, name]) => `<p>${label}: <a href="http://film-grab.com/category/x/">${name}</a></p>`).join("\n")}
+<a class="bwg-a bwg_lightbox" data-image-id="${id}1" href="https://film-grab.com/wp-content/uploads/photo-gallery/a ${id}.jpg?bwg=1"><div class="bwg-item0"><img src="https://film-grab.com/wp-content/uploads/photo-gallery/thumb/a ${id}.jpg?bwg=1" /></div></a>` }, ...more,
+});
+
+describe("the films of film-grab that are what was asked for", () => {
+  const COENS = page(1, "Made Up", { Director: "Joel Coen &amp; Ethan Coen", "Director of Photography": "Angela Leeson", Year: "1996" });
+  const PAIR = page(2, "Thelma &amp; Louise", { Director: "Tomm Moore &#038; Ross Stewart" });
+  const LIST = page(3, "Schindler&#8217;s List", { Director: "Paul Thomas Anderson, Winton C. Hoch and Robert Downey, Jr." });
+  const HERCULES = page(4, "Hercules", { Director: "Nobody Known" });
+  const all = [COENS, PAIR, LIST, HERCULES];
+  const found = async (query: StillsQuery) => titles(await search(query, all));
+
+  it("are found however two names are joined, and with an apostrophe or none", async () => {
+    for (const director of ["Joel and Ethan Coen", "Joel & Ethan Coen", "Ethan Coen, Joel Coen", "coen"]) expect(await found({ director }), director).toEqual(["Made Up"]);
+    for (const film of ["Thelma and Louise", "thelma & louise", "Louise"]) expect(await found({ film }), film).toEqual(["Thelma & Louise"]);
+    for (const film of ["Schindlers List", "Schindler's List", "Schindler’s list"]) expect(await found({ film }), film).toEqual(["Schindler’s List"]);
+    for (const director of ["Paul Anderson", "P. T. Anderson", "Winton Hoch", "Robert Downey Jr.", "Robert Downey, Jr."]) expect(await found({ director }), director).toEqual(["Schindler’s List"]);
+  });
+
+  it("are asked for by words the site has either way", async () => {
+    const sought = async (query: StillsQuery) => (await search(query, [])).parameters[0]!.search;
+    expect(await sought({ film: "Thelma and Louise" })).toBe("Thelma Louise");
+    expect(await sought({ film: "Schindler's List" })).toBe("Schindler List");
+    expect(await sought({ film: "Schindlers List", director: "Steven Spielbergs" })).toBe("Schindler List Steven Spielbergs");
+    expect(await sought({ film: "Brothers" })).toBe("Brothers");
+  });
+
+  it("are not those with a name that only begins so, or made of two people's", async () => {
+    expect(await found({ cinematographer: "Ang Lee" })).toEqual([]);
+    for (const director of ["Ross Moore", "Tomm Stewart", "Ethan Coen Joel", "Anderson Paul"]) expect(await found({ director }), director).toEqual([]);
+    expect(await found({ film: "Her" })).toEqual([]);
+  });
+
+  it("are said to be none of those the site answered, when they are", async () => {
+    const none = await search({ director: "Ang Lee", year: 1996 }, all);
+    expect(none.stills).toEqual([]);
+    expect(none.said).toEqual([expect.stringMatching(/^it answered 4 films, and none has the credits asked for \(director Ang Lee, year 1996\)/)]);
+    expect((await search({ director: "Ang Lee" }, [])).said).toEqual([]);
+    expect((await search({ film: "Hercules" }, all)).said).toEqual([]);
+  });
+
+  it("are given without those that cannot be read, which are counted", async () => {
+    const bad = [page(5, "", { Director: "x" }), page(6, "No page", {}, { link: "https://evil.example/6" }), { id: 7 }, null, page(8, "No text", {}, { content: null })];
+    const some = await search({ film: "Hercules" }, [...bad, ...all]);
+    expect(titles(some)).toEqual(["Hercules"]);
+    expect(some.errors).toEqual([]);
+    expect(some.said).toEqual([expect.stringMatching(/^5 of the 9 films it answered could not be read/)]);
+  });
+});
+
+describe("a page of film-grab that is not what it should be", () => {
+  it("gives no markup and no control character in a title or a name, and no page of another host", async () => {
+    const odd = page(1, "A &lt;script&gt;alert(1)&lt;/script&gt;\u001b[31m Film\u0000 &#27;&#x202e;&amp; &lt;&lt;b&gt;i&gt;Co", { Director: "Jo&#0;hn &lt;img src=x&gt;Doe" });
+    const { stills } = await search({ genre: "drama" }, [odd]);
+    expect(stills[0]!.film).toEqual({ title: "A alert(1)[31m Film & iCo", director: "John Doe" });
+    expect((await search({ genre: "drama" }, [page(1, "X", {}, { link: "https://evil.example/x" })])).stills).toEqual([]);
+    const elsewhere = clocked((async () => Response.json(page(1, "X", {}, { link: "https://evil.example/x" }))) as typeof fetch);
+    await expect(elsewhere.stills.save("film-grab", "1-11", { dir, name: "a" })).rejects.toThrow(/did not answer a film's page/);
+  });
+
+  it("costs no more to read, however it is made, than an honest one of its size", async () => {
+    const SIZE = Number(process.env.HOSTILE_BYTES ?? 200_000);
+    const honest = (recordedFilmGrab("film") as { content: { rendered: string } }).content.rendered;
+    const cost = async (rendered: string, title = "X"): Promise<number> => {
+      let least = Infinity;
+      for (let n = 0; n < 3; n++) {
+        const start = performance.now();
+        await filmGrab.search({ film: "x" }, { limit: 12 }, { userAgent: "x", json: async () => [{ ...page(1, title, {}), content: { rendered } }] });
+        least = Math.min(least, performance.now() - start);
+      }
+      return least;
+    };
+    const fill = (piece: string) => piece.repeat(Math.ceil(SIZE / piece.length));
+    const quiet = await cost(fill(honest));
+    for (const piece of ["<", "<a ", "<a >", "<a ><div >", "<img ", "<a href=\"", " ", "<br ", "</p", "&", "&lt;", "Director ", "Director: ", "<a data-image-id=\"1\" "]) {
+      expect(await cost(fill(piece)) / quiet, piece).toBeLessThan(60);
+      expect(await cost(honest, fill(piece)) / quiet, `a title of ${piece}`).toBeLessThan(60);
+    }
   });
 });
 

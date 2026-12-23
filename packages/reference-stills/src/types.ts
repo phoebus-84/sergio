@@ -44,8 +44,14 @@ export interface Still {
   terms?: string;
 }
 
-/** A provider's reach: `json` and `download` of @av/archive-media, which say who asks, space and retry the requests, and hold a download to hosts and a size. */
+/** A provider's reach: `json` of @av/archive-media, which says who asks, spaces and retries the requests, here held to the provider's own hosts, its pace and a size. */
 export type StillsHttp = Pick<ArchiveHttp, "json" | "userAgent">;
+
+export interface StillsAnswer {
+  stills: Still[];
+  /** What whoever asked should know of the answer, each in a sentence: films left out, and why there are none. */
+  said?: string[];
+}
 
 export interface StillsProvider {
   id: string;
@@ -54,10 +60,12 @@ export interface StillsProvider {
   site: string;
   /** What it can be searched by. */
   searches: readonly QueryField[];
+  /** The only hosts it is asked at, over https, at every redirect. */
+  hosts: readonly string[];
   /** The only hosts a picture is downloaded from, at every redirect. */
   downloadHosts: readonly string[];
   /**
-   * The least time between two requests to it, of any kind: what its robots
+   * The least time between two requests to one of its hosts, of any kind: what its robots
    * file asks, or what is polite where that says nothing. Whoever uses the
    * package may ask for a slower pace, never a faster one.
    */
@@ -68,7 +76,7 @@ export interface StillsProvider {
    * asks for it is told.
    */
   unverified?: readonly string[];
-  search(query: StillsQuery, options: { limit: number }, http: StillsHttp): Promise<Still[]>;
+  search(query: StillsQuery, options: { limit: number }, http: StillsHttp): Promise<StillsAnswer>;
   /** The authoritative still, read again before it is saved. */
   item(id: string, http: StillsHttp): Promise<Still>;
 }

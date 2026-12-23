@@ -19,7 +19,9 @@ const saved = await stills.save(found.stills[0].provider, found.stills[0].id, { 
 ```
 
 `search` says which providers it asked, what of the query each did not look at
-(`ignored`), which it did not ask and why (`notAsked`), and which failed.
+(`ignored`), which it did not ask and why (`notAsked`), what a provider says of
+its own answer (`said`: none of its films has the credits asked for), and which
+failed. No more than 4 MB of an answer is read.
 `save` reads the still again, downloads it only from the hosts its provider
 names, at every redirect, up to 40 MB, and refuses bytes that are no picture.
 The requests are `@av/archive-media`'s: they say who asks, are spaced per host
@@ -40,7 +42,8 @@ and says so: its words are each still's `terms`.
 ## A new provider
 
 One file with a `StillsProvider`, added to `PROVIDERS`. `searches` says what it
-can be searched by, `downloadHosts` the only hosts a picture comes from,
+can be searched by, `hosts` the only hosts it is asked at and `downloadHosts`
+the only ones a picture comes from, both over https and at every redirect,
 `minIntervalMs` the least time between two requests, for all of a process:
 `createStills` can be told a slower pace, never a faster one. While
 `unverified` has anything in it nothing calls the provider. Read the site's

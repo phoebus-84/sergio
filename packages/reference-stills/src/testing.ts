@@ -39,12 +39,13 @@ export const fakeStills: StillsProvider = {
   id: "fake-stills",
   label: "Fake stills",
   site: `https://${FAKE_HOST}`,
+  hosts: [FAKE_HOST],
   searches: ["words", "film", "director", "cinematographer", "year"],
   downloadHosts: [FAKE_HOST],
   async search(query, { limit }) {
-    return FAKE_STILLS.filter(({ film, caption }) => has(`${caption} ${film.title}`, query.words) && has(film.title, query.film) && has(film.director, query.director) &&
+    return { stills: FAKE_STILLS.filter(({ film, caption }) => has(`${caption} ${film.title}`, query.words) && has(film.title, query.film) && has(film.director, query.director) &&
       has(film.cinematographer, query.cinematographer) && (query.year === undefined || film.year === query.year))
-      .slice(0, limit).map(({ imageUrl: _imageUrl, ...found }) => found);
+      .slice(0, limit).map(({ imageUrl: _imageUrl, ...found }) => found) };
   },
   async item(id) {
     const found = FAKE_STILLS.find((one) => one.id === id);
@@ -55,7 +56,7 @@ export const fakeStills: StillsProvider = {
 
 /** One that is declared and cannot be asked yet: whatever asks it fails. */
 export const waitingStills: StillsProvider = {
-  id: "waiting-stills", label: "Waiting stills", site: "https://waiting.example.org", searches: [], downloadHosts: [],
+  id: "waiting-stills", label: "Waiting stills", site: "https://waiting.example.org", searches: [], hosts: [], downloadHosts: [],
   unverified: ["whether its terms allow a program", "what its robots file asks"],
   search: async () => { throw new Error("it was asked"); },
   item: async () => { throw new Error("it was asked"); },

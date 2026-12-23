@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createStills, stillExtension, type StillsProvider } from "../src/index.js";
+import { createStills, MAX_ANSWER_BYTES, stillExtension, type StillsProvider } from "../src/index.js";
 import { FAKE_HOST, fakeFetch, fakePicture, fakeStills, waitingStills } from "../src/testing.js";
 
 let dir: string;
@@ -31,7 +31,7 @@ describe("searching stills", () => {
 
   it("goes on when one provider fails, or answers what is no still, and says so", async () => {
     const broken: StillsProvider = { ...fakeStills, id: "broken", label: "Broken", search: async () => { throw new Error("it is down"); } };
-    const odd: StillsProvider = { ...fakeStills, id: "odd", label: "Odd", search: async () => [{ provider: "odd", id: "1", film: { title: "X" }, pageUrl: "javascript:alert(1)" }] };
+    const odd: StillsProvider = { ...fakeStills, id: "odd", label: "Odd", search: async () => ({ stills: [{ provider: "odd", id: "1", film: { title: "X" }, pageUrl: "javascript:alert(1)" }] }) };
     const found = await stills([broken, odd, fakeStills]).search({ words: "lamp" });
     expect(found.stills.map((still) => still.id)).toEqual(["ferry-1"]);
     expect(found.errors.map((e) => e.provider)).toEqual(["broken", "odd"]);
@@ -109,6 +109,35 @@ describe("a provider's own pace", () => {
     expect(Math.min(...moved.gaps())).toBeGreaterThanOrEqual(1000);
   });
 
+  it("is counted from when the request before really left, for one that asks and for several, when the process was busy", async () => {
+    for (const several of [true, false]) {
+      let time = 0;
+      let sleepers: { due: number; wake: () => void }[] = [];
+      const left: number[] = [];
+      const pass = async (ms: number) => {
+        time += ms;
+        const due = sleepers.filter((one) => one.due <= time);
+        sleepers = sleepers.filter((one) => one.due > time);
+        for (const one of due) one.wake();
+        for (let n = 0; n < 5; n++) await new Promise((resolve) => setImmediate(resolve));
+      };
+      const now = () => time;
+      const one = () => createStills({
+        userAgent: "test/1", now, registry: [slow], sleep: (ms) => new Promise<void>((wake) => { sleepers.push({ due: time + ms, wake }); }),
+        fetch: (async (url: string) => { left.push(time); return list(url); }) as typeof fetch,
+      });
+      const first = one();
+      const all = Promise.all([first, several ? one() : first, several ? one() : first].map((each) => each.search({ words: "lamp" })));
+      await pass(0);
+      // Nothing ran for two seconds and a half: every wait is over at once.
+      await pass(2500);
+      while (left.length < 3 && time < 20_000) await pass(100);
+      await all;
+      expect(left[0]).toBe(0);
+      expect(Math.min(...left.slice(1).map((at, i) => at - left[i]!)), `${several}: ${left}`).toBeGreaterThanOrEqual(1000);
+    }
+  });
+
   it("may be made slower by whoever asks, and never faster", async () => {
     for (const [minIntervalMs, gap] of [[0, 1000], [4000, 4000]] as const) {
       const clock = made({ minIntervalMs }, list);
@@ -116,5 +145,45 @@ describe("a provider's own pace", () => {
       for (let n = 0; n < 3; n++) await own.search({ words: "lamp" });
       expect(clock.gaps()).toEqual([gap, gap]);
     }
+  });
+});
+
+describe("what a provider answers", () => {
+  /** A network whose `fetch` follows a redirect by itself unless it is told not to, as the real one does. */
+  const network = (serve: (url: string) => Response) => {
+    let time = 0;
+    const sent: { url: string; at: number }[] = [];
+    const get = async (url: string, init?: RequestInit): Promise<Response> => {
+      sent.push({ url, at: time });
+      const answer = serve(url);
+      const location = answer.headers.get("location");
+      return location && init?.redirect !== "manual" ? get(new URL(location, url).href, init) : answer;
+    };
+    return { sent, options: { userAgent: "test/1", now: () => time, sleep: async (ms: number) => { time += ms; }, fetch: get as typeof fetch } };
+  };
+  const asking: StillsProvider = { ...fakeStills, minIntervalMs: 1000, search: async (query, options, http) => { await http.json(`https://${FAKE_HOST}/search`); return fakeStills.search(query, options, http); } };
+  const to = (location: string) => new Response(null, { status: 301, headers: { location } });
+
+  it("is read from its own hosts alone, at every redirect, each at its pace", async () => {
+    for (const elsewhere of ["https://127.0.0.1/x", "https://example.com/x", `http://${FAKE_HOST}/x`, `https://${FAKE_HOST}.example.com/x`]) {
+      const { sent, options } = network((url) => (url.endsWith("/search") ? to(elsewhere) : Response.json([])));
+      const found = await createStills({ ...options, registry: [asking] }).search({ words: "lamp" });
+      expect(sent.map(({ url }) => url), elsewhere).toEqual([`https://${FAKE_HOST}/search`]);
+      expect(found).toMatchObject({ stills: [], errors: [{ provider: "fake-stills", message: expect.stringMatching(/allowlist/) }] });
+    }
+    const { sent, options } = network((url) => (url.endsWith("/search") ? to("/moved") : url.endsWith("/moved") ? to("/again") : Response.json([])));
+    expect((await createStills({ ...options, registry: [asking] }).search({ words: "lamp" })).stills).toHaveLength(1);
+    expect(sent).toEqual([{ url: `https://${FAKE_HOST}/search`, at: 0 }, { url: `https://${FAKE_HOST}/moved`, at: 1000 }, { url: `https://${FAKE_HOST}/again`, at: 2000 }]);
+  });
+
+  it("is read up to a size and no further", async () => {
+    let given = 0;
+    const endless = () => new Response(new ReadableStream({
+      pull(controller) { if (given >= 32 * 1024 * 1024) { controller.enqueue(new TextEncoder().encode("[]")); controller.close(); } else { given += 65_536; controller.enqueue(new Uint8Array(65_536).fill(32)); } },
+    }));
+    const { options } = network(endless);
+    const found = await createStills({ ...options, registry: [asking] }).search({ words: "lamp" });
+    expect(found.errors).toEqual([{ provider: "fake-stills", message: expect.stringMatching(/more than \d+ bytes/) }]);
+    expect(given).toBeLessThan(MAX_ANSWER_BYTES + 1024 * 1024);
   });
 });

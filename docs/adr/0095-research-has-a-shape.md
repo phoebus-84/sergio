@@ -172,11 +172,18 @@ with 26 requests, three of them for pictures, none of which was kept.
 What follows from it, in `packages/reference-stills/src/film-grab.ts`:
 
 - **It is asked.** One search is one request, of ten films at most, and what it answers is held to
-  the credits asked for, since the site finds a word anywhere. Saving a still reads its film's page
+  the credits asked for, since the site finds a word anywhere: the whole words of one person's
+  name, in order, two names joined by "and" or "&" alike, an apostrophe or none. When none of the
+  films it answered has them, or one could not be read, the answer says so. Saving a still reads its film's page
   again and downloads that one picture. Nothing is followed, listed ahead or fetched to be ready.
 - **One request a second**, since its robots file names no pace. It is the provider's own
-  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect; whoever uses the
-  package can only make it slower. It is one for a process: two processes each keep their own.
+  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect, counted from when
+  the request before left; whoever uses the package can only make it slower. It is one for a
+  process and a host: two processes each keep their own.
+- **What it answers is a stranger's.** A search and a page are asked of `film-grab.com` alone, over
+  https, at every redirect, as a picture is; no more than 4 MB of an answer is read, where the
+  largest seen is under 1 MB; a title or a name is given with no markup and no control character;
+  and a page made to be slow to read is not.
 - **It is not searched by `words`**, and the answer says they were not looked at.
 - Each still keeps both of the site's sentences on who owns it as its `terms`, and its film's page.
 - The stills past a page's 65 are behind the site's own viewer (`admin-ajax.php`), which is not
