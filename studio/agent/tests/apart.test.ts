@@ -16,6 +16,9 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { AT_ONCE, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
+import { askingTools, payingTools } from "./asking-tools.js";
+import { apartInside, apartOutside } from "./fixtures/made-up-tools.js";
+import { registerIntegrations } from "../src/integration-host.js";
 import { createToolHost, type HostedTool } from "../mcp/host.js";
 import { endTree } from "../mcp/process-tree.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorResult, type OperatorTools } from "../mcp/operator-tools.js";
@@ -122,6 +125,49 @@ describe("what comes back", () => {
   }, 120_000);
 });
 
+/** The studio's tools as the extension registers them. */
+async function registered(): Promise<HostedTool[]> {
+  const host = createToolHost({ mode: "test", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => {}, setStatus: () => {}, message: () => {} });
+  vi.stubEnv("AVG_LIBRARY_ROOT", library);
+  (await import("../extensions/index.js")).default(host.api as never);
+  return [...host.tools.values()];
+}
+
+describe("what else is said of a tool that runs apart", () => {
+  const MADE_UP = fileURLToPath(new URL("./fixtures/made-up-tools.ts", import.meta.url));
+
+  it("stands beside it, whichever is said first: the models it asks are found (ADR-0092), and it still runs apart", () => {
+    const asking = askingTools([MADE_UP]);
+    for (const tool of [apartInside, apartOutside]) {
+      expect(tool, tool.name).toMatchObject({ said: true, apart: { why: "it computes, in a test" } });
+      expect(asking.get(tool.name), tool.name).toEqual(["paidCall"]);
+    }
+    // An integration's tool says both in its one description, in either order, and is registered apart.
+    const apart = { why: "it waits for a program" };
+    const modelRoles = { asks: { "from words": { role: "picture-from-words" } } };
+    const base = { label: "l", description: "d", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [], details: {} }) };
+    const tools = [{ ...base, name: "pva_one", apart, modelRoles }, { ...base, name: "pva_two", modelRoles, apart }];
+    const seen: HostedTool[] = [];
+    registerIntegrations({ registerTool: (tool: HostedTool) => { seen.push(tool); } } as never, [{ id: "made-up", version: "0.1.0", keys: ["FAL_KEY"], tools }], { libraryRoot: () => library });
+    expect(seen.map((tool) => [tool.name, tool.apart])).toEqual(["pva_one", "pva_two"].map((name) => [name, { ...apart, keys: ["FAL_KEY"] }]));
+  }, 120_000);
+
+  it("is never that it pays: ended in the middle of a paid call, its reservation would stay open and what was made for it be lost", async () => {
+    // The finder is not blind: a call paid at once, one of an integration, a machine rented; and a made-up tool that pays and runs apart.
+    const paying = payingTools([fileURLToPath(new URL("../extensions/index.ts", import.meta.url)), MADE_UP]);
+    const pays = (name: string) => (paying.get(name) ?? []).length > 0;
+    expect(paying.get("pva_generate_wan_video")).toContain("money.paid");
+    expect(paying.get("pva_blender_render")).toContain("runRented");
+    expect(["pva_generate_image", "pva_made_up_apart_inside", "pva_made_up_apart_outside"].map(pays)).toEqual([true, true, true]);
+    expect(pays("pva_made_up_reads")).toBe(false);
+
+    const apart = (await registered()).filter((tool) => tool.apart).map(({ name }) => name);
+    expect(apart.length).toBeGreaterThan(0);
+    for (const name of apart) expect(paying.has(name), `${name} is read by the finder`).toBe(true);
+    expect(apart.filter(pays), "a tool that pays cannot run apart until a run that is ended settles what it reserved (ADR-0093)").toEqual([]);
+  }, 120_000);
+});
+
 describe("its environment", () => {
   it("is what every program needs, the library, and what the tool declared: none of the gateway's credentials, and no key it did not name", async () => {
     writeFileSync(join(library, ".env"), "FREESOUND_API_KEY=from-the-file\nFAL_KEY=from-the-file\n");
@@ -154,10 +200,7 @@ describe("its environment", () => {
   });
 
   it("is asked of the studio's own tools by those that hold their process and no other, none of them with a key", async () => {
-    const host = createToolHost({ mode: "test", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => {}, setStatus: () => {}, message: () => {} });
-    vi.stubEnv("AVG_LIBRARY_ROOT", library);
-    (await import("../extensions/index.js")).default(host.api as never);
-    const apart = [...host.tools.values()].filter((tool: HostedTool) => tool.apart);
+    const apart = (await registered()).filter((tool) => tool.apart);
     expect(apart.map(({ name }) => name).sort()).toEqual(["pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
     for (const { name, apart: how } of apart) {
       expect(how!.why.length, name).toBeGreaterThan(20);
@@ -233,7 +276,19 @@ describe("its end", () => {
       for (const each of under) each.on("exit", () => fs.appendFileSync(${JSON.stringify(seen)}, "one\\n"));
       fs.writeFileSync(${JSON.stringify(ready)}, under.map(({ pid }) => pid).join(" "));`], { detached: true, stdio: "ignore" });
     await until(() => existsSync(ready) && readFileSync(ready, "utf8").split(" ").length === 30);
-    await endTree(root.pid!);
+    // After the first is killed nothing else is until the root is gone, or has seen one of its own end: the order decides, and no moment does.
+    const kill = process.kill.bind(process);
+    const killed: number[] = [];
+    const spy = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      const done = kill(pid, signal as NodeJS.Signals);
+      if (signal === "SIGKILL" && killed.push(pid) === 1) {
+        const from = Date.now();
+        while (isRunning(root.pid!) && !existsSync(seen)) if (Date.now() - from > 20_000) throw new Error("neither came");
+      }
+      return done;
+    });
+    try { await endTree(root.pid!); } finally { spy.mockRestore(); }
+    expect(killed[0]).toBe(-root.pid!);
     await until(() => ![root.pid!, ...readFileSync(ready, "utf8").split(" ")].some(isRunning));
     expect(existsSync(seen)).toBe(false);
   }, 60_000);

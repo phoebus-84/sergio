@@ -139,6 +139,11 @@ describe("while a tool holds a processor", () => {
     writeFileSync(join(dir, "said", "enough"), "");
     expect((await ended(unit, body.id)).state).toBe("completed");
     stream.close();
+    // A ratio to the quiet measure of this same run, never a time. On four processors: 0.9 to 1.1 with nothing else at
+    // work, and with eight more programs each holding one, 1.7 to 1.9 for health and 1.0 to 3.2 for an event (of a third
+    // of a millisecond). Ten is three times the worst of these. A tool that held this process would not come here at all:
+    // the measure ends, and the run is seen running, before the tool is told that it may end. If it fails, what holds the
+    // gateway is to be found, not the ten raised.
     expect(busy.health / quiet.health).toBeLessThan(10);
     expect(busy.event / quiet.event).toBeLessThan(10);
   }, 60_000);

@@ -81,6 +81,16 @@ Still out, each with its reason in `LEFT_OUT`:
   for its environment.
 - `pva_probe_media`, `pva_register_take` and `pva_release_model`, as ADR-0085 says.
 
+### How it is held that the gateway answers
+
+A test times a health answer and an event to a client, with nothing running and then while a
+tool holds a processor, in the same run, and compares the two: never a time by itself. On
+four processors the ratio was 0.9 to 1.1; with eight more programs each holding a processor,
+1.7 to 1.9 for health and 1.0 to 3.2 for an event. The bound is 10, three times the worst of
+these, for a machine that is busier still. It is not to be raised to pass a run: a tool that
+holds the gateway never comes to the comparison, since the measure has to end while the tool
+is at work.
+
 ### What it costs, and what stays in the gateway
 
 Starting the process and loading the tools takes 3.5 s and some 250 MB on a machine of four
@@ -108,9 +118,14 @@ piece, which `POST {level}/music/render` does in the gateway too.
 - A run that is killed leaves what a process that dies leaves: its folder in `.making/`,
   which no listing shows and the next tool in the unit removes once its lease has lapsed, and
   at most a lock that lapses in 30 s.
-- A tool that pays and is killed cannot say what the provider made for it, and its
-  reservation stays open. None that runs apart pays. One that comes to must listen to its
-  signal.
+- **A tool that pays does not run apart.** Killed in the middle of a paid call, it could not
+  say what the provider made for it, and its reservation would stay open. None of the three
+  pays, and a test fails when one that does is declared, found by what its code calls
+  (`payingTools`, beside the finder of
+  [ADR-0092](0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)). It stands until the
+  gateway settles what an ended run had reserved, and keeps or says what was made for it.
+- What a tool says besides (the kinds of work it asks a model for, ADR-0092) stands beside
+  `apart`, whichever is said first.
 - A tool run apart shares no memory with other runs: it takes no turn (`inTurn`), and it
   reports no write to the request it serves, so it may not be on `WRITES_UNJOURNALED`; a test
   holds that.

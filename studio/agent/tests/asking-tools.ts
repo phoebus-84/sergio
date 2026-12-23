@@ -34,8 +34,16 @@ const ASKS_NOTHING = new Set([
   "media-index.momentsOf",
 ]);
 
+/** The doors by which a unit's budget is reserved, by their names in the studio's code; an integration's are `money.paid` and `rented.run`. */
+const MONEY = new Set(["paidCall", "withSpend", "reserveSpend", "runRented"]);
+
 /** The tools of the program that starts at `entries` (the studio's extension when none), each with the calls that ask a model. */
-export function askingTools(entries: readonly string[] = [join(ROOT, "studio/agent/extensions/index.ts")]): Map<string, string[]> {
+export const askingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("ask", entries);
+
+/** The same tools, each with the calls that reserve money, a machine rented among them, which the calls that ask a model do not say. */
+export const payingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("pay", entries);
+
+function toolsThat(what: "ask" | "pay", entries: readonly string[] = [join(ROOT, "studio/agent/extensions/index.ts")]): Map<string, string[]> {
   const configured = ts.getParsedCommandLineOfConfigFile(join(ROOT, "studio/agent/tsconfig.json"), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined })!;
   // The studio's own packages by their sources: their built types have no bodies to follow.
   const paths = Object.fromEntries(["episode", "film", "cast", "style"].map((name) => [`@studio/${name}`, [join(ROOT, `studio/${name}/src/index.ts`)]]));
@@ -47,6 +55,11 @@ export function askingTools(entries: readonly string[] = [join(ROOT, "studio/age
   const asksOf = (call: ts.CallExpression): string | null => {
     const { expression } = call;
     const name = ts.isPropertyAccessExpression(expression) ? expression.name.text : ts.isIdentifier(expression) ? expression.text : "";
+    if (what === "pay") {
+      if (MONEY.has(name)) return name;
+      const door = place(call).startsWith("integrations/") && /\b(money\.paid|rented\.run)$/.exec(expression.getText());
+      return door ? door[1]! : null;
+    }
     if (name === "paidCall" || name === "includedCall") return name;
     if (name === "paid" && place(call).startsWith("integrations/")) return "money.paid";
     if (name === "fetch" && call.arguments[1] && /method:\s*["']POST["']/.test(call.arguments[1].getText())) {
