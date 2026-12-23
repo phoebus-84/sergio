@@ -46,6 +46,21 @@ export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
 const MAX_HOPS = 5;
 
+/** The headers that say who asks and for what. Any other may be a key, whatever it is called. */
+const PLAIN_HEADERS = new Set(["accept", "accept-version", "aic-user-agent", "content-type", "referer", "user-agent"]);
+const KEY_PARAMETER = /^(key|api_key|client_id|token|access_token)$/i;
+const plainOnly = (headers: Record<string, string>) => Object.fromEntries(Object.entries(headers).filter(([name]) => PLAIN_HEADERS.has(name.toLowerCase())));
+
+/** What a request must keep to itself: the key it is said to carry, those its address names, and every header that is not plain. */
+function keysOf(url: string, headers: Record<string, string> = {}, key?: string): string[] {
+  return [
+    ...(key ? [key] : []),
+    ...[...new URL(url).searchParams].filter(([name]) => KEY_PARAMETER.test(name)).map(([, value]) => value),
+    ...Object.entries(headers).filter(([name]) => !PLAIN_HEADERS.has(name.toLowerCase())).map(([, value]) => value.replace(/^(Bearer|Client-ID|Key|Token)\s+/i, "")),
+  ].filter(Boolean);
+}
+const written = (key: string): string[] => [key, encodeURIComponent(key)];
+
 /**
  * An address held to what may be asked: https, and one of the hosts. One
  * written as numbers that is not public is refused here too; a name is held
@@ -99,9 +114,10 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
   /**
    * The response, from one of `allowedHosts` over https, whatever redirects
    * lead to it (left out, only the host of `url`), its headers within `timeoutMs`. Its body is the caller's to
-   * read; `abort` stops it (a download aborts when bytes stop coming).
+   * read; `abort` stops it (a download aborts when bytes stop coming). None of
+   * `keys` is sent to a host that is not `url`'s, in an address or a header.
    */
-  async function request(url: string, headers: Record<string, string> = {}, allowedHosts: Hosts = [new URL(url).hostname], method: "GET" | "POST" = "GET", body?: string): Promise<{ response: Response; abort: () => void }> {
+  async function request(url: string, headers: Record<string, string> = {}, allowedHosts: Hosts = [new URL(url).hostname], method: "GET" | "POST" = "GET", body?: string, keys: string[] = []): Promise<{ response: Response; abort: () => void }> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
       await turn(url);
@@ -118,7 +134,15 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
           const location = response.headers.get("location");
           await response.body?.cancel().catch(() => undefined);
           if (!location || hops >= MAX_HOPS) throw new ArchiveError("http", `${target.host}: a redirect to nowhere, or more than ${MAX_HOPS}`);
-          target = mayAsk(URL.canParse(location, target.href) ? new URL(location, target.href).href : location, allowedHosts);
+          const next = mayAsk(URL.canParse(location, target.href) ? new URL(location, target.href).href : location, allowedHosts);
+          if (next.host !== target.host) {
+            const carried = [target.href, next.href, sent.body ?? ""];
+            if (keys.flatMap(written).some((key) => carried.some((text) => text.includes(key)))) {
+              throw new ArchiveError("host-refused", `${next.hostname} is not the host the key is for, and ${target.hostname} sent the request on to it`);
+            }
+            sent = { ...sent, headers: plainOnly(sent.headers) };
+          }
+          target = next;
           // As fetch does: a POST sent on by any but a 307 or a 308 is asked again as a GET.
           if (sent.method === "POST" && response.status < 307) {
             const { "Content-Type": _type, ...rest } = sent.headers;
@@ -155,7 +179,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
 
   return {
     userAgent: options.userAgent,
-    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes = MAX_ANSWER_BYTES } = {}) {
+    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes = MAX_ANSWER_BYTES, key } = {}) {
       options.signal?.throwIfAborted();
       if (allowedHosts) mayAsk(url, allowedHosts); // Before the cache: what may not be asked is not answered.
       const file = cache ? cacheFile(url, headers, body) : undefined;
@@ -165,17 +189,16 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
           if (now() - hit.at < ttl) return hit.body;
         } catch { /* a miss */ }
       }
+      const keys = keysOf(url, headers, key);
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, payload);
+      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, payload, keys);
       const timer = setTimeout(abort, timeoutMs);
       const text = await textUpTo(response, maxBytes, url).finally(() => clearTimeout(timer));
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.
-        const secrets = [...new URL(url).searchParams].filter(([name]) => /^(key|api_key|client_id|token|access_token)$/i.test(name)).map(([, value]) => value);
-        for (const [name, value] of Object.entries(headers ?? {})) if (name.toLowerCase() === "authorization") secrets.push(value.replace(/^(Bearer|Client-ID)\s+/i, ""));
         let clean = text;
-        for (const secret of secrets.filter((s) => s.length >= 6)) clean = clean.split(secret).join("[redacted]").split(encodeURIComponent(secret)).join("[redacted]");
+        for (const secret of keys.filter((k) => k.length >= 6).flatMap(written)) clean = clean.split(secret).join("[redacted]");
         parsed = JSON.parse(clean);
       } catch {
         throw new ArchiveError("bad-response", `${new URL(url).host} did not answer JSON for ${publicUrl(url)}`);
@@ -197,7 +220,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
     async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts } = {}) {
-      const { response, abort } = await request(url, headers, allowedHosts);
+      const { response, abort } = await request(url, headers, allowedHosts, "GET", undefined, keysOf(new URL(url).origin, headers));
       const declared = Number(response.headers.get("content-length"));
       if (Number.isFinite(declared) && declared > maxBytes) {
         await response.body?.cancel().catch(() => undefined);

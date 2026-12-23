@@ -90,9 +90,10 @@ export interface Http {
   /**
    * `allowedHosts`: the only hosts asked, over https, checked at every redirect (a provider is always held
    * to its `hosts`); left out, only the host of `url`. `maxBytes`: the most that is read of an answer,
-   * `MAX_ANSWER_BYTES` when left out.
+   * `MAX_ANSWER_BYTES` when left out. `key`: the key the request carries, wherever it is (a provider's is
+   * always said): it is sent to the host of `url` alone, and taken out of the answer.
    */
-  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: Hosts; maxBytes?: number }): Promise<unknown>;
+  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: Hosts; maxBytes?: number; key?: string }): Promise<unknown>;
   userAgent: string;
   /** Provider-required download accounting, never cached or automatically retried. */
   notify?(url: string, options: { method: "PATCH"; headers?: Record<string, string>; allowedHosts?: Hosts }): Promise<void>;

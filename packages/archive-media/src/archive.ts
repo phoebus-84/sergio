@@ -115,9 +115,9 @@ export function createArchive(options: ArchiveOptions) {
   }
   const http: ArchiveHttp = createHttp(options);
   /** What a provider asks with: its own hosts and no other, wherever an answer sends it. */
-  const reach = (p: Provider): Http => ({
+  const reach = (p: Provider, key?: string): Http => ({
     userAgent: http.userAgent,
-    json: (url, more) => http.json(url, { ...more, allowedHosts: p.hosts }),
+    json: (url, more) => http.json(url, { ...more, allowedHosts: p.hosts, ...(key ? { key } : {}) }),
     notify: (url, more) => http.notify!(url, { ...more, allowedHosts: p.hosts }),
   });
 
@@ -126,7 +126,7 @@ export function createArchive(options: ArchiveOptions) {
     const wanted = !options.providers || options.providers.includes(p.id);
     const enabled = wanted && (!p.keyEnv || !!key);
     const reason = !wanted ? "not selected" : !enabled ? `needs ${p.keyEnv}` : undefined;
-    return { provider: p, http: reach(p), key, enabled, ...(reason ? { reason } : {}) };
+    return { provider: p, http: reach(p, key), key, enabled, ...(reason ? { reason } : {}) };
   });
 
   function provider(id: string) {

@@ -166,8 +166,71 @@ describe("a download", () => {
   });
 });
 
-describe("a download's accounting", () => {
-  it("goes to no other host, nor over http", async () => {
+describe("a key", () => {
+  const hosts = ["api.example", "other.example"];
+  const asking = (url: string, headers: Record<string, string> | undefined, location: string, key?: string) => {
+    const w = web((at) => (at === url ? to(location) : Response.json({ said: KEY })));
+    return { ...w, answer: createHttp({ ...quiet, fetch: w.fetch }).json(url, { headers, allowedHosts: hosts, ...(key ? { key } : {}) }) };
+  };
+
+  it("in the address is not taken to another host, though it is one of the provider's", async () => {
+    for (const [url, key] of [[`https://api.example/a?api_key=${KEY}`], [`https://api.example/a?license=${KEY}`, KEY], [`https://api.example/${KEY}/a`, KEY]]) {
+      const w = asking(url!, undefined, "https://other.example/b", key);
+      const error = await w.answer.catch((e: Error) => e);
+      expect(error).toMatchObject(refused);
+      expect((error as Error).message).not.toContain(KEY);
+      expect(w.hosts()).toEqual(["api.example"]);
+      await expect(asking(url!, undefined, "/b", key).answer).resolves.toBeTruthy();
+    }
+  });
+
+  it("in a header is left behind, whatever the header is called, and what is not a key goes on", async () => {
+    for (const name of ["Authorization", "X-Api-Key", "xi-api-key"]) {
+      const w = asking("https://api.example/a", { [name]: KEY, "Accept-Version": "v1" }, "https://other.example/b");
+      await w.answer;
+      expect(w.asked.map(({ headers }) => headers[name])).toEqual([KEY, undefined]);
+      expect(w.asked[1]!.headers).toMatchObject({ "Accept-Version": "v1", "User-Agent": "test" });
+      const same = asking("https://api.example/a", { [name]: KEY }, "/b");
+      await same.answer;
+      expect(same.asked[1]!.headers[name]).toBe(KEY);
+    }
+  });
+
+  it("in a header is not given back to its host by a second hop", async () => {
+    const w = web((url) => (url.endsWith("/a") ? to("https://other.example/b") : url.endsWith("/b") ? to("https://api.example/c") : Response.json({})));
+    await createHttp({ ...quiet, fetch: w.fetch }).json("https://api.example/a", { headers: { Authorization: KEY }, allowedHosts: hosts });
+    expect(w.asked.map(({ headers }) => headers.Authorization)).toEqual([KEY, undefined, undefined]);
+  });
+
+  it("in a header is not taken away by the address its host sends to", async () => {
+    const w = asking("https://api.example/a", { Authorization: `Bearer ${KEY}` }, `https://other.example/b?was=${KEY}`);
+    await expect(w.answer).rejects.toMatchObject(refused);
+    expect(w.hosts()).toEqual(["api.example"]);
+  });
+
+  it("in a header of a download is left behind too", async () => {
+    const w = web((url) => (url.endsWith("/a") ? to("https://other.example/b") : new Response(mp3)));
+    await createHttp({ ...quiet, fetch: w.fetch }).download("https://api.example/a", join(temp(), "a"), { headers: { "X-Api-Key": KEY, Referer: "https://api.example/" }, allowedHosts: hosts });
+    expect(w.asked.map(({ headers }) => [headers["X-Api-Key"], headers.Referer])).toEqual([[KEY, "https://api.example/"], [undefined, "https://api.example/"]]);
+  });
+
+  it("is never in what is kept of an answer, however it was sent", async () => {
+    const w = web(() => Response.json({ said: KEY }));
+    const http = createHttp({ ...quiet, fetch: w.fetch });
+    await expect(http.json("https://api.example/a", { headers: { "X-Api-Key": KEY }, key: KEY })).resolves.toEqual({ said: "[redacted]" });
+  });
+
+  // Each provider with a key, its search sent on to another of its own hosts or to one of its files'.
+  it.each(PROVIDERS.filter((p) => p.keyEnv).map((p) => [p.id, p] as const))("of %s is sent to its host alone", async (_id, provider) => {
+    const widened = { ...provider, hosts: [...provider.hosts, "other.example"] };
+    const { fetch, asked } = web(() => to("https://other.example/x"));
+    await createArchive({ ...quiet, env: { [provider.keyEnv!]: KEY }, registry: [widened], fetch }).search("41.9,12.4", { mediaType: provider.mediaTypes[0]! });
+    const holds = asked.filter((a) => JSON.stringify(a).includes(KEY)).map(({ url }) => new URL(url).hostname);
+    expect(holds.length).toBeGreaterThan(0);
+    expect(holds.every((host) => provider.hosts.includes(host))).toBe(true);
+  });
+
+  it("is not sent with a download's accounting to another host, nor over http", async () => {
     for (const url of ["https://other.example/x", "http://api.example/x"]) {
       const w = web(() => new Response("ok"));
       const provider = fake({ beforeDownload: (_item, http) => http.notify!(url, { method: "PATCH", headers: { Authorization: KEY } }) });
