@@ -1423,8 +1423,11 @@
           "minLength": 1
         },
         "uses": {
-          "type": "boolean",
-          "description": "Whether a call of it that names no model uses the one chosen."
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether a call of it that names no model uses the one chosen; null when that depends on what else the call says, which `said` names: it is refused otherwise."
         },
         "said": {
           "type": "string",

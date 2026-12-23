@@ -935,6 +935,12 @@
           "when": "from the prompt",
           "uses": true,
           "said": "it uses the model chosen"
+        },
+        {
+          "tool": "pva_synthesize_speech",
+          "when": "in a voice of the model's, or one saved",
+          "uses": null,
+          "said": "it uses the one chosen, when the call gives voiceId"
         }
       ]
     },

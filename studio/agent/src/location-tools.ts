@@ -83,13 +83,18 @@ export const LOCATION_SETS_TOOL = "pva_location_sets";
 export const LOCATION_ROLES: Readonly<Record<string, ToolRoles>> = {
   [LOCATION_SET_TOOL]: { asks: { "from pictures": { role: "place-posed", files: { pictures: "source" } } }, picks: { how: "choice", runs: atlasHere } },
   [LOCATION_VIEWS_TOOL]: { asks: { "from a set's frames": { role: "place-seen", held: "the set's posed frames" } }, picks: { how: "choice", runs: atlasHere } },
-  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } }, picks: { how: "choice", by: "quality", runs: atlasHere } },
+  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } }, picks: { how: "choice", by: "quality", runs: atlasHere, needs: goAhead } },
   [LOCATION_MESH_TOOL]: { asks: { "from a set's splat": { role: "place-as-mesh", held: "the set's splat" } }, picks: { how: "choice", runs: atlasHere } },
 };
 
 /** What these tools send their requests to. */
 function atlasHere(model: Parameters<Runs>[0]): string | null {
   return model.provider === "atlas" ? null : "this tool works with World Labs Atlas alone";
+}
+
+/** What a refined splat waits for, whoever chose it. */
+function goAhead(model: Parameters<Runs>[0]): string | null {
+  return model.id === splatModel("refined") ? "the set has a draft and the call says who approved the refining (approvedBy)" : null;
 }
 
 /** Each quality of a splat is a model of its own, at its own price. */

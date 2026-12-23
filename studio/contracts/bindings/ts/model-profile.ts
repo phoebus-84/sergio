@@ -359,8 +359,8 @@ export interface ModelChoice {
 export interface ChoiceTool {
   tool: string;
   when: string;
-  /** Whether a call of it that names no model uses the one chosen. */
-  uses: boolean;
+  /** Whether a call of it that names no model uses the one chosen; null when that depends on what else the call says, which `said` names: it is refused otherwise. */
+  uses: boolean | null;
   /** What it does with the choice, in a sentence. */
   said: string;
 }

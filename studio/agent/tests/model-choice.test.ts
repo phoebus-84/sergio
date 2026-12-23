@@ -393,6 +393,21 @@ describe("a window's read of a unit's choice", () => {
     expect((await read("still-from-prompt", { channel: "a-film", series: "_", episode: "_" })).binding).toMatchObject({ rule: "default", model: flux });
   });
 
+  it("says on what a tool's use of the choice depends, where it may still refuse", async () => {
+    for (const [name, role, model, needs] of [["eleven", "speech-from-text", "elevenlabs:text-to-speech", /voiceId/], ["comfy", "speech-from-text", "comfyui:speech/speaker", /speaker/], ["sampled", "speech-like-a-sample", "comfyui:speech/clone", /referenceAudioPath/], ["refined", "place-as-splat", "atlas:posedImages2Splats.refined", /approvedBy/]] as const) {
+      mkdirSync(join(root, name), { recursive: true });
+      writeFileSync(join(root, name, "pipeline.yaml"), says({ [role]: model }));
+      const tool = (await read(role, { channel: name })).tools[0]!;
+      expect([tool.uses, needs.test(tool.said)], tool.said).toEqual([null, true]);
+    }
+    const enrolled = (await read("speech-like-a-transcribed-sample", { channel: "a-film" })).tools[0]!;
+    expect([enrolled.uses, enrolled.said.includes("clone:")]).toEqual([null, true]);
+    mkdirSync(join(root, "lost"));
+    writeFileSync(join(root, "lost", "pipeline.yaml"), "pipeline: gone\n");
+    mkdirSync(join(root, "lost/series/s/episodes/e"), { recursive: true });
+    expect((await read("still-from-prompt", { channel: "lost", series: "s", episode: "e" })).binding!.note).toContain("gone");
+  });
+
   it("never shows a choice as if a tool that does not follow it did", async () => {
     const pictures = await read("still-from-prompt", EPISODE);
     expect(pictures.tools.find((tool) => tool.tool === "pva_generate_image")).toMatchObject({ uses: false, said: expect.stringContaining("refuses the one chosen") });

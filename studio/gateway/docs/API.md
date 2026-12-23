@@ -1345,7 +1345,8 @@ for the level itself. `binding` is the model and by which rule it was chosen (`u
 `pipeline`, `default`) and where that is said, or null with `refused` saying why;
 `usable` and `why`, whether it can be used here (null: not asked); `wouldDo`, the other
 models whose types fit; `tools`, each tool that asks for that work, whether a call that
-names no model `uses` the choice, and what it does with it, `said`. A unit that is not
+names no model `uses` the choice (null when that depends on what else the call says: a
+voice's name, an approval), and what it does with it, `said`. A unit that is not
 there is `404 UNIT_NOT_FOUND`.
 
 What `pva_list_models` answers, by the same function (ADR-0091): every model the

@@ -40,10 +40,12 @@ export interface AskedRole {
  *
  * choice: the one its call names, by the parameter `by` where it has one,
  *   else the unit's, its pipeline's or the default, of those it `runs`.
+ *   `needs`: what a call must say besides for the one chosen to be used, when
+ *   it may be refused with it; null when nothing.
  * call: only the one its call names, by `by`.
  * own: always its own, whatever is chosen: a tool named after a model.
  */
-export type Picks = { how: "choice"; by?: string; runs: Runs } | { how: "call"; by: string } | { how: "own" };
+export type Picks = { how: "choice"; by?: string; runs: Runs; needs?: (model: Parameters<Runs>[0]) => string | null } | { how: "call"; by: string } | { how: "own" };
 
 /** The kinds of work a tool asks a model for, by when it does. */
 export interface ToolRoles {

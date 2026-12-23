@@ -46,6 +46,19 @@ export function speaksHere(model: Parameters<Runs>[0]): string | null {
   return "this tool speaks with the voice worker, the ComfyUI server's speech workflows or ElevenLabs alone";
 }
 
+/** What a line must say of its voice for a model to speak it: each has voices of its own. */
+export function voiceNeeded(model: Parameters<Runs>[0]): string | null {
+  if (model.id === WORKER) return "the line's voice is one the worker holds: a speaker of its model in `voice`, or none, or one enrolled with it (clone:<id>), and never a recording, a saved voice or a voiceId";
+  if (model.provider === "elevenlabs") return "the call gives voiceId, the ElevenLabs voice that speaks, and nothing of another provider's voices (voice, instruct)";
+  return {
+    [speechModelId("speaker")]: "`voice` names one of the model's speakers",
+    [speechModelId("saved-voice")]: "`voice` is one saved on the server (saved:<name>), with its owner's consent (voiceConsentPath)",
+    [speechModelId("clone")]: "the call gives referenceAudioPath without cleanReference, and its owner's consent (voiceConsentPath)",
+    [speechModelId("clean-clone")]: "the call gives referenceAudioPath and cleanReference, and its owner's consent (voiceConsentPath)",
+    [speechModelId("design")]: "the call describes the voice (voiceDesign)",
+  }[model.id] ?? null;
+}
+
 /** The model of ElevenLabs that does a kind of work. */
 const elevenLabsModel = (role: string) => elevenLabsModels().find((model) => rolesOf(model).includes(role))!;
 const elevenLabs = (role: string): string => elevenLabsModel(role).id;

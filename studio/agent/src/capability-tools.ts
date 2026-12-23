@@ -58,7 +58,7 @@ import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
 import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
 import { falId } from "./model-runs.js";
-import { WORKER_PROVIDER, alignerFor, alignsHere, heldBy, speakerFor, speaksHere, spokenBy, type VoiceAsk } from "./speech-model.js";
+import { WORKER_PROVIDER, alignerFor, alignsHere, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -504,7 +504,7 @@ export const SPEECH_ROLES: ToolRoles = {
     "in a voice described": { role: "speech-in-a-described-voice" },
   },
   besides: { voiceConsentPath: "the record of the owner's consent", voiceSettings: "settings, sent as they are" },
-  picks: { how: "choice", by: "provider", runs: speaksHere },
+  picks: { how: "choice", by: "provider", runs: speaksHere, needs: voiceNeeded },
 };
 
 /** What aligning a take asks a model for, a provider's or the worker's own, which is no model of the list. */

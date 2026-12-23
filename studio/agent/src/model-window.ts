@@ -45,13 +45,15 @@ async function hereNow(libraryRoot: string): Promise<(model: Model) => Here> {
 }
 
 /** What a tool makes of the model chosen for the work, or of there being none. */
-function said({ picks = { how: "own" } }: ToolRoles, model: Model | null): { uses: boolean; said: string } {
+function said({ picks = { how: "own" } }: ToolRoles, model: Model | null): { uses: boolean | null; said: string } {
   if (picks.how === "own") return { uses: false, said: "it is one model's own tool and always uses that one, whatever is chosen" };
   if (picks.how === "call") return { uses: false, said: `it uses the one its call names (${picks.by}), and does not read the choice` };
   const by = picks.by ? `, unless its call names another (${picks.by})` : "";
   if (!model) return { uses: false, said: `it uses the one chosen${by}: with none, it refuses` };
   const cannot = picks.runs(model);
-  return cannot ? { uses: false, said: `it refuses the one chosen${by}: ${cannot}` } : { uses: true, said: `it uses the one chosen${by}` };
+  if (cannot) return { uses: false, said: `it refuses the one chosen${by}: ${cannot}` };
+  const needs = picks.needs?.(model);
+  return needs ? { uses: null, said: `it uses the one chosen${by}, when ${needs}: it refuses any other call` } : { uses: true, said: `it uses the one chosen${by}` };
 }
 
 /** For a unit and a kind of work: the model that would be chosen now and why, what else would do, and which tools follow it. */
