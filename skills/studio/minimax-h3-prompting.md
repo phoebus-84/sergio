@@ -9,7 +9,9 @@ Turn a scene brief and ordered media into one copy-ready MiniMax H3 prompt. This
 
 ## In this studio
 
-The `video.generate` capability is bound to MiniMax H3 through the fal adapter.
+`pva_generate_minimax_h3_video` is this model's own tool. Whether a unit chose it
+for its clips is said by `pva_list_models { role: "clip-from-first-frame", channel,
+series, episode }`; it does not follow a choice of another model.
 Three endpoints are registered as profiles, and the adapter validates against
 them before spending anything:
 

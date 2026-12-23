@@ -92,11 +92,12 @@ because it usually explains the gap.
 Per series or channel, in `pipeline.yaml`:
 
 ```yaml
-image:
-  provider: openai-codex        # or openai-codex/<routing-model>
+models:                                  # by kind of work: ids as pva_list_models gives them
+  still-from-prompt: codex:<routing-model>
+  still-from-references: codex:<routing-model>
 ```
 
-Anything else is treated as a fal model id, so existing series keep working
-untouched. Choose gpt-image for text-heavy frames, diagram-like compositions and
+The older `image: { provider: openai-codex }` says the same for both, and
+anything else there is a fal model id. Choose gpt-image for text-heavy frames, diagram-like compositions and
 identity-sensitive edits; choose fal when you want per-image cost control and
 reproducible seeds.
