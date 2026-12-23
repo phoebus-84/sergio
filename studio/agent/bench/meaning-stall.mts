@@ -5,7 +5,7 @@
 // what is measured is the reading, the ranking and the choosing.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerMeaningTools } from "../src/meaning-tools.js";
@@ -32,7 +32,7 @@ try {
   }
   const tools = new Map<string, any>();
   const embedder = { model: "stand-in", dimension: 768, pictures: async (some: readonly string[]) => some.map(vector), text: async (some: readonly string[]) => some.map(vector) };
-  registerMeaningTools({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool) } as never, { embedder: () => embedder });
+  registerMeaningTools({ on: () => undefined, registerTool: (tool: { name: string }) => tools.set(tool.name, tool) } as never, { embedder: () => embedder });
   const unit = { channel: "channel", series: "one", episode: "e0" };
   const measured = async (what: string, tool: string, params: object, runs = 5): Promise<any> => {
     const took: number[] = [], stalls: number[] = [];
@@ -59,6 +59,10 @@ try {
   await measured("similar, 50", "pva_find_similar_media", { id: hits[0].media.id, limit: 50 });
   const ids = Array.from({ length: Math.min(500, files) }, (_, k) => `held:series/one/episodes/e${k % 50}/assets/images/p${k}.source.json`);
   await measured(`the 50 most different of ${ids.length}`, "pva_pick_different_media", { ids, keep: 50 });
+  // Every file somewhere else: no picture is read again, every vector is copied.
+  renameSync(join(library, "channel", "series", "one"), join(library, "channel", "series", "two"));
+  unit.series = "two";
+  await measured("index, every file moved", "pva_index_media_meaning", {}, 1);
 } finally {
   rmSync(library, { recursive: true, force: true });
 }

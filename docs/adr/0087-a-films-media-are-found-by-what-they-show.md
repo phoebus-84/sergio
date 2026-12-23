@@ -104,13 +104,15 @@ finds nothing in two hundred clips that hold it.
   (`runtime-failed`), and the next need starts another. It is handed the few
   names of the environment a runtime needs and none of the parent's keys.
   Pictures and vectors cross as bytes: 0.3 ms there and back for four
-  pictures, 45 as JSON.
+  pictures, 45 as JSON. They cross pipes in frames of our own, not Node's
+  channel between processes, which throws past any handler at a broken
+  frame; what the child says that is no answer of its ends the child.
 - **What asks gives its thread back too**, every few milliseconds, as it reads
   and ranks, and as it verifies held files, which are hashed as they are read.
   It stays in the asking process: it is JavaScript and file reads, and it goes
   by the studio's own guards and records, which the model's process does not
   know. Holding the thread at most, at 1 500 and 10 000 held files: a find
-  7 and 21 ms (89 and 611 in one go), an index 6 and 19 (653 and 5 357)
+  7 and 21 ms (89 and 611 in one go), an index 6 and 19 (653 and 5 357), and one where all 10 000 had moved 15 (300)
   (`studio/agent/bench/meaning-stall.mts`).
 - **A person finds and indexes through the gateway**
   ([ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md)).

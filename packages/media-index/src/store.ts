@@ -244,21 +244,28 @@ export class Store {
       const lines: string[] = [];
       const vectors: Float32Array[] = [];
       let slots = this.head.slots;
-      for (const id of change.remove ?? []) if (rows.delete(id)) lines.push(lineOf({ drop: id }));
-      for (const { id, words, meta } of change.update ?? []) {
-        const row = rows.get(id);
-        if (!row) continue;
-        const next = { ...row, ...(words === undefined ? {} : { words }), ...(meta === undefined ? {} : { meta }) };
-        rows.set(id, next);
-        lines.push(lineOf(next));
-      }
-      for (const { vectors: own, ...item } of change.put ?? []) {
-        const row: Row = { ...item, slot: slots, sums: own.map((vector) => crc32(bytesOf(vector))) };
-        rows.set(item.id, row);
-        lines.push(lineOf(row));
-        vectors.push(...own);
-        slots += own.length;
-      }
+      await withPauses((function* () {
+        for (const id of change.remove ?? []) {
+          if (rows.delete(id)) lines.push(lineOf({ drop: id }));
+          if (lines.length % 64 === 0) yield;
+        }
+        for (const { id, words, meta } of change.update ?? []) {
+          const row = rows.get(id);
+          if (!row) continue;
+          const next = { ...row, ...(words === undefined ? {} : { words }), ...(meta === undefined ? {} : { meta }) };
+          rows.set(id, next);
+          lines.push(lineOf(next));
+          if (lines.length % 64 === 0) yield;
+        }
+        for (const { vectors: own, ...item } of change.put ?? []) {
+          const row: Row = { ...item, slot: slots, sums: own.map((vector) => crc32(bytesOf(vector))) };
+          rows.set(item.id, row);
+          lines.push(lineOf(row));
+          vectors.push(...own);
+          slots += own.length;
+          if (lines.length % 64 === 0) yield;
+        }
+      })());
       if (lines.length === 0 && now) return;
 
       const live = [...rows.values()].reduce((sum, row) => sum + row.at.length, 0);
@@ -300,11 +307,16 @@ export class Store {
       positions.forEach((position, k) => packed.set(block.subarray(position, position + this.dimension), k * this.dimension));
       offset = writeAt(vectorsFile(this.dir, generation), offset, [bytesOf(packed)]);
     });
-    for (const row of order) {
-      rows.set(row.id, { ...row, slot: slots });
-      slots += row.at.length;
-    }
-    const rowsBytes = writeAt(rowsFile(this.dir, generation), 0, [Buffer.from([...rows.values()].map(lineOf).join(""), "utf-8")]);
+    const lines: string[] = [];
+    await withPauses((function* () {
+      for (const row of order) {
+        const moved = { ...row, slot: slots };
+        rows.set(row.id, moved);
+        slots += row.at.length;
+        if (lines.push(lineOf(moved)) % 64 === 0) yield;
+      }
+    })());
+    const rowsBytes = writeAt(rowsFile(this.dir, generation), 0, [Buffer.from(lines.join(""), "utf-8")]);
     stillHeld();
     this.publish({ ...this.head, generation, slots, rowsBytes }, rows);
     sweep(this.dir, generation);

@@ -47,6 +47,7 @@ const FRAME_WIDTH = 448;
 /** Pictures embedded and written together: what a stop can lose. */
 const STILLS_TOGETHER = 8;
 const FRAMES_AT_ONCE = 4;
+const COPIES_TOGETHER = 128;
 
 /** Who asks: a film's or a channel's slug alone, or one of its units by its three names. */
 export interface MediaUnit {
@@ -364,17 +365,29 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     } else wanted.push({ source, instants, stamp });
   }
 
-  // What a copy has is taken from the copy before what left is let go.
-  const copies: NewItem<Meta>[] = [];
+  // What a copy has is taken from the copy before what left is let go, some at
+  // a time: a whole series moved is thousands. First those whose copy is itself
+  // about to become another file (two that changed places).
+  const copies: { entry: (typeof wanted)[number]; from: string; moments?: NewItem["moments"] }[] = [];
   const fresh: typeof wanted = [];
+  const changing = new Set(wanted.map(({ source }) => source.id));
   for (const entry of wanted) {
-    const copy = byStamp.get(entry.stamp);
-    if (copy) copies.push({ id: entry.source.id, stamp: entry.stamp, words: entry.source.words, meta: metaOf(entry.source), moments: await index.momentsOf(copy) });
-    else fresh.push(entry);
+    const from = byStamp.get(entry.stamp);
+    if (from === undefined) fresh.push(entry);
+    else copies.push({ entry, from, ...(changing.has(from) ? { moments: await index.momentsOf(from) } : {}) });
+  }
+  for (let at = 0; at < copies.length; at += COPIES_TOGETHER) {
+    stop();
+    const put: NewItem<Meta>[] = [];
+    for (const { entry: { source, stamp }, from, moments } of copies.slice(at, at + COPIES_TOGETHER)) {
+      put.push({ id: source.id, stamp, words: source.words, meta: metaOf(source), moments: moments ?? await index.momentsOf(from) });
+      await giveWay(signal);
+    }
+    await index.write({ put });
   }
   const here = new Set([...sources, ...problems].map(({ id }) => id));
   const gone = [...index.items()].map(({ id }) => id).filter((id) => !here.has(id));
-  await index.write({ put: copies, update, remove: gone });
+  await index.write({ update, remove: gone });
 
   let done = 0;
   let embedded = 0;
