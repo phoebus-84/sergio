@@ -156,6 +156,25 @@ function nestedRender(root: string, unit: UnitRef, quality: RenderQuality, refer
 }
 
 /**
+ * Why a render that is not fresh is not nested, not even in a preview: its
+ * unit's cut, or the one it was made of, shows a picture kept as a reference
+ * only (ADR-0095). It may be older than the record. Null when neither does.
+ */
+function keptIn(root: string, unit: UnitRef, pointer: RenderPointer, quality: RenderQuality, references: ReferenceLook): string | null {
+  const { cut } = readCut(root, unit);
+  let rendered: CutTimeline | null = null;
+  try {
+    rendered = JSON.parse(readFileSync(join(unitDir(root, unit), "output", `${pointer.renderId}.cut.json`), "utf-8")) as CutTimeline;
+  } catch { /* a render kept without the cut it was made of */ }
+  for (const one of [cut, rendered]) {
+    if (!Array.isArray(one?.tracks)) continue;
+    const problem = resolveCut(root, unit, one, { quality, references }).problems.find((p) => p.code === "reference-only");
+    if (problem) return problem.message;
+  }
+  return null;
+}
+
+/**
  * Resolve a unit's cut to the files it reads. Never throws for what is wrong
  * with the cut or its sources: every problem is in the result.
  */
@@ -189,6 +208,8 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
           children.push({ unit, slug, renderId: null, quality: null, fresh: false });
         } else {
           if (!render.fresh) add("unit-stale", path, `${what} "${slug}" changed since its render ${render.pointer.renderId}: render it again`, options.quality === "final" ? "error" : "warning");
+          const kept = render.fresh ? null : keptIn(root, unit, render.pointer, options.quality, references);
+          if (kept) add("reference-only", path, `${what} "${slug}": ${kept}`);
           const output = join(unitDir(root, unit), "output");
           resolved = { file: join(output, render.pointer.path), ...(render.pointer.mix ? { audioFile: join(output, render.pointer.mix) } : {}) };
           children.push({ unit, slug, renderId: render.pointer.renderId, quality: render.pointer.quality, fresh: render.fresh });

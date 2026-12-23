@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { createStills, PROVIDERS, type Stills } from "@av/reference-stills";
 import { FAKE_HOST, fakeFetch, fakePicture, fakeStills } from "@av/reference-stills/testing";
 import { createFilm, createScene, createShot } from "@studio/film";
-import { researchSources, validateResearch } from "@studio/contracts/src/research.mjs";
+import { placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
+import { referenceLook, researchSources, validateResearch } from "@studio/contracts/src/research.mjs";
 import { registerResearchTools } from "../src/research-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
 import { stepPerCall, withRunContext } from "../src/run-context.js";
@@ -163,7 +164,7 @@ describe("reference pictures", () => {
     expect((await run("pva_reference_pictures", { ...ref, query: "rain vail" })).details.references).toHaveLength(1);
     expect(existsSync(join(root, own, "references", "the-night-ferry-1975.png"))).toBe(false);
     await expect(run("pva_save_reference_picture", { ...ref, provider: "fake-stills", still: "ferry-2" })).rejects.toThrow(/kept already: the-night-ferry-1975/);
-    for (const [more, why] of [[{ use: "free" }, /somebody's film/], [{ director: "Me" }, /the provider says director/], [{ provider: "film-grab" }, /cannot be asked yet/]] as const) {
+    for (const [more, why] of [[{ use: "free" }, /person's to say/], [{ director: "Me" }, /the provider says director/], [{ provider: "film-grab" }, /cannot be asked yet/]] as const) {
       await expect(run("pva_save_reference_picture", { ...ref, provider: "fake-stills", still: "ferry-1", ...more })).rejects.toThrow(why);
     }
     expect(readdirSync(join(root, middle, "references"))).toHaveLength(2);
@@ -173,7 +174,7 @@ describe("reference pictures", () => {
   it("of a file of one's own, the person says the use, and the record says who did", async () => {
     const run = tools();
     const own = put("elsewhere/My Photo.png", fakePicture(800, 600, "mine"));
-    await expect(run("pva_save_reference_picture", { ...SHOT, file: own })).rejects.toThrow(/person's to say/);
+    await expect(run("pva_save_reference_picture", { ...SHOT, file: own }, "human")).rejects.toThrow(/say the file's use/);
     await run("pva_save_reference_picture", { ...SHOT, file: own, use: "free" }, "human");
     expect(json("tide/scenes/010-shore/shots/010-sky/references/my-photo.reference.json")).toMatchObject({ use: "free", useSetBy: "human", from: { kind: "own-file", originalName: "My Photo.png" } });
     expect(readFileSync(own)).toEqual(fakePicture(800, 600, "mine"));
@@ -186,25 +187,59 @@ describe("reference pictures", () => {
     expect((await run("pva_reference_pictures", { ...SHOT })).details.unrecorded).toEqual([]);
 
     // Its use is changed in its own record, and nowhere else.
-    await expect(run("pva_save_reference_picture", { ...SHOT, file: join(root, "tide/references/Frame 12.png"), use: "free" })).rejects.toThrow(/reference-only already: salt-road-1962/);
-    await run("pva_save_reference_picture", { channel: "tide", id: "salt-road-1962", file: "references/Frame 12.png", use: "free", replace: true }, "human");
-    expect(json("tide/references/salt-road-1962.reference.json")).toMatchObject({ use: "free", useSetBy: "human" });
+    await expect(run("pva_save_reference_picture", { ...SHOT, file: join(root, "tide/references/Frame 12.png"), use: "free" }, "human")).rejects.toThrow(/kept already: salt-road-1962|reference-only already: salt-road-1962/);
+    const freed = await run("pva_save_reference_picture", { channel: "tide", id: "salt-road-1962", use: "free", note: "mine after all", replace: true }, "human");
+    // What the call does not say stays.
+    expect(json("tide/references/salt-road-1962.reference.json")).toMatchObject({ use: "free", useSetBy: "human", note: "mine after all", addedBy: "agent", from: { title: "Salt Road", director: "Ivo Lenz", year: 1962, pageUrl: "https://example.org/salt", originalName: "Frame 12.png" } });
+    expect(freed.said).toMatch(/Free to use, as the person says/);
+    expect(freed.said).not.toMatch(/reference only/i);
     expect(existsSync(join(root, "tide/references/Frame 12.png"))).toBe(true);
   });
 
-  it("a provider's still is not made free by being given again as a file, from any level", async () => {
+  it("Sergio never says a picture is free, nor changes what a person said of one, and saves reference-only", async () => {
+    const run = tools();
+    const frame = put("elsewhere/frame.png", fakePicture(1280, 720, "a frame"));
+    for (const more of [{}, { title: "Salt Road" }]) await expect(run("pva_save_reference_picture", { ...SHOT, file: frame, use: "free", ...more })).rejects.toThrow(/person's to say, from the application's window/);
+    await run("pva_save_reference_picture", { ...SHOT, id: "kept", file: frame, title: "Salt Road", use: "reference-only", note: "the plain" }, "human");
+    const at = "tide/scenes/010-shore/shots/010-sky/references/kept.reference.json";
+    for (const params of [{ use: "free" }, { file: "references/kept.png", use: "free" }]) await expect(run("pva_save_reference_picture", { ...SHOT, id: "kept", replace: true, ...params })).rejects.toThrow(/person's to say/);
+    await run("pva_save_reference_picture", { ...SHOT, id: "kept", replace: true, tags: ["noon"], note: "" });
+    expect(json(at)).toMatchObject({ use: "reference-only", useSetBy: "human", tags: ["noon"], from: { title: "Salt Road" } });
+    expect(json(at)).not.toHaveProperty("note");
+    // One a person set free stays as they said, and Sergio does not take that back either.
+    await run("pva_save_reference_picture", { ...SHOT, id: "kept", replace: true, use: "free" }, "human");
+    await expect(run("pva_save_reference_picture", { ...SHOT, id: "kept", replace: true, use: "reference-only" })).rejects.toThrow(/person's to say/);
+    await run("pva_save_reference_picture", { ...SHOT, id: "kept", replace: true, note: "again" });
+    expect(json(at)).toMatchObject({ use: "free", useSetBy: "human", note: "again" });
+    // Said nothing of its use, what Sergio saves is reference-only.
+    await run("pva_save_reference_picture", { channel: "lessons", id: "mine", file: put("elsewhere/other.png", fakePicture(10, 10, "other")) });
+    expect(json("lessons/references/mine.reference.json")).toMatchObject({ use: "reference-only", useSetBy: "agent" });
+  });
+
+  it("a provider's still stays reference-only, by whoever and however it is given again, whatever its record says since", async () => {
     const run = tools();
     await run("pva_save_reference_picture", { ...SHOT, provider: "fake-stills", still: "ferry-1" });
-    const still = join(root, "tide/scenes/010-shore/shots/010-sky/references/the-night-ferry-1975.png");
-    await expect(run("pva_save_reference_picture", { channel: "tide", file: still, use: "free" })).rejects.toThrow(/saved from fake-stills.*whoever asks/);
-    await expect(run("pva_save_reference_picture", { ...SHOT, id: "the-night-ferry-1975", file: "references/the-night-ferry-1975.png", use: "free", replace: true })).rejects.toThrow(/whoever asks/);
+    const folder = "tide/scenes/010-shore/shots/010-sky/references";
+    const still = join(root, folder, "the-night-ferry-1975.png");
+    const copy = put("tide/assets/copy.png", readFileSync(still));
+    const again = { ...SHOT, id: "the-night-ferry-1975", replace: true };
+    for (const params of [
+      { channel: "tide", file: copy, use: "free" }, { ...again, use: "free" }, { ...again, file: "references/the-night-ferry-1975.png", use: "free" },
+      // Its record is not made another picture's, which would leave this one with none.
+      { ...again, file: put("elsewhere/other.png", fakePicture(10, 10, "other")), use: "free" }, { ...again, provider: "fake-stills", still: "ferry-2" }, { ...again, title: "Mine" },
+    ]) await expect(run("pva_save_reference_picture", params, "human"), JSON.stringify(params)).rejects.toThrow(/whoever asks|not which picture it is of|the provider said/);
+    // Its record gone, by the person's own hand, the still is the provider's all the same.
+    const history = { origin: "human" as const };
+    await placeOutputs(join(root, folder, ".."), [], history, { remove: ["references/the-night-ferry-1975.reference.json"] });
+    await expect(run("pva_save_reference_picture", { channel: "tide", file: copy, use: "free" }, "human")).rejects.toThrow(/saved from fake-stills.*whatever its record says since/);
+    expect(referenceLook(root, "tide").refusal(copy)).toMatch(/The Night Ferry/);
   });
 
   it("refuses what is no picture, what is not there, and what is said twice or by halves", async () => {
     const run = tools();
     const text = put("elsewhere/secret.png", "not a picture");
     for (const [params, why] of [
-      [{ file: text, use: "free" }, /is not a picture/], [{ file: join(root, "none.png"), use: "free" }, /no file/], [{ file: "../../../../../elsewhere/secret.png", use: "free" }, /outside|escapes/],
+      [{ file: text, use: "reference-only" }, /is not a picture/], [{ file: join(root, "none.png"), use: "reference-only" }, /no file/], [{ file: "../../../../../elsewhere/secret.png", use: "reference-only" }, /outside|escapes/],
       [{}, /say what to save/], [{ provider: "fake-stills" }, /its provider and its id/], [{ provider: "fake-stills", still: "ferry-1", file: text }, /say what to save/],
       [{ file: text, use: "reference-only", director: "X" }, /say its title too/],
     ] as const) await expect(run("pva_save_reference_picture", { ...EPISODE, ...params })).rejects.toThrow(why);

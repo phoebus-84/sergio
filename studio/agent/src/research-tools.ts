@@ -26,7 +26,7 @@ import { sizeOf } from "@av/archive-media";
 import { createStills, stillExtension, type Still, type Stills } from "@av/reference-stills";
 import {
   REFERENCES_DIR, REFERENCE_USES, SOURCE_TYPES, citationsRead, describeReference, isResearchId, projectReferences, referenceRecordPath, researchIdFrom,
-  researchLevel, researchReferences, researchSources, sourceRecordPath, validateResearch,
+  researchLevel, researchReferences, researchSources, sourceRecordPath, stillsOfProviders, validateResearch,
   type Level, type ReferencePicture, type ReferenceUse, type ResearchLevel, type ResearchSource, type SourceType,
 } from "@studio/contracts/src/research.mjs";
 import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
@@ -81,11 +81,11 @@ const matches = (query: string | undefined, said: readonly (string | number | un
 };
 
 /** Put a record, and what comes with it, in its level: what was there is kept, and the file is held to what was read. */
-async function keepRecord(root: string, level: ResearchLevel, definition: string, path: string, record: object, before: Buffer | null, files: Output[] = [], remove: string[] = []): Promise<void> {
+async function keepRecord(root: string, level: ResearchLevel, definition: string, path: string, record: object, before: Buffer | null, files: Output[] = []): Promise<void> {
   const problems = validateResearch(definition, record);
   if (problems.length > 0) throw new Error(`it would not hold as a ${definition}: ${problems.slice(0, 5).map((p) => `${p.path} ${p.message}`).join("; ")}`);
   const at = (name: string) => join(level.dir, name);
-  await putInUnit(root, level.dir, [...files.map((file) => ({ ...file, path: at(file.path) })), { path: at(path), content: jsonText(record), expected: before === null ? null : revisionOf(before) }], { remove: remove.map(at) });
+  await putInUnit(root, level.dir, [...files.map((file) => ({ ...file, path: at(file.path) })), { path: at(path), content: jsonText(record), expected: before === null ? null : revisionOf(before) }]);
 }
 
 /** The record a level has under an id, as it is on the disk; null when it has none. */
@@ -279,14 +279,14 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
     label: "Save Reference Picture",
     description:
       "Keep a picture to look at in the level's references/, with a record of where it comes from. Either a still pva_search_reference_pictures found (`provider` and `still`), " +
-      "which is always reference-only; or a file of the person's own (`file`), whose `use` the person says: reference-only, or free to use as material. " +
+      "which is always reference-only; or a file (`file`), reference-only too, unless the person themselves, from the application, says it is theirs and free to use. " +
       "A frame of a film the person saved by hand is given with its film's title and credits. A reference-only picture is refused wherever it would become part of a production: footage, a cut, a timeline, a model's input. $0.",
     parameters: Type.Object({
       ...KEPT_AT,
       provider: Type.Optional(Type.String({ description: "The still's provider, as the search gave it" })),
       still: Type.Optional(Type.String({ description: "The still's id, exactly as the search gave it" })),
       file: Type.Optional(Type.String({ description: "Instead of a still: a picture, by its path in the level (one already in references/ stays where it is), or by its full path on this machine, from where it is copied" })),
-      use: Type.Optional(StringEnum([...REFERENCE_USES], { description: "Of a file, required, and the person's to say: reference-only, never material; free, a picture of their own that may be used" })),
+      use: Type.Optional(StringEnum([...REFERENCE_USES], { description: "Of a file. reference-only: never material; what Sergio saves is always so. free: a picture of the person's own that may be used, which only the person says, from the application, and they say one of the two" })),
       title: Type.Optional(Type.String({ description: "Of a file that is a frame of a film: that film's title" })),
       director: Type.Optional(Type.String({ description: "With title: who directed it" })),
       cinematographer: Type.Optional(Type.String({ description: "With title: who photographed it" })),
@@ -296,36 +296,35 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
       tags: Type.Optional(Type.Array(Type.String(), { description: "Words to find it by" })),
       terms: Type.Optional(Type.String({ description: "Of a file: whose it is, or its terms, as known" })),
       id: Type.Optional(Type.String({ description: "Its id, lowercase words joined by hyphens: also the picture's name. Left out: made from the film and its year, or the file's name" })),
-      replace: Type.Optional(Type.Boolean({ description: "Put this picture and record in the place of those of that id" })),
+      replace: Type.Optional(Type.Boolean({ description: "Change what the record of that id says, and never which picture it is of: what is given takes the place of what it said, an empty text takes it away, the rest stays. file is not needed. Only a person changes its use" })),
     }),
     async execute(_id, params) {
       const root = libraryRoot();
       const level = levelOf(root, params);
       const fromProvider = params.provider !== undefined || params.still !== undefined;
+      const by = runBy().origin;
+      if (by !== "human" && params.use === "free") throw new Error(PERSONS_WORD);
+      if (params.replace === true) return changeRecord(root, level, params, by);
       if (fromProvider === (params.file !== undefined)) throw new Error("say what to save: a still (provider and still, as the search gave them), or a file");
       const { references } = researchReferences(root, level.at);
       const taken = new Map(references.map((found) => [found.reference.id, found.at]));
-      const replace = params.replace === true;
-      const by = runBy().origin;
       const about = given({ note: params.note?.trim() || undefined, tags: params.tags?.length ? [...new Set(params.tags)] : undefined });
 
       /** The record, and the picture beside it, once it is known what it is. */
       const keep = async (id: string, picture: { bytes: number; hash: string; mime: string; width: number; height: number }, place: { path: string } & Partial<Output>, more: Pick<ReferencePicture, "use" | "useSetBy" | "from"> & { terms?: string }) => {
         const path = referenceRecordPath(id);
-        const before = await recordAt(level, path);
-        if (before && !replace) throw new Error(`${labelOf(level.at)}/${path} is there already and cannot be read as a reference: mend it, or choose another id`);
-        const old = references.find((found) => found.reference.id === id)?.reference.file.path;
+        if (await recordAt(level, path)) throw new Error(`${labelOf(level.at)}/${path} is there already and cannot be read as a reference: mend it, or choose another id`);
         const isNew = place.content !== undefined || place.temporary !== undefined;
-        if (isNew && old !== place.path && existsSync(join(level.dir, place.path))) throw new Error(`${labelOf(level.at)}/${place.path} is there already: choose another id`);
+        if (isNew && existsSync(join(level.dir, place.path))) throw new Error(`${labelOf(level.at)}/${place.path} is there already: choose another id`);
         const record: ReferencePicture = {
           apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id, use: more.use, useSetBy: more.useSetBy,
           file: { path: place.path, hash: picture.hash, bytes: picture.bytes, mime: picture.mime, width: picture.width, height: picture.height },
           from: more.from, ...(more.terms ? { terms: more.terms } : {}), ...about, addedAt: new Date().toISOString(), addedBy: by,
         };
-        await keepRecord(root, level, "ReferencePicture", path, record, before, isNew ? [place as Output] : [], old && old !== place.path && isNew ? [old] : []);
+        await keepRecord(root, level, "ReferencePicture", path, record, null, isNew ? [place as Output] : []);
         const shown = `${labelOf(level.at)}/${place.path}`;
         return answer(`✅ ${shown} (${picture.width}×${picture.height}): ${describeReference(record)}\n` +
-          (record.use === "reference-only" ? "Reference only: look at it, never use it as material" : "Free to use, as the person says") + `. Record ${path}`, { at: level.at, path, reference: record });
+          `${usedAs(record)}. Record ${path}`, { at: level.at, path, reference: record });
       };
 
       if (fromProvider) {
@@ -336,9 +335,9 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
         return withStaging(level.dir, async (staging) => {
           const saved = await stills().save(params.provider!, params.still!, { dir: staging, name: "still" });
           const { film, pageUrl, terms } = saved.still;
-          const known = references.find((found) => found.reference.file.hash === saved.hash && found.reference.id !== params.id);
+          const known = references.find((found) => found.reference.file.hash === saved.hash);
           if (known) throw new Error(`that still is kept already: ${known.reference.id}, of the ${known.at.level} ${labelOf(known.at)}`);
-          const id = idFor(params.id, [film.title, film.year], taken, level, replace, "pva_save_reference_picture");
+          const id = idFor(params.id, [film.title, film.year], taken, level, false, "pva_save_reference_picture");
           return keep(id, saved, { path: `${REFERENCES_DIR}/${id}${stillExtension(saved.mime)}`, temporary: saved.file }, {
             use: "reference-only", useSetBy: "engine", ...(terms ? { terms } : {}),
             from: { kind: "film", ...film, pageUrl, provider: saved.still.provider, itemId: saved.still.id },
@@ -347,7 +346,8 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
       }
 
       const file = params.file!;
-      if (params.use === undefined) throw new Error("say the file's use, which is the person's to say: reference-only (never material), or free (theirs to use)");
+      if (by === "human" && params.use === undefined) throw new Error("say the file's use: reference-only (never material), or free (yours to use)");
+      const use: ReferenceUse = by === "human" ? params.use! : "reference-only";
       if (!params.title && (params.director || params.cinematographer || params.year)) throw new Error("a director, a cinematographer or a year is a film's: say its title too");
       let full = file;
       if (!isAbsolute(file)) {
@@ -362,15 +362,15 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
       const size = sizeOf(bytes);
       if (!size) throw new Error(`${file} is not a picture that can be read (PNG, JPEG, WebP, GIF, TIFF)`);
       const hash = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-      if (params.use === "free") refuseSetFree(root, level.at, hash, replace ? params.id : undefined);
-      const known = references.find((found) => found.reference.file.hash === hash && found.reference.id !== params.id);
+      if (use === "free") refuseSetFree(root, level.at, hash, undefined);
+      const known = references.find((found) => found.reference.file.hash === hash);
       if (known) throw new Error(`that picture is kept already: ${known.reference.id}, of the ${known.at.level} ${labelOf(known.at)}. Change its record with id and replace`);
       const originalName = basename(file);
-      const id = idFor(params.id, params.title ? [params.title, params.year] : [originalName.slice(0, originalName.length - extname(originalName).length)], taken, level, replace, "pva_save_reference_picture");
+      const id = idFor(params.id, params.title ? [params.title, params.year] : [originalName.slice(0, originalName.length - extname(originalName).length)], taken, level, false, "pva_save_reference_picture");
       // One already among the level's references stays under its own name; any other is copied there under the id.
       const inPlace = !isAbsolute(file) && dirname(join(level.dir, file)) === join(level.dir, REFERENCES_DIR);
       return keep(id, { bytes: bytes.length, hash, ...size }, inPlace ? { path: `${REFERENCES_DIR}/${originalName}` } : { path: `${REFERENCES_DIR}/${id}${stillExtension(size.mime)}`, content: bytes }, {
-        use: params.use as ReferenceUse, useSetBy: by, ...(params.terms?.trim() ? { terms: params.terms.trim() } : {}),
+        use, useSetBy: by, ...(params.terms?.trim() ? { terms: params.terms.trim() } : {}),
         from: {
           ...(params.title ? { kind: "film" as const, title: params.title, ...given({ director: params.director, cinematographer: params.cinematographer, year: params.year }) } : { kind: "own-file" as const }),
           ...(params.page ? { pageUrl: params.page.trim() } : {}), originalName,
@@ -412,16 +412,61 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
 }
 
 /**
- * A picture is not made free by being given again: a still a provider gave
- * stays what it is, wherever in the project its record is, and one a person
- * kept as a reference only is changed in its own record (`replacing`).
+ * A picture is not made free by being given again: a provider's still stays
+ * what it is, whatever became of its record, and one a person kept as a
+ * reference only is changed in its own record (`replacing`).
  */
 function refuseSetFree(root: string, { channel, ...rest }: Level, hash: string, replacing: string | undefined): void {
+  const still = stillsOfProviders(root, channel).find((one) => one.hash === hash);
+  if (still) throw new Error(`that picture is a still saved from ${still.reference.from.provider} (${still.id}): it is reference-only, whoever asks and whatever its record says since`);
   for (const { at, reference } of projectReferences(root, channel)) {
-    if (reference.file.hash !== hash) continue;
-    if (reference.from.provider !== undefined) throw new Error(`that picture is a still saved from ${reference.from.provider} (${reference.id}): it is reference-only, whoever asks`);
-    if (reference.use === "reference-only" && !(reference.id === replacing && labelOf(at) === labelOf({ channel, ...rest }))) {
-      throw new Error(`that picture is kept as reference-only already: ${reference.id}, of the ${at.level} ${labelOf(at)}. If it is the person's to use, change that record, with its id and replace`);
+    if (reference.file.hash === hash && reference.use === "reference-only" && !(reference.id === replacing && labelOf(at) === labelOf({ channel, ...rest }))) {
+      throw new Error(`that picture is kept as reference-only already: ${reference.id}, of the ${at.level} ${labelOf(at)}. If it is the person's to use, they change that record, with its id and replace`);
     }
   }
 }
+
+interface RecordChange {
+  id?: string; provider?: string; still?: string; file?: string; use?: ReferenceUse; title?: string; director?: string; cinematographer?: string; year?: number;
+  page?: string; note?: string; tags?: string[]; terms?: string;
+}
+
+/** Change what a reference picture's record says: never which picture it is of, and its use only by a person. What is not given stays. */
+async function changeRecord(root: string, level: ResearchLevel, params: RecordChange, by: "human" | "agent") {
+  const { references } = researchReferences(root, level.at);
+  const id = idFor(params.id, [], new Map(references.map((found) => [found.reference.id, found.at])), level, true, "pva_save_reference_picture");
+  const { path, reference: old } = references.find((found) => found.reference.id === id)!;
+  const another = `replace changes what the record of ${id} says, not which picture it is of: save another picture under an id of its own`;
+  if (params.provider !== undefined || params.still !== undefined) throw new Error(another);
+  if (params.file !== undefined) {
+    const file = isAbsolute(params.file) ? params.file : (await guardPath(level.dir, params.file, `the ${level.at.level}`)).resolved;
+    const bytes = file ? await readFile(file).catch(() => null) : null;
+    if (!bytes) throw new Error(`there is no file ${params.file}`);
+    if (`sha256:${createHash("sha256").update(bytes).digest("hex")}` !== old.file.hash) throw new Error(another);
+  }
+  if (params.use !== undefined && params.use !== old.use) {
+    if (by !== "human") throw new Error(PERSONS_WORD);
+    if (params.use === "free") refuseSetFree(root, level.at, old.file.hash, id);
+  }
+  const credits = given({ title: params.title, director: params.director, cinematographer: params.cinematographer, year: params.year, pageUrl: params.page });
+  if (old.from.provider !== undefined && (Object.keys(credits).length > 0 || params.terms !== undefined)) throw new Error("the provider said that still's credits, page and terms: they stay as it said them");
+  /** What is given over what was there; an empty text takes it away. */
+  const over = <T extends object>(before: T, change: object): T => Object.fromEntries(Object.entries({ ...before, ...change }).filter(([, value]) => value !== "" && !(Array.isArray(value) && value.length === 0))) as T;
+  const from = over(old.from, credits);
+  if (from.provider === undefined) from.kind = from.title ? "film" : "own-file";
+  if (from.kind === "own-file" && (from.director || from.cinematographer || from.year)) throw new Error("a director, a cinematographer or a year is a film's: say its title too");
+  const record: ReferencePicture = {
+    ...over(old, given({ note: params.note?.trim(), terms: params.terms?.trim(), tags: params.tags && [...new Set(params.tags)] })), from,
+    ...(params.use !== undefined && by === "human" && old.from.provider === undefined ? { use: params.use, useSetBy: by } : {}),
+  };
+  const before = await recordAt(level, path);
+  if (!before) throw new Error(`${labelOf(level.at)}/${path} is gone: look again`);
+  await keepRecord(root, level, "ReferencePicture", path, record, before);
+  return answer(`✅ ${labelOf(level.at)}/${path}: ${describeReference(record)}. ${usedAs(record)}`, { at: level.at, path, reference: record });
+}
+
+/** What a picture's use means, for whoever reads the answer. */
+const usedAs = ({ use }: ReferencePicture): string => (use === "reference-only" ? "Reference only: look at it, never use it as material" : "Free to use, as the person says");
+
+/** Said to Sergio when it would say what only a person does. */
+const PERSONS_WORD = "whether a picture may be used is a person's to say, from the application's window: what Sergio saves is always reference-only. Save it so, and tell them they can set it free";

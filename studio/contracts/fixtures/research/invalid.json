@@ -306,6 +306,30 @@
       ],
       "addedAt": "2026-01-10T10:00:00Z",
       "addedBy": "human"
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ReferencePicture",
+      "id": "night-ferry",
+      "use": "free",
+      "useSetBy": "agent",
+      "file": {
+        "path": "references/night-ferry.jpg",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1200,
+        "mime": "image/jpeg",
+        "width": 1920,
+        "height": 1080
+      },
+      "from": {
+        "kind": "own-file",
+        "originalName": "IMG_1.jpg"
+      },
+      "tags": [
+        "night"
+      ],
+      "addedAt": "2026-01-10T10:00:00Z",
+      "addedBy": "human"
     }
   ]
 }

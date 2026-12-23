@@ -192,9 +192,9 @@ const CASES: Record<string, Case> = {
     again: { params: { id: "harbour", title: "The harbour, again", excerpt: "Twice a day.", replace: true } },
   },
   pva_save_reference_picture: {
-    on: EVERY, seed: all(bring("picture.png", "assets/images/p.png"), (dir) => writeFileSync(join(dir, "assets/images/q.png"), Buffer.concat([readFileSync(join(media, "picture.png")), Buffer.from("q")]))),
-    params: { id: "night", file: "assets/images/p.png", use: "free", note: "the light" },
-    again: { params: { id: "night", file: "assets/images/q.png", use: "reference-only", title: "A made-up film", replace: true } },
+    on: EVERY, seed: bring("picture.png", "assets/images/p.png"),
+    params: { id: "night", file: "assets/images/p.png", use: "reference-only", note: "the light" },
+    again: { params: { id: "night", title: "A made-up film", replace: true } },
   },
   pva_edit_audio: {
     on: EVERY, seed: bring("line.wav", "assets/sounds/tone.wav"), params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }] } },

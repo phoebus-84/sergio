@@ -26,7 +26,7 @@ import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { STAGING_DIR } from "./engine-records.mjs";
 import { entryLockIn, placeIn, recordTouched } from "./file-place.mjs";
 import { revisionOfFile } from "./file-revisions.mjs";
-import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER } from "./layout.mjs";
+import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER, WORKSPACE_DIR } from "./layout.mjs";
 import { LOCK_TTL_MS, readLock, renewLock, takeLock } from "./lock-file.mjs";
 import { keepRecovered } from "./recovered.mjs";
 import { isStepId, newStepId } from "./step-id.mjs";
@@ -41,6 +41,9 @@ const isFilm = (dir) => {
     return false;
   }
 };
+
+/** The folders that tell a channel from a folder of work of no library. */
+const OF_A_CHANNEL = [SERIES_CONTAINER, "sources", "references", "research", WORKSPACE_DIR];
 
 const isFolder = (dir) => {
   try {
@@ -65,9 +68,9 @@ export function whereUnitIs(dir) {
   if (name(1) === SCENES_CONTAINER && isFilm(up(2))) return { root: up(3), unit: { channel: name(2), series: name(0), episode: SELF } };
   if (isFilm(at)) return { root: up(1), unit: { channel: name(0), series: SELF, episode: SELF } };
   if (name(1) === "sources") return { root: up(3), unit: null };
-  // A series, and a channel that has one: in their library all the same, whose locks their files are held by.
+  // A series, and a channel, told by any folder a channel has: in their library all the same, whose locks their files are held by.
   if (name(1) === SERIES_CONTAINER) return { root: up(3), unit: null };
-  if (isFolder(path.join(at, SERIES_CONTAINER))) return { root: up(1), unit: null };
+  if (OF_A_CHANNEL.some((folder) => isFolder(path.join(at, folder)))) return { root: up(1), unit: null };
   return { root: at, unit: null };
 }
 

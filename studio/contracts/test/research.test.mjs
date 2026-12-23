@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import {
   citationsRead, levelsSeen, levelsUnder, projectOf, readCitations, referenceById, referenceLook, referenceRecordPath, researchIdFrom, researchReferences,
-  researchSources, sourceRecordPath, validateResearch, isResearchId,
+  researchSources, sourceRecordPath, stillsOfProviders, validateResearch, isResearchId,
 } from "../src/research.mjs";
 import { inventory } from "../src/source-pins.mjs";
 import { placeOutputs } from "../src/unit-outputs.mjs";
@@ -169,9 +169,60 @@ test("a reference-only picture is found by its record, and by its bytes anywhere
   // Reached through a link, it is the same picture.
   fs.symlinkSync(path.join(at.shot, "references/ferry.jpg"), path.join(at.film, "assets/images/link.jpg"));
   assert.ok(referenceLook(at.root, "tide").refusal(path.join(at.film, "assets/images/link.jpg")));
-  // A record that cannot be read lets nothing through.
+  // A record that cannot be read lets nothing through (more below).
   put(at.shot, referenceRecordPath("ferry"), "{");
-  assert.match(referenceLook(at.root, "tide").refusal(path.join(at.shot, "references/ferry.jpg")), /record cannot be read/);
+  assert.match(referenceLook(at.root, "tide").refusal(path.join(at.shot, "references/ferry.jpg")), /cannot be used: the record tide\/010-shore\/010-sky\/references\/ferry\.reference\.json cannot be read/);
+});
+
+test("while a record of the project cannot be read, no picture passes but one a person said is free, and the refusal says which record to mend", (t) => {
+  const at = library(t);
+  const still = Buffer.from("a frame");
+  put(at.film, "references/Frame 12.png", still);
+  put(at.film, referenceRecordPath("xf"), "{");
+  const copy = put(at.shot, "assets/copy.png", still);
+  const plain = put(at.shot, "assets/drawn.jpg", "drawn");
+  const disguised = put(at.shot, "assets/clip.mp4", Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), still]));
+  const sound = put(at.shot, "assets/tone.wav", "RIFF....WAVE");
+  const own = Buffer.from("mine");
+  put(at.scene, "references/mine.jpg", own);
+  put(at.scene, referenceRecordPath("mine"), reference("mine", own, { use: "free", from: { kind: "own-file" } }));
+  const look = referenceLook(at.root, "tide");
+  for (const file of [path.join(at.film, "references/Frame 12.png"), copy, plain, disguised]) {
+    assert.match(look.refusal(file) ?? "", /cannot be used: the record tide\/references\/xf\.reference\.json cannot be read.*Mend that record/, file);
+    assert.equal(look.reference(file), null);
+  }
+  for (const file of [sound, path.join(at.scene, "references/mine.jpg"), put(at.shot, "assets/mine-again.jpg", own)]) assert.equal(look.refusal(file), null, file);
+  // One that is not a ReferencePicture any more is as unreadable: "free" by no person among them.
+  put(at.film, referenceRecordPath("xf"), reference("xf", still, { use: "free", useSetBy: "agent" }));
+  assert.match(referenceLook(at.root, "tide").refusal(copy), /xf\.reference\.json is not a ReferencePicture/);
+  put(at.film, referenceRecordPath("xf"), reference("xf", still));
+  assert.match(referenceLook(at.root, "tide").refusal(copy), /reference only/);
+  assert.equal(referenceLook(at.root, "tide").refusal(plain), null);
+});
+
+test("of two records of one picture the stricter holds, though the picture was edited since", (t) => {
+  const at = library(t);
+  put(at.film, "references/ferry.jpg", "edited");
+  put(at.film, referenceRecordPath("a-first"), { ...reference("a-first", Buffer.from("before")), file: { ...reference("x", Buffer.from("before")).file, path: "references/ferry.jpg" } });
+  put(at.film, referenceRecordPath("z-second"), { ...reference("z-second", Buffer.from("edited"), { use: "free" }), file: { ...reference("x", Buffer.from("edited")).file, path: "references/ferry.jpg" } });
+  assert.ok(referenceLook(at.root, "tide").refusal(path.join(at.film, "references/ferry.jpg")));
+});
+
+test("the bytes a provider gave stay reference-only whatever its record says later, gone or changed", async (t) => {
+  const at = library(t);
+  for (const [dir, project] of [[at.shot, "tide"], [at.series, "lessons"]]) {
+    const still = Buffer.from(`a provider's frame in ${project}`);
+    const from = { kind: "film", title: "A made-up film", provider: "made-up", itemId: "1", pageUrl: "https://example.org/1" };
+    const given = reference("ferry", still, { useSetBy: "engine", from });
+    await placeOutputs(dir, [{ path: referenceRecordPath("ferry"), content: JSON.stringify(given) }]);
+    const copy = put(path.join(at.root, project), "assets/copy.jpg", still);
+    assert.ok(referenceLook(at.root, project).refusal(copy));
+    await placeOutputs(dir, [{ path: referenceRecordPath("ferry"), content: JSON.stringify(reference("ferry", Buffer.from("another"), { use: "free", from: { kind: "own-file" } })) }], { origin: "human" });
+    assert.match(referenceLook(at.root, project).refusal(copy) ?? "", /a frame of «A made-up film»/);
+    await placeOutputs(dir, [], { origin: "human" }, { remove: [referenceRecordPath("ferry")] });
+    assert.match(referenceLook(at.root, project).refusal(copy) ?? "", /a frame of «A made-up film»/);
+    assert.deepEqual(stillsOfProviders(at.root, project).map((one) => one.hash), [given.file.hash]);
+  }
 });
 
 test("a reference is named by its id from below, the nearest first; one that cannot be read is no other's", (t) => {

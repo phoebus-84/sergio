@@ -32,7 +32,7 @@
         "addedBy": { "$ref": "#/$defs/Who" }
       }
     },
-    "ReferenceUse": { "enum": ["reference-only", "free"], "description": "reference-only: kept for study, never material: whatever would make it part of a production refuses it. free: a picture of one's own, which may be used." },
+    "ReferenceUse": { "enum": ["reference-only", "free"], "description": "reference-only: kept for study, never material: whatever would make it part of a production refuses it. free: a picture of one's own, which may be used; only a person says so." },
     "ReferencePicture": {
       "type": "object",
       "additionalProperties": false,
@@ -86,7 +86,8 @@
           "if": { "properties": { "from": { "required": ["provider"] } } },
           "then": { "properties": { "use": { "const": "reference-only" }, "useSetBy": { "const": "engine" }, "from": { "required": ["itemId", "pageUrl"] } } },
           "else": { "properties": { "useSetBy": { "$ref": "#/$defs/Who" } } }
-        }
+        },
+        { "if": { "properties": { "use": { "const": "free" } } }, "then": { "properties": { "useSetBy": { "const": "human" } } } }
       ]
     },
     "Level": {

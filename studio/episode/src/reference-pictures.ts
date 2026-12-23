@@ -3,7 +3,7 @@
 // them, and in the timeline its picture is rendered from.
 
 import { existsSync, readdirSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { projectOf, referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import type { BuildProblem } from "./edit-timeline-builder.js";
 
@@ -12,6 +12,9 @@ export function lookIn(dir: string): ReferenceLook {
   const at = projectOf(resolve(dir));
   return referenceLook(at?.root ?? dir, at?.project);
 }
+
+/** The same for all of a channel or a film, by its folder: whatever is in it yet. */
+export const lookOf = (projectDir: string): ReferenceLook => referenceLook(dirname(resolve(projectDir)), basename(resolve(projectDir)));
 
 /** The files under a workspace's `assets/` that are pictures kept as a reference only: each with why it is no asset. */
 export function checkReferences(workspaceDir: string): { ok: boolean; problems: { path: string; message: string }[] } {

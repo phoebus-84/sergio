@@ -43,6 +43,8 @@ export declare function readCitations(text: string, known?: (id: string) => bool
 /** What one text cites (`path`, held inside the level by the caller), who cites one source (`id`), or what a level's texts cite. Throws RangeError for what cannot be asked. */
 export declare function citationsRead(root: string, ref: ResearchRef, asked?: { path?: string | undefined; id?: string | undefined }): Promise<CitationsRead>;
 
+/** The stills a provider ever gave a project, by their bytes: from its records as they are and, by the history of each, as they were. */
+export declare function stillsOfProviders(root: string, project: string): { at: Level; id: string; hash: string; bytes: number; reference: ReferencePicture }[];
 /** What a record says a picture is, in a few words. */
 export declare function describeReference(record: ReferencePicture): string;
 

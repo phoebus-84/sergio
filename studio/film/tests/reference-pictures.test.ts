@@ -104,6 +104,31 @@ describe("a picture kept as a reference only", () => {
     expect((await checkUnitCut(root, shot)).filter((p) => p.code === "reference-only")).toEqual([]);
   });
 
+  it("is in no preview either, by an older render of a shot made before the record was", async () => {
+    // A render that was there: its video, its pointer and the cut it was made of.
+    const output = join(shotDir(), "output");
+    mkdirSync(output, { recursive: true });
+    const picture = copyTo(keep(film()), join(shotDir(), "assets", "images", "take.png"));
+    rmSync(join(film(), referenceRecordPath("ferry")));
+    writeCut(root, shot, cutOf({ path: "assets/images/take.png" }));
+    writeFileSync(join(output, "final-1.mp4"), "an older render");
+    writeFileSync(join(output, "final-1.cut.json"), JSON.stringify(readCut(root, shot).cut));
+    writeFileSync(join(output, "current.json"), JSON.stringify({ renderId: "final-1", path: "final-1.mp4", fingerprint: "older", frames: 24, durationSeconds: 1, createdAt: "2026-01-01T00:00:00Z" }));
+    const scene = sceneUnit("tide", "010-shore");
+    writeCut(root, scene, { ...cutOf({ path: "x" }), unit: scene, tracks: [{ id: "v1", kind: "video", role: "picture", clips: [{ id: "sky", source: { unit: "010-sky" }, at: 0, duration: 24 }] }] } as unknown as CutTimeline);
+    expect((await checkUnitCut(root, scene, "preview")).filter((p) => p.severity === "error" && p.code === "reference-only")).toEqual([]);
+    keep(film());
+    const refused = expect.objectContaining({ code: "reference-only", severity: "error", message: expect.stringMatching(SENTENCE) });
+    expect(await checkUnitCut(root, scene, "preview")).toContainEqual(refused);
+    await expect(renderUnit(root, scene, { quality: "preview", cascade: false })).rejects.toThrow(SENTENCE);
+    // Taken out of the shot's cut since, it is in that render still.
+    writeFileSync(picture, "another picture");
+    expect(await checkUnitCut(root, scene, "preview")).not.toContainEqual(refused);
+    copyTo(join(film(), "references", "ferry.png"), join(shotDir(), "assets", "images", "old.png"));
+    writeFileSync(join(output, "final-1.cut.json"), JSON.stringify(cutOf({ path: "assets/images/old.png" })));
+    expect(await checkUnitCut(root, scene, "preview")).toContainEqual(refused);
+  });
+
   it("is refused at every level of the film, wherever in it the record is", () => {
     copyTo(keep(shotDir()), join(film(), "assets", "images", "a.png"));
     copyTo(keep(shotDir()), join(film(), "scenes", "010-shore", "assets", "images", "a.png"));

@@ -6,7 +6,7 @@ import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs
 import { readProvenance } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, hashingAsItReads, hashingAtOnce, verifiedMedia, verifyingMedia, type MediaRules } from "./media-integrity.js";
 import { newMediaName, publishMedia } from "./media-output.js";
-import { lookIn } from "./reference-pictures.js";
+import { lookOf } from "./reference-pictures.js";
 
 export interface LocalMediaHit { workspace: string; recordPath: string; record: MediaProvenance }
 /** Search canonical records, never following symlinks or advertising broken provenance. */
@@ -20,7 +20,7 @@ export function findLocalMediaAsItReads(channelDir: string, query = "", limit = 
 function* findingLocalMedia(channelDir: string, query: string, limit: number): Generator<string | undefined, LocalMediaHit[], string> {
   const root = realpathSync(channelDir), wanted = query.toLowerCase().split(/\s+/).filter(Boolean), out: LocalMediaHit[] = [];
   // A file kept as a reference only is not offered, whatever record is beside it (ADR-0095).
-  const references = lookIn(root);
+  const references = lookOf(root);
   let seen = 0;
   function* walk(dir: string, depth: number): Generator<string | undefined, void, string> {
     if (depth > 7 || out.length >= limit || seen++ > 20_000) return;
@@ -51,7 +51,7 @@ export async function reuseLocalMedia(channelDir: string, sourceRecordPath: stri
   const sourceWorkspace = dirname(dirname(dirname(sourceRecord)));
   const parent = verifiedMedia(sourceWorkspace, relative(sourceWorkspace, sourceRecord).replaceAll("\\", "/"));
   const record = parent.record;
-  const kept = lookIn(root).refusal(mediaPath(sourceWorkspace, record.file.path), record.file.path);
+  const kept = lookOf(root).refusal(mediaPath(sourceWorkspace, record.file.path), record.file.path);
   if (kept) throw new Error(kept);
   assertMediaAllowed(record.licence, rules); assertMediaQuality(record, rules);
   // Matching bytes alone do not imply matching rights/evidence. Verify the

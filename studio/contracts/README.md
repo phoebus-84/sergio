@@ -417,7 +417,9 @@ of each id), and the citations of a text in Pandoc's notation, `[@id, p. 33]`.
 `referenceLook(root, project)` is what every door asks before a file becomes
 material: `refusal(file)` is a sentence when the file is a picture kept as
 `reference-only`, by a record beside it or by its bytes anywhere in the
-project. Make one for the whole of a piece of work: it reads the project's
+project, and a provider's still by its bytes whatever its record says since. While a
+record of the project cannot be read it refuses every picture a person's record does
+not free, naming the record. Make one for the whole of a piece of work: it reads the project's
 records once. A picture encoded again or cropped is another file, and is not
 recognised.
 

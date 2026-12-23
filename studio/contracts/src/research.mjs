@@ -21,12 +21,13 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/research.schema.json" with { type: "json" };
+import { REVISIONS_DIR } from "./engine-records.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
 import { CONTAINERS, SELF, episodesContainerPath, projectKind, seriesContainerPath, workspacePath } from "./layout.mjs";
 
@@ -420,36 +421,135 @@ export async function citationsRead(root, ref, { path, id } = {}) {
 /** What a record says a picture is, in a few words. */
 export function describeReference(record) {
   const { from } = record;
-  if (from.kind === "own-file") return "a picture of the person's own, which they keep for reference only";
+  if (from.kind === "own-file") return "a picture of the person's own";
   const by = [from.director, from.year].filter(Boolean).join(", ");
   return `a frame of «${from.title}»${by ? ` (${by})` : ""}`;
 }
+
+/** The record a text is, by the schema alone, whatever its file is called; or why it is none. */
+function pictureRecord(text) {
+  let record;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return { why: "cannot be read: it is not JSON" };
+  }
+  const shape = validateResearch("ReferencePicture", record);
+  return shape.length > 0 ? { why: `is not a ReferencePicture: ${shape.slice(0, 2).map((p) => `${p.path} ${p.message}`).join("; ")}` } : { record };
+}
+
+/** Every picture record of a level, each read or said broken: what a refusal goes by, stricter than the reads, which also want a record named by its id. */
+function pictureRecords(level) {
+  const dir = join(level.dir, REFERENCES_DIR);
+  let names;
+  try {
+    names = readdirSync(dir).filter((name) => name.toLowerCase().endsWith(REFERENCE_SUFFIX) && !name.startsWith(".")).sort();
+  } catch (error) {
+    return error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : [{ at: level.at, path: `${REFERENCES_DIR}/`, why: `cannot be read: ${error.code}` }];
+  }
+  return names.map((name) => {
+    const path = `${REFERENCES_DIR}/${name}`;
+    let text;
+    try {
+      text = readFileSync(join(dir, name), "utf-8");
+    } catch (error) {
+      return { at: level.at, path, why: `cannot be read: ${error.code ?? error.message}` };
+    }
+    return { at: level.at, path, ...pictureRecord(text) };
+  });
+}
+
+/** The records a level's picture records were before, by what its store of earlier contents keeps of them, those of a record deleted since included. */
+function earlierRecords(level) {
+  const store = join(level.dir, REVISIONS_DIR, REFERENCES_DIR);
+  const list = (dir) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  return list(store).filter((name) => name.toLowerCase().endsWith(REFERENCE_SUFFIX)).flatMap((name) => list(join(store, name)).filter((id) => !id.endsWith(".meta.json")).flatMap((id) => {
+    try {
+      const { record } = pictureRecord(readFileSync(join(store, name, id), "utf-8"));
+      return record ? [{ at: level.at, record }] : [];
+    } catch {
+      return [];
+    }
+  }));
+}
+
+/**
+ * The stills a provider of references ever gave a project, by their bytes:
+ * from its records as they are, and as they were. A still stays what it is
+ * whatever its record says later, replaced or gone.
+ */
+export function stillsOfProviders(root, project) {
+  const found = new Map();
+  for (const level of levelsUnder(root, { channel: project })) {
+    for (const { at, record } of [...pictureRecords(level), ...earlierRecords(level)]) {
+      if (record?.from.provider !== undefined && !found.has(record.file.hash)) found.set(record.file.hash, { at, id: record.id, hash: record.file.hash, bytes: record.file.bytes, reference: record });
+    }
+  }
+  return [...found.values()];
+}
+
+const MAGIC = [["89504e47", 0], ["ffd8ff", 0], ["47494638", 0], ["424d", 0], ["49492a00", 0], ["4d4d002a", 0], ["57454250", 8], ["6674797061766966", 4], ["6674797068656963", 4], ["667479706d696631", 4]];
+
+/** Whether a file is a picture: by its name, or by how it begins, whatever it is called. */
+function isPicture(file) {
+  if (PICTURE.test(file)) return true;
+  const head = Buffer.alloc(16);
+  let fd;
+  try {
+    fd = openSync(file, "r");
+    readSync(fd, head, 0, head.length, 0);
+  } catch {
+    return true; // nothing can be said of it
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  const hex = head.toString("hex");
+  return MAGIC.some(([mark, at]) => hex.startsWith(mark, at * 2));
+}
+
+const labelOfLevel = ({ level: _level, ...names }) => Object.values(names).join("/");
 
 /**
  * Look for reference-only pictures among the files one piece of work would
  * use. Made once for the whole of it: the project's records are read at the
  * first file asked about, and never again. `project` is the channel or film.
+ *
+ * A file is one when any record beside it says so, whatever another says;
+ * when its bytes are those of one recorded anywhere in the project; or when
+ * they are a provider's still, whatever its record says now. While any record
+ * of the project cannot be read, no picture passes but one a person's record
+ * says is free: nothing says it is not the one that record is of.
  */
 export function referenceLook(root, project) {
-  /** Every reference-only picture of the project, by its size: a file is read only when one has its size. */
-  let bySize = null;
+  /** Of the project: its reference-only pictures by size, so that a file is read only when one has its size; the free ones; the broken records; and each level by its folder. */
+  let known = null;
   const folders = new Map();
   const files = new Map();
-  /** The level of each, by where its picture really is. */
-  const places = new Map();
   const load = () => {
-    bySize = new Map();
-    for (const { at, reference } of project === undefined ? [] : projectReferences(root, project)) {
-      if (reference.use !== "reference-only") continue;
-      bySize.set(reference.file.bytes, [...(bySize.get(reference.file.bytes) ?? []), { at, reference }]);
-      try {
-        places.set(realpathSync(join(researchLevel(root, at).dir, reference.file.path)), at);
-      } catch { /* its picture is gone */ }
+    known = { kept: new Map(), free: new Set(), broken: [], levels: new Map() };
+    if (project === undefined) return known;
+    const keep = (at, record) => known.kept.set(record.file.bytes, [...(known.kept.get(record.file.bytes) ?? []), { at, record }]);
+    for (const level of levelsUnder(root, { channel: project })) {
+      const records = pictureRecords(level);
+      if (records.length > 0) known.levels.set(realpathSync(join(level.dir, REFERENCES_DIR)), level.at);
+      for (const one of records) {
+        if (!one.record) known.broken.push(one);
+        else if (one.record.use === "reference-only") keep(one.at, one.record);
+        else known.free.add(one.record.file.hash);
+      }
+      for (const { at, record } of earlierRecords(level)) if (record.from.provider !== undefined) keep(at, record);
     }
+    return known;
   };
   /** The records of a folder of references, wherever it is: a picture edited since, or of another project, is named there still. */
   const besideOf = (dir) => {
-    if (!folders.has(dir)) folders.set(dir, basename(dir) === REFERENCES_DIR ? picturesNamed({ at: null, dir: dirname(dir) }) : { named: new Map(), broken: new Set() });
+    if (!folders.has(dir)) folders.set(dir, basename(dir) === REFERENCES_DIR ? pictureRecords({ at: null, dir: dirname(dir) }) : []);
     return folders.get(dir);
   };
   const look = (file) => {
@@ -463,19 +563,18 @@ export function referenceLook(root, project) {
     } catch {
       return null; // not there: whoever asked says so
     }
-    const { named, broken } = besideOf(dirname(real));
-    const record = named.get(basename(real));
-    if (record?.use === "reference-only") {
-      if (!bySize) load();
-      return { what: describeReference(record), id: record.id, at: places.get(real) };
-    }
-    if (!record && broken.has(stemOf(basename(real)))) return { what: "a picture whose record cannot be read" };
-    if (!bySize) load();
-    const alike = bySize.get(size);
-    if (!alike) return null;
-    const hash = `sha256:${createHash("sha256").update(readFileSync(real)).digest("hex")}`;
-    const same = alike.find(({ reference }) => reference.file.hash === hash);
-    return same ? { what: describeReference(same.reference), id: same.reference.id, at: same.at } : null;
+    const { kept, free, broken, levels } = known ?? load();
+    const beside = besideOf(dirname(real));
+    const naming = beside.filter(({ record }) => record?.file.path === `${REFERENCES_DIR}/${basename(real)}`).map(({ record }) => record);
+    const strict = naming.find((record) => record.use === "reference-only");
+    if (strict) return { what: describeReference(strict), id: strict.id, at: levels.get(dirname(real)) };
+    let hash;
+    const hashOf = () => (hash ??= `sha256:${createHash("sha256").update(readFileSync(real)).digest("hex")}`);
+    const same = kept.get(size)?.find(({ record }) => record.file.hash === hashOf());
+    if (same) return { what: describeReference(same.record), id: same.record.id, at: same.at };
+    const wrong = [...beside.filter((one) => one.why && !levels.has(dirname(real))), ...broken][0];
+    if (!wrong || naming.length > 0 || !isPicture(real) || free.has(hashOf())) return null;
+    return { unclear: `the record ${wrong.at ? `${labelOfLevel(wrong.at)}/` : ""}${wrong.path} ${wrong.why}, so nothing says whether this picture is one kept as a reference only. Mend that record first` };
   };
   const found = (file) => {
     if (!files.has(file)) files.set(file, look(file));
@@ -490,7 +589,8 @@ export function referenceLook(root, project) {
     /** Why a file is not to be used, in a sentence that names it `named`; null when nothing says so. */
     refusal(file, named = basename(file)) {
       const one = found(file);
-      return one === null ? null : `${named} is kept as a reference only: it is ${one.what}. It is there to be looked at, and never becomes part of a production`;
+      if (one === null) return null;
+      return one.unclear ? `${named} cannot be used: ${one.unclear}` : `${named} is kept as a reference only: it is ${one.what}. It is there to be looked at, and never becomes part of a production`;
     },
   };
 }
