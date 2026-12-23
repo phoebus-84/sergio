@@ -17,6 +17,7 @@ import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
 import { appendJournalEvent, parseJournal } from "../src/journal.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { validateLevelFiles } from "../src/level-files.mjs";
+import { referenceLook, referenceRecordPath, researchReferences, researchSources, sourceRecordPath, stillsOfProviders } from "../src/research.mjs";
 import { FREE_SPACE_DEFAULTS, freeSpace, sayLeftFreeing, sourceSpace, unitSpace } from "../src/unit-space.mjs";
 import { UNIT_SPACE_DEFINITIONS, UNIT_SPACE_ROUTES, UNIT_SPACE_TOOLS, validateUnitSpace } from "../src/unit-space-answers.mjs";
 import { applyPatch } from "../scripts/lib/json-patch.mjs";
@@ -1180,3 +1181,54 @@ test("stopped while the media index waits for its writer, a run gives up at once
   assert.deepEqual([line.data.partial, line.data.unconfirmed], ["stopped", "tide/.cache/media-index"]);
   assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
 });
+
+for (const [name, unit] of [["an episode", EPISODE], ["a film's shot", SHOT]]) {
+  test(`${name}'s research (ADR-0095) is its own: the earlier pictures and texts go as any file's, the records' history never, and a still kept to look at is refused as before`, async (t) => {
+    const at = await library(t);
+    const hash = (text) => `sha256:${sha(text)}`;
+    const picture = (bytes, more) => JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "still", use: "reference-only", useSetBy: "human",
+      file: { path: "references/still.jpg", hash: hash(bytes), bytes: bytes.length, mime: "image/jpeg", width: 10, height: 10 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human", ...more,
+    });
+    const source = (title) => JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "ResearchSource", id: "book", type: "book", title, addedAt: "2026-01-10T10:00:00Z", addedBy: "agent" });
+    const still = "the still a provider gave";
+    // A provider's still, then six pictures of a person's own in its place, each said free.
+    await at.write(unit, "references/still.jpg", still);
+    await at.write(unit, referenceRecordPath("still"), picture(still, { useSetBy: "engine", addedBy: "agent", from: { kind: "film", title: "A made-up film", provider: "made-up", itemId: "1", pageUrl: "https://example.org/1" } }));
+    for (let i = 0; i < 6; i++) {
+      await at.write(unit, "references/still.jpg", `own ${i}`);
+      await at.write(unit, referenceRecordPath("still"), picture(`own ${i}`, { use: "free" }));
+      await at.write(unit, sourceRecordPath("book"), source(`Title ${i}`));
+      await at.write(unit, "research/notes.md", `note ${i}`);
+    }
+    await at.write(unit, "cut.jpg", still);
+    const records = [referenceRecordPath("still"), sourceRecordPath("book")];
+    const now = () => Promise.all([...records, "references/still.jpg", "research/notes.md"].map((one) => readFile(path.join(at.dirOf(unit), one), "utf-8")));
+    const before = await now();
+    const guarded = () => {
+      const look = referenceLook(at.root, unit.channel);
+      assert.equal(researchReferences(at.root, unit).references[0].reference.use, "free");
+      assert.equal(researchSources(at.root, unit).sources[0].source.title, "Title 5");
+      assert.deepEqual(stillsOfProviders(at.root, unit.channel).map((one) => one.hash), [hash(still)]);
+      assert.match(look.refusal(path.join(at.dirOf(unit), "cut.jpg")), /is kept as a reference only/);
+      assert.equal(look.refusal(path.join(at.dirOf(unit), "references/still.jpg")), null);
+    };
+    guarded();
+    const space = await unitSpace(at.root, unit);
+    const measured = Object.fromEntries(space.keptVersions.files.map((file) => [file.path, [file.count, file.why]]));
+    assert.deepEqual(measured, { "references/still.jpg": [6, undefined], [records[0]]: [6, "history"], [records[1]]: [5, "history"], "research/notes.md": [5, undefined] });
+
+    const freed = await at.free(unit, { keepLast: 1, olderThanDays: 1 });
+    // The still's own bytes too: its record's history, not they, says what it is.
+    assert.deepEqual(freed.keptVersions.files.map((file) => [file.path, file.count]).sort(), [["references/still.jpg", 5], ["research/notes.md", 4]]);
+    assert.equal(freed.spared.find(({ why }) => why === "history").count, 9);
+    assert.deepEqual(await now(), before);
+    guarded();
+    assert.deepEqual(Object.fromEntries((await unitSpace(at.root, unit)).keptVersions.files.map((file) => [file.path, file.count])), { "references/still.jpg": 1, [records[0]]: 6, [records[1]]: 5, "research/notes.md": 1 });
+    // Its record gone too, a person's own act, what it said is kept, and the next run leaves it.
+    await rm(path.join(at.dirOf(unit), records[0]));
+    await at.free(unit, { keepLast: 1, olderThanDays: 1 });
+    assert.match(referenceLook(at.root, unit.channel).refusal(path.join(at.dirOf(unit), "cut.jpg")), /is kept as a reference only/);
+  });
+}

@@ -127,6 +127,26 @@ for (const [how, options, reason] of [
   });
 }
 
+test("where the disk cannot tell whether it folds case, no spelling gets around the engine's records, and nothing is remembered", async (t) => {
+  const root = await library(t);
+  const unit = path.join(root, "tides");
+  await fsp.mkdir(path.join(unit, "journal"), { recursive: true });
+  const { lstat } = fs.promises;
+  t.after(() => { fs.promises.lstat = lstat; });
+  let refused = 0;
+  fs.promises.lstat = async (at, ...rest) => {
+    if (path.dirname(at) !== unit || path.basename(at) !== "JOURNAL") return lstat(at, ...rest);
+    refused += 1;
+    throw Object.assign(new Error("refused"), { code: "EACCES" });
+  };
+  const asked = () => recordTouched(unit, path.join(unit, "JOURNAL/EVENTS.JSONL"), "JOURNAL/EVENTS.JSONL").then((one) => one?.record);
+  assert.deepEqual([await asked(), await asked(), refused], ["journal", "journal", 2]);
+  assert.equal((await recordTouched(unit, path.join(unit, "notes.md"), "notes.md")), null);
+  fs.promises.lstat = lstat;
+  const folds = (await lstat(path.join(unit, "JOURNAL")).catch(() => null)) !== null;
+  assert.equal(await asked(), folds ? "journal" : undefined);
+});
+
 const library = async (t) => {
   const root = await fsp.mkdtemp(path.join(tmpdir(), "disk-"));
   t.after(() => fsp.rm(root, { recursive: true, force: true }));

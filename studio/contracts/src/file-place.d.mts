@@ -35,8 +35,8 @@ export interface CaseProbeFs {
  * the watcher does not say it, and removed. Null when nothing could tell; throws when a plan of freeing space it is part of was cut short.
  */
 export declare function probeCaseFolding(dir: string, look?: CaseProbeFs): Promise<boolean | null>;
-/** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */
-export declare function foldsCaseAt(dir: string): Promise<boolean>;
+/** Whether the file system folds case in a level's folder, probed once per folder; `untold` (false) for a folder that cannot tell. */
+export declare function foldsCaseAt(dir: string, untold?: boolean): Promise<boolean>;
 /** A whole path as a file system compares it: case folded where it folds case. */
 export declare const foldPath: (file: string, folds: boolean) => string;
 /** A level's folder as the routes decide about it: where it really is, and whether its file system folds case. */

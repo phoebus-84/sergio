@@ -95,14 +95,14 @@ export async function probeCaseFolding(dir, look = fs) {
 /** For the life of the process, and for every route: only what the disk answered is ever put here. */
 const folding = new Map();
 
-/** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */
-export async function foldsCaseAt(dir) {
+/** Whether the file system folds case in a level's folder, probed once per folder; `untold` for a folder that cannot tell. */
+export async function foldsCaseAt(dir, untold = false) {
   const known = folding.get(dir);
   if (known !== undefined) return known;
   const answer = await probeCaseFolding(dir);
   fs.goOn();
   if (answer !== null) folding.set(dir, answer);
-  return answer ?? false;
+  return answer ?? untold;
 }
 
 /** A whole path as a file system compares it: case folded where it folds case. */
@@ -208,7 +208,9 @@ export async function recordTouched(
   named,
   options = {},
 ) {
-  const level = await realLevelOf(levelDir);
+  // Where the disk cannot tell, case is folded: a spelling too many is refused, and none gets around a record.
+  const dir = await realPathOf(path.resolve(levelDir));
+  const level = { dir, folds: await foldsCaseAt(dir, true) };
   // A link deleted or moved is the link, never what it leads to: judged by
   // its own place, and nothing under it is taken.
   const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
