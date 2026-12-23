@@ -22,6 +22,7 @@ import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { closeRentedOnShutdown } from "../src/rented.js";
 import { stepPerCall } from "../src/run-context.js";
+import { holdingUnitNames } from "../src/unit-params.js";
 import { registerJobTools } from "../src/job-tools.js";
 import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
@@ -141,13 +142,15 @@ function buildDiagnostics(): PvaDiagnostics {
 // ---------------------------------------------------------------------------
 
 export default function (api: ExtensionAPI): void {
-  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
-  // Inside it, no model is given a picture kept as a reference only (ADR-0095).
-  const pi = refusingReferences(stepPerCall(api));
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
   const definitions = new Map<string, { name: string; parameters?: unknown }>();
+  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
+  // And the names of its unit are held before the tool is asked (ADR-0097).
+  // Then, its names being a unit's, no tool is given a picture kept as a reference only (ADR-0095):
+  // the last around a tool is the first asked, so a name that leads out is refused before any file is looked for by it.
+  const pi = refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name)));
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);
   const diagnostics = buildDiagnostics();
