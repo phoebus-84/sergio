@@ -45,6 +45,7 @@
         "file-changed",
         "manifest-changed",
         "tool-run",
+        "turn-unrecorded",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -69,6 +70,11 @@
       "enum": ["human", "agent"],
       "description": "Who asked for a change the gateway made, from the credential of the request (ADR-0070): `human` for the operator's key, `agent` for the gateway's token. Not a person: the engine knows one operator key, and whoever holds it is `human`."
     },
+    "ChangedBy": {
+      "type": "string",
+      "enum": ["human", "agent", "unknown"],
+      "description": "Who changed a file: who asked for it (`Origin`), or `unknown` (ADR-0090): it was found changed at the end of the agent's turn, and was last changed while a writer that cannot report what it writes (the runtime's CLI) was at work in it for a person. It may be that one's or the agent's."
+    },
     "CutChangedData": {
       "type": "object",
       "additionalProperties": false,
@@ -91,7 +97,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["change", "path", "kind", "previous", "origin"],
-      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Paths are relative to the unit's folder and forward-slashed.",
+      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Or the agent changed a file of it by itself in a turn, found when the turn ended (ADR-0090): `origin` is `agent`, and the line's `correlationId` the turn's id, which all its lines share. Paths are relative to the unit's folder and forward-slashed.",
       "properties": {
         "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored"] },
         "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
@@ -100,14 +106,24 @@
         "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The file's revision once written, created, uploaded or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete and a folder, and for an upload before ADR-0084." },
         "previous": {
           "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
-          "description": "The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too."
+          "description": "The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too; and one that was there and could not be kept, which `notKept` says."
         },
+        "notKept": { "const": true, "description": "Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back." },
+        "revisionUnknown": { "const": true, "description": "Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself." },
         "fromNothing": { "const": true, "description": "Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept." },
         "restored": { "type": "string", "minLength": 1, "description": "The id of the kept content put back; only on `restored`." },
-        "origin": { "$ref": "#/$defs/Origin" }
+        "origin": { "$ref": "#/$defs/ChangedBy" }
       },
-      "if": { "properties": { "fromNothing": { "const": true } }, "required": ["fromNothing"] },
-      "then": { "properties": { "change": { "enum": ["written", "uploaded", "restored"] }, "previous": { "type": "null" } } }
+      "allOf": [
+        {
+          "if": { "properties": { "fromNothing": { "const": true } }, "required": ["fromNothing"] },
+          "then": { "properties": { "change": { "enum": ["written", "uploaded", "restored"] }, "previous": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "notKept": { "const": true } }, "required": ["notKept"] },
+          "then": { "properties": { "change": { "enum": ["written", "deleted"] }, "previous": { "type": "null" }, "fromNothing": false } }
+        }
+      ]
     },
     "ManifestChangedData": {
       "type": "object",
@@ -125,6 +141,23 @@
         },
         "origin": { "$ref": "#/$defs/Origin" }
       }
+    },
+    "TurnUnrecordedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "reason", "origin"],
+      "description": "`turn-unrecorded` (ADR-0090): what of the agent's own work in the turn that the line's `correlationId` names could not be recorded, all of it or a part, or is not known to be a change. A history says it where the changes would have been; nothing puts them back.",
+      "properties": {
+        "scope": { "enum": ["turn", "part", "touched"], "description": "`turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes are not recorded; `touched`: files that were not read have a newer time and are otherwise as they were, and may or may not have changed." },
+        "reason": { "type": "string", "minLength": 1, "description": "What was not recorded and why, in sentences a person reads." },
+        "count": { "type": "integer", "minimum": 1, "description": "How many files it is about, when they are known." },
+        "paths": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "The first of them, by path from the unit's folder: 20 at most." },
+        "list": { "type": "string", "minLength": 1, "description": "The file of the unit that has them all, by its path from the unit's folder (`journal/turns/<turn>.json`); absent when it could not be written." },
+        "origin": { "$ref": "#/$defs/Origin" }
+      },
+      "dependentRequired": { "count": ["paths"], "paths": ["count"], "list": ["count"] },
+      "if": { "properties": { "scope": { "const": "touched" } }, "required": ["scope"] },
+      "then": { "properties": { "count": true }, "required": ["count"] }
     },
     "ToolRunData": {
       "type": "object",
@@ -167,7 +200,8 @@
         { "if": { "properties": { "type": { "const": "cut-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/CutChangedData" } } } },
         { "if": { "properties": { "type": { "const": "file-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/FileChangedData" } } } },
         { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
-        { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } }
+        { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
+        { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } }
       ],
       "properties": {
         "apiVersion": {

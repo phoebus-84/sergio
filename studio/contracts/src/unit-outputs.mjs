@@ -11,7 +11,9 @@
 //
 // `by` says who asked and which run it is: a tool reads both from its run
 // (studio/agent/src/run-context.ts) and hands them to whatever writes for it.
-// Without one it is the agent, and the call a step of its own.
+// Without one it is who the gateway's request in progress is made for
+// (write-ledger.mjs: a stage a person executes), else the agent, and the call a
+// step of its own.
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
@@ -28,6 +30,7 @@ import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTA
 import { LOCK_TTL_MS, readLock, renewLock, takeLock } from "./lock-file.mjs";
 import { keepRecovered } from "./recovered.mjs";
 import { isStepId, newStepId } from "./step-id.mjs";
+import { askedBy } from "./write-ledger.mjs";
 
 export { isStepId, newStepId };
 
@@ -100,7 +103,7 @@ function historyFor(dir, by = {}) {
   const { root, unit } = whereUnitIs(dir);
   return {
     root, unit, levelDir: path.resolve(dir),
-    origin: by.origin ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
+    origin: by.origin ?? askedBy() ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
     warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed, recovered: by.recovered, lost: by.lost, run: by.run,
   };
 }

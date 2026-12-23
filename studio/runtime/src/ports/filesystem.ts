@@ -58,7 +58,9 @@ export interface FileSystem {
 
 // ---- Node.js implementation -----------------------------------------------
 
-import { readFile, writeFile, mkdir, stat as fsStat, readdir, rm } from "node:fs/promises";
+import { rmSync, writeFileSync } from "node:fs";
+import { readFile, mkdir, stat as fsStat, readdir, rm } from "node:fs/promises";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { ok, err } from "../result.js";
 
 function fsError(e: unknown, path: string, syscall?: string): FsError {
@@ -81,7 +83,7 @@ export class NodeFileSystem implements FileSystem {
 
   async writeText(path: string, content: string) {
     try {
-      await writeFile(path, content, "utf-8");
+      reportWrite(path, () => writeFileSync(path, content, "utf-8"));
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "write")); }
   }
@@ -111,7 +113,7 @@ export class NodeFileSystem implements FileSystem {
 
   async remove(path: string) {
     try {
-      await rm(path, { force: true });
+      reportWrite(path, () => rmSync(path, { force: true }));
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "remove")); }
   }

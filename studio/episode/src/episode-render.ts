@@ -19,6 +19,7 @@ import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type
 import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import {
   buildEditTimeline,
   DEFAULT_PROFILE,
@@ -99,7 +100,7 @@ function writeAtomically(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const temp = `${path}.${process.pid}.${temporaries++}.tmp`;
   writeFileSync(temp, text, "utf-8");
-  renameSync(temp, path);
+  reportWrite(path, () => renameSync(temp, path));
 }
 
 /**
@@ -114,7 +115,8 @@ function replaceTimeline(episodeDir: string, text: string): string | null {
     const previous = readFileSync(path);
     if (!previous.equals(Buffer.from(text, "utf-8"))) {
       backup = EDIT_TIMELINE_PATH.replace(/\.json$/, `.${sha256(previous).slice(0, 8)}.bak.json`);
-      copyFileSync(path, join(episodeDir, backup));
+      const kept = join(episodeDir, backup);
+      reportWrite(kept, () => copyFileSync(path, kept));
     }
   }
   writeAtomically(path, text);

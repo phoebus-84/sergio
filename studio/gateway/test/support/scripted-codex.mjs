@@ -37,6 +37,7 @@
 //                     under the command line's `-c mcp_servers.pva.*` (which win), as config/read says
 //   hold-answer       hold each turn/start, unanswered and its turn not begun, until `answer-release`
 //   answer-holding    written by this script while it holds a turn/start (removed after)
+//   files             JSON: what each message has the agent do to files by itself (support/file-work.mjs)
 //   models            JSON: the models `model/list` answers (two when absent)
 // and it writes:
 //   starts.jsonl      each start: {args, cwd, env} (env: the names it was given, and a few values)
@@ -48,6 +49,7 @@
 
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { workOn } from "./file-work.mjs";
 
 const dir = process.argv[2];
 const args = process.argv.slice(3);
@@ -129,6 +131,7 @@ const agentMessage = (id, words, phase) => ({ type: "agentMessage", id, text: wo
 /** One message answered: a model response that says something and calls two tools, and one that says it is done. */
 async function round(message, via) {
   const n = received(message, via);
+  if (has("files")) workOn(JSON.parse(text("files")));
   item("item/started", { type: "userMessage", id: `user-${n}`, clientId: null, content: [{ type: "text", text: message, text_elements: [] }] });
   item("item/completed", { type: "userMessage", id: `user-${n}`, clientId: null, content: [{ type: "text", text: message, text_elements: [] }] });
   notify("item/agentMessage/delta", { threadId, turnId: turn.id, itemId: `said-${n}-a`, delta: "On" });

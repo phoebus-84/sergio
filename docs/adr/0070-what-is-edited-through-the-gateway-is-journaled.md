@@ -10,7 +10,9 @@ contracts. Builds on [ADR-0065](0065-a-text-file-is-written-and-read-through-the
 [ADR-0067](0067-a-claim-given-back-is-recorded-as-released.md) (how a new kind is
 read by an older engine). Amended by
 [ADR-0084](0084-what-replaces-a-file-keeps-what-it-replaced.md): an upload keeps what
-it replaces, a line says when nothing was there and which step it is part of.
+it replaces, a line says when nothing was there and which step it is part of. Extended by
+[ADR-0090](0090-what-the-agent-writes-by-itself-is-in-the-history.md): a file the agent
+changes by itself in a turn has its line too.
 
 ## Context
 

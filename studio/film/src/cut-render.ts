@@ -24,6 +24,7 @@ import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
@@ -378,10 +379,14 @@ export interface RenderUnitOptions {
   onProgress?: (progress: RenderProgress & { unit: string }) => void;
 }
 
-/** Who the files of a render are written for, and the one step they are, with those of the units below. */
+/**
+ * Who the files of a render are written for, and the one step they are, with
+ * those of the units below. The origin is left out where nobody says it: a
+ * stage's performer does not know who asked for it, and `placeOutputs` does.
+ */
 function byOf(options: Pick<RenderUnitOptions, "actor" | "by">): ChangeBy & { correlationId: string } {
   return {
-    ...options.by, origin: options.by?.origin ?? (options.actor === "human" ? "human" : "agent"), writer: options.by?.writer ?? options.actor ?? "pi",
+    ...options.by, origin: options.by?.origin ?? (options.actor === "human" ? "human" : undefined), writer: options.by?.writer ?? options.actor ?? "pi",
     correlationId: options.by?.correlationId ?? newStepId(),
   };
 }
@@ -640,7 +645,7 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
     try {
       const written = await appendJournalEvent(unitDirectory, JSON.parse(readFileSync(join(outputDir, name), "utf-8")) as RenderJournalEvent);
       if (written === null) continue; // still not possible: kept
-      rmSync(join(outputDir, name), { force: true });
+      reportWrite(join(outputDir, name), () => rmSync(join(outputDir, name), { force: true }));
       settled.push(name.slice(0, -PENDING_JOURNAL.length));
     } catch { /* a line the journal refuses, or a file that is not one: kept for a person to look at */ }
   }

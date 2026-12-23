@@ -20,9 +20,11 @@
 // agent chose, which nothing else on disk knows.
 // ---------------------------------------------------------------------------
 
+import { renameSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { loadNarrationManifest, naturalSceneOrder } from "@studio/adapters";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 /** A scene as the studio consumes it, before narration/asset enrichment. */
 export interface SpineScene {
@@ -321,6 +323,6 @@ export async function materializeSceneSpine(episodeDir: string): Promise<SpineSc
   const temporary = `${target}.${process.pid}.tmp`;
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, "utf-8");
-  await fs.rename(temporary, target);
+  reportWrite(target, () => renameSync(temporary, target));
   return scenes;
 }

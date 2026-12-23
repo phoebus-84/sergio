@@ -9,6 +9,8 @@ import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claud
 import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
+import { registerPersonWrites } from "./journal/person-writes.js";
+import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "./routes/editor.js";
 import { registerReviewRoutes } from "./routes/reviews.js";
@@ -97,7 +99,7 @@ export interface GatewayOptions {
    * Makes the agent's session manager in place of the one AVG_AGENT_BACKEND
    * names: tests give the Claude backend a scripted query().
    */
-  agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway }) => AgentSessionManager;
+  agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway; turnFiles: TurnFiles }) => AgentSessionManager;
   /**
    * How the providers' keys are checked: tests give a stand-in for the
    * provider, which is never really called from a test (#238).
@@ -255,7 +257,11 @@ export async function createGateway(
       return; // public, or checked by the route itself
     }
     await authMiddleware(request, reply);
+    // Refused: the reply is what the hook answers, so that nothing after it runs. An answer under way is no stop by itself.
+    if (!request.isAuthenticated) return reply;
   });
+  // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
+  registerPersonWrites(app, libraryRoot);
 
   // ── Global error handler ─────────────────────────────────────────────────
   registerErrorHandler(app, { libraryRoots: [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])] });
@@ -288,14 +294,21 @@ export async function createGateway(
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
   /** The address this gateway wrote to the address file, removed when it stops. */
   let writtenAddress: string | null = null;
+  // What the agent writes by itself in a turn is recorded when it ends
+  // (ADR-0090): the managers say when that is, whichever harness they drive.
+  const turnFiles = new TurnKeeper({
+    root: libraryRoot,
+    warn: (message) => app.log.warn(message),
+    say: (unit, data) => events.bus.publish(createEvent("pi", "turn-recording", { ...data }, unit)),
+  });
   const backend = options.agent ? null : agentBackendFrom();
   const piManager: AgentSessionManager = options.agent
-    ? options.agent({ libraryRoot, bus: events.bus, gateway })
+    ? options.agent({ libraryRoot, bus: events.bus, gateway, turnFiles })
     : backend === "claude"
-      ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
+      ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway, turnFiles })
       : backend === "codex"
-        ? new CodexSessionManager({ libraryRoot, bus: events.bus, gateway })
-        : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+        ? new CodexSessionManager({ libraryRoot, bus: events.bus, gateway, turnFiles })
+        : new PiProcessManager({ libraryRoot, bus: events.bus, gateway, turnFiles });
 
   // Each unit's session with the agent is kept in the unit's folder
   // (ADR-0064), fed from what the manager publishes, whether or not a client
@@ -359,7 +372,7 @@ export async function createGateway(
   publisher.start(watcher);
   // A cut or a journal written by another process (the agent, the CLI) is
   // said on the event stream too: see events/production-watch.ts.
-  const { ProductionWatch, unitsWithJournal } = await import("./events/production-watch.js");
+  const { ProductionWatch, unitsOf, unitsWithJournal } = await import("./events/production-watch.js");
   const pipelineOf = async (ref: { channel: string; series: string; episode: string }) => {
     const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
     return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
@@ -379,6 +392,11 @@ export async function createGateway(
   const { JournalFeed } = await import("./events/journal-feed.js");
   const journalFeed = new JournalFeed({ bus: events.bus, root: libraryRoot, warn: (message) => app.log.warn(message) }).start();
   void journalFeed.prime(unitsWithJournal(libraryRoot));
+  // A gateway that died in a turn left the unit as it was when the turn began:
+  // what the agent had written until then is recorded now (ADR-0090).
+  void turnFiles.recover(unitsOf(libraryRoot)).catch((error: unknown) => {
+    app.log.warn(`the turns left unfinished could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
+  });
 
   // A library made before #253 may keep a pipeline where none is read any
   // more (an episode's own folder, a loose YAML): its unit would read
@@ -539,6 +557,8 @@ export async function createGateway(
       // Shut down Pi sessions before the gateway goes away, or they outlive it
       // holding episode leases with nothing left to talk to.
       await piManager.stop();
+      // What they had written in a turn cut short is recorded.
+      await turnFiles.close();
       // What the sessions said as they closed is written before the gateway goes.
       await sessionRecord.close();
       sessionFeed.detach(events.bus);

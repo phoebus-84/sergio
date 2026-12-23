@@ -24,6 +24,7 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
@@ -244,6 +245,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
   locks: "in the folder of the locks its writers hold",
+  turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
 };
 
@@ -344,7 +346,7 @@ export async function listDirectory(
       return;
     }
     for (const entry of entries) {
-      if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name)) continue;
+      if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name) || (path.basename(current) === ".cache" && engineRecordAt([".cache", entry.name]) === "turns")) continue;
       const abs = path.join(current, entry.name);
       if (isWriteTemporary(entry.name)) {
         if (temporaryOf(entry.name)?.what === "removing") removing.push(abs);

@@ -18,8 +18,9 @@ must write alike, which this package is where both the gateway and the agent
 can reach: the journal (`src/journal.mjs`), the spend ledger
 (`src/budget.mjs`), and a unit's files with their earlier contents
 (`src/file-history.mjs`, one call that keeps, writes and journals, on
-`src/file-place.mjs`, `src/file-locks.mjs` and `src/file-revisions.mjs`;
-ADR-0084).
+`src/file-place.mjs`, `src/file-locks.mjs` and `src/file-revisions.mjs`,
+ADR-0084; and `src/turn-files.mjs`, what the agent wrote by itself in a turn,
+ADR-0090).
 
 ## Schema families
 
@@ -148,6 +149,33 @@ engine. What an engine answers changes: a `written` or `uploaded` line that says
 kind `delete`, which only a `restored` one had; a `tool-run` line and a
 spend's carry the event's own `correlationId`; and a `spend-settled` line
 says in `note` that the money is spent for good.
+
+**0.19.0** (ADR-0090) is for what the agent writes by itself in a turn, with its
+harness's own tools or a shell. `src/turn-files.mjs` takes a unit's baseline when
+a turn starts (`takeBaseline`) and, when it ends, says in the same history each
+file that is not as it was and keeps what it held (`reconcileTurn`); the gateway
+calls both. `src/file-history.mjs` asks it, at each change, to tell the agent's
+work from the change. **Code that writes a unit's files without
+`file-history.mjs` reports each**, as it writes it (`src/write-ledger.mjs`):
+`reportWrite(files, work)` for what is done at once, `reportMaking(files, work)`
+for what takes a while. It costs nothing outside a person's request, and what is
+not reported is said to be the agent's. `placeOutputs` with no `origin` is for
+whoever the request in progress is made for.
+
+**What breaks for a client.** The schemas are closed, so a reader at 0.18.0 or
+before counts these as malformed, and a client that reads journals or events must
+move with the engine:
+
+- a `file-changed` line may say `notKept` (a file was there and its content was
+  not kept), `revisionUnknown` (its bytes were not read) and the `origin`
+  `unknown` (it was changed while a writer that cannot report ran);
+- `turn-unrecorded` is a new kind of line: what of a turn could not be recorded,
+  and the files it only touched, counted, with the first 20 and, in `list`, the
+  file that has them all;
+- `turn-recording` is a new event of the gateway: a message to the agent waits,
+  for its last turn to be recorded or its own to be prepared;
+- `EngineRecord` has `turns`: a unit's `.cache/turns/`, where the baseline is, and
+  its `journal/turns/`. The mark of an open turn is among the library's `locks`.
 
 ## A signed address of a library file
 

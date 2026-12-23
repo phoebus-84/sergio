@@ -12,11 +12,13 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "tool-run" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "tool-run" | "turn-unrecorded" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
 export type Origin = "human" | "agent";
+
+export type ChangedBy = "human" | "agent" | "unknown";
 
 export interface CutChangedData {
   /** An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record). */
@@ -43,19 +45,37 @@ export interface FileChangedData {
   to?: string;
   /** The file's revision once written, created, uploaded or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete and a folder, and for an upload before ADR-0084. */
   revision?: string;
-  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too. */
+  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too; and one that was there and could not be kept, which `notKept` says. */
   previous: string | null;
+  /** Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back. */
+  notKept?: true;
+  /** Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself. */
+  revisionUnknown?: true;
   /** Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept. */
   fromNothing?: true;
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;
-  origin: Origin;
+  origin: ChangedBy;
 }
 
 export interface ManifestChangedData {
   document: "manifest" | "control";
   /** The top-level keys whose value changed, was added or was removed, in name order. */
   keys: string[];
+  origin: Origin;
+}
+
+export interface TurnUnrecordedData {
+  /** `turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes are not recorded; `touched`: files that were not read have a newer time and are otherwise as they were, and may or may not have changed. */
+  scope: "turn" | "part" | "touched";
+  /** What was not recorded and why, in sentences a person reads. */
+  reason: string;
+  /** How many files it is about, when they are known. */
+  count?: number;
+  /** The first of them, by path from the unit's folder: 20 at most. */
+  paths?: string[];
+  /** The file of the unit that has them all, by its path from the unit's folder (`journal/turns/<turn>.json`); absent when it could not be written. */
+  list?: string;
   origin: Origin;
 }
 

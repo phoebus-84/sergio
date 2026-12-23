@@ -413,6 +413,16 @@ describe("the journal's lines for an edit through the gateway (ADR-0070)", () =>
     }
   });
 
+  it("takes a file the agent replaced or deleted by itself whose earlier content was not kept (ADR-0090)", async () => {
+    const validate = await validator();
+    const line = (data) => buildJournalEvent({ type: "file-changed", actor: "gateway", episode: ref, data: { path: "clip.mp4", kind: "file", previous: null, origin: "agent", ...data }, correlationId: "turn_1" });
+    for (const good of [{ change: "written", revision: "0123456789abcdef", notKept: true }, { change: "deleted", notKept: true }, { change: "written", notKept: true, revisionUnknown: true }, { change: "created", revisionUnknown: true }]) assert.equal(validate(line(good)), true, JSON.stringify(validate.errors));
+    for (const wrong of [
+      { change: "created", notKept: true }, { change: "moved", to: "b.mp4", notKept: true }, { change: "written", notKept: false },
+      { change: "written", notKept: true, previous: "kept" }, { change: "written", notKept: true, fromNothing: true },
+    ]) assert.equal(validate(line(wrong)), false, JSON.stringify(wrong));
+  });
+
   it("takes a person keeping a cut changed outside the tools, with what it touched, and only a person's (ADR-0073)", async () => {
     const validate = await validator();
     const kept = buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "accept", revision: 3, previousRevision: 2, clips: 1, tracks: 1, touched: ['clip "c"'], origin: "human" } });

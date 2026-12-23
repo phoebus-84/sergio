@@ -33,6 +33,7 @@ import { RENTED_DELETE_SECONDS, RENTED_HOLD_WAIT_SECONDS, RENTED_MAX_SECONDS } f
 import { BLENDER_LOCK_WAIT_SECONDS } from "@studio/agent/src/blender-place.ts";
 import { LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
+import type { TurnFiles } from "../src/rpc/turn-files.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
 const CHANNEL = "open-source-atlas";
@@ -192,7 +193,7 @@ interface Agent {
   failNextStart(reason: string): void;
   /** Refuse to take a person's message while `reason` is set. */
   refuse(reason: string | null): void;
-  make(libraryRoot: string, bus: EventBus): AgentSessionManager;
+  make(libraryRoot: string, bus: EventBus, turnFiles?: TurnFiles): AgentSessionManager;
   /** What the backend's session ids look like, its two tools' names, and its round trips in a turn. */
   sessionId: RegExp;
   tools: [string, string];
@@ -224,8 +225,8 @@ function claudeAgent(): Agent {
       refusing = reason;
       if (manager) manager.refuse = reason;
     },
-    make: (libraryRoot, bus) => {
-      manager = new RefusingManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } });
+    make: (libraryRoot, bus, turnFiles) => {
+      manager = new RefusingManager({ libraryRoot, bus, turnFiles, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } });
       manager.refuse = refusing;
       return manager;
     },
@@ -270,7 +271,7 @@ function piAgent(): Agent & { dir: string; lines(name: string): Array<Record<str
       if (reason === null) rmSync(file("refuse"), { force: true });
       else writeFileSync(file("refuse"), reason);
     },
-    make: (libraryRoot, bus) => new PiProcessManager({ libraryRoot, bus, piCommand: command, agentExtension: "" }),
+    make: (libraryRoot, bus, turnFiles) => new PiProcessManager({ libraryRoot, bus, turnFiles, piCommand: command, agentExtension: "" }),
     sessionId: /^pi-/,
     tools: ["read", "pva_journal"],
     turns: 2,
@@ -313,7 +314,7 @@ function codexAgent(options: Partial<ConstructorParameters<typeof CodexSessionMa
       if (reason === null) rmSync(file("refuse"), { force: true });
       else writeFileSync(file("refuse"), reason);
     },
-    make: (libraryRoot, bus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir }, ...options }),
+    make: (libraryRoot, bus, turnFiles) => new CodexSessionManager({ libraryRoot, bus, turnFiles, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir }, ...options }),
     sessionId: /^codex-/,
     tools: ["shell", "pva_journal"],
     turns: 2,
@@ -332,7 +333,7 @@ const NOTHING_CHOSEN: Record<AgentBackend, Record<string, unknown>> = {
 const AGENTS: Record<AgentBackend, () => Agent> = { claude: claudeAgent, pi: piAgent, codex: codexAgent };
 const LABELS: Record<AgentBackend, string> = { claude: "Claude", pi: "Pi", codex: "Codex" };
 
-async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, bus: EventBus) => AgentSessionManager)): Promise<Running> {
+async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, bus: EventBus, turnFiles?: TurnFiles) => AgentSessionManager)): Promise<Running> {
   const keys = mkdtempSync(join(tmpdir(), "agent-session-keys-"));
   const config = loadConfig();
   config.port = 0;
@@ -343,7 +344,7 @@ async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, b
   config.logging.level = "error";
   const token = resolveToken(config.token);
   const make = typeof agent === "function" ? agent : agent.make;
-  const gateway = await createGateway(config, token, undefined, { agent: ({ libraryRoot, bus }) => make(libraryRoot, bus) });
+  const gateway = await createGateway(config, token, undefined, { agent: ({ libraryRoot, bus, turnFiles }) => make(libraryRoot, bus, turnFiles) });
   const base = await gateway.start();
   const events: GatewayEvent[] = [];
   gateway.events.bus.subscribe({ send: (e) => events.push(e), close: () => {}, isAlive: () => true });
@@ -844,6 +845,12 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a message th
     const first = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Make the opening shorter." } });
     expect(first.status, JSON.stringify(first.body)).toBe(202);
     await until(running, EPISODE_UNIT, "working");
+    // It works from the send on, and has the words once the unit's files are noted (ADR-0090): the turn is held after it spoke.
+    let page = await read(running, EPISODE_UNIT);
+    for (let i = 0; i < 400 && !shape(page.entries).includes("agent:Done (1)."); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      page = await read(running, EPISODE_UNIT);
+    }
 
     agent.refuse("the session's queue refused it");
     const second = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "And the ending too." } });

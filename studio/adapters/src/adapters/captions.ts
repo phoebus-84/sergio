@@ -1,5 +1,7 @@
+import { writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import type { StageAdapter } from "../descriptor.js";
 import { narrationEntries, parseScriptScenes } from "./narration-segments.js";
 
@@ -37,7 +39,7 @@ export const narrationCaptions: StageAdapter = {
         srt += wrapText(entry.text ?? `Segment ${entry.segmentId}`, 60) + "\n\n";
         timeline = end + entry.pauseAfterMs / 1000;
       });
-      await fs.writeFile(captionsPath, srt);
+      reportWrite(captionsPath, () => writeFileSync(captionsPath, srt));
       ctx.log(`  captions: ${entries.length} manifest-ordered segments, ${timeline.toFixed(1)}s total`);
       return [captionsPath];
     } catch (err) {

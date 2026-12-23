@@ -25,6 +25,7 @@ import {
   DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** What making a unit did; `level` is the level made, so a film's result says `film`. */
@@ -42,7 +43,7 @@ function writeNew(root: string, target: string, content: string, result: CreateR
   mkdirSync(dirname(target), { recursive: true });
   const name = relative(root, target);
   try {
-    writeFileSync(target, content, { encoding: "utf-8", flag: "wx" });
+    reportWrite(target, () => writeFileSync(target, content, { encoding: "utf-8", flag: "wx" }));
     result.createdFiles.push(name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -57,7 +58,7 @@ export function writeAtomically(target: string, content: string): void {
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
   writeFileSync(temporary, content, "utf-8");
-  renameSync(temporary, target);
+  reportWrite(target, () => renameSync(temporary, target));
 }
 
 function text(label: string, value: string | undefined, max: number, required = false): string | undefined {

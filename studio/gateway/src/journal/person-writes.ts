@@ -1,0 +1,136 @@
+// ---------------------------------------------------------------------------
+// What a person changes while an agent works, told from the agent's (ADR-0090)
+// ---------------------------------------------------------------------------
+// When a turn of the agent ends, each file of the unit that is not as it was
+// is said to be the agent's work. The file routes change files through the
+// history function, which sets a person's change apart by itself. The other
+// routes write a unit's files by other means (the film package, the style's, the
+// runtime, a review's thread): each of those writers reports the file it writes,
+// as it writes it (contracts write-ledger.mjs), to the ledger of the request it
+// serves. What was reported is the person's; whatever else changed meanwhile is
+// not, wherever it is, and is found at the turn's end. A request that wrote
+// nothing claims nothing.
+//
+// The ledger is there for a person's requests alone: what the agent asks of the
+// same routes is its own work, and is found as anything it writes is. It goes
+// with the request's work, also with what goes on after the answer: a render, a
+// tool.
+//
+// Every route of the gateway that is asked to change something is in one of
+// the lists below. A test walks the gateway's routes, fails on one that is
+// in none, and asks each during a turn.
+// ---------------------------------------------------------------------------
+
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
+import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
+import { originOf } from "./edits.js";
+
+const FILM_UNIT = "/api/films/:film/units/:scene/:shot";
+const CHANNEL = "/api/channels/:channel";
+const SERIES = `${CHANNEL}/series/:series`;
+const UNIT = `${SERIES}/episodes/:episode`;
+/** A take a person chose is put back over what the stage made: the engine's doing, whoever completes it. */
+const COMPLETE = `POST ${UNIT}/stages/:stage/complete`;
+
+/** The routes that write a unit's files by writers that report them, and which those are. */
+const REPORTED: Record<string, string> = {
+  [`PUT ${FILM_UNIT}/cut`]: "film cut-store.ts",
+  [`POST ${FILM_UNIT}/cut/assemble`]: "film cut-store.ts",
+  [`POST ${FILM_UNIT}/cut/accept`]: "film cut-store.ts",
+  [`PUT ${FILM_UNIT}/manifest`]: "film authoring.ts",
+  [`PUT ${FILM_UNIT}/control`]: "routes/films.ts",
+  "POST /api/films/:film/scenes": "film authoring.ts, style pins.ts",
+  "POST /api/films/:film/scenes/:scene/shots": "film authoring.ts, style pins.ts",
+  "POST /api/films/:film/footage": "film footage.ts",
+  "PATCH /api/films/:film/footage/:clip": "film footage.ts",
+  "POST /api/style/:project/:series": "style apply.ts and pins.ts",
+  "PUT /api/style/:project/:series/params/:param": "style apply.ts",
+  "PUT /api/style/:project/:series/brief": "style apply.ts",
+  "POST /api/style/:project/:series/renew": "runtime execution/pins.ts",
+  "POST /api/styles": "style apply.ts",
+  [`POST ${UNIT}/reviews`]: "routes/reviews.ts",
+  [`POST ${UNIT}/reviews/:threadId/messages`]: "routes/reviews.ts",
+  [`PATCH ${UNIT}/reviews/:threadId/messages/:messageId`]: "routes/reviews.ts",
+  [`PATCH ${UNIT}/reviews/:threadId/resolve`]: "routes/reviews.ts",
+  [`POST ${UNIT}/assets/select`]: "routes/assets.ts",
+  [`POST ${UNIT}/stages/:stage/select`]: "runtime execution/takes.ts",
+  [COMPLETE]: "runtime execution/takes.ts",
+  [`POST ${UNIT}/stages/:stage/execute`]: "the adapters, episode, film and runtime execution/takes.ts",
+  [`POST ${UNIT}/execute`]: "the adapters, episode, film and runtime execution/takes.ts",
+};
+
+/**
+ * The routes whose writers cannot report, and why. They run beside
+ * `besideUnreported` (contracts turn-files.mjs): they claim nothing, and what
+ * is last changed while they run is said to be of unknown origin.
+ */
+const UNREPORTED: Record<string, string> = {
+  [`POST ${UNIT}/snapshot`]: "the runtime's CLI writes it, another process (runtime/client.ts)",
+};
+
+/** The routes that change files through the history function, which tells a person's change from the agent's itself. */
+const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((level) => [
+  `POST ${level}/files`, `PUT ${level}/files`, `DELETE ${level}/files`, `PUT ${level}/file/*`, `POST ${level}/upload`, `POST ${level}/move`, `POST ${level}/revisions/restore`,
+  `POST ${level}/music/render`,
+]).concat([
+  `POST ${FILM_UNIT}/cut/render`,
+  // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
+  `POST ${UNIT}/tool-runs`,
+]);
+
+/** The routes that write no file of a unit that a turn could be open on, and why. */
+const WRITES_NOTHING: Record<string, string> = {
+  "POST /api/channels": "makes a channel, which is new: no turn is open in it",
+  "POST /api/channels/:channel/series": "makes a series of a channel: a series' own folder is no unit",
+  "POST /api/films": "makes a film, which is new: no turn is open in it",
+  [`POST ${UNIT}/init`]: "makes an episode, which is new; one that is there it leaves as it is",
+  [`POST ${UNIT}/rerun-plan`]: "plans, and runs nothing",
+  [`POST ${UNIT}/stages/:stage/claim`]: "writes a line of the unit's journal and a lock",
+  [`POST ${UNIT}/stages/:stage/approve`]: "writes a line of the journal",
+  [`POST ${UNIT}/stages/:stage/reject`]: "writes a line of the journal",
+  [`POST ${UNIT}/budget/reservations/:reserveId/release`]: "writes a line of the journal",
+  [`POST ${UNIT}/layout-sheet/review`]: "writes the signed review of the sheet, an engine's record",
+  [`POST ${UNIT}/agent/messages`]: "writes the record of the unit's session",
+  [`POST ${UNIT}/agent/stop`]: "stops the turn",
+  [`DELETE ${UNIT}/tool-runs/:run`]: "stops a tool",
+  [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
+  [`POST ${CHANNEL}/music/check`]: "evaluates a piece",
+  [`POST ${SERIES}/music/check`]: "evaluates a piece",
+  [`POST ${UNIT}/music/check`]: "evaluates a piece",
+  "DELETE /api/films/:film/render": "stops a render",
+  "POST /api/keys/:provider/check": "asks a provider",
+  "POST /api/library/signatures": "signs addresses",
+  "POST /api/pi/start": "starts the agent's sessions",
+  "POST /api/pi/stop": "stops them",
+  "PUT /api/agent/choice": "writes the gateway's own file, outside the library",
+};
+
+/** The lists, for the test that holds them to the gateway's routes. */
+export const CHANGING_ROUTES = { reported: REPORTED, unreported: UNREPORTED, keptByHistory: KEPT_BY_HISTORY, writesNothing: WRITES_NOTHING };
+
+/** How long an answer waits for what was written to be noted: a file another holds, a baseline being taken. It is noted all the same. */
+const WAIT_MS = 2_000;
+const CHANGES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** Set apart what the gateway's own writers do for a person. After the hook that says who asks: `principal`. */
+export function registerPersonWrites(app: FastifyInstance, root: string): void {
+  const ledgers = new WeakMap<FastifyRequest, ReturnType<typeof requestLedger>>();
+
+  // With `done`, not a promise: what follows, the handler and all it starts, runs inside the ledger.
+  app.addHook("preHandler", (request, _reply, done) => {
+    const engine = `${request.method} ${request.routeOptions.url ?? ""}` === COMPLETE;
+    if (!CHANGES.has(request.method) || !(engine || originOf(request) === "human")) {
+      done();
+      return;
+    }
+    const ledger = requestLedger(root, { origin: originOf(request), warn: (message) => request.log.warn(message) });
+    ledgers.set(request, ledger);
+    withLedger(ledger, done);
+  });
+
+  app.addHook("onSend", async (request, _reply, payload) => {
+    await ledgers.get(request)?.settled(WAIT_MS);
+    return payload;
+  });
+}

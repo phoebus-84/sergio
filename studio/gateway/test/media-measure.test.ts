@@ -449,7 +449,9 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     await mkdir(store(), { recursive: true });
     const stop = new AbortController();
     const asks = ["a.wav", "b.wav"].map((name) => measures.measure(join(unit(), "assets", name), store(), { signal: stop.signal }).catch((e: unknown) => e));
-    expect(await until(() => measures.load.running === 1 && measures.load.waiting === 1)).toBe(true);
+    // One runs and one waits while the files are read for their hashes too: the measure is there once its FFprobe is.
+    expect(await until(() => running(`sleep ${marker}`).length > 0 && measures.load.waiting === 1)).toBe(true);
+    expect(measures.load).toEqual({ running: 1, waiting: 1 });
     expect(running(`sleep ${marker}`)).toHaveLength(1);
     stop.abort();
     const ended = await Promise.all(asks);
@@ -532,10 +534,13 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     const second = new AbortController();
     const asked = measures.measure(take, store(), { signal: second.signal }).catch((e: unknown) => e);
     expect(await until(() => measures.started === 2, 2000)).toBe(true);
-    expect(running(`sleep ${marker}`)).toHaveLength(2);
+    // Both run, by the measures' own count: the second's FFprobe is a process a while after it is started.
+    expect(measures.load.running).toBe(2);
     second.abort();
     await asked;
-    expect(await until(() => running(`sleep ${marker}`).length === 0, 10_000)).toBe(true);
+    // An asker that left is told so at once. The measures have ended when none runs: what each made is removed by then, some time after its FFprobe is gone.
+    expect(await until(() => measures.load.running === 0, 10_000)).toBe(true);
+    expect(running(`sleep ${marker}`)).toEqual([]);
     expect(await kept()).toEqual([]);
   });
 

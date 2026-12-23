@@ -24,6 +24,8 @@ import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { cutStatus, filmUnit, listScenes, listShots, readManifest, sceneUnit, shotUnit, type RenderState } from "@studio/film";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
+import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
+import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
 import { materializeSceneSpine, readSceneSpine } from "./scene-spine.js";
 import { listedEntry } from "./listed.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -256,7 +258,10 @@ export class FileSystemWorkspaceService implements WorkspaceService {
         // it saves a prompt by finding the scene by ID in that file, and an
         // empty file drops the write silently. It only ever fills a gap.
         try {
-          await materializeSceneSpine(epPath);
+          // The engine's own file, derived as the episode is read: no one's work, whoever reads it (ADR-0090).
+          const ledger = requestLedger(root);
+          await withLedger(ledger, () => materializeSceneSpine(epPath));
+          await ledger.settled(2_000);
         } catch { /* Advisory. A read-only library still displays correctly. */ }
         const rawScenes = await readSceneSpine(epPath);
 

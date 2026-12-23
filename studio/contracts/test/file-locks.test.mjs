@@ -131,6 +131,18 @@ test("a lapsed lock is removed once, never the one taken after it", async (t) =>
   assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("a.lock")), []);
 });
 
+test("a renewal keeps what the file says it is of, changed since the lock was taken", async (t) => {
+  const { root } = await library(t);
+  const file = path.join(root, "a.lock");
+  const taken = await takeLock(file, "a turn, open");
+  // As an open turn's mark says how far the turn is (turn-files.mjs), under the same token.
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf-8")), resource: "a turn, said" }));
+  assert.equal(await renewLock(taken, () => Date.now() + 60_000), true);
+  const held = await readLock(file);
+  assert.deepEqual([held.token, held.resource], [taken.token, "a turn, said"]);
+  assert.ok(held.until > Date.now() + 60_000);
+});
+
 test("a lock is renewed while it is held, and stays its holder's past its first lease", async (t) => {
   const { root } = await library(t);
   const file = path.join(root, "a.md");

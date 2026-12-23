@@ -4,6 +4,7 @@
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAttributions } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, verifyMediaEvidence, type MediaRules } from "./media-integrity.js";
 
@@ -23,7 +24,8 @@ export async function publishMedia(workspace: string, folder: string, name: stri
   const file = join(scratch, `media${ext}`);
   let published = false, recorded = false;
   try {
-    const { record, evidenceText } = await build(file, scratch);
+    // What is made aside is nobody's; what is given its name is reported as it is (ADR-0090).
+    const { record, evidenceText } = await reportMaking(scratch, () => build(file, scratch));
     const problems = validateMediaProvenance(record);
     if (problems.length) throw new Error(`invalid produced provenance: ${problems[0]!.message}`);
     if (record.file.path !== path || mediaHash(readFileSync(file)) !== record.file.hash) throw new Error("produced media does not match provenance");
@@ -35,18 +37,18 @@ export async function publishMedia(workspace: string, folder: string, name: stri
       if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
     } else {
       const stagedEvidence = join(scratch, "evidence.json"); writeFileSync(stagedEvidence, evidenceText);
-      try { linkSync(stagedEvidence, evidence); }
+      try { reportWrite(evidence, () => linkSync(stagedEvidence, evidence)); }
       catch (error) { if (!existsSync(evidence) || mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw error; }
     }
     const stagedRecord = join(scratch, "record.json"); writeFileSync(stagedRecord, `${JSON.stringify(record, null, 2)}\n`);
     // link is atomic and refuses an existing destination, unlike rename on Unix.
-    linkSync(file, target); published = true;
-    linkSync(stagedRecord, sidecar); recorded = true;
+    reportWrite(target, () => linkSync(file, target)); published = true;
+    reportWrite(sidecar, () => linkSync(stagedRecord, sidecar)); recorded = true;
     writeAttributions(workspace);
     return { path, recordPath, record };
   } catch (error) {
-    if (recorded) rmSync(sidecar, { force: true });
-    if (published) rmSync(target, { force: true });
+    if (recorded) reportWrite(sidecar, () => rmSync(sidecar, { force: true }));
+    if (published) reportWrite(target, () => rmSync(target, { force: true }));
     throw error;
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }

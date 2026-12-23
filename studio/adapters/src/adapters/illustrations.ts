@@ -1,5 +1,8 @@
+import { renameSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { StageAdapter } from "../descriptor.js";
 
 /**
@@ -30,7 +33,15 @@ export const illustrationsFromAssets: StageAdapter = {
         const src = path.join(assetsDir, jpg);
         const dst = path.join(framesDir, jpg.replace(/\.jpg$/, ".png"));
         if (!(await exists(dst))) {
-          await fs.copyFile(src, dst);
+          // Copied beside it and named once whole: a copy in place would be half a picture meanwhile.
+          const temporary = temporaryFor(dst);
+          try {
+            await fs.copyFile(src, temporary);
+            reportWrite(dst, () => renameSync(temporary, dst));
+          } catch (error) {
+            await fs.rm(temporary, { force: true });
+            throw error;
+          }
         }
         outputs.push(dst);
       }

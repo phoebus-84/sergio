@@ -1,5 +1,6 @@
-import * as fs from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import * as path from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import type { StageAdapter } from "../descriptor.js";
 import { loadNarrationManifest } from "../narration-manifest.js";
 import { narrationEntries } from "./narration-segments.js";
@@ -42,7 +43,7 @@ export const narrationTiming: StageAdapter = {
         transitionSec: 0.5,
         fps: 30,
       };
-      await fs.writeFile(timingPath, JSON.stringify(timing, null, 2));
+      reportWrite(timingPath, () => writeFileSync(timingPath, JSON.stringify(timing, null, 2)));
       ctx.log(`  timing: ${segments.length} manifest-ordered segments, ${timeline.toFixed(1)}s total`);
       return [timingPath];
     } catch (err) {

@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, licenceFromName, PROVIDERS, unknownLicence, type ArchiveItem, type Provider } from "@av/archive-media";
+import { reconcileTurn, requestLedger, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
+import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
+import { producedRecord, publishMedia } from "../src/media-output.js";
 import { checkProvenance, fetchIntoWorkspace, readProvenance } from "../src/archive-media.js";
 
 /**
@@ -54,6 +57,35 @@ describe("fetchIntoWorkspace", () => {
     expect(readFileSync(join(ws, "ATTRIBUTIONS.md"), "utf-8")).toContain("«The Great Wave» by Hokusai");
     expect(readdirSync(join(ws, "assets/images")).sort()).toEqual(["wave.png", "wave.source.json"]);
     expect(checkProvenance(ws)).toEqual({ ok: true, files: 1, problems: [] });
+  });
+
+  it("says what it writes while a person's request is served, so that none of it is the agent's (ADR-0090)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "archive-turn-"));
+    try {
+      const unit = { channel: "c", series: "s", episode: "e" };
+      const dir = join(root, "c/series/s/episodes/e");
+      mkdirSync(dir, { recursive: true });
+      await fetchIntoWorkspace(dir, { archive: archiveWith(ITEM, png(3000, 2000)), provider: "museum", id: "24645", name: "wave" });
+      const taken = (await takeBaseline(root, unit, "turn_1"))!;
+      const ledger = requestLedger(root);
+      await withLedger(ledger, async () => {
+        await fetchIntoWorkspace(dir, { archive: archiveWith(ITEM, png(3200, 2000, 7)), provider: "museum", id: "24645", name: "wave", replace: true });
+        await publishMedia(dir, "assets/images", "made", ".png", {}, async (file) => {
+          writeFileSync(file, png(3000, 2000, 9));
+          const evidenceText = "{}\n";
+          const { file: _file, evidence: _evidence, retrievedAt: _at, ...source } = JSON.parse(readFileSync(join(dir, "assets/images/wave.source.json"), "utf-8"));
+          return { record: producedRecord(file, "assets/images/made.png", source, evidenceText, { mime: "image/png", width: 3000, height: 2000 }), evidenceText };
+        });
+      });
+      writeFileSync(join(dir, "beside.md"), "the agent's");
+      await ledger.settled(5_000);
+      await reconcileTurn(root, unit, "turn_1");
+      taken.lease.letGo();
+      const said = readFileSync(join(dir, "journal/events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line).data);
+      expect(said.map((data) => data.path ?? data.reason)).toEqual(["beside.md"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("uses a rendition's medium to choose its workspace folder", async () => {

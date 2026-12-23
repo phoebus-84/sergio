@@ -8,7 +8,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
@@ -16,6 +16,7 @@ import { ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -95,7 +96,7 @@ function legacyThreadsDir(root: string, channel: string, series: string, episode
 }
 
 /** A thread's file: in the episode, unless it exists only where threads used to be written. */
-function threadFilePath(root: string, channel: string, series: string, episode: string, threadId: string): string {
+export function threadFilePath(root: string, channel: string, series: string, episode: string, threadId: string): string {
   const current = path.join(threadsDir(root, channel, series, episode), `${threadId}.json`);
   const legacy = path.join(legacyThreadsDir(root, channel, series, episode), `${threadId}.json`);
   return existsSync(current) || !existsSync(legacy) ? current : legacy;
@@ -256,7 +257,7 @@ export function registerReviewRoutes(
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify(thread, null, 2), "utf-8");
+    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
       bus.publish(createEvent(
@@ -328,7 +329,7 @@ export function registerReviewRoutes(
 
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
-    await fs.writeFile(filePath, JSON.stringify(thread, null, 2), "utf-8");
+    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
       bus.publish(createEvent(
@@ -398,7 +399,7 @@ export function registerReviewRoutes(
     if (request.body.body) thread.messages[msgIdx]!.body = request.body.body;
     thread.updatedAt = new Date().toISOString();
 
-    await fs.writeFile(filePath, JSON.stringify(thread, null, 2), "utf-8");
+    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
       bus.publish(createEvent(
@@ -449,7 +450,7 @@ export function registerReviewRoutes(
       msg.status = "resolved";
     }
     thread.updatedAt = new Date().toISOString();
-    await fs.writeFile(filePath, JSON.stringify(thread, null, 2), "utf-8");
+    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));
