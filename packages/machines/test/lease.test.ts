@@ -184,7 +184,7 @@ test("a RunPod lease records the API it was created at, and is stopped through i
   const t = setup();
   const rented = await startRented(MACHINES, "cloud-gpu", t.options);
   assert.equal(JSON.parse(readFileSync(rented.lease.file, "utf-8")).endpoint, RUNPOD_BASE);
-  const edited = parseMachines({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "x", diskGb: 20, maxPerHour: 1, api: "https://elsewhere.example/v2" } } } });
+  const edited = parseMachines({ machines: { "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "x", diskGb: 20, maxPerHour: 1, api: "https://api.runpod.io/elsewhere" } } } });
   await stopRented(edited, rented.lease, t.options);
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
   assert.deepEqual(leaseFiles(t.stateDir), []);

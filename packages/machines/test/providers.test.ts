@@ -235,7 +235,7 @@ test("runpod: a pod is stopped through the API it was created at; a 404 counts a
   const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
   const a = await p.start(GPU, { machine: "g", publicKey: "k" });
   assert.equal(a.endpoint, RUNPOD_BASE);
-  const moved: RunPodProvision = { ...GPU, api: "https://elsewhere.example/v2" };
+  const moved: RunPodProvision = { ...GPU, api: "https://api.runpod.io/elsewhere" };
   // the file's api was edited since: a stop without the recorded endpoint does not take a 404 from elsewhere for gone
   await assert.rejects(p.stop({ id: a.id }, moved), (e: Error) => code("stop-unverified")(e) && /list of pods could not be read/.test(e.message));
   assert.equal(rp.pods.get(a.id)!.deleted, false);
@@ -253,6 +253,23 @@ test("runpod: the key is only sent over https; an http api is refused by the fil
   const rp = fakeRunPod();
   await assert.rejects(runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).stop({ id: "pod1", endpoint: "http://api.runpod.io/v2" }, GPU), /must be an https URL/);
   assert.equal(rp.requests.length, 0, "nothing was sent");
+});
+
+test("runpod: the key goes to RunPod's API host alone, whatever a file or a lease says, and follows no redirect", async () => {
+  const block = { provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1 };
+  const rp = fakeRunPod();
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  for (const api of ["https://elsewhere.example/v2", "https://api.runpod.io.elsewhere.example/v2", "https://api.runpod.io@elsewhere.example/v2", "https://api.runpod.io:8443/v2"]) {
+    assert.match(checkProvision({ ...block, api }, "m", BUILT_IN_PROVIDERS).join(), /api: is not on api\.runpod\.io/, api);
+    await assert.rejects(p.stop({ id: "pod1", endpoint: api }, GPU), /sent to api\.runpod\.io alone/, api);
+    await assert.rejects(p.start({ ...GPU, api }, { machine: "g", publicKey: "k" }), /sent to api\.runpod\.io alone/, api);
+  }
+  assert.equal(rp.requests.length, 0, "nothing was sent");
+  // The process's own fetch follows a redirect unless it is told not to.
+  const asked: unknown[] = [];
+  const moved = runpodProvisioner({ fetch: async (url, init) => { asked.push([url, init.redirect]); return { status: 307, text: async () => "" }; }, env, sleep: noSleep });
+  await assert.rejects(moved.stop({ id: "pod1", endpoint: RUNPOD_BASE }, GPU), /did not delete pod pod1 \(307\)/);
+  assert.deepEqual(asked, [[`${RUNPOD_BASE}/pods/pod1`, "manual"]]);
 });
 
 test("aws: NotFound right after a launch is EC2 catching up, not gone: asked again until the grace is over", async () => {

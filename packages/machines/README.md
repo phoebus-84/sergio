@@ -116,7 +116,7 @@ never kept.
 | | `diskGb` | The container disk, deleted with the pod (required). |
 | | `env` | Variables for the pod. A name that looks like a secret (`*KEY*`, `*TOKEN*`, …) is refused. |
 | | `regions`, `excludeRegions` | Data centres it may land in, and never in. A pod that lands outside is deleted at once. |
-| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL (https only: the key is sent to it). The lease records the API a pod was created at, and the pod is stopped through it; a 404 counts as gone only when that API's list of pods agrees. |
+| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL (https, and on `api.runpod.io`: the key is sent to that host alone). The lease records the API a pod was created at, and the pod is stopped through it; a 404 counts as gone only when that API's list of pods agrees. |
 | | `start` | The image's own start command, which the pod's time limit wraps (default `/start.sh`, RunPod's images'). |
 | `aws` | `type` or `types` | Instance types, in order. |
 | | `market` | `spot` or `on-demand` (default). On-demand needs `pricePerHour`, the price as the operator read it: one number for one type, else one per type (`{ "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.8 }`), each held to `maxPerHour` and recorded in the lease. A spot price is read from AWS. |

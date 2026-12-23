@@ -144,7 +144,7 @@ export interface Provisioner {
 }
 
 /** A subset of fetch: what the providers call. */
-export type HttpClient = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+export type HttpClient = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal; redirect?: "manual" }) => Promise<{ status: number; text(): Promise<string> }>;
 
 export interface CommandResult {
   code: number;

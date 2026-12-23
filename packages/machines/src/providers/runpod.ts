@@ -8,7 +8,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { leftRunning, MachineError } from "../errors.js";
-import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
+import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
@@ -53,7 +53,7 @@ export interface RunPodProvision extends Provision {
    * RunPod's images (it starts sshd from PUBLIC_KEY).
    */
   start?: string;
-  /** The API's base URL (https: the key is sent to it). Recorded in each lease, which is stopped through it. */
+  /** The API's base URL, on RunPod's API host (the key is sent to it): another version of it. Recorded in each lease, which is stopped through it. */
   api?: string;
 }
 
@@ -93,6 +93,12 @@ export function runpodKeyFingerprint(key: string): string {
   return `key:${createHash("sha256").update(key, "utf-8").digest("hex").slice(0, 12)}`;
 }
 
+/** The one host the key is sent to, whatever a file or a lease says. */
+const API_HOST = new URL(RUNPOD_API).host;
+const onApiHost = (base: string) => URL.canParse(base) && new URL(base).protocol === "https:" && new URL(base).host === API_HOST;
+/** An `api` in a file: https, and on that host. */
+const apiUrl: Check = (v) => secureUrl(v) ?? (onApiHost(v as string) ? null : `is not on ${API_HOST} (RunPod's key is sent to it alone)`);
+
 /** The API base a block names, without a trailing slash. */
 const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/, "");
 
@@ -111,6 +117,7 @@ function client(deps: ProvisionerDeps) {
     const { body, signal } = request;
     // the key goes only over https, whatever a file or a lease says
     if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
+    if (!onApiHost(base)) throw new MachineError("provider-failed", `RunPod's key is sent to ${API_HOST} alone, not ${said(base, 80)}`);
     const headers: Record<string, string> = { Authorization: `Bearer ${credential(env, request.using).key}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     // every request has a time of its own (a timer that keeps the process alive while it waits); the caller's signal, when given, cuts it short too
@@ -123,6 +130,8 @@ function client(deps: ProvisionerDeps) {
       const response = await fetch(`${base}${path}`, {
         method,
         headers,
+        // a redirect is an answer like any other here: not 200, and the key does not follow it
+        redirect: "manual",
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
@@ -477,7 +486,7 @@ export const runpod: ProviderDefinition = {
     graphics: flag,
     user: text,
     start: text,
-    api: secureUrl,
+    api: apiUrl,
   },
   required: ["gpuTypes", "diskGb"],
   check(block) {
