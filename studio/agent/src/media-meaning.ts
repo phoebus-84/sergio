@@ -21,12 +21,12 @@ import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, ren
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
-import { MediaIndex, MediaIndexError, withPauses, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
+import { MediaIndex, MediaIndexError, giveWay, withPauses, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
 import { extractStill, probeFile } from "@av/video-composer";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaFound, MediaIndexRefreshed, MediaPicked, MediaPlace } from "@studio/contracts/bindings/ts/media-meaning.js";
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
-import { findLocalMedia } from "@studio/episode";
+import { findLocalMediaAsItReads } from "@studio/episode";
 import { readFootage, type FootageClip, type FootageOrigin } from "@studio/film";
 import { writePlaceSync } from "./trust-guards.js";
 
@@ -231,7 +231,8 @@ const hasPicture = (clip: FootageClip): boolean => clip.kind === "video" || clip
  * Everything of the project that can be indexed, and what of the log cannot.
  * A clip is hashed only when its size or time is not what it was when it was
  * last read, or, the first time, what it was when it was brought in. Held
- * media are verified as pva_search_local_media verifies them.
+ * media are verified as pva_search_local_media verifies them, giving the
+ * thread back as they are read.
  */
 async function sourcesOf(root: string, project: string, policy: LicencePolicy, index: MediaIndex<Meta>, signal?: AbortSignal): Promise<{ sources: Source[]; refused: Problem[] }> {
   const dir = projectDir(root, project);
@@ -239,6 +240,7 @@ async function sourcesOf(root: string, project: string, policy: LicencePolicy, i
   const sources: Source[] = [];
   const refused: Problem[] = [];
   for (const clip of film ? readFootage(root, project).filter(hasPicture) : []) {
+    await giveWay(signal);
     if (signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
     try {
       const original = clipFile(root, dir, clip);
@@ -253,7 +255,11 @@ async function sourcesOf(root: string, project: string, policy: LicencePolicy, i
       refused.push({ id: footageId(clip), title: clip.originalName, message: messageOf(error) });
     }
   }
-  for (const { recordPath, record } of findLocalMedia(dir, "", Number.POSITIVE_INFINITY)) {
+  const held = await findLocalMediaAsItReads(dir, "", Number.POSITIVE_INFINITY, signal).catch((error: unknown) => {
+    throw signal?.aborted ? new MediaIndexError("cancelled", "cancelled") : error;
+  });
+  for (const { recordPath, record } of held) {
+    await giveWay(signal);
     const source = heldSource(root, dir, recordPath, record, film, policy);
     if (source) sources.push(source);
   }
@@ -318,7 +324,7 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
   let rebuilt: string | null = null;
   let index: MediaIndex<Meta>;
   try {
-    index = MediaIndex.open<Meta>(dir, embedder);
+    index = await MediaIndex.load<Meta>(dir, embedder, signal);
   } catch (error) {
     if (!(error instanceof MediaIndexError) || (error.code !== "other-model" && error.code !== "damaged")) throw error;
     rebuilt = error.message;
@@ -338,6 +344,7 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
   const wanted: { source: Source; instants: number[] | null; stamp: string }[] = [];
   let kept = 0;
   for (const source of sources) {
+    await giveWay(signal);
     let instants: number[] | null = null;
     if (source.kind === "video") {
       try {

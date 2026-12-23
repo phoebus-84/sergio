@@ -91,34 +91,33 @@ finds nothing in two hundred clips that hold it.
   in an install as in an engine package (measured in one built for Linux x64,
   which starts and lists its tools without the runtime): the package, a
   tokenizer in JavaScript and the tools.
-- **The model works in threads of its own**, the picture and the text half
-  each. ONNX Runtime loads and runs without giving its thread back: measured
-  with the stand-in below, an index held its process 1.3 s at a time for as
-  long as it ran, and a first question 1.06 s. With threads it is 0.11 s and
-  0.01 s. A thread ends when it is idle for five minutes, or when it has not
-  answered for two; who waits is told, and the next question opens another.
-- **The thread that asks keeps the runtime's native module loaded.** It
-  registers itself in the old way, from a constructor, and Node closes a
-  Worker's libraries with it: loaded again, one that was not really unloaded
-  runs no constructor, and Node refuses it ("Module did not self-register").
-  While one thread holds it, Node hands the others what it registered, and it
-  never closes the main thread's. That is in Node's own code
-  (`src/node_binding.cc`, `src/env.cc`), the same for Linux, macOS and
-  Windows, and the six builds of the runtime register alike; it was **run on
-  Linux x64 only**. It costs some 10 ms once, and no weights.
-- **A question gives the thread back as it reads and ranks.** It reads the
-  record of each held file: in one go that held the process 89 ms at 1 500
-  files and 611 ms at 10 000. In steps of some 5 ms it holds it 8 ms and
-  26 ms, for the same 0.1 s and 0.7 s in all
+- **The model works in a child process.** ONNX Runtime is native code: it
+  loads and runs without giving its thread back (1.3 s at a time in an index),
+  it cannot be interrupted there, and it keeps memory it took. Threads of the
+  same process were tried first and are not enough: a thread ended for being
+  idle could not load the runtime again, and one ended while the runtime
+  worked took the whole process down, a gateway and its other runs with it.
+  So nothing native is loaded in the process that asks. One child holds both
+  halves, started at the first need, killed after five idle minutes, when it
+  has not answered for two, and with its parent, however that ends: it looks
+  for it twice a second from a thread with no native code. Who waits is told
+  (`runtime-failed`), and the next need starts another. It is handed the few
+  names of the environment a runtime needs and none of the parent's keys.
+  Pictures and vectors cross as bytes: 0.3 ms there and back for four
+  pictures, 45 as JSON.
+- **What asks gives its thread back too**, every few milliseconds, as it reads
+  and ranks, and as it verifies held files, which are hashed as they are read.
+  It stays in the asking process: it is JavaScript and file reads, and it goes
+  by the studio's own guards and records, which the model's process does not
+  know. Holding the thread at most, at 1 500 and 10 000 held files: a find
+  7 and 21 ms (89 and 611 in one go), an index 6 and 19 (653 and 5 357)
   (`studio/agent/bench/meaning-stall.mts`).
-- **A person finds through the gateway, and does not index there**
+- **A person finds and indexes through the gateway**
   ([ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md)).
-  The three tools that find are on its list: they build no command, use an id
-  only to look it up in the index, write nothing and do not hold the process.
-  `pva_index_media_meaning` is left out: before the model reads anything,
-  `findLocalMedia` reads every held file whole without a pause, which is
-  seconds in a channel with long videos. The agent has it. A search in a scene
-  is asked with `forScene`, since `scene` names the unit that asks.
+  The four tools are on its list: they build no command, use an id only to
+  look it up in the index, and hold the gateway no longer than that; the index
+  writes in the project's `.cache` alone. A search in a scene is asked with
+  `forScene`, since `scene` names the unit that asks.
 - **The model is SigLIP 2, ViT-B/16 at 224 px** (`siglip2-base-patch16-224`,
   768 numbers), as exported to ONNX by `onnx-community`. Its authors
   ([arXiv 2502.14786](https://arxiv.org/abs/2502.14786)) train it on many
@@ -153,21 +152,23 @@ as it expects. The sizes are the parameters' count, not files weighed.
 
 What was run is the embedder itself, on a graph of the same shape (ViT-B/16,
 twelve layers and one standing for its pooling head, 64 tokens of text) with
-random weights in float32, on 4 cores of a 2.1 GHz Xeon: about 230 ms for a
-1080p JPEG, reading it included, about 200 in groups of four, 1.2 s for the
-first with the loading; about 50 ms a description, 0.7 s for the first; 1.6 GB
-of memory with both halves loaded, let go after five idle minutes. Two hundred
-clips of a dozen frames are some eight minutes, once.
+random weights in float32, on 4 cores of a 2.1 GHz Xeon, in its own process:
+0.7 s for the first description, about 40 ms for the next; 1 to 1.5 s for the
+first four 1080p JPEGs, reading them included, then some 100 ms each. The
+child takes 530 MB with the text half and 1.1 GB with both, all given back
+when it ends; the process that asks grew from 49 to 60 MB and stayed there
+over forty reopenings. Two hundred
+clips of a dozen frames are some four to eight minutes, once.
 
 ## Left open
 
-- **CI does not run the real runtime.** An install does not bring it, so the
-  tests that load it, end its thread and load it again are skipped there, with
-  the reason in their name. They run with `SERGIO_ONNXRUNTIME` naming an
-  installed one, and have to be run by hand when its version, or how threads
-  are opened and ended, changes. The rest is held by a stand-in in JavaScript,
-  which cannot show what a native module does.
-
+- **CI does not run the real runtime.** An install does not bring it. The
+  tests that kill the model's process, in the middle of a run and of its
+  opening, at its time limit and with its parent, run there on a stand-in in
+  JavaScript, and on the real one only with `SERGIO_ONNXRUNTIME` naming an
+  installed one: to be run by hand when its version changes. They were run on
+  Linux x64. On macOS and Windows neither the runtime nor how a child goes
+  with a killed parent was run.
 - **An episode has no footage log.** `footage/` and its catalog exist only for
   films, so what was shot for an episode, and anything in its folders without
   a record (a picture it generated, a file a person copied in), is not indexed
@@ -183,9 +184,7 @@ clips of a dozen frames are some eight minutes, once.
   fetch to hold them to; previews often come from another host than the files.
   It is a cache of its own, apart from any film's index.
 - **Held media are verified by reading them** (`findLocalMedia`), so a refresh
-  reads every held file once even when none is embedded, and cannot yet be run
-  by a person through the gateway: a verification that pauses between files
-  would let it. A question checks
+  reads every held file once even when none is embedded. A question checks
   that a held file is there with the size and time it had, not its bytes;
   `pva_reuse_local_media` verifies them before copying.
 - **Files are answered from this machine's index only.** Nothing refreshes it

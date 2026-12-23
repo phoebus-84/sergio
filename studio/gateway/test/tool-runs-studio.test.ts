@@ -259,9 +259,13 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     writeFileSync(join(dir, "model.json"), JSON.stringify({ format: 1, name: "stand-in", id: "stand-in@1", repository: "", revision: "", licence: "apache-2.0", dimension: 3, side: 8, tokens: 4, files: Object.fromEntries(files), installedAt: "" }));
   }
 
-  /** The agent makes the index: it is no tool of a person's. */
-  const index = (channel: string) => execFileSync(process.execPath, ["--import", "tsx", join(ROOT, "studio/agent/mcp/run.ts"), "pva_index_media_meaning", JSON.stringify({ channel })],
-    { cwd: ROOT, env: { ...process.env, AVG_LIBRARY_ROOT: library }, encoding: "utf-8" });
+  const index = async (unit: string) => {
+    const ran = await done(unit, "pva_index_media_meaning", {});
+    expect([ran.state, ran.error], JSON.stringify(ran)).toEqual(["completed", null]);
+    const details = (ran.result as { details: any }).details;
+    expect(validateMeaningAnswer("MediaIndexRefreshed", details)).toEqual([]);
+    return details;
+  };
   const find = async (unit: string, tool: string, params: Record<string, unknown>) => {
     const ran = await done(unit, tool, params);
     expect([ran.state, ran.error], JSON.stringify(ran)).toEqual(["completed", null]);
@@ -279,8 +283,8 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     picture(join(dir, "wood.png"), "lime");
     picture(join(dir, "sea.png"), "blue");
     for (const [name, scene] of [["wood", "010-wood"], ["sea", "020-shore"]] as const) await ingestFootage(library, "tide", join(dir, `${name}.png`), { scene });
-    index("kitchen");
-    index("tide");
+    expect(await index(EPISODE)).toMatchObject({ project: "kitchen", unit: "kitchen/basics/ep-one", items: 2, inUnit: 1, problems: [] });
+    expect(await index(FILM)).toMatchObject({ project: "tide", items: 2, problems: [] });
   }, 60_000);
 
   it("answers an episode with its own and its channel's, and says which it has", async () => {
@@ -299,10 +303,10 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     expect((await find(FILM, "pva_find_by_meaning", { description: "b", forScene: "010-wood" })).hits.map(({ media }: any) => media.title)).toEqual(["wood.png"]);
   });
 
-  it("is refused another unit, and the making of the index", async () => {
+  it("is refused another unit, in the making of the index too", async () => {
     expect(await run(EPISODE, "pva_find_by_meaning", { description: "b", episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string }[] };
-    expect(tools.map(({ name }) => name).filter((name) => /meaning|similar|different/.test(name))).toEqual(["pva_find_by_meaning", "pva_find_similar_media", "pva_pick_different_media"]);
-    expect((await run(EPISODE, "pva_index_media_meaning", {})).status).toBeGreaterThanOrEqual(400);
+    expect(tools.map(({ name }) => name).filter((name) => /meaning|similar|different/.test(name))).toEqual(["pva_index_media_meaning", "pva_find_by_meaning", "pva_find_similar_media", "pva_pick_different_media"]);
+    expect(await run(EPISODE, "pva_index_media_meaning", { episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
   });
 });

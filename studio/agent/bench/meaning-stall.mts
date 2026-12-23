@@ -54,6 +54,7 @@ try {
     return result.details;
   };
   await measured(`index ${files} files`, "pva_index_media_meaning", {}, 1);
+  await measured("index again, nothing changed", "pva_index_media_meaning", {}, 3);
   const { hits } = await measured("find", "pva_find_by_meaning", { description: "a street in the rain", limit: 50 });
   await measured("similar, 50", "pva_find_similar_media", { id: hits[0].media.id, limit: 50 });
   const ids = Array.from({ length: Math.min(500, files) }, (_, k) => `held:series/one/episodes/e${k % 50}/assets/images/p${k}.source.json`);
