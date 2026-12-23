@@ -123,6 +123,12 @@ describe("GET /api/keys (#238)", () => {
 });
 
 describe("POST /api/keys/:provider/check (#238)", () => {
+  it("does not follow a redirect with the key, which then says nothing of it", async () => {
+    answer = async () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example/" } });
+    expect((await check("fal")).json()).toMatchObject({ result: "unreachable", detail: expect.stringContaining("307") });
+    expect(asked.map(({ init }) => init?.redirect)).toEqual(["manual"]);
+  });
+
   it("asks fal with an empty input, so nothing is generated, and says it accepts the key", async () => {
     const res = await check("fal");
     expect(res.statusCode).toBe(200);
