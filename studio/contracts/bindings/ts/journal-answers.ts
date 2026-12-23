@@ -38,12 +38,21 @@ export interface UnitJournal {
   events: JournalEvent[];
   /** For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084). */
   undo: (Undo | null)[];
+  /** For each of `events`, in its place: the earlier content its undo would have put back, when that is no longer kept (ADR-0094), and `undo` is then null; null for every other. */
+  noLongerKept: (NoLongerKept | null)[];
   /** This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event. */
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
   malformed: number;
   /** With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say. */
   elsewhere?: StepElsewhere[];
+}
+
+export interface NoLongerKept {
+  /** The id it was kept under: the entry's `previous`. */
+  id: string;
+  /** When a person freed its space (a `space-freed` line says the run); null when nothing says when it went: it was removed by hand. */
+  droppedAt: string | null;
 }
 
 export interface StepElsewhere {
@@ -98,8 +107,10 @@ export interface FilmJournalEntry {
   unit: UnitKey;
   level: UnitLevel;
   event: JournalEvent;
-  /** What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept. */
+  /** What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept, one no longer kept (`noLongerKept`), space freed. */
   undo: Undo | null;
+  /** The earlier content the undo would have put back, when that is no longer kept (ADR-0094): `undo` is null then. Null for every other entry. */
+  noLongerKept: NoLongerKept | null;
 }
 
 export interface FilmJournal {

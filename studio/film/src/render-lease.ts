@@ -23,7 +23,7 @@ import { closeSync, lstatSync, lutimesSync, mkdirSync, openSync, readFileSync, u
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder.mjs";
+import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { FilmError, unitKey, unitLabel, type UnitRef } from "./units.js";
 

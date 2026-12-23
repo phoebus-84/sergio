@@ -28,6 +28,9 @@ import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { registerSpaceRoutes } from "./routes/space.js";
+import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
+import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
 import { registerModelRoutes } from "./routes/models.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
 import { ToolRuns } from "./tools/tool-runs.js";
@@ -403,6 +406,21 @@ export async function createGateway(
     app.log.warn(`the turns left unfinished could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
   });
 
+  // A run that freed space and was killed is said in its journal now
+  // (ADR-0094). One that died just now may live until its hold lapses: looked
+  // at once more after that.
+  let lookAgain: NodeJS.Timeout | undefined;
+  let stoppedForGood = false;
+  const sayFreed = () => sayLeftFreeing(libraryRoot, { warn: (message) => app.log.warn(message) }).catch((error: unknown) => {
+    app.log.warn(`what runs that freed space had dropped could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
+    return 0;
+  });
+  void sayFreed().then((left) => {
+    if (left === 0 || stoppedForGood) return;
+    lookAgain = setTimeout(() => void sayFreed(), LOCK_TTL_MS + 5_000);
+    lookAgain.unref();
+  });
+
   // A library made before #253 may keep a pipeline where none is read any
   // more (an episode's own folder, a loose YAML): its unit would read
   // "pipeline not found", or a built-in of the same id, with nothing saying
@@ -514,6 +532,8 @@ export async function createGateway(
     },
   });
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
+  // What a unit takes on disk, and freeing it (ADR-0094).
+  const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
   registerOpenApiRoute(app);
@@ -559,6 +579,10 @@ export async function createGateway(
       // First, while the journal and the events are still followed: a run
       // asked to stop writes its line and says its end.
       await toolRuns.stop();
+      // So does one that frees space.
+      stoppedForGood = true;
+      clearTimeout(lookAgain);
+      await space.stop();
       productionWatch.close();
       // A measure's FFmpeg does not outlive the gateway.
       measures.stop();

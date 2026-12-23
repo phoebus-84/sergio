@@ -126,10 +126,15 @@ start ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.
   [Which model does a kind of work](#which-model-does-a-kind-of-work).
 - **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
   before it is made. See [Budget](#budget).
-- **Kept versions:** `pva_kept_versions`: how much the earlier versions of a
-  unit's files take on disk, per file. What a tool, a person or the agent
-  replaces is kept in the unit's `.revisions/`, and nothing removes it by
-  itself ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)).
+- **Kept versions:** `pva_kept_versions`: what a unit, a film with its scenes and
+  shots, takes on disk beside its files: the earlier versions of them, per file, the
+  previews, the media index and the records of the agent's turns. What a tool, a
+  person or the agent replaces is kept in the unit's `.revisions/`, and nothing
+  removes it by itself ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)).
+  `pva_plan_free_space`: what a person would drop by freeing space, file by file,
+  changing nothing. The drop is the operator's alone, through the gateway
+  (`POST {unit}/space/free`), and cannot be undone
+  ([ADR-0094](adr/0094-a-person-frees-the-space-of-what-is-kept.md)).
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,

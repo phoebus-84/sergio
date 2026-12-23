@@ -58,6 +58,7 @@ ADR-0090).
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
+| `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 
 ## How the gateway refuses
@@ -201,6 +202,25 @@ reference it is and which level has it, when it was named by its id or is kept a
 to ask again with has `referenceIds`: new in a closed schema, so a reader at 0.22.0 refuses
 the record of a picture guided by one. Nothing else that was there is changed.
 
+**0.24.0** (ADR-0094) lets a person free the space of what is kept
+(`unit-space.schema.json`; [below](#the-space-a-unit-takes)), and says what is no
+longer kept wherever a history is read:
+
+- `UnitJournal` and `FilmJournalEntry` **require** `noLongerKept`: the earlier content an
+  entry's undo would have put back, when that is gone, and its `undo` is then null. Both are
+  closed, so a client pinned to an earlier version refuses the answers;
+- `space-freed` is a new kind of line;
+- a `RevisionMeta` whose space was freed has `contentAvailable: false` and `droppedAt`;
+- a restore, or a read, of a version whose bytes are gone is refused `410 REVISION_NOT_KEPT`,
+  with `path`, `id` and `droppedAt`: it was `404 NOT_FOUND`, as for an id that never was, which
+  still is;
+- the `details` of `pva_kept_versions` **changed shape**: they are a `UnitSpace`, for a film with
+  its scenes and shots. What was `{ count, bytes, files, recovered }` is in `keptVersions` and
+  `recovered` (whose `count` is now `files`), and `oldest` and `newest` are when a version was
+  kept, not when it was written;
+- `keptVersions` of `src/file-revisions.mjs` is gone: `unitSpace` of `src/unit-space.mjs`
+  measures a unit and every unit below it.
+
 **0.25.0** (ADR-0096) lets a `CapabilityBinding` and a `ProviderJob` name every capability of
 the vocabulary, by reference: they had a list of eight of their own. It adds how a
 model is chosen for a kind of work and the record of it
@@ -228,7 +248,8 @@ an earlier engine does not follow a manifest's `models`.
 **Refused, that was not.** An `image.provider` in a unit's `pipeline.yaml` that cannot be
 a model's name is refused, where it was sent to fal as one: with a space, a `?`, a leading
 `@`, a part that begins as a key does (`hf-`, `sk-`), or, with no dash in it, more
-than 24 letters and digits, or 16 with two digits among them. A client that writes the file writes a name that can be one.
+than 24 letters and digits, or 16 with two digits among them. A client that writes the
+file writes a name that can be one.
 
 ## A signed address of a library file
 
@@ -443,6 +464,19 @@ unit's `pipeline.yaml`, or of a pipeline, and says what in it is not a choice.
 with the shape of an id, and not of a key.
 `ModelChoice` is a window's one read of it all, in a `ModelList` asked with a unit
 and a role.
+
+## The space a unit takes
+
+`src/unit-space.mjs` (ADR-0094) measures what the engine keeps of a unit and of every
+unit below it (`unitSpace`), and frees it for a person (`freeSpace`: with `dryRun`, what the
+same request would drop; a drop whose `origin` is not `human` throws). `sayLeftFreeing`
+writes the line of a run that was killed. `src/kept-pointers.mjs` reads what still points at
+a kept version, from every record of the channels and films that can name it; what a plan and a drop ask of a disk goes
+through `src/disk.mjs`, which their modules import in place of `node:fs`, and by it through the one gate
+of the process (`src/disk-gate.mjs`): a disk that does not answer ends them with its name and leaves the
+process a file thread. What the routes and the
+agent's two tools answer is held by `validateUnitSpace(definition, doc)` of
+`src/unit-space-answers.mjs`.
 
 ## A tool the operator runs
 
