@@ -19,7 +19,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { placeOutputs, rescueOutputs, stagedFiles, withStaging, type ChangeBy, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
+import { describeRescued, placeOutputs, rescueOutputs, stagedFiles, withStaging, type ChangeBy, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
 import { runBy } from "./run-context.js";
 import { writePlace } from "./trust-guards.js";
 
@@ -47,8 +47,8 @@ export async function putInUnit(libraryRoot: string, dir: string, files: readonl
 
 /** The error of files that have no place in the unit, saying where they are kept instead. */
 export async function keptElsewhere(dir: string, files: readonly Output[], by: ChangeBy, error: unknown): Promise<unknown> {
-  const at = await rescueOutputs(dir, files, by);
-  if (at && error instanceof Error) error.message += `; what was made is not lost, it is kept at ${at.join(", ")}`;
+  const rescued = await rescueOutputs(dir, files, by);
+  if (rescued.length > 0 && error instanceof Error) error.message += `; ${describeRescued(rescued)}`;
   return error;
 }
 

@@ -25,8 +25,8 @@ export interface FileHistory {
   waitMs?: number;
   /** Stops that wait (`busy`); never a change that has begun. */
   signal?: AbortSignal | undefined;
-  /** Told of each file changed, by its path in the level, once it is. */
-  placed?: ((path: string, unit: EpisodeRef | null) => void) | undefined;
+  /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
+  placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
   /** The lock's lease and clocks: a test's to give. */
   lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */

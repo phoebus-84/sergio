@@ -5,6 +5,8 @@
 // are compiled with NodeNext, which does not resolve what those import.
 
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
+import type { Rescued } from "./recovered.mjs";
+export type { Rescued };
 
 /** Who asked for a change, and the step it is part of: what a tool reads from its run and hands to whatever writes for it. */
 export interface ChangeBy {
@@ -19,11 +21,13 @@ export interface ChangeBy {
   /** The run's own id, made by the engine: it names the folder of what could not be put in place. Never an id a client sent. */
   run?: string | undefined;
   /** Told of each file kept in `.cache/recovered/`, by its path in the library. */
-  recovered?: ((path: string) => void) | undefined;
+  recovered?: ((path: string, revision: string) => void) | undefined;
+  /** Told of each file that could be kept nowhere, by the path it was to have in the unit. */
+  lost?: ((file: { path: string; revision?: string | undefined; why: string }) => void) | undefined;
   /** The run's: once it says to stop, no file another change holds is waited for; what has begun is finished. */
   signal?: AbortSignal | undefined;
-  /** Told of each file changed, by its path in the unit, once it is. */
-  placed?: ((path: string, unit: EpisodeRef | null) => void) | undefined;
+  /** Told of each file changed, by its path in the unit, once it is; and its revision, of one written. */
+  placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
 }
 
 export { isStepId, newStepId } from "./step-id.mjs";
@@ -38,8 +42,8 @@ export declare class OutputRefused extends Error {
   readonly refusal: { outcome: "no-unit" | "record" | "outside" | "not-a-file" | "busy" | "stale" | "exists" | "too-large" | "overlap" | "root" | "not-empty" | "failed"; path: string };
   /** What of the step was made before it, by its path in the unit: placed, or taken away, and journaled. */
   readonly written: readonly string[];
-  /** Where what could not be put in place is kept, for a call that asked `rescue`; null when nothing is. */
-  readonly keptAt: readonly string[] | null;
+  /** What became of each file that could not be put in place, for a call that asked `rescue`. */
+  readonly rescued: readonly Rescued[];
 }
 
 export interface Output {
@@ -61,11 +65,20 @@ export interface PlacedOutput {
   size: number;
 }
 
-/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/` and the error says where. Throws OutputRefused. */
+/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/`, or the next place that can hold it, and the error says of each file where it is, or that it is not kept. Throws OutputRefused. */
 export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly string[]; rescue?: boolean }): Promise<PlacedOutput[]>;
 
-/** Keep files that cannot be put in the unit at `dir` in its `.cache/recovered/` (recovered.mjs); where each is, or null when none could be. */
-export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<string[] | null>;
+/** Keep files that cannot be put in the unit at `dir` (recovered.mjs); what became of each, in their order. */
+export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<Rescued[]>;
+/** That, in words: each file by its name. */
+export declare function describeRescued(rescued: readonly Rescued[]): string;
+/** Do `work` with `files` made already: when it fails before they are placed, they are kept, and the error says of each what became of it. */
+export declare function orRescue<T>(dir: string, files: readonly Output[], by: ChangeBy | undefined, work: () => Promise<T>): Promise<T>;
+
+/** Take a folder of the unit nothing else touches (`.making`, an engine's record), proven writable; `close` removes it. Throws EngineFolderRefused when `.making` is a link. */
+export declare function openStaging(dir: string): Promise<{ staging: string; close: () => Promise<void> }>;
+/** A folder of its own in an open one of the unit at `dir`. */
+export declare function stagingIn(dir: string, staging: string): Promise<string>;
 
 /** Do `work` with a folder of the unit nothing else touches (`.making`, an engine's record), removed after. Throws EngineFolderRefused when `.making` is a link. */
 export declare function withStaging<T>(dir: string, work: (staging: string) => Promise<T>): Promise<T>;

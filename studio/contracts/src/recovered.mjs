@@ -3,7 +3,8 @@
 // ---------------------------------------------------------------------------
 // A clip that was paid for, or an hour's render, whose place cannot be had (a
 // link out, a full disk, a file another change holds) is kept under the unit
-// it was for, in `.cache/recovered/<run>/`: the engine's own, so no listing
+// it was for, in `.cache/recovered/<run>/` (or, where that cannot hold it, in
+// the next place that can): the engine's own, so no listing
 // shows it, the watcher does not say it and the library's address does not
 // serve it. Each file has a number for a name, taken so that no other can
 // have it, and a line in `files.jsonl` says what it was to be called.
@@ -15,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { realPlaceWithin } from "./path-guard.mjs";
@@ -32,7 +34,7 @@ function levelsOf(root, dir) {
   return [...levels, root];
 }
 
-/** Give a file a number nothing has in `folder`, and what it holds. */
+/** Give a file a number nothing has in `folder`, and what it holds. A file half written is no file: it goes, and its room with it. */
 async function takeNumber(folder, { path: was, content, temporary }, last) {
   const ending = NUMBERED.exec(`0${path.extname(was).toLowerCase()}`)?.[2] ?? "";
   if (!last.has(folder)) last.set(folder, Math.max(0, ...(await fs.readdir(folder)).map((name) => Number(NUMBERED.exec(name)?.[1] ?? 0))));
@@ -40,51 +42,80 @@ async function takeNumber(folder, { path: was, content, temporary }, last) {
     const n = last.get(folder) + 1;
     last.set(folder, n);
     const at = path.join(folder, `${n}${ending}`);
-    const handle = await fs.open(at, "wx").catch((error) => {
-      if (error.code === "EEXIST") return null;
-      throw error;
-    });
-    if (!handle) continue;
     try {
-      if (temporary === undefined) await handle.writeFile(content);
-      await handle.close();
-      if (temporary !== undefined) await fs.rename(temporary, at).catch(() => fs.copyFile(temporary, at, fs.constants.COPYFILE_FICLONE));
+      await fs.writeFile(at, "", { flag: "wx" });
+    } catch (error) {
+      if (error.code === "EEXIST") continue;
+      throw error;
+    }
+    try {
+      if (temporary === undefined) await fs.writeFile(at, content);
+      else await fs.rename(temporary, at).catch(() => fs.copyFile(temporary, at, fs.constants.COPYFILE_FICLONE));
       return at;
     } catch (error) {
-      await handle.close().catch(() => undefined);
       await fs.rm(at, { force: true }).catch(() => undefined);
       throw error;
     }
   }
 }
 
+/** The records beside a file (`x.json`): kept after what they are of, which is what was paid for. */
+const isRecord = (file) => path.extname(file.path).toLowerCase() === ".json";
+
+/** The last place: this user's own folder where the system keeps temporary files. Anyone can make one of its name there, so one that is another's is not used. */
+async function lastPlace(name) {
+  const uid = process.getuid?.();
+  const mine = `sergio-recovered${uid === undefined ? "" : `-${uid}`}`;
+  const own = await makeEngineFolder(os.tmpdir(), mine);
+  if (uid !== undefined) {
+    if ((await fs.lstat(own)).uid !== uid) throw new Error(`${own} belongs to another user`);
+    await fs.chmod(own, 0o700);
+  }
+  return makeEngineFolder(os.tmpdir(), mine, name);
+}
+
 /**
- * Keep files that could not be put in the unit at `dir`: under it, or, where
- * it is gone or cannot hold them, under the nearest level that can, the
- * library last. Answers where each is, in their order; one no level can hold
- * is left out. `run` names the folder when it is an id of the engine's own;
- * `step` is said in the list.
+ * Keep files that could not be put in the unit at `dir`. Each is tried in each
+ * place until one holds it: under the unit, under the nearest levels above it,
+ * the library last, then the system's temporary folder. A file too large for
+ * one goes on to the next, whatever became of the others; what was paid for
+ * is kept first, and its record after. Answers each file, in the order given,
+ * with where it is (`at`), or with why it is nowhere (`why`).
+ *
+ * `run` names the folder when it is an id of the engine's own; `step` is said
+ * in the list.
  */
 export async function keepRecovered({ root, dir, run, step }, files) {
   const name = isStepId(run) ? run : newStepId();
-  const kept = [];
   const last = new Map(); // the last number taken in each folder, read once
-  for (const file of files) {
-    for (const level of levelsOf(root, dir)) {
+  const places = [
+    ...levelsOf(root, dir).map((level) => async () => {
+      if (!(await fs.stat(level)).isDirectory() || !(await realPlaceWithin(root, level)).inside) throw new Error(`${level} is not there`);
+      return makeEngineFolder(level, ...PLACE, name);
+    }),
+    () => lastPlace(name),
+  ];
+  const answers = new Map();
+  for (const file of [...files.filter((file) => !isRecord(file)), ...files.filter(isRecord)]) {
+    let why = "";
+    for (const place of places) {
+      let folder;
       try {
-        if (!(await fs.stat(level)).isDirectory() || !(await realPlaceWithin(root, level)).inside) continue;
-        const folder = await makeEngineFolder(level, ...PLACE, name);
+        folder = await place();
         const at = await takeNumber(folder, file, last);
-        kept.push(at);
-        const { size } = await fs.stat(at);
-        const line = { file: path.basename(at), path: file.path.split(path.sep).join("/"), bytes: size, at: new Date().toISOString(), ...(step === undefined ? {} : { step }) };
+        answers.set(file, { path: file.path, at });
+        const line = { file: path.basename(at), path: file.path.split(path.sep).join("/"), bytes: (await fs.stat(at)).size, at: new Date().toISOString(), ...(step === undefined ? {} : { step }) };
         // The file is kept, whatever comes of its line.
         await fs.appendFile(path.join(folder, LIST), `${JSON.stringify(line)}\n`).catch(() => undefined);
         break;
-      } catch { /* the next level */ }
+      } catch (error) { // the next place
+        why = error.message;
+        if (folder) await fs.rmdir(folder).catch(() => undefined); // nothing went in it
+      }
     }
+    if (!answers.has(file)) answers.set(file, { path: file.path, at: null, why });
   }
-  return kept;
+  return files.map((file) => answers.get(file));
 }
 
 /** How much a level's recovered files take: how many, their bytes, and when the oldest was kept (null when there is none). Follows no link, removes nothing. */

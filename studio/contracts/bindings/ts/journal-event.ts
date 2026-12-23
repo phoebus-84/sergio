@@ -77,8 +77,19 @@ export interface ToolRunData {
   files?: number;
   /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
   partial?: string[];
-  /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. Absent when there are none. */
+  /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none. */
   recovered?: string[];
+  /** What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none. */
+  lost?: LostFile[];
+}
+
+export interface LostFile {
+  /** The path it was to have in the unit, or what it is. */
+  file: string;
+  /** The provider's id of the request that made it: what to ask for it again by. */
+  requestId?: string;
+  /** Where the provider has it, for as long as it keeps it. */
+  address?: string;
 }
 
 export interface JournalEvent {

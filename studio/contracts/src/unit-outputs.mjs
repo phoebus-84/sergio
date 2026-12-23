@@ -71,24 +71,28 @@ const WORDS = {
   "not-empty": () => "it is a folder that holds something",
 };
 
+/** What became of files that could not be put in place, each by its name: kept, and where, or not. */
+export const describeRescued = (rescued) => rescued.map((file) => (file.at === null ? `${file.path} is NOT kept (${file.why})` : `${file.path} is kept at ${file.at}`)).join(", ");
+
 /**
  * What a tool made, or a file it had to take away, was not put in place.
  * Nothing of that call was but the files `written` names: placed, or taken
- * away, and in the journal. `keptAt` is where the rest was put for the person
- * to have, of a call that asked for it (`rescue`).
+ * away, and in the journal. `rescued` is what became of each of the others, of
+ * a call that asked for them to be kept (`rescue`): where it is, or that it is
+ * nowhere. The words say each, and never "kept" of what was not.
  */
 export class OutputRefused extends Error {
-  constructor(refusal, { written = [], removing = false, keptAt = null, cause } = {}) {
+  constructor(refusal, { written = [], removing = false, rescued = [], cause } = {}) {
     const why = refusal.outcome === "failed" ? cause.message : WORDS[refusal.outcome]?.(refusal) ?? refusal.outcome;
     const said = [`${refusal.path} was not ${removing ? "taken away" : "written"}: ${why}`];
     if (written.length > 0) said.push(`only part of the step was made, before it: ${written.join(", ")}`);
-    if (keptAt) said.push(`what was made is not lost, it is kept at ${keptAt.join(", ")}`);
+    if (rescued.length > 0) said.push(describeRescued(rescued));
     super(said.join("; "), cause === undefined ? undefined : { cause });
     this.name = "OutputRefused";
     this.code = `OUTPUT_${refusal.outcome.toUpperCase().replaceAll("-", "_")}`;
     this.refusal = refusal;
     this.written = written;
-    this.keptAt = keptAt;
+    this.rescued = rescued;
   }
 }
 
@@ -97,7 +101,7 @@ function historyFor(dir, by = {}) {
   return {
     root, unit, levelDir: path.resolve(dir),
     origin: by.origin ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
-    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed, recovered: by.recovered, run: by.run,
+    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed, recovered: by.recovered, lost: by.lost, run: by.run,
   };
 }
 
@@ -149,8 +153,8 @@ export async function placeOutputs(dir, files, by, { remove = [], rescue = false
   const placed = [];
   const stop = async (refusal, options) => {
     const left = given.filter((file) => !placed.includes(file.path));
-    const keptAt = rescue && left.length > 0 ? await keepAside(history, left) : null;
-    throw new OutputRefused(refusal, { ...options, written, keptAt });
+    const rescued = rescue && left.length > 0 ? await keepAside(history, left) : [];
+    throw new OutputRefused(refusal, { ...options, written, rescued });
   };
   let result;
   let at = given[0]?.path ?? remove[0] ?? "";
@@ -189,16 +193,55 @@ export async function placeOutputs(dir, files, by, { remove = [], rescue = false
   return result.files;
 }
 
-/** Keep files that cannot be put in their unit (recovered.mjs); where each is, or null when none could be. */
+/** Keep files that cannot be put in their unit (recovered.mjs); what became of each. */
 export const rescueOutputs = (dir, files, by) => keepAside(historyFor(dir, by), files);
 
 async function keepAside(history, files) {
-  // What was staged is taken from the unit's own `.making`, or not at all.
-  const whole = [];
-  for (const file of files) if (await isStagedHere(history.levelDir, file).then(() => true, () => false)) whole.push(file);
-  const kept = await keepRecovered({ root: history.root, dir: history.levelDir, run: history.run, step: history.correlationId }, whole);
-  for (const at of kept) history.recovered?.(path.relative(history.root, at).split(path.sep).join("/"));
-  return kept.length > 0 ? kept : null;
+  const known = []; // by its bytes: whoever paid for it knows it by them (`recovered`, `lost`)
+  for (const file of files) {
+    try {
+      // What was staged is taken from the unit's own `.making`, or not at all.
+      await isStagedHere(history.levelDir, file);
+      known.push({ file, revision: file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary) });
+    } catch (error) {
+      known.push({ file, why: error.message });
+    }
+  }
+  const whole = known.filter((one) => one.why === undefined);
+  const kept = await keepRecovered({ root: history.root, dir: history.levelDir, run: history.run, step: history.correlationId }, whole.map((one) => one.file));
+  whole.forEach((one, i) => { one.rescued = kept[i]; });
+  return known.map(({ file, revision, why, rescued = { path: file.path, at: null, why } }) => {
+    const inUnit = path.relative(history.levelDir, path.resolve(history.levelDir, file.path)).split(path.sep).join("/");
+    const said = { ...rescued, path: inUnit };
+    if (said.at === null) history.lost?.({ path: inUnit, revision, why: said.why });
+    else history.recovered?.(fromRoot(history.root, said.at), revision);
+    return said;
+  });
+}
+
+/** A place as the library names it; one outside it (the system's temporary folder), as the machine does. */
+const fromRoot = (root, at) => {
+  const below = path.relative(root, at);
+  return below.startsWith("..") || path.isAbsolute(below) ? at : below.split(path.sep).join("/");
+};
+
+/**
+ * Do `work` with `files` made already and not yet in place: when it fails,
+ * those that are still there are kept (recovered.mjs), and the error says so
+ * of each. For what took a machine or an hour to make, between its making and
+ * its placing.
+ */
+export async function orRescue(dir, files, by, work) {
+  try {
+    return await work();
+  } catch (error) {
+    const at = (file) => path.resolve(dir, file.path);
+    const said = new Set((error.rescued ?? []).map(at));
+    const still = await Promise.all(files.map((file) => !said.has(at(file)) && (file.temporary === undefined || fs.lstat(file.temporary).then(() => true, () => false))));
+    const left = files.filter((_file, i) => still[i]);
+    if (left.length > 0) error.message += `; ${describeRescued(await rescueOutputs(dir, left, by))}`;
+    throw error;
+  }
 }
 
 // ── Where a tool at work makes things ───────────────────────────────────────
@@ -312,25 +355,23 @@ async function isStagedHere(levelDir, { temporary }) {
 }
 
 /**
- * Do `work` with a folder of the unit for what a program writes itself: on
- * the unit's file system, so that putting a file in place moves it and copies
- * nothing; no listing shows it, no watcher says it and no route changes it;
- * removed after, whatever came of the work. Throws EngineFolderRefused, and
- * does nothing, when the unit's `.making` is a link. A file in it has a name
- * of the tool's own, never a parameter's: the name it was asked by is where it
- * is put, which is guarded, and not where it is made.
+ * Take a folder of the unit for what a program writes itself: on the unit's
+ * file system, so that putting a file in place moves it and copies nothing;
+ * no listing shows it, no watcher says it and no route changes it. Answers it
+ * with `close`, which removes it. Throws EngineFolderRefused, and leaves
+ * nothing, when the unit's `.making` is a link; and the system's error when
+ * nothing can be written there: a tool that pays takes it first. A file in it
+ * has a name of the tool's own, never a parameter's: the name it was asked by
+ * is where it is put, which is guarded, and not where it is made.
  */
-export async function withStaging(dir, work) {
+export async function openStaging(dir) {
   const unit = path.resolve(dir);
   await fs.mkdir(unit, { recursive: true });
   await sweep(unit);
   const { lock, staging } = await takeStaging(unit);
   const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
   renewing.unref();
-  try {
-    await fs.mkdir(staging);
-    return await work(staging);
-  } finally {
+  const close = async () => {
     clearInterval(renewing);
     atWork.delete(lock.token);
     // Not through a link put there meanwhile. The lock goes last, and only once the folder is gone: left, the next sweep knows whose it was.
@@ -340,7 +381,35 @@ export async function withStaging(dir, work) {
       await fs.rm(lock.file, { force: true });
       await fs.rmdir(making).catch(() => undefined); // others at work in it
     }).catch((error) => console.warn(`what was made in ${staging} could not be removed: ${error.message}`));
+  };
+  try {
+    await fs.mkdir(staging);
+    const proof = path.join(staging, "proof");
+    await fs.writeFile(proof, "it can be written here\n");
+    await fs.rm(proof);
+  } catch (error) {
+    await close();
+    throw error;
   }
+  return { staging, close };
+}
+
+/** Do `work` with a folder of the unit (`openStaging`), removed after, whatever came of the work. */
+export async function withStaging(dir, work) {
+  const { staging, close } = await openStaging(dir);
+  try {
+    return await work(staging);
+  } finally {
+    await close();
+  }
+}
+
+/** A folder of its own in one that is open, for a tool that keeps the whole until it ends; refused when a link has come on its way. */
+export async function stagingIn(dir, staging) {
+  await engineFolder(dir, STAGING_DIR, path.basename(staging));
+  const within = path.join(staging, randomUUID());
+  await fs.mkdir(within);
+  return within;
 }
 
 /**

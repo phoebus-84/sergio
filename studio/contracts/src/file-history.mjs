@@ -103,7 +103,7 @@ export async function journalChange(root, ref, line, { writer = "gateway", warn,
 
 /** Say a file's change in the unit's journal; nothing for a level that is no unit (a channel's, a series' own files). */
 async function say(history, data) {
-  history.placed?.(data.path, history.unit);
+  history.placed?.(data.path, history.unit, data.revision);
   if (!history.unit) return;
   await journalChange(history.root, history.unit, { type: "file-changed", data: { ...data, origin: history.origin } }, history);
 }

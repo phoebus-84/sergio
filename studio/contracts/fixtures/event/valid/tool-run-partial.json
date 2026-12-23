@@ -26,6 +26,13 @@
     ],
     "recovered": [
       "lighthouse/scenes/010-shore/shots/020-close/.cache/recovered/run_01KCAW2Q000000000000000001/1.json"
+    ],
+    "lost": [
+      {
+        "file": "assets/clips/s1.mp4",
+        "requestId": "req-0001",
+        "address": "https://files.example/s1.mp4"
+      }
     ]
   }
 }

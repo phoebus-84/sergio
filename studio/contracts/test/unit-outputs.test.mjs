@@ -10,8 +10,8 @@ import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { parseJournal } from "../src/journal.mjs";
 import { recoveredFiles } from "../src/recovered.mjs";
-import { OutputRefused, cacheOutput, placeOutputs, rescueOutputs, stagedFiles, whereUnitIs, withStaging } from "../src/unit-outputs.mjs";
-import { deleteFile, writeFiles } from "../src/file-history.mjs";
+import { OutputRefused, cacheOutput, orRescue, placeOutputs, rescueOutputs, stagedFiles, whereUnitIs, withStaging } from "../src/unit-outputs.mjs";
+import { deleteFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { withFileLocks } from "../src/file-locks.mjs";
 
 async function library(t) {
@@ -177,6 +177,224 @@ const recoveredIn = async (level) => {
   })));
 };
 
+/** The system's temporary folder, of this test alone. */
+async function temporaryFolder(t, name = "tmp") {
+  const at = path.join(await mkdtemp(path.join(tmpdir(), "unit-outputs-tmp-")), name);
+  await mkdir(at, { recursive: true });
+  const was = process.env.TMPDIR;
+  process.env.TMPDIR = at;
+  t.after(async () => {
+    if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+    await rm(path.dirname(at), { recursive: true, force: true });
+  });
+  return at;
+}
+
+/** A disk under `root` that has room for files of at most `most` bytes, however they are written. */
+function smallDisk(t, root, most) {
+  const real = { writeFile: fsp.writeFile, copyFile: fsp.copyFile, rename: fsp.rename, open: fsp.open };
+  const full = (to, size) => {
+    if (String(to).startsWith(root) && size > most) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" });
+  };
+  fsp.writeFile = async (to, content, ...rest) => { full(to, content.length); return real.writeFile(to, content, ...rest); };
+  fsp.copyFile = async (from, to, ...rest) => { full(to, (await stat(from)).size); return real.copyFile(from, to, ...rest); };
+  fsp.open = async (at, ...rest) => {
+    const handle = await real.open(at, ...rest);
+    const write = handle.writeFile.bind(handle);
+    handle.writeFile = async (content, ...more) => { full(at, content.length); return write(content, ...more); };
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { Object.assign(fsp, real); syncBuiltinESMExports(); });
+}
+
+test("a full disk: the clip goes to the next place that can hold it, its record stays, and the error says where each is", async (t) => {
+  const { root, dir } = await library(t);
+  const temporary = await temporaryFolder(t);
+  smallDisk(t, root, 1000);
+  await mkdir(path.join(root, "outside"));
+  await symlink(path.join(root, "outside"), path.join(dir, "out"));
+  const clip = Buffer.alloc(5000, 1);
+  const [told, lost] = [[], []];
+  // The record given first: what was paid for is kept first all the same.
+  await assert.rejects(
+    placeOutputs(dir, [{ path: "out/clip.json", content: "{}" }, { path: "out/clip.mp4", content: clip }], { run: RUN, recovered: (at, revision) => told.push([at, revision]), lost: (file) => lost.push(file) }, { rescue: true }),
+    (error) => {
+      const [record, media] = error.rescued;
+      assert.equal(record.at, path.join(dir, ".cache", "recovered", RUN, "2.json"));
+      assert.ok(media.at.startsWith(temporary) && path.basename(media.at) === "1.mp4", String(media.at));
+      assert.match(error.message, /out\/clip\.json is kept at .*2\.json, out\/clip\.mp4 is kept at .*1\.mp4/);
+      return true;
+    },
+  );
+  const [file] = told.filter(([at]) => at.startsWith("/"));
+  assert.deepEqual(await readFile(file[0]), clip);
+  assert.equal(file[1], revisionOf(clip));
+  assert.deepEqual(lost, []);
+});
+
+test("a clip no place can hold is said NOT kept, and never kept; its record is", async (t) => {
+  const { root, dir } = await library(t);
+  const temporary = await temporaryFolder(t);
+  smallDisk(t, path.dirname(root), 1000); // the temporary folder too
+  const lost = [];
+  await assert.rejects(
+    placeOutputs(dir, [{ path: "assets/clip.mp4", content: Buffer.alloc(5000, 1) }, { path: "assets/clip.json", content: "{}" }], { run: RUN, lost: (file) => lost.push(file) }, { rescue: true }),
+    (error) => {
+      assert.match(error.message, /assets\/clip\.mp4 is NOT kept \(ENOSPC[^)]*\), assets\/clip\.json is kept at/);
+      assert.doesNotMatch(error.message, /not lost/);
+      return true;
+    },
+  );
+  assert.deepEqual(lost.map(({ path: at, revision }) => [at, revision]), [["assets/clip.mp4", revisionOf(Buffer.alloc(5000, 1))]]);
+  // Nothing half written is left, there or in the last place.
+  assert.deepEqual((await readdir(path.join(dir, ".cache", "recovered", RUN))).sort(), ["2.json", "files.jsonl"]);
+  assert.deepEqual((await readdir(temporary, { recursive: true })).filter((name) => name.endsWith(".mp4")), []);
+});
+
+test("what was made and not yet placed is kept when the work between fails, once", async (t) => {
+  const { dir } = await library(t);
+  await withStaging(dir, async (staging) => {
+    const temporary = path.join(staging, "made.mp4");
+    const files = [{ path: "output/film.mp4", temporary }];
+    await writeFile(temporary, "an hour");
+    await assert.rejects(orRescue(dir, files, { run: RUN }, async () => { throw new Error("the audit fell over"); }), /the audit fell over; output\/film\.mp4 is kept at .*1\.mp4/);
+    // Placed already: there is nothing to keep.
+    await writeFile(temporary, "another");
+    await assert.rejects(orRescue(dir, files, { run: RUN }, async () => { await placeOutputs(dir, files); throw new Error("then it broke"); }), (error) => error.message === "then it broke");
+  });
+  assert.deepEqual((await recoveredIn(dir)).map(({ list }) => list.length), [1]);
+});
+
+test("a staging that cannot be written in is refused when it is taken, and leaves nothing", async (t) => {
+  const { dir } = await library(t);
+  const real = fsp.writeFile;
+  fsp.writeFile = async (to, ...rest) => {
+    if (path.basename(String(to)) === "proof") throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    return real(to, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fsp.writeFile = real; syncBuiltinESMExports(); });
+  let ran = false;
+  await assert.rejects(withStaging(dir, async () => { ran = true; }), { code: "ENOSPC" });
+  assert.deepEqual([ran, await readdir(dir)], [false, []]);
+});
+
+test("a dead tool's leftover that cannot be removed is left, said once, and stops no tool", async (t) => {
+  const { dir } = await library(t);
+  const id = "00000000-0000-4000-8000-000000000001";
+  await mkdir(path.join(dir, ".making", id), { recursive: true });
+  await writeFile(path.join(dir, ".making", `${id}.lock`), JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
+  const real = fsp.rm;
+  fsp.rm = async (at, ...rest) => {
+    if (path.basename(String(at)) === id) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    return real(at, ...rest);
+  };
+  syncBuiltinESMExports();
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; fsp.rm = real; syncBuiltinESMExports(); });
+  for (let i = 0; i < 3; i++) assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  assert.equal(said.filter((line) => line.includes(id) && line.includes("EPERM")).length, 1);
+  assert.equal(existsSync(path.join(dir, ".making", id)), true);
+});
+
+test("a leftover that is gone by the time it is looked at is nothing to do", async (t) => {
+  const { dir } = await library(t);
+  const id = "00000000-0000-4000-8000-000000000001";
+  const lock = path.join(dir, ".making", `${id}.lock`);
+  await mkdir(path.join(dir, ".making", id), { recursive: true });
+  await writeFile(lock, JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
+  // Its owner ends between the lock being seen and being read, and between the folder being listed and removed.
+  const real = { lstat: fsp.lstat, stat: fsp.stat, rm: fsp.rm };
+  const gone = (name) => async (at, ...rest) => {
+    if (String(at) === lock || String(at) === lock.slice(0, -5)) throw Object.assign(new Error(`ENOENT: no such file or directory, ${name} '${at}'`), { code: "ENOENT", syscall: name });
+    return real[name](at, ...rest);
+  };
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; Object.assign(fsp, real); syncBuiltinESMExports(); });
+  for (const name of ["stat", "rm"]) {
+    Object.assign(fsp, real);
+    fsp[name] = gone(name);
+    syncBuiltinESMExports();
+    assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  }
+  assert.deepEqual(said, []);
+});
+
+test("a tool that begins or ends while another looks is not said to be nobody's", async (t) => {
+  const { dir } = await library(t);
+  const [began, ended] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
+  const making = path.join(dir, ".making");
+  await mkdir(path.join(making, ended), { recursive: true });
+  await writeFile(path.join(making, `${began}.lock`), ""); // made, and not yet written
+  const real = fsp.lstat;
+  fsp.lstat = async (at, ...rest) => {
+    // One writes its lock and makes its folder just before it is looked at; the other goes just after.
+    if (String(at) === path.join(making, began) && !existsSync(at)) {
+      await writeFile(`${at}.lock`, JSON.stringify({ token: "t", expiresAt: new Date(Date.now() + 60_000).toISOString(), resource: `${process.ppid}@${hostname()}` }));
+      await mkdir(at);
+    }
+    const answer = await real(at, ...rest);
+    if (String(at) === path.join(making, ended)) await rm(at, { recursive: true });
+    return answer;
+  };
+  syncBuiltinESMExports();
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; fsp.lstat = real; syncBuiltinESMExports(); });
+  assert.equal(await withStaging(dir, async () => "worked"), "worked");
+  assert.deepEqual(said, []);
+  assert.deepEqual((await readdir(making)).sort(), [began, `${began}.lock`]);
+});
+
+test("the temporary folder is this user's alone; one of its name that is another's is not used, and the file is said to be nowhere", async (t) => {
+  const { root, dir } = await library(t);
+  const tmp = await temporaryFolder(t);
+  smallDisk(t, root, 1000);
+  const put = async () => {
+    let rescued;
+    await assert.rejects(placeOutputs(dir, [{ path: "clip.mp4", content: Buffer.alloc(2000, 1) }], { run: RUN, correlationId: RUN }, { rescue: true }), (error) => { rescued = error.rescued; return true; });
+    return rescued[0];
+  };
+  assert.ok((await put()).at.startsWith(tmp));
+  const [own] = await readdir(tmp);
+  assert.equal((await stat(path.join(tmp, own))).mode & 0o777, 0o700);
+  // Another user made the folder this one would use.
+  const uid = process.getuid;
+  process.getuid = () => uid() + 1;
+  t.after(() => { process.getuid = uid; });
+  const { at, why } = await put();
+  assert.equal(at, null);
+  assert.match(why, /belongs to another user/);
+  // A place that could not hold it is left without a folder of the run.
+  assert.deepEqual(await readdir(path.join(dir, ".cache", "recovered")), []);
+});
+
+test("two processes taking their staging in one unit over and over never fail for one another", async (t) => {
+  const { dir } = await library(t);
+  const each = 400; // the count reported for the change was made with 5,000 each (STAGING_RUNS)
+  const runs = Number(process.env.STAGING_RUNS ?? each);
+  const one = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { withStaging } from ${JSON.stringify(new URL("../src/unit-outputs.mjs", import.meta.url).href)};
+      let failed = 0, first = "";
+      for (let i = 0; i < ${runs}; i++) await withStaging(${JSON.stringify(dir)}, async () => undefined).catch((error) => { failed += 1; first ||= error.stack; });
+      process.stdout.write(JSON.stringify({ failed, first }));`], { stdio: ["ignore", "pipe", "pipe"] });
+    let [out, err] = ["", ""];
+    child.stdout.on("data", (data) => { out += data; });
+    child.stderr.on("data", (data) => { err += data; });
+    child.once("error", reject);
+    child.once("exit", () => resolve({ ...JSON.parse(out), err }));
+  });
+  for (const { failed, first, err } of await Promise.all([one(), one()])) assert.deepEqual([failed, first, err], [0, "", ""]);
+  assert.equal(existsSync(path.join(dir, ".making")), false);
+});
+
 test("what was paid for and cannot be put in place is kept under its unit, numbered, with the name it had; the error says where", async (t) => {
   const { root, dir, lines } = await library(t);
   const outside = await outsideOf(root);
@@ -189,7 +407,7 @@ test("what was paid for and cannot be put in place is kept under its unit, numbe
     // Two of one name, of two folders: both were paid for.
     const files = [{ path: "out/clip.mp4", content: "first" }, { path: "out/takes/clip.mp4", temporary: path.join(staging, "b.mp4") }, { path: "../../clip.mp4", content: "third" }];
     await assert.rejects(placeOutputs(dir, files, { run: RUN, correlationId: RUN, recovered: (at) => told.push(at) }, { rescue: true }), (error) => {
-      kept = error.keptAt;
+      kept = error.rescued.map((one) => one.at);
       for (const at of kept) assert.ok(error.message.includes(at), error.message);
       return error instanceof OutputRefused;
     });
@@ -217,7 +435,7 @@ test("nothing a client sends names a folder: an id that climbs is data in the li
   for (const by of [{ correlationId: "../../../../../../../zz-escaped" }, { correlationId: RUN }, { run: "../../../../../../../zz-escaped" }]) {
     await assert.rejects(placeOutputs(dir, [{ path: "out/clip.mp4", content: "paid" }], by, { rescue: true }), (error) => {
       assert.equal(error.code, "OUTPUT_OUTSIDE");
-      for (const at of error.keptAt) assert.ok(at.startsWith(path.join(dir, ".cache", "recovered") + path.sep), at);
+      for (const { at } of error.rescued) assert.ok(at.startsWith(path.join(dir, ".cache", "recovered") + path.sep), at);
       return true;
     });
   }
@@ -233,13 +451,14 @@ test("where a unit's cache is a link, or the unit is gone, what is recovered goe
   const { root, dir } = await library(t);
   const outside = await outsideOf(root);
   t.after(() => rm(outside, { recursive: true, force: true }));
+  const temporary = await temporaryFolder(t);
   const files = [{ path: "clip.mp4", content: "paid" }];
   await symlink(outside, path.join(dir, ".cache"));
-  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, "lessons", "series", "physics", ".cache", "recovered", RUN, "1.mp4"));
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0].at, path.join(root, "lessons", "series", "physics", ".cache", "recovered", RUN, "1.mp4"));
   await rm(path.join(root, "lessons", "series"), { recursive: true });
-  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, "lessons", ".cache", "recovered", RUN, "1.mp4"));
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0].at, path.join(root, "lessons", ".cache", "recovered", RUN, "1.mp4"));
   await rm(path.join(root, "lessons"), { recursive: true });
-  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, ".cache", "recovered", RUN, "1.mp4"));
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0].at, path.join(root, ".cache", "recovered", RUN, "1.mp4"));
   await rm(path.join(root, ".cache"), { recursive: true });
   await mkdir(path.join(outside, "run"));
   await writeFile(path.join(outside, "run", "1.mp4"), "theirs, and not to be counted");
@@ -247,7 +466,8 @@ test("where a unit's cache is a link, or the unit is gone, what is recovered goe
     await rm(path.join(root, ".cache"), { recursive: true, force: true });
     await mkdir(path.join(root, ".cache", ...inside.slice(0, -1)), { recursive: true });
     await symlink(outside, path.join(root, ".cache", ...inside));
-    assert.equal(await rescueOutputs(dir, files, { run: RUN }), null);
+    const [{ at }] = await rescueOutputs(dir, files, { run: RUN });
+    assert.ok(at.startsWith(temporary), at); // no level can: the last place
     assert.deepEqual(await recoveredFiles(root), { count: 0, bytes: 0, oldest: null });
   }
   assert.deepEqual((await readdir(outside)).sort(), ["precious.txt", "run"]);
@@ -299,7 +519,7 @@ test("a file another change of this process holds is waited for a while, then re
   const asked = placeOutputs(dir, [{ path: "a", content: "paid" }], { signal: controller.signal }, { rescue: true });
   const from = performance.now();
   setTimeout(() => controller.abort(), 20);
-  await assert.rejects(asked, (error) => error.code === "OUTPUT_BUSY" && error.keptAt.length === 1);
+  await assert.rejects(asked, (error) => error.code === "OUTPUT_BUSY" && error.rescued.every((one) => one.at !== null) && error.rescued.length === 1);
   assert.ok(performance.now() - from < 5_000, "it went on waiting after it was stopped");
   release();
   await held;
@@ -346,7 +566,7 @@ test("a .making changed for a link while a tool works: nothing is taken from the
     await writeFile(path.join(outside, id, "clip.mp4"), "theirs");
     await rename(path.join(dir, ".making"), path.join(dir, "moved"));
     await symlink(outside, path.join(dir, ".making"));
-    await assert.rejects(placeOutputs(dir, [{ path: "clip.mp4", temporary: path.join(staging, "clip.mp4") }], undefined, { rescue: true }), (error) => error.code === "OUTPUT_FAILED" && error.keptAt === null);
+    await assert.rejects(placeOutputs(dir, [{ path: "clip.mp4", temporary: path.join(staging, "clip.mp4") }], undefined, { rescue: true }), (error) => error.code === "OUTPUT_FAILED" && error.rescued.length === 1 && error.rescued[0].at === null && /clip\.mp4 is NOT kept/.test(error.message));
   });
   assert.equal(existsSync(path.join(dir, "clip.mp4")), false);
   assert.deepEqual(await readdir(path.join(dir, ".cache", "recovered")).catch(() => []), []);
@@ -475,96 +695,4 @@ test("no change of a unit's file touches what a tool is making there, whatever t
     }
     assert.equal(await readFile(path.join(staging, "clip.mp4"), "utf-8"), "half");
   });
-});
-
-test("a dead tool's leftover that cannot be removed is left, said once, and stops no tool", async (t) => {
-  const { dir } = await library(t);
-  const id = "00000000-0000-4000-8000-000000000001";
-  await mkdir(path.join(dir, ".making", id), { recursive: true });
-  await writeFile(path.join(dir, ".making", `${id}.lock`), JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
-  const real = fsp.rm;
-  fsp.rm = async (at, ...rest) => {
-    if (path.basename(String(at)) === id) throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
-    return real(at, ...rest);
-  };
-  syncBuiltinESMExports();
-  const said = [];
-  const warn = console.warn;
-  console.warn = (message) => said.push(String(message));
-  t.after(() => { console.warn = warn; fsp.rm = real; syncBuiltinESMExports(); });
-  for (let i = 0; i < 3; i++) assert.equal(await withStaging(dir, async () => "worked"), "worked");
-  assert.equal(said.filter((line) => line.includes(id) && line.includes("EPERM")).length, 1);
-  assert.equal(existsSync(path.join(dir, ".making", id)), true);
-});
-
-test("a leftover that is gone by the time it is looked at is nothing to do", async (t) => {
-  const { dir } = await library(t);
-  const id = "00000000-0000-4000-8000-000000000001";
-  const lock = path.join(dir, ".making", `${id}.lock`);
-  await mkdir(path.join(dir, ".making", id), { recursive: true });
-  await writeFile(lock, JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
-  // Its owner ends between the lock being seen and being read, and between the folder being listed and removed.
-  const real = { lstat: fsp.lstat, stat: fsp.stat, rm: fsp.rm };
-  const gone = (name) => async (at, ...rest) => {
-    if (String(at) === lock || String(at) === lock.slice(0, -5)) throw Object.assign(new Error(`ENOENT: no such file or directory, ${name} '${at}'`), { code: "ENOENT", syscall: name });
-    return real[name](at, ...rest);
-  };
-  const said = [];
-  const warn = console.warn;
-  console.warn = (message) => said.push(String(message));
-  t.after(() => { console.warn = warn; Object.assign(fsp, real); syncBuiltinESMExports(); });
-  for (const name of ["stat", "rm"]) {
-    Object.assign(fsp, real);
-    fsp[name] = gone(name);
-    syncBuiltinESMExports();
-    assert.equal(await withStaging(dir, async () => "worked"), "worked");
-  }
-  assert.deepEqual(said, []);
-});
-
-test("a tool that begins or ends while another looks is not said to be nobody's", async (t) => {
-  const { dir } = await library(t);
-  const [began, ended] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
-  const making = path.join(dir, ".making");
-  await mkdir(path.join(making, ended), { recursive: true });
-  await writeFile(path.join(making, `${began}.lock`), ""); // made, and not yet written
-  const real = fsp.lstat;
-  fsp.lstat = async (at, ...rest) => {
-    // One writes its lock and makes its folder just before it is looked at; the other goes just after.
-    if (String(at) === path.join(making, began) && !existsSync(at)) {
-      await writeFile(`${at}.lock`, JSON.stringify({ token: "t", expiresAt: new Date(Date.now() + 60_000).toISOString(), resource: `${process.ppid}@${hostname()}` }));
-      await mkdir(at);
-    }
-    const answer = await real(at, ...rest);
-    if (String(at) === path.join(making, ended)) await rm(at, { recursive: true });
-    return answer;
-  };
-  syncBuiltinESMExports();
-  const said = [];
-  const warn = console.warn;
-  console.warn = (message) => said.push(String(message));
-  t.after(() => { console.warn = warn; fsp.lstat = real; syncBuiltinESMExports(); });
-  assert.equal(await withStaging(dir, async () => "worked"), "worked");
-  assert.deepEqual(said, []);
-  assert.deepEqual((await readdir(making)).sort(), [began, `${began}.lock`]);
-});
-
-test("two processes taking their staging in one unit over and over never fail for one another", async (t) => {
-  const { dir } = await library(t);
-  const each = 400; // the count reported for the change was made with 5,000 each (STAGING_RUNS)
-  const runs = Number(process.env.STAGING_RUNS ?? each);
-  const one = () => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--input-type=module", "-e", `
-      import { withStaging } from ${JSON.stringify(new URL("../src/unit-outputs.mjs", import.meta.url).href)};
-      let failed = 0, first = "";
-      for (let i = 0; i < ${runs}; i++) await withStaging(${JSON.stringify(dir)}, async () => undefined).catch((error) => { failed += 1; first ||= error.stack; });
-      process.stdout.write(JSON.stringify({ failed, first }));`], { stdio: ["ignore", "pipe", "pipe"] });
-    let [out, err] = ["", ""];
-    child.stdout.on("data", (data) => { out += data; });
-    child.stderr.on("data", (data) => { err += data; });
-    child.once("error", reject);
-    child.once("exit", () => resolve({ ...JSON.parse(out), err }));
-  });
-  for (const { failed, first, err } of await Promise.all([one(), one()])) assert.deepEqual([failed, first, err], [0, "", ""]);
-  assert.equal(existsSync(path.join(dir, ".making")), false);
 });
