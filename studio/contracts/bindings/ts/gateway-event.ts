@@ -38,12 +38,14 @@ export interface FileChangedData {
 }
 
 export interface UnitCreatedData {
-  kind: "channel" | "series";
-  /** The channel made, or the series' channel. */
+  kind: "channel" | "series" | "episode";
+  /** The channel made, or the channel of the series or the episode made. */
   channel: string;
-  /** The series made; null for a channel. */
+  /** The series made, or the episode's; null for a channel. */
   series: string | null;
-  /** What was made, as the library names it: `channel` or `channel/series`. Not an episode's key: a channel and a series have none. */
+  /** The episode made; absent for a channel and a series. */
+  episode?: string;
+  /** What was made, as the library names it: `channel`, `channel/series`, or an episode's key, `channel/series/episode`. */
   unit: string;
 }
 

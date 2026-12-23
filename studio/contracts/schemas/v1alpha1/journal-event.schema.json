@@ -44,6 +44,7 @@
         "cut-changed",
         "file-changed",
         "manifest-changed",
+        "unit-created",
         "tool-run",
         "turn-unrecorded",
         "episode.created",
@@ -125,11 +126,22 @@
         }
       ]
     },
+    "UnitCreatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "origin"],
+      "description": "`unit-created` (ADR-0098): the unit was made, by a person through the gateway or by the agent's tool. The first line of its journal, when it has one. A film's units, and a unit made by a program, have none.",
+      "properties": {
+        "kind": { "const": "episode" },
+        "title": { "type": "string", "minLength": 1, "description": "What it was called when it was made." },
+        "origin": { "$ref": "#/$defs/Origin" }
+      }
+    },
     "ManifestChangedData": {
       "type": "object",
       "additionalProperties": false,
       "required": ["document", "keys", "origin"],
-      "description": "`manifest-changed` (ADR-0070, #229): a unit's manifest (`PUT {unit}/manifest`) or its control (`PUT {unit}/control`, its `pipeline.yaml`) was changed through the gateway. Written only when a value changed; the values are not kept.",
+      "description": "`manifest-changed` (ADR-0070, #229): a unit's manifest (`PUT {unit}/manifest`, an episode's own record too: ADR-0098) or its control (`PUT {unit}/control`, its `pipeline.yaml`) was changed through the gateway. Written only when a value changed; the values are not kept.",
       "properties": {
         "document": { "enum": ["manifest", "control"] },
         "keys": {
@@ -199,6 +211,7 @@
       "allOf": [
         { "if": { "properties": { "type": { "const": "cut-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/CutChangedData" } } } },
         { "if": { "properties": { "type": { "const": "file-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/FileChangedData" } } } },
+        { "if": { "properties": { "type": { "const": "unit-created" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/UnitCreatedData" } } } },
         { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } }

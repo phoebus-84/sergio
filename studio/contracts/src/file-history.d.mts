@@ -1,7 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
-import type { CutChangedData, FileChangedData, ManifestChangedData, Origin, ToolRunData } from "../bindings/ts/journal-event.ts";
+import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ToolRunData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { LibraryLockOptions } from "./file-locks.mjs";
@@ -192,6 +192,7 @@ export declare function journalChange(
     | { type: "cut-changed"; data: CutChangedData }
     | { type: "file-changed"; data: FileChangedData }
     | { type: "manifest-changed"; data: ManifestChangedData }
+    | { type: "unit-created"; data: UnitCreatedData }
     /** Not an edit: a tool the operator ran, once it ended (ADR-0085). */
     | { type: "tool-run"; data: ToolRunData },
   options?: Pick<FileHistory, "writer" | "warn" | "correlationId">,

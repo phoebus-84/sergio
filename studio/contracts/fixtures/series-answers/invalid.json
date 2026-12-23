@@ -1,0 +1,181 @@
+[
+  {
+    "name": "an episode with no title",
+    "definition": "EpisodeCreation",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/title"
+      }
+    ]
+  },
+  {
+    "name": "a field misspelt is not dropped",
+    "definition": "EpisodeCreation",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/descripton",
+        "value": "x"
+      }
+    ]
+  },
+  {
+    "name": "a name that is no slug",
+    "definition": "EpisodeCreation",
+    "base": 1,
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/slug",
+        "value": "First Light"
+      }
+    ]
+  },
+  {
+    "name": "a state misspelt is not dropped",
+    "definition": "EpisodeManifestChange",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/expectedRevision",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "name": "the episode's name is its folder's",
+    "definition": "EpisodeManifestChange",
+    "base": 0,
+    "code": "additionalProperties",
+    "patch": [
+      {
+        "op": "add",
+        "path": "/set/slug",
+        "value": "dawn"
+      }
+    ]
+  },
+  {
+    "name": "a state that is no digest",
+    "definition": "EpisodeManifestChange",
+    "base": 0,
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/expectedHash",
+        "value": "abc"
+      }
+    ]
+  },
+  {
+    "name": "0 is not everything",
+    "definition": "SeriesWaitingQuery",
+    "base": 1,
+    "code": "minimum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/limit",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "name": "a page over the bound",
+    "definition": "SeriesJournalQuery",
+    "base": 1,
+    "code": "maximum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/limit",
+        "value": 201
+      }
+    ]
+  },
+  {
+    "name": "a cursor that is a path",
+    "definition": "SeriesWaitingQuery",
+    "base": 1,
+    "code": "pattern",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/after",
+        "value": "../x"
+      }
+    ]
+  },
+  {
+    "name": "a kind there is not",
+    "definition": "SeriesWaiting",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/waiting/0/kind",
+        "value": "question"
+      }
+    ]
+  },
+  {
+    "name": "a stage that does not say since when, or that it is not known",
+    "definition": "WaitingStage",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/since"
+      }
+    ]
+  },
+  {
+    "name": "an entry with no episode",
+    "definition": "SeriesJournal",
+    "base": 0,
+    "code": "required",
+    "patch": [
+      {
+        "op": "remove",
+        "path": "/entries/0/unit"
+      }
+    ]
+  },
+  {
+    "name": "a refusal with a code there is not",
+    "definition": "SeriesRefusal",
+    "base": 0,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/error",
+        "value": "nope"
+      }
+    ]
+  },
+  {
+    "name": "a problem of a file that is not the record's",
+    "definition": "EpisodeManifestAnswer",
+    "base": 1,
+    "code": "enum",
+    "patch": [
+      {
+        "op": "replace",
+        "path": "/problems/0/file",
+        "value": "README.md"
+      }
+    ]
+  }
+]

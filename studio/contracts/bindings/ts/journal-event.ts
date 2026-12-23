@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "tool-run" | "turn-unrecorded" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "turn-unrecorded" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -56,6 +56,13 @@ export interface FileChangedData {
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;
   origin: ChangedBy;
+}
+
+export interface UnitCreatedData {
+  kind: "episode";
+  /** What it was called when it was made. */
+  title: string;
+  origin: Origin;
 }
 
 export interface ManifestChangedData {

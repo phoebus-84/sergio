@@ -1,0 +1,339 @@
+{
+  "EpisodeCreated": [
+    {
+      "kind": "episode",
+      "channel": "harbour",
+      "series": "tides",
+      "episode": {
+        "slug": "first-light",
+        "title": "First light",
+        "status": "idle",
+        "pipeline": "narrated-illustrated-video",
+        "updatedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "createdFiles": [
+        "harbour/series/tides/episodes/first-light/episode.json"
+      ]
+    }
+  ],
+  "EpisodeManifestAnswer": [
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides",
+        "episode": "first-light"
+      },
+      "level": "episode",
+      "title": "First light",
+      "description": "The harbour wakes.",
+      "manifest": {
+        "version": 1,
+        "channel": "harbour",
+        "series": "tides",
+        "slug": "first-light",
+        "title": "First light",
+        "description": "The harbour wakes."
+      },
+      "identity": {
+        "slug": "first-light",
+        "title": "First light",
+        "createdAt": "2026-12-10T10:00:00.000Z"
+      },
+      "problems": [],
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "unit": {
+        "channel": "harbour",
+        "series": "tides",
+        "episode": "first-light"
+      },
+      "level": "episode",
+      "title": null,
+      "description": null,
+      "manifest": null,
+      "identity": null,
+      "problems": [
+        {
+          "file": "episode.json",
+          "code": "missing",
+          "message": "there is no episode.json"
+        },
+        {
+          "file": "episode.yaml",
+          "code": "missing",
+          "message": "there is no episode.yaml"
+        },
+        {
+          "file": ".workspace/metadata.json",
+          "code": "missing",
+          "message": "there is no .workspace/metadata.json"
+        }
+      ],
+      "hash": null
+    }
+  ],
+  "SeriesWaiting": [
+    {
+      "channel": "harbour",
+      "series": "tides",
+      "waiting": [
+        {
+          "unit": "harbour/tides/first-light",
+          "ref": {
+            "channel": "harbour",
+            "series": "tides",
+            "episode": "first-light"
+          },
+          "kind": "review",
+          "source": "journal",
+          "since": "2026-12-10T10:00:00.000Z",
+          "stage": {
+            "stageId": "script",
+            "name": "Script",
+            "status": "completed",
+            "attempts": 1,
+            "outputArtifacts": [
+              "artifacts/script.md"
+            ],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "awaiting_review",
+            "claimKind": "rerun",
+            "reviewOf": "1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "dependsOn": [
+              "request"
+            ],
+            "produces": [
+              "script.md"
+            ]
+          },
+          "request": {
+            "at": "2026-12-10T10:00:00.000Z",
+            "origin": "policy",
+            "note": null
+          },
+          "rejection": null
+        },
+        {
+          "unit": "harbour/tides/first-light",
+          "ref": {
+            "channel": "harbour",
+            "series": "tides",
+            "episode": "first-light"
+          },
+          "kind": "review",
+          "source": "files",
+          "since": null,
+          "stage": {
+            "stageId": "sheet",
+            "name": "Layout sheet",
+            "status": "completed",
+            "attempts": 0,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "awaiting_review",
+            "stateReason": "nobody has reviewed this sheet",
+            "dependsOn": [
+              "check"
+            ],
+            "produces": [
+              "sheet.jpg"
+            ]
+          },
+          "request": null,
+          "rejection": null
+        }
+      ],
+      "next": "first-light#sheet",
+      "episodesRead": 1,
+      "unread": []
+    },
+    {
+      "channel": "harbour",
+      "series": "tides",
+      "waiting": [],
+      "next": null,
+      "episodesRead": 0,
+      "unread": [
+        {
+          "unit": "harbour/tides/first-light",
+          "reason": "its journal could not be read"
+        }
+      ]
+    }
+  ],
+  "SeriesJournal": [
+    {
+      "channel": "harbour",
+      "series": "tides",
+      "entries": [
+        {
+          "unit": "harbour/tides/first-light",
+          "level": "episode",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01J00000000000000000000104",
+            "episodeRef": {
+              "channel": "harbour",
+              "series": "tides",
+              "episode": "first-light"
+            },
+            "at": "2026-12-10T10:00:00.000Z",
+            "actor": "human",
+            "type": "unit-created",
+            "data": {
+              "kind": "episode",
+              "title": "First light",
+              "origin": "human"
+            }
+          },
+          "undo": null
+        }
+      ],
+      "earlier": "evt_01J00000000000000000000104@harbour/tides/first-light#0",
+      "unread": [],
+      "malformed": [
+        {
+          "unit": "harbour/tides/first-light",
+          "lines": 1
+        }
+      ]
+    }
+  ],
+  "EpisodeCreation": [
+    {
+      "title": "First light"
+    },
+    {
+      "title": "First light",
+      "slug": "dawn",
+      "description": "",
+      "request": "# Request\n\nThe harbour at dawn.",
+      "pipeline": "pipeline: series-production\n"
+    }
+  ],
+  "EpisodeManifestChange": [
+    {
+      "set": {
+        "title": "Dawn"
+      },
+      "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "set": {
+        "description": ""
+      }
+    },
+    {
+      "expectedHash": null
+    }
+  ],
+  "SeriesWaitingQuery": [
+    {},
+    {
+      "limit": 10,
+      "after": "first-light#script"
+    }
+  ],
+  "SeriesJournalQuery": [
+    {},
+    {
+      "limit": 200,
+      "before": "evt_01J00000000000000000000104",
+      "type": "unit-created",
+      "correlationId": "step_1"
+    }
+  ],
+  "EpisodeCreationRefusal": [
+    {
+      "error": "name-taken",
+      "message": "harbour/tides/first-light is already an episode",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "takenBy": "episode",
+        "unit": "harbour/tides/first-light"
+      }
+    },
+    {
+      "error": "bad-input",
+      "message": "The episode's title must not be empty",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "field": "title"
+      }
+    }
+  ],
+  "EpisodeManifestRefusal": [
+    {
+      "error": "revision-conflict",
+      "message": "the record changed since it was read",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "expectedHash": null,
+        "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ],
+  "SeriesRefusal": [
+    {
+      "error": "SERIES_NOT_FOUND",
+      "message": "There is no series fog in the channel harbour.",
+      "correlationId": "8f14e45f-ceea-467f-9575-2f6c1b0a9d11",
+      "details": {
+        "level": "series",
+        "unit": "harbour/fog"
+      }
+    }
+  ],
+  "WaitingStage": [
+    {
+      "unit": "harbour/tides/first-light",
+      "ref": {
+        "channel": "harbour",
+        "series": "tides",
+        "episode": "first-light"
+      },
+      "kind": "holder",
+      "source": "journal",
+      "since": "2026-12-10T10:00:00.000Z",
+      "stage": {
+        "stageId": "script",
+        "name": "Script",
+        "status": "running",
+        "attempts": 1,
+        "outputArtifacts": [
+          "artifacts/script.md"
+        ],
+        "lease": {
+          "state": "live",
+          "holder": "gateway/pid-1",
+          "expiresAt": "2026-12-10T10:15:00.000Z",
+          "leaseId": "l-1"
+        },
+        "dependenciesMet": true,
+        "state": "running",
+        "claimKind": "rerun",
+        "dependsOn": [
+          "request"
+        ],
+        "produces": [
+          "script.md"
+        ],
+        "attended": true
+      },
+      "request": {
+        "at": "2026-12-10T10:00:00.000Z",
+        "origin": "policy",
+        "note": null
+      },
+      "rejection": null
+    }
+  ]
+}

@@ -111,6 +111,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "cut-changed",
   "file-changed",
   "manifest-changed",
+  // The unit made, the first line of its journal (ADR-0098).
+  "unit-created",
   // A tool a person ran through the gateway, once it ended (ADR-0085).
   "tool-run",
   // What an agent wrote by itself in a turn that could not be recorded (ADR-0090).
@@ -163,6 +165,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "cut-changed": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
   "file-changed": ["change", "path", "kind", "previous", "origin"],
   "manifest-changed": ["document", "keys", "origin"],
+  "unit-created": ["kind", "title", "origin"],
   "tool-run": ["tool", "origin", "outcome", "correlationId", "params"],
   "turn-unrecorded": ["scope", "reason", "origin"],
 });
