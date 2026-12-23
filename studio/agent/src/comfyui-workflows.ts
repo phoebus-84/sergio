@@ -102,11 +102,19 @@ export function workflowDefaults(libraryRoot: string): Record<string, Record<str
   return value as Record<string, Record<string, unknown>>;
 }
 
+export interface WorkflowReading {
+  /** The library's defaults for its server; read from comfyui.json when not given. */
+  defaults?: Record<string, Record<string, unknown>>;
+  /** Do not read a file a link places outside the library: its entry says so. */
+  insideOnly?: boolean;
+}
+
 /** Every workflow the library and the channel or film have, with the library's defaults for its server applied. */
-export function comfyUiWorkflows(libraryRoot: string, project?: string): WorkflowEntry[] {
+export function comfyUiWorkflows(libraryRoot: string, project?: string, reading: WorkflowReading = {}): WorkflowEntry[] {
   if (project !== undefined && (!/^[a-z0-9][a-z0-9._-]*$/i.test(project) || project.includes(".."))) throw new Error(`"${project}" is not a slug`);
-  const defaults = workflowDefaults(libraryRoot);
-  return listWorkflows(workflowFolders(libraryRoot, project)).map((entry) => {
+  const defaults = reading.defaults ?? workflowDefaults(libraryRoot);
+  const folders = workflowFolders(libraryRoot, project).map((folder) => (reading.insideOnly ? { ...folder, within: libraryRoot } : folder));
+  return listWorkflows(folders).map((entry) => {
     const own = defaults[entry.name];
     if (!entry.workflow || !own) return entry;
     try {

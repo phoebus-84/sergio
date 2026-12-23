@@ -14,16 +14,16 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { modelProfiles as codexModels } from "@av/codex-image";
-import { modelProfileOf as comfyUiModel, type WorkflowEntry } from "@av/comfyui";
+import { BUILT_IN, modelProfileOf as comfyUiModel, type WorkflowEntry } from "@av/comfyui";
 import { modelProfiles as comfyUiSpeechModels } from "@av/comfyui-speech";
 import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
 import { modelProfiles as falModels } from "@av/fal-media";
 import { modelProfiles as atlasModels } from "@av/worldlabs-atlas";
 import { validateModelProfile, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
 import { COMFYUI_CONFIG_RELATIVE } from "./comfyui-speech.js";
-import { comfyUiWorkflows } from "./comfyui-workflows.js";
+import { comfyUiWorkflows, workflowDefaults } from "./comfyui-workflows.js";
 import { readAtlasSettings } from "./location-tools.js";
 import { VOICE_MODELS } from "./qwen-rented.js";
 
@@ -46,7 +46,7 @@ type Places = ModelProfile["where"]["places"];
 interface VoiceProfiles {
   backends: Record<string, { catalog: string; description: string; places: Places }>;
   outputs: ModelProfile["outputs"];
-  profiles: Record<string, { description: string; places: Places; inputs: ModelProfile["inputs"]; parameters: Record<string, Record<string, unknown>> }>;
+  profiles: Record<string, { description: string; places: Places; inputs: ModelProfile["inputs"]; parameters: Record<string, Record<string, unknown>>; required?: string[]; moreParameters?: true }>;
 }
 
 const voiceData = <T>(file: string): T => JSON.parse(readFileSync(join(VOICE_MODELS, file), "utf-8")) as T;
@@ -64,7 +64,9 @@ function localVoiceModels(): ModelProfile[] {
         description: `${size}, ${backend.description}: ${kind.description}.`,
         inputs: structuredClone(kind.inputs),
         outputs: structuredClone(outputs),
-        parameters: { type: "object", properties: structuredClone(kind.parameters), additionalProperties: false },
+        parameters: {
+          type: "object", properties: structuredClone(kind.parameters), ...(kind.required ? { required: [...kind.required] } : {}), additionalProperties: kind.moreParameters === true,
+        },
         price: { basis: "machine-time" },
         where: {
           places: backend.places.filter((place) => kind.places.includes(place)),
@@ -77,25 +79,44 @@ function localVoiceModels(): ModelProfile[] {
 
 // ── ComfyUI's, the library's and the project's own among them ──────────────
 
-const problemsOf = (entry: WorkflowEntry): string[] => entry.problems.filter((p) => p.level === "error").map((p) => p.message);
+const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** One workflow as a model, or why it is none. What throws, throws for this file alone. */
+function comfyUiEntry(libraryRoot: string, entry: WorkflowEntry): { model: ModelProfile } | { unusable: UnusableModel } {
+  const wrong = (problems: string[]) => ({
+    unusable: {
+      id: `comfyui:${entry.name}`, origin: entry.origin,
+      ...(entry.origin === BUILT_IN ? {} : { file: relative(libraryRoot, entry.path).split("\\").join("/") }),
+      problems,
+    },
+  });
+  if (!entry.workflow) return wrong(entry.problems.filter((p) => p.level === "error").map((p) => p.message));
+  let model: ModelProfile | null;
+  try {
+    model = comfyUiModel(entry);
+  } catch {
+    return wrong(["a part of its declaration is not of the kind it must be"]);
+  }
+  if (!model) return wrong(["it is not usable"]);
+  // A person writes these files: what the workflow's own check lets through and the shape does not is said, not listed.
+  const problems = validateModelProfile("ModelProfile", model).map((p) => `${p.path} ${p.message}`);
+  return problems.length > 0 ? wrong(problems) : { model };
+}
 
 /** The workflows as models, and those that are not usable, each with why: none is left out in silence. */
 function comfyUiModels(libraryRoot: string, channel?: string): ModelList {
   const models: ModelProfile[] = [];
   const unusable: UnusableModel[] = [];
-  let entries: WorkflowEntry[] = [];
+  let defaults: Record<string, Record<string, unknown>> = {};
   try {
-    entries = comfyUiWorkflows(libraryRoot, channel);
+    defaults = workflowDefaults(libraryRoot);
   } catch (e) {
-    // The server's settings do not read: the other providers' models are no less there.
-    unusable.push({ id: "comfyui:*", origin: "library", problems: [e instanceof Error ? e.message : `${COMFYUI_CONFIG_RELATIVE}: ${String(e)}`] });
+    // The server's settings do not read: its workflows are no less there, with their own defaults.
+    unusable.push({ id: "comfyui:*", origin: "library", file: COMFYUI_CONFIG_RELATIVE.split("\\").join("/"), problems: [sentence(e)] });
   }
-  for (const entry of entries) {
-    const model: ModelProfile | null = comfyUiModel(entry);
-    // A person writes these files: what the workflow's own check lets through and the shape does not is said, not listed.
-    const problems = model ? validateModelProfile("ModelProfile", model).map((p) => `${p.path} ${p.message}`) : problemsOf(entry);
-    if (model && problems.length === 0) models.push(model);
-    else unusable.push({ id: `comfyui:${entry.name}`, origin: entry.origin, problems: problems.length > 0 ? problems : ["it cannot be read"] });
+  for (const entry of comfyUiWorkflows(libraryRoot, channel, { defaults, insideOnly: true })) {
+    const read = comfyUiEntry(libraryRoot, entry);
+    if ("model" in read) models.push(read.model); else unusable.push(read.unusable);
   }
   return { models: [...models, ...comfyUiSpeechModels()], unusable };
 }

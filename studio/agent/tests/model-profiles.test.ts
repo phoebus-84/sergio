@@ -3,7 +3,7 @@
 // workflows among them. No provider is asked: any request out fails the test.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listWorkflows } from "@av/comfyui";
@@ -11,7 +11,7 @@ import { listProfiles, priceOf } from "@av/fal-media";
 import { MODEL_PROVIDERS, validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
 import { listModels } from "../src/model-profiles.js";
 import { listModels as throughTheDoor } from "../mcp/models.mjs";
-import { registerModelProfileTools } from "../src/model-profile-tools.js";
+import { describeModels, registerModelProfileTools } from "../src/model-profile-tools.js";
 import { qwenPins, QWEN_SIZES } from "../src/qwen-rented.js";
 
 let root: string;
@@ -87,6 +87,31 @@ describe("every declaration is a profile", () => {
   });
 });
 
+describe("a profile says no more than is so", () => {
+  it("a recording's length, and a text's, are said where they are held: by this machine's worker, not by the rented batch", () => {
+    const { models } = listModels(root, { provider: "local", input: "audio" });
+    for (const model of models) {
+      for (const input of model.inputs.filter((i) => i.seconds ?? i.characters)) expect(input.limitsAt, model.id).toEqual(["this-machine"]);
+      expect(model.inputs.find((i) => i.role === "voice-sample")!.seconds).toEqual({ min: 3, max: 30 });
+    }
+    const rented = models.find((m) => m.where.places.includes("rented"))!;
+    expect(rented.parameters.properties.temperature!.description).toMatch(/this machine/);
+  });
+
+  it("an endpoint fal says does not exist is said so in the list and in the tool's text", async () => {
+    const fill = byId(listModels(root), "fal:fal-ai/flux/fill@v1")!;
+    expect(fill.notFound).toMatchObject({ on: "2026-12-22" });
+    expect(listModels(root).models.filter((m) => m.notFound)).toHaveLength(1);
+    const { text } = await call({ provider: "fal" });
+    expect(text.split("\n- ").find((entry) => entry.includes("flux/fill"))).toMatch(/fal answered.*does not exist/);
+  });
+
+  it("a price that is an estimate is called one", async () => {
+    for (const model of listModels(root, { provider: "elevenlabs" }).models) expect(model.price).toMatchObject({ basis: "rate", estimate: true });
+    expect((await call({ provider: "elevenlabs" })).text).toMatch(/0\.3 USD a thousand characters, an estimate/);
+  });
+});
+
 describe("the library's and a project's own workflows", () => {
   it("take the place of the built-in ones of their name, the project's last", () => {
     file(`${LIBRARY}/z-image-turbo.json`, workflow("The library's"));
@@ -115,10 +140,47 @@ describe("the library's and a project's own workflows", () => {
     expect(JSON.stringify(found)).not.toContain(root);
   });
 
-  it("with settings that do not read, leave the other providers listed", () => {
+  it("fail alone: each is named by its place in the library, in the engine's words, and the rest stays listed", () => {
+    const outside = mkdtempSync(join(tmpdir(), "pva-models-outside-"));
+    try {
+      file(`${LIBRARY}/good.json`, workflow("A good one"));
+      file(`${LIBRARY}/kinds.json`, workflow("Nodes of no kind", { optionalNodes: { prompt: 5 } }));
+      file(`${LIBRARY}/nulls.json`, workflow("Parts that are nothing", { outputs: { "9": null }, requires: { models: [null] } }));
+      file(`${LIBRARY}/secret.json`, "TOPSECRET words that are not JSON");
+      mkdirSync(join(root, LIBRARY, "folder.json"));
+      writeFileSync(join(outside, "notes.txt"), "TOPSECRET of another place");
+      writeFileSync(join(outside, "workflow.json"), JSON.stringify(workflow("TOPSECRET workflow")));
+      symlinkSync(join(root, "gone.json"), join(root, LIBRARY, "dangling.json"));
+      symlinkSync(join(outside, "notes.txt"), join(root, LIBRARY, "led-out.json"));
+      symlinkSync(join(outside, "workflow.json"), join(root, LIBRARY, "led-out-too.json"));
+      symlinkSync(join(root, LIBRARY, "good.json"), join(root, LIBRARY, "linked.json"));
+      const found = listModels(root);
+      expect(validateModelProfile("ModelList", found)).toEqual([]);
+      expect(found.models.map((m) => m.id)).toEqual(expect.arrayContaining([...listWorkflows([]).map((w) => `comfyui:${w.name}`), "comfyui:good", "comfyui:linked"]));
+      const bad = ["dangling", "folder", "kinds", "led-out", "led-out-too", "nulls", "secret"];
+      expect(found.unusable.map((u) => u.id).sort()).toEqual(bad.map((name) => `comfyui:${name}`));
+      for (const u of found.unusable) {
+        expect(u.file).toBe(`${LIBRARY}/${u.id.slice("comfyui:".length)}.json`);
+        expect(u.problems.join(" ")).not.toMatch(/ENOENT|EISDIR|TypeError|undefined|is not a function|iterable/);
+      }
+      const why = (name: string) => found.unusable.find((u) => u.id === `comfyui:${name}`)!.problems.join("; ");
+      expect(why("led-out")).toMatch(/link.*outside/);
+      expect(why("kinds")).toMatch(/optionalNodes/);
+      for (const text of [JSON.stringify(found), describeModels(found)]) {
+        expect(text).not.toContain("TOPSECRET");
+        expect(text).not.toContain(root);
+        expect(text).not.toContain(outside);
+      }
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("with settings that do not read, leave every model listed, the workflows with their own defaults", () => {
     file(".render/comfyui.json", { workflowDefaults: [] });
     const found = listModels(root);
-    expect(found.unusable).toEqual([{ id: "comfyui:*", origin: "library", problems: [expect.stringContaining("workflowDefaults")] }]);
+    expect(found.unusable).toEqual([{ id: "comfyui:*", origin: "library", file: ".render/comfyui.json", problems: [expect.stringContaining("workflowDefaults")] }]);
+    expect(byId(found, "comfyui:z-image-turbo")).toBeDefined();
     expect(found.models.some((m) => m.provider === "fal")).toBe(true);
     expect(validateModelProfile("ModelList", found)).toEqual([]);
   });
@@ -146,7 +208,7 @@ describe("pva_list_models", () => {
     expect(details.models.map((m) => m.id)).toContain("fal:fal-ai/hunyuan-motion@v1");
     expect(details.models.every((m) => m.outputs.some((o) => o.kind === "motion"))).toBe(true);
     expect(text).toContain("0.08 USD with its defaults");
-    expect(text).toContain("comfyui:broken (library): ❌ unusable — not JSON");
+    expect(text).toContain("comfyui:broken (.render/comfyui/workflows/broken.json): ❌ unusable — not JSON");
     expect(readdirSync(root)).toEqual([".render"]);
   });
 

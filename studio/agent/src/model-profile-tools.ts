@@ -20,7 +20,7 @@ const PER = { "thousand-characters": "a thousand characters", minute: "a minute 
 function priceText(price: ModelPrice): string {
   switch (price.basis) {
     case "rule": return price.usual === null ? "its price is not known before the call" : `${price.usual} ${price.currency} with its defaults${price.unverified ? " (not verified)" : ""}`;
-    case "rate": return `${price.amount} ${price.currency} ${PER[price.per]}${price.from === "operator" ? ", the operator's price" : ""}`;
+    case "rate": return `${price.amount} ${price.currency} ${PER[price.per]}${price.from === "operator" ? ", the operator's price" : ""}${price.estimate ? ", an estimate" : ""}`;
     case "machine-time": return "free but for the machine's time";
     case "subscription": return "covered by the operator's plan";
     case "not-known": return `price not known: ${price.reason}`;
@@ -35,6 +35,7 @@ function modelLines(model: ModelProfile): string {
     `- ${model.id}${origin && origin !== "built-in" ? ` (${origin}'s${hides ? `, in place of ${hides}'s` : ""})` : ""}${model.description ? `: ${model.description}` : ""}`,
     `    takes ${model.inputs.map(inputText).join(", ") || "no text or file"}; makes ${model.outputs.map(({ kind, role }) => `${kind}${role ? ` (${role})` : ""}`).join(", ")}`,
     `    ${priceText(model.price)}; runs on ${model.where.places.join(", ")}${model.verifiedOn ? `; last ran well: ${model.verifiedOn}` : ""}`,
+    ...(model.notFound ? [`    ⚠️ do not use it: ${model.notFound.message}, on ${model.notFound.on}`] : []),
     ...(model.deprecation ? [`    ⚠️ deprecated: ${model.deprecation.message}`] : []),
   ].join("\n");
 }
@@ -43,7 +44,7 @@ export function describeModels({ models, unusable }: ModelList): string {
   return [
     `${models.length} model${models.length === 1 ? "" : "s"}. ? marks what may be left out.`,
     ...models.map(modelLines),
-    ...unusable.map(({ id, origin, problems }) => `- ${id} (${origin}): ❌ unusable — ${problems.join("; ")}`),
+    ...unusable.map(({ id, origin, file, problems }) => `- ${id} (${file ?? origin}): ❌ unusable — ${problems.join("; ")}`),
   ].join("\n");
 }
 
