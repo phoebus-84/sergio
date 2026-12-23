@@ -42,8 +42,8 @@
       "name": "@av/archive-media",
       "version": "0.1.0",
       "dependencies": {
+        "@av/public-fetch": "workspace:*",
         "@resvg/resvg-js": "^2.6.2",
-        "undici": "^6.21.3",
       },
       "devDependencies": {
         "@types/node": "^20.11.0",
@@ -212,6 +212,18 @@
     "packages/media-measure": {
       "name": "@av/media-measure",
       "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^20.11.0",
+        "typescript": "^5.3.3",
+        "vitest": "^1.2.0",
+      },
+    },
+    "packages/public-fetch": {
+      "name": "@av/public-fetch",
+      "version": "0.1.0",
+      "dependencies": {
+        "undici": "^6.21.3",
+      },
       "devDependencies": {
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
@@ -425,6 +437,7 @@
         "@studio/contracts": "workspace:*",
         "@studio/series": "workspace:*",
         "js-yaml": "^5.2.2",
+        "yaml": "^2.9.0",
       },
       "devDependencies": {
         "@types/js-yaml": "^4.0.9",
@@ -662,6 +675,8 @@
     "@av/media-index": ["@av/media-index@workspace:packages/media-index"],
 
     "@av/media-measure": ["@av/media-measure@workspace:packages/media-measure"],
+
+    "@av/public-fetch": ["@av/public-fetch@workspace:packages/public-fetch"],
 
     "@av/reference-stills": ["@av/reference-stills@workspace:packages/reference-stills"],
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { createArchive } from "../src/archive.js";
 import { createHttp } from "../src/http.js";
+import { createGuardedFetch } from "@av/public-fetch";
 import { licenceAllowed } from "../src/licence.js";
 import { PROVIDERS, pexels, pixabay, unsplash, coverr, smithsonian, wellcome, rijksmuseum, inaturalist, jamendo, ccmixter } from "../src/providers/index.js";
 import type { Http, Provider, ArchiveItem } from "../src/types.js";
@@ -175,7 +176,9 @@ describe("download safety and filters", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const address = server.address() as { port: number };
-      expect(await createHttp({ userAgent: "test" }).json(`http://127.0.0.1:${address.port}/`)).toEqual({ ok: true });
+      const nearby = createGuardedFetch({ refused: [] });
+      const http = createHttp({ userAgent: "test", fetch: ((_url: string, init?: RequestInit) => nearby(`http://127.0.0.1:${address.port}/`, init)) as typeof fetch });
+      expect(await http.json("https://ccmixter.org/api/query")).toEqual({ ok: true });
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -221,7 +224,7 @@ describe("download safety and filters", () => {
   });
   it("interleaves providers and does not treat unknown dimensions as matching filters", async () => {
     const base = await pexels.item("image/1", http(pexelsPhoto), key);
-    const make = (id: string): Provider => ({ id, label: id, mediaTypes: ["image"], item: async () => base,
+    const make = (id: string): Provider => ({ id, label: id, mediaTypes: ["image"], hosts: ["stock.example"], downloadHosts: ["images.pexels.com"], item: async () => base,
       search: async () => [1, 2].map((n): ArchiveItem => ({ ...base, provider: id, id: `${id}${n}`, width: n === 1 ? 1080 : undefined, height: n === 1 ? 1920 : undefined })) });
     const a = createArchive({ userAgent: "test", registry: [make("a"), make("b")] });
     expect((await a.search("x", { diverse: true })).candidates.map((x) => x.id)).toEqual(["a1", "b1", "a2", "b2"]);

@@ -84,6 +84,19 @@ describe("operator-authorized one-attempt retry", () => {
     expect(await bytes(dir)).toBe(after);
   });
 
+  it("still holds once an update has the stage say what it asks a model (ADR-0096), and not once the stage does something else", async () => {
+    const { svc, service, definition, pipelinePath } = await fixture();
+    expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", operator)).status).toBe("retry_granted");
+    const claimed = async (more: object) => {
+      const [brief, animatic] = definition.pipeline.stages;
+      await writeFile(pipelinePath, JSON.stringify({ pipeline: { ...definition.pipeline, stages: [brief, { ...animatic, ...more }] } }));
+      return value(await service().claim(REF, PIPELINE, { stage: "animatic", dryRun: true }));
+    };
+    expect((await claimed({ asks: ["clip-from-first-frame"] })).status).toBe("would-run");
+    const changed = await claimed({ name: "Something else" });
+    expect([changed.status, changed.reason]).toEqual(["blocked", expect.stringMatching(/retry limit/)]);
+  });
+
   it("dry runs validate but neither write nor consume permission; one failed retry consumes it", async () => {
     const { svc, dir } = await fixture(); const before = await bytes(dir);
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, dryRun: true })).status).toBe("would-run");

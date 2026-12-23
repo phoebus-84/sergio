@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHttp } from "../src/http.js";
+import { createHttp, MAX_ANSWER_BYTES } from "../src/http.js";
 
 describe("HTTP cancellation", () => {
   it("does not contact the provider or accounting endpoint when pre-aborted", async () => {
@@ -51,5 +51,13 @@ describe("a JSON answer held to hosts and a size", () => {
     await expect(read(20_000)).resolves.toEqual({ text: "è".repeat(5000) });
     await expect(read(5000)).rejects.toMatchObject({ code: "too-large" });
     await expect(read(5000, { "content-length": "10012" })).rejects.toMatchObject({ code: "too-large" });
+  });
+
+  it("is read up to a limit when whoever asks names none", async () => {
+    let sent = 0;
+    // Longer than the limit, and not endless: a client with none reads it whole.
+    const long = () => new Response(new ReadableStream<Uint8Array>({ pull(controller) { if (sent >= 80 * 1024 * 1024) return controller.close(); sent += 1024 * 1024; controller.enqueue(new Uint8Array(1024 * 1024).fill(32)); } }));
+    await expect(http(long).json("https://example.org/a")).rejects.toMatchObject({ code: "too-large" });
+    expect(sent).toBeLessThan(MAX_ANSWER_BYTES + 4 * 1024 * 1024);
   });
 });

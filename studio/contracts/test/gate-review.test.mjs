@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { hashArtifacts, buildGateReview, deriveGateState, GATE_DECISIONS, reviewOfTake } from "../src/gate-review.mjs";
-import { signReceipt, planHashOf } from "../src/receipt.mjs";
+import { canonicalJson, signReceipt, planHashOf } from "../src/receipt.mjs";
 
 /**
  * The gateway executor used to write a safety report about a wolf for every
@@ -294,6 +294,15 @@ describe("gate review records", () => {
       it("approves a signed human grant for the same plan", async () => {
         const s = await deriveGateState([await humanGrant()], "s", dir, { key: KEY, planHash: PLAN });
         assert.equal(s.state, "approved"); assert.equal(s.origin, "human");
+      });
+
+      it("still approves one signed before the stage said what it asks a model (ADR-0096)", async () => {
+        const stage = { id: "s", name: "Pictures", gates: { review: "human" } };
+        const before = createHash("sha256").update(canonicalJson(stage)).digest("hex");
+        const now = (definition) => deriveGateState([grant], "s", dir, { key: KEY, planHash: planHashOf(definition) });
+        const grant = await humanGrant(true, before);
+        assert.equal((await now({ ...stage, asks: ["still-from-prompt"] })).state, "approved");
+        assert.equal((await now({ ...stage, name: "Other pictures", asks: ["still-from-prompt"] })).state, "invalidated");
       });
 
       it("reads an unsigned human grant as invalidated: unsigned", async () => {

@@ -44,7 +44,7 @@ function fontItem(f: any): ArchiveItem | null {
 }
 
 export const fontsource: Provider = {
-  id: "fontsource", label: "Fontsource", mediaTypes: ["font"], downloadHosts: HOSTS,
+  id: "fontsource", label: "Fontsource", mediaTypes: ["font"], hosts: ["api.fontsource.org"], downloadHosts: HOSTS,
   async search(q, { limit }, http) {
     const list: any = await http.json(API);
     const wanted = words(q);

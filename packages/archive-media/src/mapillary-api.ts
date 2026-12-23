@@ -7,6 +7,8 @@ import { ArchiveError } from "./errors.js";
 import { createHttp, type ArchiveHttp, type HttpOptions } from "./http.js";
 
 export const MAPILLARY_GRAPH = "https://graph.mapillary.com";
+/** The hosts Mapillary is asked at: its own, and the one that says where a place is. */
+export const MAPILLARY_HOSTS = ["graph.mapillary.com", "nominatim.openstreetmap.org"];
 export const MAPILLARY_CDN = [".fbcdn.net", ".mapillary.com"];
 export const MAPILLARY_LICENCE = {
   id: "CC-BY-SA-4.0", url: "https://creativecommons.org/licenses/by-sa/4.0/", attributionRequired: true,

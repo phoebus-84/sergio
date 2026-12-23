@@ -1,0 +1,161 @@
+/**
+ * TypeScript bindings generated from series-answers.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/series-answers.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecord } from "./library-answers.js";
+import type { GatewayError } from "./gateway-error.js";
+import type { UnitKey } from "./agent-session.js";
+import type { StageStatusReport } from "./production-answers.js";
+import type { Cursor, Limit, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
+
+export interface EpisodeCreation {
+  /** What the episode is called, trimmed; not blank. */
+  title: string;
+  /** The episode's name, its folder. Left out, it is made from the title (`slugFromTitle` in src/unit-title.mjs); a title that gives none (no Latin letter or digit) is refused `bad-slug`, and one is asked. */
+  slug?: MadeName;
+  /** What it is about. */
+  description?: string;
+  /** The words it is asked for with, as Markdown: written in its artifacts/episode-request.md. Blank writes none. */
+  request?: string;
+  /** The text of the episode's own pipeline.yaml (`pipeline: <name>`), when it is not to run its series'. One that names a pipeline that cannot be found for it is refused. */
+  pipeline?: string;
+}
+
+export interface EpisodeCreated {
+  kind: "episode";
+  channel: Name;
+  series: Name;
+  /** The episode as the listing of its series gives it: its name is `slug`. */
+  episode: EpisodeSummary;
+  createdFiles: CreatedFiles;
+}
+
+export type EpisodeCreationRefusal = GatewayError & {
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  details?: {
+    /** With `bad-slug` and `bad-input`: what of the request is refused. */
+    field?: string;
+    /** With `name-taken`: an episode the listing shows, or `folder` for anything else at its place. */
+    takenBy?: "episode" | "folder";
+    level?: "channel" | "series";
+    /** The name refused, or what is not there. */
+    unit?: string;
+    /** What stayed of an episode taken back, because something else wrote into it. */
+    left?: string[];
+  };
+};
+
+export type EpisodeManifestHash = string | null;
+
+export interface EpisodeManifestProblem {
+  file: "episode.json" | "episode.yaml" | ".workspace/metadata.json";
+  /** `missing`: the file is not there. `unreadable`: it holds no mapping that parses. `differs`: it calls or describes the episode otherwise than episode.json, by hand or by an older writer; the next change brings what it sets in step. */
+  code: "missing" | "unreadable" | "differs";
+  message: string;
+}
+
+export interface EpisodeManifestAnswer {
+  unit: UnitRef;
+  level: "episode";
+  /** What it is called: episode.json's title, as the listing has it; null when it has none, and a client shows the slug. */
+  title: string | null;
+  /** What it is about: episode.json's; null when it says nothing. */
+  description: string | null;
+  /** episode.json whole, as its file holds it, unchecked (open). Null when it is missing or unreadable. */
+  manifest: unknown | null;
+  /** episode.yaml whole, as its file holds it, unchecked (open). Null when it is missing or unreadable. */
+  identity: unknown | null;
+  /** Empty when every file of the record is there, is read, and says the same. */
+  problems: EpisodeManifestProblem[];
+  /** What a change sends back as `expectedHash`. */
+  hash: EpisodeManifestHash;
+}
+
+export interface EpisodeManifestChange {
+  /** What to change; what is not named stays. */
+  set?: {
+    /** Trimmed; not blank. */
+    title?: string;
+    /** Trimmed; empty for none. */
+    description?: string;
+  };
+  /** The `hash` of the record as it was read. In another state, the change is refused 409 `revision-conflict` with `details: { expectedHash, hash }` and nothing is written. */
+  expectedHash?: EpisodeManifestHash;
+}
+
+export type EpisodeManifestRefusal = GatewayError & {
+  error?: "bad-input" | "BAD_REQUEST" | "bad-manifest" | "revision-conflict" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "EPISODE_NOT_FOUND";
+  details?: {
+    expectedHash?: EpisodeManifestHash;
+    hash?: EpisodeManifestHash;
+  };
+};
+
+export type WaitingKind = "review" | "attendance" | "holder" | "retry-limit" | "budget";
+
+export type WaitingCursor = string;
+
+export interface SeriesWaitingQuery {
+  /** How many stages at most. 0 is refused. */
+  limit?: number;
+  /** What comes after this in the order of the answer: what `next` named. */
+  after?: WaitingCursor;
+}
+
+export interface WaitingStage {
+  unit: UnitKey;
+  ref: UnitRef;
+  kind: WaitingKind;
+  /** What the episode's stages follow, as its status says. */
+  source: "journal" | "files";
+  /** Since when it waits, as the records say (ISO-8601): for a review, when the work under it was made; for a claim, when it was taken; for the others, when what let the stage begin was done, or its last attempt ended. Null when nothing recorded says. */
+  since: string | null;
+  /** The stage as the episode's status gives it to the caller: its name, state, outputs, claim, and `reviewOf` to decide with. */
+  stage: StageStatusReport;
+  /** The stage's last request for a review; null when there is none. */
+  request: ReviewRecord | null;
+  /** The rejection that stands on the work under review; null when none does. */
+  rejection: ReviewRecord | null;
+}
+
+export interface SeriesWaiting {
+  channel: Name;
+  series: Name;
+  /** By the episodes' names, each one's stages in its pipeline's order. */
+  waiting: WaitingStage[];
+  /** Ask `after` with it for what comes next; null when every episode was read. A page may be short, or empty, and still have a `next`: a call reads a bounded number of episodes. */
+  next: WaitingCursor | null;
+  /** How many episodes this call read the status of. */
+  episodesRead: number;
+  /** The episodes of this page whose stages could not be read, and why: what waits in them is not in `waiting`. */
+  unread: UnreadJournal[];
+}
+
+export interface SeriesJournalQuery {
+  limit?: Limit;
+  /** The page of the events after this one in the answer's order, newest first: what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower). */
+  before?: Cursor;
+  /** Only the events of this kind. */
+  "type"?: string;
+  /** Only the events of this step. With `type`, both hold. */
+  correlationId?: string;
+}
+
+export interface SeriesJournal {
+  channel: Name;
+  series: Name;
+  /** Each event with its episode (`unit`) and what puts it back (`undo`), as a film's journal has them. */
+  entries: FilmJournalEntry[];
+  /** This page's oldest entry when there are older ones: ask `before` with it. Lines added since are newer, and move no page. Null when the page holds the oldest. */
+  earlier: Cursor | null;
+  /** The episodes whose journal could not be read, and why: their events are in no page. */
+  unread: UnreadJournal[];
+  /** The episodes whose journal holds lines that are not an event this version reads, and how many. */
+  malformed: UnitLines[];
+}
+
+export type SeriesRefusal = GatewayError & {
+  error?: "BAD_REQUEST" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+};

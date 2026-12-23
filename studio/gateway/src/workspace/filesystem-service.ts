@@ -178,21 +178,24 @@ export class FileSystemWorkspaceService implements WorkspaceService {
         for (const entry of entries) {
           if (!isContentDirectory(entry)) continue;
 
-          const epPath = path.join(seriesPath, entry.name);
-
-          const pipeline = this.resolvePipeline(root, channel, series, entry.name);
-          episodes.push({
-            slug: entry.name,
-            title: await jsonTitle(path.join(epPath, "episode.json")),
-            status: await this.detectStatus(epPath),
-            pipeline,
-            updatedAt: new Date().toISOString(),
-          });
+          episodes.push(await this.episodeSummary(root, channel, series, entry.name));
         }
       } catch { /* series not found */ }
     }
 
     return episodes;
+  }
+
+  /** An episode of a channel's series as the listing gives it: what its making answers too (ADR-0098). */
+  async episodeSummary(root: string, channel: string, series: string, episode: string): Promise<EpisodeSummary> {
+    const epPath = episodePath(root, channel, series, episode);
+    return {
+      slug: episode,
+      title: await jsonTitle(path.join(epPath, "episode.json")),
+      status: await this.detectStatus(epPath),
+      pipeline: this.resolvePipeline(root, channel, series, episode),
+      updatedAt: new Date().toISOString(),
+    };
   }
 
   async getEpisode(channel: string, series: string, episode: string): Promise<EpisodeDetail | null> {

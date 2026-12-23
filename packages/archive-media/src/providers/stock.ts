@@ -19,7 +19,7 @@ function pexelsItem(x: any, kind: MediaType): ArchiveItem | null {
   });
 }
 export const pexels: Provider = {
-  id: "pexels", label: "Pexels", keyEnv: "PEXELS_API_KEY", mediaTypes: ["image", "video"], downloadHosts: PEXELS,
+  id: "pexels", label: "Pexels", keyEnv: "PEXELS_API_KEY", mediaTypes: ["image", "video"], hosts: ["api.pexels.com"], downloadHosts: PEXELS,
   async search(q, { mediaType, limit }, http, key) {
     const path = mediaType === "video" ? "videos/search" : "v1/search";
     const d: any = await http.json(`https://api.pexels.com/${path}?${new URLSearchParams({ query: q, per_page: String(limit) })}`, { headers: { Authorization: requiredKey(key, "pexels") } });
@@ -51,7 +51,7 @@ function pixabayItem(x: any, kind: MediaType): ArchiveItem | null {
   });
 }
 export const pixabay: Provider = {
-  id: "pixabay", label: "Pixabay", keyEnv: "PIXABAY_API_KEY", mediaTypes: ["image", "video"], downloadHosts: PIXABAY,
+  id: "pixabay", label: "Pixabay", keyEnv: "PIXABAY_API_KEY", mediaTypes: ["image", "video"], hosts: ["pixabay.com"], downloadHosts: PIXABAY,
   async search(q, { mediaType, limit }, http, key) {
     const d: any = await http.json(`https://pixabay.com/api/${mediaType === "video" ? "videos/" : ""}?${new URLSearchParams({ key: requiredKey(key, "pixabay"), q: q.slice(0, 100), per_page: String(Math.max(3, limit)), safesearch: "true" })}`);
     return (d.hits ?? []).slice(0, limit).map((x: any) => pixabayItem(x, mediaType)).filter(Boolean);
@@ -80,7 +80,7 @@ function unsplashItem(x: any): ArchiveItem | null {
 }
 const unsplashHeaders = (key?: string) => ({ Authorization: `Client-ID ${requiredKey(key, "unsplash")}`, "Accept-Version": "v1" });
 export const unsplash: Provider = {
-  id: "unsplash", label: "Unsplash", keyEnv: "UNSPLASH_ACCESS_KEY", mediaTypes: ["image"], downloadHosts: UNSPLASH,
+  id: "unsplash", label: "Unsplash", keyEnv: "UNSPLASH_ACCESS_KEY", mediaTypes: ["image"], hosts: ["api.unsplash.com"], downloadHosts: UNSPLASH,
   async search(q, { limit }, http, key) {
     const d: any = await http.json(`https://api.unsplash.com/search/photos?${new URLSearchParams({ query: q, per_page: String(Math.min(30, limit)), content_filter: "high" })}`, { headers: unsplashHeaders(key) });
     return (d.results ?? []).map(unsplashItem).filter(Boolean);
@@ -106,7 +106,7 @@ function coverrItem(x: any): ArchiveItem | null {
 }
 const coverrHeaders = (key?: string) => ({ Authorization: `Bearer ${requiredKey(key, "coverr")}` });
 export const coverr: Provider = {
-  id: "coverr", label: "Coverr", keyEnv: "COVERR_KEY", mediaTypes: ["video"], downloadHosts: COVERR,
+  id: "coverr", label: "Coverr", keyEnv: "COVERR_KEY", mediaTypes: ["video"], hosts: ["api.coverr.co"], downloadHosts: COVERR,
   async search(q, { limit }, http, key) {
     const d: any = await http.json(`https://api.coverr.co/videos?${new URLSearchParams({ query: q, page: "0", page_size: String(limit), urls: "true" })}`, { headers: coverrHeaders(key) });
     return (d.hits ?? []).map(coverrItem).filter(Boolean);
