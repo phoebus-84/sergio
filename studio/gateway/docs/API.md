@@ -467,17 +467,22 @@ kept (`previous`) gives `{ kind: "restore", method: "POST", path:
 what the event left: the revision it wrote, or `null` for a file it deleted;
 the restore is refused with `409` when the file is no longer as the event
 left it, a file made again at the path since a delete included, and nothing
-is overwritten (a line with neither has no undo). A `restored` line that put a
-file back where nothing was (`fromNothing`: a delete undone) gives `{ kind:
-"delete", method: "DELETE", path:
+is overwritten (a line with neither has no undo). A `written`, `uploaded` or
+`restored` line that put a file where nothing was (`fromNothing`; ADR-0088)
+gives `{ kind: "delete", method: "DELETE", path:
 "…/files?path=…&expectedRevision=…", body: null }`, the whole request in its
 path: the delete made again, which keeps the file again. A
 `take-selected` line with the take the stage stood on before (`previous`)
 gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
 body: { attempt, expected } }`, refused when the take changed since. Every
 other entry has `undo: null`: a cut keeps no earlier state (the cut is
-overwritten), a file made or uploaded where nothing was has nothing to put
-back, and the other kinds are the engine's own records.
+overwritten), and the other kinds are the engine's own records: a spend's
+line too, which says in its `note` that undoing what it paid for does not
+give the money back.
+
+What a tool's run made is one step as well (ADR-0088): the lines of its files,
+its spends and its `tool-run` line have the run's id as `event.correlationId`,
+in every unit it wrote in.
 
 The `file-changed` lines one request made share its correlation id
 (`event.correlationId`: the `X-Correlation-Id` sent, or the one made for it;
@@ -1352,7 +1357,9 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
 - **In the journal.** Each run that ends, a read-only one's too, appends one
   `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
   `correlationId` (the run's id), `params` as sent, `error` when it did not
-  complete, `cancelRequestedAt` when a stop had been asked. It has no `undo`. What the tool spends is on the unit's ledger with
+  complete, `cancelRequestedAt` when a stop had been asked. It has no `undo`:
+  the lines of the files it made, which carry the same id (the event's own
+  `correlationId` on both), have theirs. What the tool spends is on the unit's ledger with
   the actor `human`.
 - **In memory.** The gateway holds the runs, the latest 200 that ended and,
   apart, the latest 20 of read-only tools; a restart forgets them.

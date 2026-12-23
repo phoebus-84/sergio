@@ -71,7 +71,7 @@ const unitRoute = (ref: UnitRef) =>
  * What a client asks to put back what an event changed, where the engine
  * keeps what was there (#189): a file's earlier content kept by the gateway
  * (`file-changed` with `previous`), restored over the file as the event
- * left it, or, for one restored where nothing was, taken away again; the take a stage stood on before (`take-selected` with
+ * left it, or, for one put where nothing was, taken away again; the take a stage stood on before (`take-selected` with
  * `previous`), selected while the event's take is still the one. Nothing
  * for a cut, whose earlier state is overwritten, nor for anything else.
  */
@@ -79,9 +79,10 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   const data = event.data as Record<string, unknown>;
   if (event.type === "file-changed") {
     if (typeof data.path !== "string") return null;
-    // A file put back where nothing was (a delete undone): undone by taking it
-    // away again, as the entry left it. The delete keeps it in turn (ADR-0084).
-    if (data.change === "restored" && data.fromNothing === true && typeof data.revision === "string") {
+    // A file put where nothing was, made there (ADR-0088) or by a delete undone:
+    // undone by taking it away again, as the entry left it. The delete keeps it
+    // in turn (ADR-0084).
+    if (["written", "uploaded", "restored"].includes(String(data.change)) && data.fromNothing === true && typeof data.revision === "string") {
       return {
         kind: "delete",
         method: "DELETE",

@@ -281,6 +281,8 @@ describe("what is kept", () => {
     const params = { soundId: "tide", durationSeconds: 2 };
     const done = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_nonverbal_audio", params)).body.id);
     expect(lineOf(done.id, ...EP)).toEqual([expect.objectContaining({
+      // The event's own id, where the lines of the files it made carry it (ADR-0088).
+      correlationId: done.id,
       actor: "human", episodeRef: { channel: "kitchen", series: "basics", episode: "ep-one" },
       data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params },
     })]);

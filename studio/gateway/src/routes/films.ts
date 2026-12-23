@@ -34,7 +34,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
-import { journalEdit, originOf } from "../journal/edits.js";
+import { byOf, journalEdit, originOf } from "../journal/edits.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 
 interface FilmRouteOptions {
@@ -576,7 +576,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const ref = existingUnitFrom(request);
       const body = (request.body ?? {}) as { frame?: number; width?: number };
-      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))) });
+      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))), by: byOf(request) });
       // Relative to the library: the static mount serves it.
       return { ...frame, url: `/library/${frame.path.split("/").map(encodeURIComponent).join("/")}` };
     } catch (error) {
@@ -627,6 +627,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     void renderUnit(root, ref, {
       quality,
       actor: request.principal === "operator" ? "human" : "gateway",
+      by: byOf(request),
       signal: job.controller.signal,
       ...(range ? { range } : {}),
       ...(body.cascade === false ? { cascade: false } : {}),

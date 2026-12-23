@@ -262,7 +262,8 @@ export class ToolRuns {
     await journalEdit(root, ref, {
       type: "tool-run",
       data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(run.error !== null ? { error: run.error } : {}) },
-    }, log);
+      // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
+    }, log, run.id);
     const end = { origin: run.origin, startedAt: run.startedAt, endedAt: run.endedAt };
     if (outcome === "completed") this.say("tool-run.completed", run, end);
     else this.say("tool-run.failed", run, { ...end, state: outcome, error: run.error, cancelRequestedAt: run.cancelRequestedAt });

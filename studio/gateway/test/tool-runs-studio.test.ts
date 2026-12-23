@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +120,43 @@ describe("a picture a person makes", () => {
     const record = JSON.parse(readFileSync(join(episode, "assets/images/s2.provenance.json"), "utf-8"));
     expect(validateImageProvenance(record)).toEqual([]);
     expect(record).toMatchObject({ tool: "pva_generate_images", model: "fal-ai/flux/schnell", aspectRatio: "9:16" });
+  });
+
+  it.each([["an episode", EPISODE], ["a film", "/api/channels/tide/series/_/episodes/_"]])("is one step of the history of %s, undone and done again as one; the money is not given back", async (_what, unit) => {
+    type Line = { type: string; correlationId?: string; data: Record<string, unknown> };
+    const step = async (id: string) => {
+      const page = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json() as { events: Line[]; undo: ({ method: "POST" | "DELETE"; path: string; body: object | null } | null)[] };
+      return page.events.map((event, i) => ({ event, undo: page.undo[i]! })).filter(({ event }) => event.correlationId === id);
+    };
+    /** As a client does: the undo of each line of the step that has one, newest first, under one id. */
+    const undo = async (id: string, as: string) => {
+      for (const line of (await step(id)).reverse()) {
+        if (!line.undo) continue;
+        const { method, path, body } = line.undo;
+        const res = await gateway.app.inject({ method, url: path, headers: { ...operator, "x-correlation-id": as }, ...(body ? { payload: body } : {}) });
+        expect(res.statusCode, res.body).toBe(200);
+      }
+    };
+    const at = (name: string) => join(unit === EPISODE ? episode : join(library, "tide"), "assets/images", name);
+    const prompt = () => (JSON.parse(readFileSync(at("lamp.provenance.json"), "utf-8")) as { prompt: string }).prompt;
+
+    const first = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp" });
+    const second = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp in the fog" });
+    const lines = await step(second.id);
+    // The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
+    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
+    expect(lines[1]!.event.data.note).toMatch(/does not give it back/);
+    await undo(second.id, "back-1");
+    expect(prompt()).toBe("a lamp");
+    await undo("back-1", "back-2");
+    expect(prompt()).toBe("a lamp in the fog");
+    await undo("back-2", "back-3");
+
+    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
+    await undo(first.id, "back-4");
+    expect([existsSync(at("lamp.jpg")), existsSync(at("lamp.provenance.json"))]).toEqual([false, false]);
+    const spent = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json().events as Line[];
+    expect(spent.filter((line) => line.type === "spend-released")).toEqual([]);
   });
 
   it("is of the run's unit in every item of a batch", async () => {

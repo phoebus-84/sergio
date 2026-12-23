@@ -17,6 +17,7 @@
 
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { journalChange, type FileHistory } from "@studio/contracts/src/file-history.mjs";
+import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { correlationFor } from "../errors/index.js";
@@ -79,6 +80,11 @@ const STEP_ID_LIMIT = 128;
 export function stepOf(request: FastifyRequest): string | undefined {
   const id = correlationFor(request);
   return id.length <= STEP_ID_LIMIT ? id : undefined;
+}
+
+/** Who asked, for what makes files for a request: the lines of its files are the request's step. */
+export function byOf(request: FastifyRequest): ChangeBy {
+  return { origin: originOf(request), writer: "gateway", correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
 }
 
 /** The history a file route changes a level's files in: the unit the level is, if any, and whose credential asked. */
