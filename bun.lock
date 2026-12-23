@@ -477,6 +477,7 @@
         "zod": "^3.23.0",
       },
       "devDependencies": {
+        "@av/reference-stills": "workspace:*",
         "@types/node": "^22.0.0",
         "@types/uuid": "^10.0.0",
         "@types/ws": "^8.18.1",
