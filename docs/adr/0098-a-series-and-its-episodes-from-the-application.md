@@ -42,17 +42,28 @@ Reading the code for this showed:
 - **A making is a line, `unit-created`**, the first of the episode's journal, with whose
   credential asked. The agent's tool writes it too, when the episode was made by that call:
   else a series' history would show only the episodes people made.
+- **A unit is built whole beside its place and named in one rename**, for a channel, a series
+  and an episode alike. ADR-0083 had the route make its folder in place and take back what it
+  wrote when it found another there. The route and the agent's tool making one unit at once
+  could both give up, and leave a tree of empty folders that held the name for good. Now the
+  one whose name is there first has it. The route refuses, or the tool, which ensures, finds
+  the unit whole; neither writes in the other's.
 - **An episode's record is its three files, read and changed as one**, at `…/manifest` as a
   film's is. Its state is one digest over the bytes of the three, compared in the same
   synchronous step as the write. A missing or unreadable file is said in `problems`. A change
-  writes the title and the description wherever they are said, or nothing; it makes what is
-  missing. An `episode.json` that does not parse is refused and left; an `episode.yaml` that
-  does not is mended when its bare title is all that is wrong, else left and said.
+  writes the title and the description wherever they are said, or nothing. It makes a missing
+  file that has some of what was asked to say, and says no more in it: a title nobody gave
+  stays missing. An `episode.json` that does not parse is refused and left; an `episode.yaml` that
+  does not is mended when its bare title is what is wrong, else left and said.
 - **It is journaled and not undoable, as a film's.** Its earlier content is not kept either:
   the two are to become undoable together.
 - **What waits is said in the status' words.** `kind` is one of the reason codes a stage's
   status has: `review`, `attendance`, `holder` (a person's claim of a stage only a person
-  takes), `retry-limit`, `budget`. Each entry carries the stage as the status route gives it to
+  takes), `retry-limit`, `budget`. The kind is the same whoever asks. A stage only a person
+  takes is `attendance` when no other stage comes first, stale or not, and whatever else holds
+  it that a person clears: the agent's status says no more of it, and the `stage` beside it says
+  the rest to a person. Read from the status' codes and held, for every state, to what a claim is
+  answered. Each entry carries the stage as the status route gives it to
   the same caller. A layout sheet to sign is a `review` of an episode whose stages follow its
   files (`source: "files"`). `since` is what the records say, or null.
 - **A page of what waits is bounded twice**: 200 stages, and 200 episodes read. Its cursor is an
@@ -64,7 +75,9 @@ Reading the code for this showed:
   none of these routes asks it, and the agent's tool is held the same. A series or an episode its
   owner keeps on another disk through a link is read, changed and asked; a file of the record that
   leads out of its episode is not. What waits and what happened go over the episodes the listing
-  shows, which leaves out the linked ones.
+  shows, which leaves out the linked ones. Making an episode in a linked series is refused, 404,
+  as making a series in a linked channel is: what can be made in is what the listing shows
+  (ADR-0083), and a making writes nothing outside the library.
 - **No new tool.** The agent makes an episode by its tool, and changes an episode's record by
   hand, writing the files. `changeEpisodeManifest` is there for a tool to call;
   `pva_update_unit` is a film's, and widening it is a change of what the agent is told.
@@ -87,16 +100,20 @@ journal. `studio/gateway/test/series-cost.test.ts` bounds each ratio.
 
 - What waits costs a status an episode: it grows with the series, up to the 200 a call reads.
 - **A series of episodes made from specs is slow to ask.** Such an episode (`series-production`)
-  is compiled to know its stages, in one synchronous go: some 90 ms, in which the gateway answers
-  nothing else, as when its own status is asked. The gateway breathes between two, but 200 of
-  them would take some 18 s a call (reckoned from 30, not measured). A small `limit` shortens
-  that only where enough waits to fill it.
+  is compiled to know its stages, in one synchronous go: some 70 to 90 ms, in which the gateway
+  answers nothing else, as when its own status is asked. It breathes between two. Measured on
+  200 of them by the step's review: 13.4 s a call, the longest hold 88 ms against 76 for one
+  status; meanwhile a listing of the episodes asked by another process went from 67 to 1,767 ms.
+  A small `limit` shortens it only where enough waits to fill it.
 - The first read of a journal of many megabytes holds the gateway for each MiB of it, as the
   episode's own journal route does: 44 ms at most for one of 4.7 MB. This did not change.
 - An older reader counts `unit-created` among the lines it does not know.
 
 ## Left open
 
+- A style that cannot be pinned takes back an episode that already has its name (as one that
+  cannot be applied does a channel or a series): a tool ensuring that unit in the same instant
+  may be left with a part of it.
 - Keeping what a spec-driven episode's stages are while its files do not move, or compiling them
   in another process: the status route's cost, which this multiplies by the series.
 - The guard of a record's state is from this process alone, as a film's manifest's (#291).
