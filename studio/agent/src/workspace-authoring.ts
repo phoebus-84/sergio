@@ -101,6 +101,16 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+/**
+ * How often a file's create is asked. The gateway's route gives a unit its
+ * name by a rename onto its folder, when that is empty (ADR-0098): a create
+ * under way in the folder replaced is answered ENOENT, though the unit is
+ * there (#353). Asked again it finds the route's file. One more is for a unit
+ * the route then took back.
+ */
+const CREATES = 3;
+
+/** Write a file where there is none; one that is there is kept, and said. */
 async function writeExclusive(
   root: string,
   target: string,
@@ -108,13 +118,20 @@ async function writeExclusive(
   result: WorkspaceCreateResult,
 ): Promise<void> {
   assertContained(root, target);
-  await mkdir(await writePlace(root, root, path.dirname(target)), { recursive: true });
-  try {
-    await writeFile(await writePlace(root, root, target), content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
-    result.createdFiles.push(path.relative(root, target));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    result.existingFiles.push(path.relative(root, target));
+  for (let left = CREATES; ; left -= 1) {
+    await mkdir(await writePlace(root, root, path.dirname(target)), { recursive: true });
+    try {
+      await writeFile(await writePlace(root, root, target), content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
+      result.createdFiles.push(path.relative(root, target));
+      return;
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "EEXIST") {
+        result.existingFiles.push(path.relative(root, target));
+        return;
+      }
+      if (code !== "ENOENT" || left <= 1) throw error;
+    }
   }
 }
 
