@@ -773,10 +773,7 @@ class SessionInstance {
 
   /** Pi went away: a turn in progress ends with the reason. */
   ended(exit: PiExit): void {
-    if (this.pending === 0) {
-      this.done();
-      return;
-    }
+    if (this.pending === 0) return;
     this.pending = 0;
     this.done();
     this.stopping = false;

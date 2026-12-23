@@ -707,10 +707,7 @@ class CodexSession {
   /** Codex went away: a turn in progress ends with the reason, and what is held is not sent. */
   exited(exit: CodexExit): void {
     for (const held of this.held.splice(0)) held.reject(new Error("Not sent: Codex exited before it could take this message."));
-    if (this.pending === 0) {
-      this.done();
-      return;
-    }
+    if (this.pending === 0) return;
     if (this.turnId) this.remember(this.turnId);
     this.pending = 0;
     this.turnId = null;
