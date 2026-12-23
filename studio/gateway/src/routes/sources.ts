@@ -21,6 +21,7 @@ import { channelPath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { validateSourceAnswer, type SourceDefinition } from "@studio/contracts/src/source-answers.mjs";
 import { sourceState } from "@studio/contracts/src/source-pins.mjs";
 import { STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
+import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { listSources } from "@studio/episode";
 import { defaultPipeline, pipelineOf, type ExecutionError, type PinRefusal, type PinReport } from "@studio/runtime";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -141,6 +142,10 @@ export function registerSourceRoutes(app: FastifyInstance, options: SourceRouteO
     const ref = unitFrom(request, reply);
     if (!ref) return reply;
     const body = request.body ?? {};
+    // A source's name is joined into a path (`sources/<name>`), so it is held as a unit's is (ADR-0097); an episode's
+    // names are held wherever a body has them. The pin's own is a file's name: the address's guard holds it to one name.
+    const named = (body as { source?: { kind?: unknown; name?: unknown } | null }).source;
+    if (named?.kind === "channel-source") guardUnitNames({ source: named.name }, { sourceIsUnit: true });
     if (!held(reply, "PinMake", body)) return reply;
     const { pin: id } = request.params as { pin: string };
     if (id === STYLE_PIN_ID) return styleKeeps(reply);

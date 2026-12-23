@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
@@ -79,7 +80,26 @@ async function studio() {
     const undo = body.undo.filter(Boolean).at(-1);
     return ask(undo.method, undo.path, undo.body ?? undefined);
   };
-  return { root, episode, put, ask, pins, lines, changes, undoLast };
+  /** Ask over a socket, for the address as it is written: `app.inject` resolves a `..` before the gateway sees it. */
+  const asWritten = async () => {
+    const { port } = new URL(await gateway.start());
+    return (method: string, path: string, payload: object | undefined, who: "person" | "agent") => new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+      const sent = request({
+        host: "127.0.0.1", port, method, path,
+        headers: { authorization: `Bearer ${who === "person" ? operator : token}`, ...(payload ? { "content-type": "application/json" } : {}) },
+      }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => {
+          const body: unknown = JSON.parse(Buffer.concat(parts).toString("utf-8"));
+          resolve({ status: res.statusCode!, body });
+        });
+      });
+      sent.on("error", reject);
+      sent.end(payload ? JSON.stringify(payload) : undefined);
+    });
+  };
+  return { root, episode, put, ask, asWritten, pins, lines, changes, undoLast };
 }
 const FLOUR = { source: { kind: "channel-source", name: "flour" }, usedBy: ["narration"] };
 
@@ -145,10 +165,12 @@ describe("PUT a pin", () => {
       ["flour", { ...FLOUR, paths: ["takes/nine.wav"] }, 400, "invalid-pin"],
       ["flour", { ...FLOUR, paths: ["../bare"] }, 400, "bad-input"],
       ["bare", { source: { kind: "channel-source", name: "bare" }, usedBy: ["narration"], paths: ["out/secret.txt"] }, 400, "invalid-pin"],
-      ["flour", { ...FLOUR, source: { kind: "channel-source", name: "../../elsewhere" } }, 400, "bad-input"],
+      ["flour", { ...FLOUR, source: { kind: "channel-source", name: "../../elsewhere" } }, 400, "BAD_REQUEST"],
       ["flour", { ...FLOUR, source: { kind: "style" } }, 400, "bad-input"],
       ["style", FLOUR, 409, "style-pin"],
-      ["..%2Fflour", FLOUR, 400, "invalid-pin"],
+      ["..%2Fflour", FLOUR, 400, "BAD_REQUEST"],
+      [".flour", FLOUR, 400, "invalid-pin"],
+      ["_flour", FLOUR, 400, "invalid-pin"],
       ["flour", {}, 400, "bad-input"],
     ];
     for (const [id, body, status, error] of cases) {
@@ -240,5 +262,40 @@ describe("DELETE a pin", () => {
     const stages = (await s.ask("GET", `${UNIT}/status`)).body.data.stages.length;
     expect((await s.ask("DELETE", `${UNIT}/pins/broken`)).body.affected).toHaveLength(stages);
     expect(await s.ask("DELETE", `${UNIT}/pins/style`)).toMatchObject({ status: 409, body: { error: "style-pin" } });
+  });
+});
+
+describe("a name that is no unit's (ADR-0097)", () => {
+  const NAMES = ["..", "a/b", ".x", "_x", ""];
+  const refused = { status: 400, body: { error: "BAD_REQUEST", details: { reason: "UNIT_NAME" } } };
+
+  it("is refused by every route of an episode's spec, sources and footage, to a person and to the agent alike", async () => {
+    const s = await studio();
+    const ask = await s.asWritten();
+    const unit = (names: { channel?: string; series?: string; episode?: string }) =>
+      `/api/channels/${encodeURIComponent(names.channel ?? "kitchen")}/series/${encodeURIComponent(names.series ?? "basics")}/episodes/${encodeURIComponent(names.episode ?? "bread")}`;
+    const routes = [
+      ["GET", "/status"], ["POST", "/stages/spec/approve", {}], ["POST", "/stages/spec/reject", { note: "no" }],
+      ["GET", "/pins"], ["PUT", "/pins/flour", FLOUR], ["POST", "/pins/flour/renew", {}], ["DELETE", "/pins/flour"],
+      ["GET", "/footage"], ["POST", "/footage", { files: ["/nowhere.mp4"] }], ["PATCH", "/footage/clip", { notes: "x" }],
+    ] as const;
+    for (const who of ["person", "agent"] as const) {
+      for (const name of NAMES) {
+        expect(await ask("GET", `/api/channels/${encodeURIComponent(name)}/sources`, undefined, who), `sources of ${name}`).toMatchObject(refused);
+        for (const word of ["channel", "series", "episode"] as const) {
+          for (const [method, tail, body] of routes) {
+            expect(await ask(method, `${unit({ [word]: name })}${tail}`, body, who), `${method} ${tail} ${word} ${name} [${who}]`).toMatchObject(refused);
+          }
+        }
+        // A source is named in a body, and joined: held as a unit is.
+        expect(await ask("PUT", `${UNIT}/pins/flour`, { ...FLOUR, source: { kind: "channel-source", name } }, who), `a source ${name}`).toMatchObject(refused);
+        // An episode pinned, too; left empty it names nothing, and the body is not one the route takes.
+        for (const source of [{ series: name, episode: "stock" }, { series: "basics", episode: name }]) {
+          expect(await ask("PUT", `${UNIT}/pins/pot`, { usedBy: ["illustrations"], source: { kind: "episode", ...source } }, who), JSON.stringify(source))
+            .toMatchObject(name === "" ? { status: 400, body: { error: "bad-input" } } : refused);
+        }
+      }
+    }
+    expect([s.lines(), s.changes(), existsSync(join(s.episode, "source"))]).toEqual([[], [], false]);
   });
 });

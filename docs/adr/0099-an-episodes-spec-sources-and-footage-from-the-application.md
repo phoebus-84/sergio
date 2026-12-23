@@ -71,6 +71,10 @@ routes. For an episode of a series three things had no way.
   well. A pin that cannot be read names no reader, so every stage is one.
 - **The style's pin is the style's** (ADR-0054): it is listed and renewed as any, and
   neither made nor removed here.
+- **Names.** A source's name is joined into a path (`sources/<name>`), so it is held as a
+  unit's is ([ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md)), and so
+  are a pinned episode's. A pin's id is the name of its file: one name, that begins with a
+  letter or a digit. A clip's id is looked for in the log and joined into nothing.
 - **`pin.changed`** says it on the event stream. The watcher has the unit's stages read
   again at any change of a pin's file, whoever wrote it.
 
@@ -97,7 +101,8 @@ each was read whole, and a source with a file over 2 GiB could not be pinned at 
 A film's log is an episode's by its unit alone. It is a file of the unit's
 (`footage/catalog.json`) beside the media, sheets and proxies it names; what
 `studio/film/src/footage.ts` asked of a film was its folder. The `scene` and `shot` of a
-clip are words compared and shown, never a place. So the functions take whose log it is, a
+clip are words compared and shown, never a place, and are exempted from the guard of names
+as a film's are (ADR-0097). So the functions take whose log it is, a
 film by its name or a unit, and the same three routes are on the episode's prefix, held by
 the same tests. A scene and a shot of a film have none of their own: they are refused, and
 theirs is the film's.

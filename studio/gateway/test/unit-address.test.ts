@@ -159,6 +159,7 @@ const BODIES: [string, string, unknown][] = [
   ["POST", "/shots", { slug: "090-walked", title: "Walked", source: "generated" }],
   ["POST", "/api/channels/:channel/series", { slug: "walked", title: "Walked" }],
   ["PATCH", "/footage/:clip", { notes: "walked" }],
+  ["PUT", "/pins/:pin", { source: { kind: "episode", series: "basics", episode: "ep-far" }, usedBy: ["brief"] }],
   ["PUT", "/brief", { text: "walked" }],
   ["PUT", "/params/:param", { doc: {} }],
   ["POST", "/agent/messages", { text: "walked" }],
@@ -476,7 +477,9 @@ describe("an address that names no unit of the library", () => {
     const SAID: Record<string, Record<string, string>> = {
       ...Object.fromEntries([CHANNEL, SERIES, UNIT].flatMap((level) => [`PUT ${level}/files`, `POST ${level}/files`, `DELETE ${level}/files`, `POST ${level}/move`, `POST ${level}/upload`, `POST ${level}/revisions/restore`, `POST ${level}/music/check`, `POST ${level}/music/render`, ...(level === UNIT ? [] : [`PUT ${level}/file/*`])].map((route) => [route, {}]))),
       "POST /api/channels": {}, [`POST ${CHANNEL}/series`]: {}, "POST /api/films": {}, "POST /api/films/:film/scenes": {}, "POST /api/films/:film/scenes/:scene/shots": {},
-      "POST /api/films/:film/footage": {}, "PATCH /api/films/:film/footage/:clip": {},
+      "POST /api/films/:film/footage": {}, "PATCH /api/films/:film/footage/:clip": {}, [`POST ${UNIT}/footage`]: {}, [`PATCH ${UNIT}/footage/:clip`]: {},
+      [`PUT ${UNIT}/pins/:pin`]: { "$.source.series": "another episode of the channel, pinned: joined", "$.source.episode": "as its series: joined" },
+      [`POST ${UNIT}/pins/:pin/renew`]: {}, [`DELETE ${UNIT}/pins/:pin`]: {},
       [`PUT ${FILM_UNIT}/manifest`]: {}, [`PUT ${FILM_UNIT}/control`]: {}, [`PUT ${FILM_UNIT}/cut`]: {}, [`POST ${FILM_UNIT}/cut/assemble`]: {}, [`POST ${FILM_UNIT}/cut/frame`]: {}, [`POST ${FILM_UNIT}/cut/render`]: {}, [`POST ${FILM_UNIT}/cut/accept`]: {}, "DELETE /api/films/:film/render": {},
       "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },
       "POST /api/style/:project/:series": {}, "PUT /api/style/:project/:series/params/:param": {}, "PUT /api/style/:project/:series/brief": {}, "POST /api/style/:project/:series/renew": {},
