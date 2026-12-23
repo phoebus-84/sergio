@@ -47,7 +47,8 @@ Reading the code for this showed:
   wrote when it found another there. The route and the agent's tool making one unit at once
   could both give up, and leave a tree of empty folders that held the name for good. Now the
   one whose name is there first has it. The route refuses, or the tool, which ensures, finds
-  the unit whole; neither writes in the other's.
+  the unit whole; neither writes in the other's. A gateway killed while it builds one leaves
+  its hidden folder; the next to start removes those untouched for an hour.
 - **An episode's record is its three files, read and changed as one**, at `…/manifest` as a
   film's is. Its state is one digest over the bytes of the three, compared in the same
   synchronous step as the write. A missing or unreadable file is said in `problems`. A change
@@ -113,7 +114,11 @@ journal. `studio/gateway/test/series-cost.test.ts` bounds each ratio.
 
 - A style that cannot be pinned takes back an episode that already has its name (as one that
   cannot be applied does a channel or a series): a tool ensuring that unit in the same instant
-  may be left with a part of it.
+  may be left with a part of it. Measured by the step's review with a style that could not be
+  pinned: of 400 tries the tool failed too in 5, and 4 of those left folders with no file in
+  them, which hold the name for the route until the tool makes the unit again.
+- An old bare title with a line break in it is not mended by a rename: `episode.yaml` is left,
+  and said in the record's `problems`.
 - Keeping what a spec-driven episode's stages are while its files do not move, or compiling them
   in another process: the status route's cost, which this multiplies by the series.
 - The guard of a record's state is from this process alone, as a film's manifest's (#291).
