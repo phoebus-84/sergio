@@ -34,7 +34,7 @@ describe("TypeScript bindings", () => {
     assert.ok(readBinding("vocabulary").includes('"speech.align"'), "vocabulary.ts should contain speech.align");
     // The others take the vocabulary's own type, so that no list of theirs falls behind it.
     for (const name of ["capability-binding", "provider-job"]) {
-      assert.match(readBinding(name), /import type \{ Capability \} from "\.\/vocabulary";/, name);
+      assert.match(readBinding(name), /import type \{ Capability \} from "\.\/vocabulary\.js";/, name);
       assert.match(readBinding(name), /^\s*capability: Capability;$/m, name);
     }
   });
@@ -113,7 +113,7 @@ describe("TypeScript bindings", () => {
       assert.ok(content.includes(`export interface ${name} {`));
     }
     assert.ok(content.includes("approval: GateReview;"));
-    assert.ok(content.includes('from "./gate-review"'));
+    assert.ok(content.includes('from "./gate-review.js"'));
   });
 
   it("generates the narration takes contract", () => {
@@ -130,7 +130,7 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail;"));
     assert.ok(content.includes("export type LibraryRefusal = GatewayError & {"));
     assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
-    assert.ok(content.includes('import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";'));
+    assert.ok(content.includes('import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film.js";'));
     assert.ok(content.includes("export interface ApproachInForce {"));
     assert.ok(content.includes("export interface SoundInForce {"));
     assert.ok(readBinding("film").includes("export interface Approach {"));
@@ -175,7 +175,7 @@ describe("TypeScript bindings", () => {
       })(schema);
       const imported = new Map();
       const seen = [];
-      for (const match of readBinding(name).matchAll(/^import type \{ ([^}]+) \} from "\.\/([^"]+)";$/gm)) {
+      for (const match of readBinding(name).matchAll(/^import type \{ ([^}]+) \} from "\.\/([^"]+)\.js";$/gm)) {
         const names = match[1].split(", ");
         seen.push(...names);
         imported.set(match[2], new Set(names));

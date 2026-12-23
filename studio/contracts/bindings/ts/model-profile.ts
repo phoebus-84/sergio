@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Capability } from "./vocabulary";
+import type { Capability } from "./vocabulary.js";
 
 export type ModelProvider = "fal" | "comfyui" | "codex" | "local" | "elevenlabs" | "atlas";
 

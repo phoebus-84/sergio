@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { GatewayError } from "./gateway-error";
+import type { GatewayError } from "./gateway-error.js";
 
 export interface EngineVersion {
   /** The release, as the repository's package.json says it. */

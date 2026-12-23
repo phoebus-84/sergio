@@ -239,7 +239,7 @@ function generateImports(context, currentFile) {
   const externalSchemas = [...context.imports].filter((s) => s !== context.schemaName);
   if (externalSchemas.length > 0) {
     for (const ext of externalSchemas) {
-      const importFile = `./${ext}`;
+      const importFile = `./${ext}.js`;
       lines.push(`import type { ${[...context.usedDefs.get(ext) ?? []].join(", ")} } from "${importFile}";`);
     }
   }
@@ -300,7 +300,7 @@ function generateBindings(outputPath) {
       const used = context.usedDefs.get(ext) ?? new Set();
       const usedInFile = extDefs.filter((d) => used.has(d));
       if (usedInFile.length > 0) {
-        imports.push(`import type { ${usedInFile.join(", ")} } from "./${ext}";`);
+        imports.push(`import type { ${usedInFile.join(", ")} } from "./${ext}.js";`);
       }
     }
     if (imports.length > 0) {

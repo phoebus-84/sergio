@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { ContentHash, PortableRelativePath, Timestamp } from "./identity";
+import type { ContentHash, PortableRelativePath, Timestamp } from "./identity.js";
 
 export interface SourceSpan {
   start: number;
