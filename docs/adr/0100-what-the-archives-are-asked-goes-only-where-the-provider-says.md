@@ -1,0 +1,73 @@
+# ADR-0100: What the archives are asked goes only where the provider says
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0095](0095-research-has-a-shape) (whose stills are asked by the same
+client). Supersedes nothing.
+
+## Context
+
+`@av/archive-media` searches some thirty archives and downloads from them. What
+an archive answers is its own: a file's address, a redirect. The package took
+both as they came. Only some providers named the hosts their files are on, none
+the hosts it is asked at, and a redirect of a search was followed anywhere, over
+`http` too. A name was connected to wherever it resolved, a JSON answer was read
+whole, and a redirect carried on the headers the request began with.
+
+The machine that asks is a person's, or a server, inside a network of its own.
+What an outside answer names must not decide what is asked there.
+
+## Decision
+
+1. **A connection is made only to a public address.** One guard, where the
+   connection is made (`packages/archive-media/src/public-address.ts`): it
+   resolves the name, and the address it looked at is the one connected to. So
+   it holds for a first address, for every redirect, and for a name that changes
+   what it resolves to. Refused are loopback, private, link-local, carrier-grade
+   NAT, unspecified, multicast, reserved and documentation ranges; of IPv6, all
+   but what is given out to the internet; and an IPv4 address written in IPv6 is
+   held as itself. A name with one such address among others is refused. An
+   address written as numbers is held the same. Only a test gives a shorter list.
+2. **Over `https`**, the first address and every redirect, five at most.
+3. **Every provider names its hosts.** `hosts`, where it is asked, and
+   `downloadHosts`, where its files are. An archive with a provider that leaves
+   one out is not made, and a test walks them all. Whoever uses the client by
+   itself and names no hosts is held to the host it starts at.
+4. **`any-public` is a word, not a gap.** Two providers say it of their files:
+   `openverse`, which gathers what many sites keep and links to each file on its
+   site's own host, and `illustrations`, which lists Openverse's. They keep 1 and
+   2. Commons and the Internet Archive do not need it: their files are on
+   `upload.wikimedia.org`, and on `archive.org` and the hosts under it.
+5. **A key stays with its host.** On a redirect to another host, though it is
+   one of the provider's, only headers known to be plain go on: any other may be
+   a key, whatever it is called. If the key is in the address, or the redirect
+   has put it in the next one, the request is refused. The archive tells the
+   client the key's value, so a new provider need not call it by a known name.
+6. **A JSON answer is read up to 32 MiB**, counted while it is read. The longest
+   known are whole catalogues and items of thousands of files, a few MB each.
+   That is from their contents as known, not a measure.
+7. **A refusal says the host and why**, as `host-refused`: not what a name
+   resolved to, nor what was answered.
+
+## Consequences
+
+- An archive that moves its API or its files to a host it did not have before is
+  refused, and says which host, until the provider's list is changed. A new
+  provider is written with its two lists.
+- A file Openverse links to over `http` is no longer fetched.
+- Where names resolve to addresses that are not public (some VPNs and proxies
+  answer every name so), the archives are not reached.
+- The guard is a `fetch`, `publicFetch`, the client's default and exported. A
+  `fetch` given to the client replaces it, and has to hold addresses itself.
+- For a series' episode nothing differs: an archive is searched for a film's shot
+  and for an episode by the same package.
+- The cost, on a server of the same machine, each search on a connection of its
+  own (the guard's worst case): 1.04 and 1.05 times the same search without it,
+  in two runs where the quiet search was 1.02 times itself. A search there takes
+  half a millisecond; one of a real archive waits for the network.
+
+**Left open.** The hosts are those of the providers' code and of the answers
+recorded in the package's tests; no archive was asked for this change, so a
+redirect none of those shows would be refused until it is listed. The decision is
+of this package alone.
