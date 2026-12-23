@@ -9,8 +9,8 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { Agent, fetch as undiciFetch } from "undici";
 import { ArchiveError } from "./errors.js";
+import { publicFetch } from "./public-address.js";
 import type { Http } from "./types.js";
 import { safeUrl } from "./providers/stock-common.js";
 
@@ -18,6 +18,7 @@ const publicUrl = (url: string) => { const u = new URL(url); return `${u.origin}
 
 export interface HttpOptions {
   userAgent: string;
+  /** Default `publicFetch`, which connects only to public addresses. One given instead has to hold that itself (`createPublicFetch`). */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   /** JSON answers are cached here for `cacheTtlMs`. None: no cache. */
@@ -35,10 +36,6 @@ const RETRY = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const MAX_WAIT_MS = 30_000;
 const DAY = 24 * 3600 * 1000;
-// ccMixter echoes JSON in X-JSON; Node's default header limit rejects normal search pages.
-// Bound the exception to 1 MiB and reuse a short-lived connection pool.
-const archiveDispatcher = new Agent({ maxHeaderSize: 1024 * 1024, keepAliveTimeout: 1000, keepAliveMaxTimeout: 1000 });
-
 export interface DownloadResult {
   sha256: string;
   bytes: number;
@@ -50,10 +47,7 @@ export interface ArchiveHttp extends Http {
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
-  const doFetch = options.fetch ?? ((url: string, init?: RequestInit) => undiciFetch(url, {
-    method: init?.method, headers: init?.headers as Record<string, string> | undefined,
-    body: init?.body as never, signal: init?.signal, redirect: init?.redirect, dispatcher: archiveDispatcher,
-  }) as unknown as Promise<Response>);
+  const doFetch = options.fetch ?? publicFetch;
   const sleep = options.sleep ?? ((ms: number) => delay(ms, undefined, { signal: options.signal }));
   const now = options.now ?? Date.now;
   const minInterval = options.minIntervalMs ?? 250;

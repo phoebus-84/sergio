@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { createArchive } from "../src/archive.js";
 import { createHttp } from "../src/http.js";
+import { createPublicFetch } from "../src/public-address.js";
 import { licenceAllowed } from "../src/licence.js";
 import { PROVIDERS, pexels, pixabay, unsplash, coverr, smithsonian, wellcome, rijksmuseum, inaturalist, jamendo, ccmixter } from "../src/providers/index.js";
 import type { Http, Provider, ArchiveItem } from "../src/types.js";
@@ -175,7 +176,9 @@ describe("download safety and filters", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const address = server.address() as { port: number };
-      expect(await createHttp({ userAgent: "test" }).json(`http://127.0.0.1:${address.port}/`)).toEqual({ ok: true });
+      const nearby = createPublicFetch({ refused: [] });
+      const http = createHttp({ userAgent: "test", fetch: ((_url: string, init?: RequestInit) => nearby(`http://127.0.0.1:${address.port}/`, init)) as typeof fetch });
+      expect(await http.json("https://ccmixter.org/api/query")).toEqual({ ok: true });
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
