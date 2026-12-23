@@ -68,6 +68,12 @@ export default function (api: never): void {
       });
       return { content: text("paid") };
     },
+    /** The same money, by the contracts' own door. */
+    async reserves(ref) {
+      const { reserveSpend } = await import("@studio/contracts/src/budget.mjs");
+      await reserveSpend(episodePath(library, ref.channel, ref.series, ref.episode), { episode: ref, actor: "human", capability: "image.generate", provider: "fake", profile: "fake@v1", purpose: "image s1", estimate: { currency: "USD", micros: 1 }, priced: true, envelope: null } as never);
+      return { content: text("reserved") };
+    },
     /** What it, and a program it starts, find in their environment and in the studio's file of keys. */
     async tells() {
       const names = JSON.parse(spawnSync(NODE, ["-p", "JSON.stringify(Object.keys(process.env))"], { encoding: "utf8" }).stdout) as string[];
@@ -123,6 +129,32 @@ export default function (api: never): void {
     async exits() {
       console.error("a library gave up");
       process.exit(3);
+    },
+    /** Breaks where nobody waits for it: a callback that throws, a promise nobody holds. */
+    async throwsLate() {
+      setTimeout(() => { throw new TypeError("the tide table has no rows"); }, 1);
+      await new Promise(() => {});
+    },
+    async rejectsLate() {
+      void Promise.reject(new Error("the mast was not stepped"));
+      await new Promise(() => {});
+    },
+    /** Ends as Node ends one it could not tell of: with its own lines after what went wrong. */
+    async endsUntold() {
+      console.error("/engine/sail.js:3\n    throw new Error(\"the sheet parted\");\n    ^\n\nError: the sheet parted\n    at sail (/engine/sail.js:3:11) {\n  code: 'E_SHEET'\n}\n\nNode.js v22.24.0");
+      process.exit(1);
+    },
+    /** Ends by itself, a program it had started still at work. */
+    async leavesAndExits() {
+      spawn(NODE, ["-e", STAYS, join(said, "pids")], { stdio: "ignore" });
+      while (!existsSync(join(said, "pids"))) await new Promise((resolve) => setTimeout(resolve, 10));
+      process.exit(5);
+    },
+    /** Says and answers far more than anyone keeps. */
+    async floods(_params, _unit, _signal, onUpdate) {
+      const many = "x".repeat(120 * 1024 * 1024);
+      onUpdate({ content: text(many), details: { many } });
+      return { content: text(many), details: { many } };
     },
   };
 

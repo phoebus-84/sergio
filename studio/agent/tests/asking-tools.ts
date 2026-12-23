@@ -40,7 +40,7 @@ const MONEY = new Set(["paidCall", "withSpend", "reserveSpend", "runRented"]);
 /** The tools of the program that starts at `entries` (the studio's extension when none), each with the calls that ask a model. */
 export const askingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("ask", entries);
 
-/** The same tools, each with the calls that reserve money, a machine rented among them, which the calls that ask a model do not say. */
+/** The same tools, each with the calls that reserve money, a machine rented among them, and the POSTs by hand, which the calls that ask a model do not say. */
 export const payingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("pay", entries);
 
 function toolsThat(what: "ask" | "pay", entries: readonly string[] = [join(ROOT, "studio/agent/extensions/index.ts")]): Map<string, string[]> {
@@ -57,15 +57,19 @@ function toolsThat(what: "ask" | "pay", entries: readonly string[] = [join(ROOT,
     const name = ts.isPropertyAccessExpression(expression) ? expression.name.text : ts.isIdentifier(expression) ? expression.text : "";
     if (what === "pay") {
       if (MONEY.has(name)) return name;
-      const door = place(call).startsWith("integrations/") && /\b(money\.paid|rented\.run)$/.exec(expression.getText());
-      return door ? door[1]! : null;
+      // An integration's doors, by whose method it is and not by how it was come to: taken out of the service, held under another name, or maybe there.
+      const method = checker.getResolvedSignature(call)?.declaration;
+      const of = method && ts.isMethodSignature(method) && ts.isInterfaceDeclaration(method.parent) ? `${method.parent.name.text}.${method.name.getText()}` : "";
+      if (of === "MoneyService.paid") return "money.paid";
+      if (of === "RentedService.run") return "rented.run";
     }
-    if (name === "paidCall" || name === "includedCall") return name;
-    if (name === "paid" && place(call).startsWith("integrations/")) return "money.paid";
+    if (what === "ask" && (name === "paidCall" || name === "includedCall")) return name;
+    if (what === "ask" && name === "paid" && place(call).startsWith("integrations/")) return "money.paid";
     if (name === "fetch" && call.arguments[1] && /method:\s*["']POST["']/.test(call.arguments[1].getText())) {
       const address = call.arguments[0]!.getText();
       return /gatewayUrl|^[`"']\/api\//.test(address) ? null : `POST ${address}`;
     }
+    if (what === "pay") return null;
     const signature = checker.getResolvedSignature(call);
     const from = signature?.declaration && MODEL_PACKAGES.exec(place(signature.declaration));
     if (!from || !checker.typeToString(signature.getReturnType()).startsWith("Promise<")) return null;

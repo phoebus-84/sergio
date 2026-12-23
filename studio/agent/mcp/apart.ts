@@ -93,7 +93,8 @@ export interface ApartRunner {
 function deathOf(name: string, { code, signal, said, memoryMb }: { code: number | null; signal: NodeJS.Signals | null; said: string; memoryMb: number | undefined }): string {
   if (/JavaScript heap out of memory/.test(said)) return `${name} ran out of memory${memoryMb ? `, of the ${memoryMb} MiB it may take` : ""}, and was ended`;
   if (signal) return `${name} was ended by ${signal} before it answered${signal === "SIGKILL" ? ": the system does so when the machine is short of memory, or somebody did" : ""}`;
-  const last = said.trim().split("\n").at(-1)?.trim();
+  // What Node prints of an error is the error, then where it was, what it carried and its own version: the error is the last line that is none of these.
+  const last = said.split("\n").filter((line) => /^[^\s}]/.test(line) && !/^Node\.js v\d/.test(line)).at(-1)?.trim();
   return `${name} ended (code ${code}) before it answered${last ? `: ${last}` : ""}`;
 }
 
@@ -150,6 +151,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
     const changed = new Map<string, string>();
     let result: OperatorResult | null = null;
     let failed: string | null = null;
+    let broke: string | null = null;
     let begun = false;
     let ended = false;
     let unheard = false;
@@ -175,6 +177,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
       else if ("placing" in message) placing = message.placing ? Date.now() : 0;
       else {
         if ("answer" in message) result = message.answer;
+        else if ("broke" in message) broke ??= message.broke;
         else failed = message.failed;
         void end();
       }
@@ -187,7 +190,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
       send({ stop: true });
       const from = Date.now();
       const look = () => {
-        if (ended || result || failed !== null) return;
+        if (ended || result || failed !== null || broke !== null) return;
         const now = Date.now();
         if (now - from < (now - placing < ANSWER_MS ? STOP_PLACING_MS : STOP_MS) - ASK_MS) {
           send({ placing: true });
@@ -230,11 +233,12 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
     if (result) return result;
     if (!begun && signal.aborted) return answer(`${name} was stopped before it began: nothing was made`, true);
     const why = failed !== null ? `${name} could not be run in a process of its own: ${failed}`
+      : broke !== null ? `${name} broke before it answered: ${broke}`
       : unheard ? `${name} was stopped: it did not end by itself in time, and was ended with all it had started`
       : closed ? `${name} was stopped with the gateway`
       : deathOf(name, { ...how, said, memoryMb: apart.memoryMb });
     const left = leftInUnit(changed, why);
-    return answer(left ? `${why}. ${left}` : why, unheard || (closed && failed === null));
+    return answer(left ? `${why}. ${left}` : why, unheard || (closed && failed === null && broke === null));
   };
 
   return {

@@ -45,14 +45,15 @@ export interface OperatorRunOptions {
     recovered?: ((path: string) => void) | undefined;
     /** Told of each thing made for the run that is nowhere, with what its maker gave to fetch it again. */
     lost?: ((file: { file: string; requestId?: string; address?: string }) => void) | undefined };
-  onUpdate(update: { text: string | null; details?: unknown }): void;
+  /** `cut`: of a tool that runs apart, too large to come whole (answer-size.mjs). */
+  onUpdate(update: { text: string | null; details?: unknown; cut?: true }): void;
 }
 
 export interface OperatorTools {
   list(): OperatorTool[];
   get(name: string): OperatorTool | null;
   /** Never rejects for the tool: one that threw answers `isError`, its words in `content`; `stopped` when it failed because its signal told it to stop. */
-  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<{ content?: { type: string; [key: string]: unknown }[]; details?: unknown; isError: boolean; stopped: boolean }>;
+  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<{ content?: { type: string; [key: string]: unknown }[]; details?: unknown; isError: boolean; stopped: boolean; cut?: ("content" | "details")[] }>;
   /** End the tools that run in a process of their own, and what the others keep in this one. */
   close(): Promise<void>;
 }

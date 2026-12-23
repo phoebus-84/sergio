@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { findChrome } from "@av/strudel";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -26,6 +27,8 @@ import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorRes
 const FAKES = new URL("./fixtures/apart-tools.ts", import.meta.url).href;
 const SOUND = "pva_synthesize_sound";
 interface Ref { channel: string; series: string; episode: string }
+
+const chrome = (() => { try { return findChrome(); } catch { return null; } })();
 
 let dir: string;
 let library: string;
@@ -88,36 +91,33 @@ const files = (at: string) => Object.fromEntries(readdirSync(at, { recursive: tr
   .map((entry) => join(entry.parentPath, entry.name)).filter((file) => !file.includes("/journal/")).map((file) => [relative(at, file), readFileSync(file, "utf8")]));
 
 describe("what comes back", () => {
-  it.each(["episode", "shot"] as const)("is what the tool gives in this process, of a unit that is a(n) %s: its words, its updates, its files, its lines and its spends", async (on) => {
+  it.each(["episode", "shot"] as const)("is what the tool gives in this process, of a unit that is a(n) %s: its words, its updates, its files and its lines", async (on) => {
     const calls: [string, Record<string, unknown>][] = [
       ["makes", {}], ["makes", { text: "the sea at dusk" }], ["throws", {}], ["refuses", {}], ["breaks", {}], ["loses", {}], ["misplaces", {}],
-      ["pays", { tool: "pva_generate_image" }], ["pays", { tool: "pva_generate_image", micros: 900_000 }],
     ];
     const all = async (here: boolean) => {
       await open({ here });
       const { ref, at } = unit(on);
       mkdirSync(join(dir, `out-${ref.channel}`));
       symlinkSync(join(dir, `out-${ref.channel}`), join(at, "linked"));
-      writeFileSync(join(library, ref.channel, "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 5000\n");
       const answers: unknown[] = [];
       for (const [does, params] of calls) {
         const { told, ended } = run(ref, does, params);
         answers.push([does, await ended, told]);
       }
-      const spent = join(library, ref.channel);
-      const lines = [...new Set([at, spent])].flatMap(journal).map(({ type, actor, correlationId, data }) => ({ type, actor, correlationId, data }));
+      const lines = journal(at).map(({ type, actor, correlationId, data }) => ({ type, actor, correlationId, data }));
       const at_ = { answers, lines, files: files(at) };
       await tools!.close();
       // What differs between any two runs: their unit, their ids, their moments.
       const mine = ids.slice(-calls.length);
       return JSON.parse(JSON.stringify(at_).replaceAll(ref.channel, "UNIT").replace(/run_[0-9A-Z]{26}/g, (id) => `RUN${mine.indexOf(id)}`)
-        .replace(/\d{4}-\d\d-\d\dT[\d:.-]+Z/g, "WHEN").replace(/rsv_[0-9A-Z]{26}/g, "RESERVE")) as typeof at_;
+        .replace(/\d{4}-\d\d-\d\dT[\d:.-]+Z/g, "WHEN")) as typeof at_;
     };
     const here = await all(true);
     const apart = await all(false);
     expect(apart).toEqual(here);
-    // It is something: files made and replaced, one kept, a spend made and one refused, each failure in its words.
-    expect(here.lines.map(({ type }) => type).sort()).toEqual([...Array(5).fill("file-changed"), "spend-reserved", "spend-settled"]);
+    // It is something: files made and replaced, one kept, each failure in its words.
+    expect(here.lines.map(({ type }) => type).sort()).toEqual(Array(5).fill("file-changed"));
     expect(Object.keys(here.files).some((name) => name.startsWith(".revisions/"))).toBe(true);
     expect(JSON.stringify(here.answers)).toMatch(/the wind did not blow.*it broke after\. What it had already changed in the unit stays.*req-1.*is kept at/s);
     // And each ran in a process of its own.
@@ -152,13 +152,26 @@ describe("what else is said of a tool that runs apart", () => {
     expect(seen.map((tool) => [tool.name, tool.apart])).toEqual(["pva_one", "pva_two"].map((name) => [name, { ...apart, keys: ["FAL_KEY"] }]));
   }, 120_000);
 
+  it("cannot pay, however its code asks: what it would reserve is refused, and nothing is on the ledger", async () => {
+    await open();
+    const { ref, at } = unit();
+    for (const does of ["pays", "reserves"]) {
+      const result = await run(ref, does, { tool: "pva_generate_image" }).ended;
+      expect(result.isError, does).toBe(true);
+      expect(wordsOf(result), does).toContain("ADR-0093");
+    }
+    expect(journal(at)).toEqual([]);
+  }, 60_000);
+
   it("is never that it pays: ended in the middle of a paid call, its reservation would stay open and what was made for it be lost", async () => {
     // The finder is not blind: a call paid at once, one of an integration, a machine rented; and a made-up tool that pays and runs apart.
     const paying = payingTools([fileURLToPath(new URL("../extensions/index.ts", import.meta.url)), MADE_UP]);
     const pays = (name: string) => (paying.get(name) ?? []).length > 0;
     expect(paying.get("pva_generate_wan_video")).toContain("money.paid");
     expect(paying.get("pva_blender_render")).toContain("runRented");
-    expect(["pva_generate_image", "pva_made_up_apart_inside", "pva_made_up_apart_outside"].map(pays)).toEqual([true, true, true]);
+    for (const name of ["pva_generate_image", "pva_made_up_apart_inside", "pva_made_up_apart_outside",
+      // However an integration's money is asked for, or a provider spoken to by hand.
+      "pva_made_up_takes_paid", "pva_made_up_holds_money", "pva_made_up_maybe_money", "pva_made_up_posts"]) expect(pays(name), name).toBe(true);
     expect(pays("pva_made_up_reads")).toBe(false);
 
     const apart = (await registered()).filter((tool) => tool.apart).map(({ name }) => name);
@@ -201,7 +214,7 @@ describe("its environment", () => {
 
   it("is asked of the studio's own tools by those that hold their process and no other, none of them with a key", async () => {
     const apart = (await registered()).filter((tool) => tool.apart);
-    expect(apart.map(({ name }) => name).sort()).toEqual(["pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
+    expect(apart.map(({ name }) => name).sort()).toEqual(["pva_music_render", "pva_render_graphics", "pva_stitch_video_clips", "pva_synthesize_sound"]);
     for (const { name, apart: how } of apart) {
       expect(how!.why.length, name).toBeGreaterThan(20);
       expect(how!.keys ?? [], name).toEqual([]);
@@ -267,6 +280,41 @@ describe("its end", () => {
     expect(await run(ref, "makes").ended).toMatchObject({ isError: false });
   }, 60_000);
 
+  it("an error nobody caught is said in its own words, and one the process could not tell is read in what it printed, without Node's lines", async () => {
+    await open();
+    const { ref } = unit();
+    const words = [];
+    for (const does of ["throwsLate", "rejectsLate", "endsUntold"]) {
+      const result = await run(ref, does).ended;
+      expect(result).toMatchObject({ isError: true, stopped: false });
+      words.push(wordsOf(result));
+    }
+    expect(words).toEqual([
+      "pva_synthesize_sound broke before it answered: the tide table has no rows",
+      "pva_synthesize_sound broke before it answered: the mast was not stepped",
+      "pva_synthesize_sound ended (code 1) before it answered: Error: the sheet parted",
+    ]);
+  }, 60_000);
+
+  it("a process that ends by itself leaves no program of its group behind", async () => {
+    await open();
+    const result = await run(unit().ref, "leavesAndExits").ended;
+    expect(wordsOf(result)).toMatch(/ended \(code 5\)/);
+    expect(said("pids")).toHaveLength(1);
+    await until(() => !said("pids").some(isRunning));
+  }, 60_000);
+
+  it("what it says and answers is cut before it is sent, to what the gateway keeps, and says so", async () => {
+    await open();
+    const { told, ended } = run(unit().ref, "floods", { tool: "pva_stitch_video_clips" });
+    const result = await ended;
+    expect(result).toMatchObject({ isError: false, details: null, cut: ["content", "details"] });
+    expect(wordsOf(result)).toMatch(/^x+… \(cut: 125829120 characters\)$/);
+    expect(JSON.stringify(result).length).toBeLessThan(1.1 * 1024 * 1024);
+    expect(told.updates).toMatchObject([{ cut: true }]);
+    expect(JSON.stringify(told.updates).length).toBeLessThan(5 * 1024);
+  }, 60_000);
+
   it("the process goes before the programs under it: it never sees them end, and says nothing of it", async () => {
     const seen = join(dir, "seen");
     const ready = join(dir, "ready");
@@ -324,6 +372,43 @@ describe("its end", () => {
     const pids = said("pids");
     gateway.kill("SIGKILL");
     await until(() => !pids.some(isRunning));
+  }, 60_000);
+});
+
+describe("music, whose renderer starts a browser", () => {
+  /** The processes given this library, this one aside: what a run started and what that started, in whatever group. */
+  const under = () => readdirSync("/proc").filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid && isRunning(name)).filter((pid) => {
+    try { return readFileSync(`/proc/${pid}/environ`, "utf8").includes(`AVG_LIBRARY_ROOT=${library}`); } catch { return false; }
+  });
+  const studio = async () => { tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library } }); };
+  const piece = (at: string) => { mkdirSync(join(at, "music"), { recursive: true }); writeFileSync(join(at, "music/theme.strudel"), "lead: note('c3 e3').sound('sawtooth')"); };
+  const render = (ref: Ref, params: Record<string, unknown>, signal = new AbortController().signal) => tools!.run("pva_music_render", { ...ref, path: "music/theme.strudel", ...params }, {
+    signal, onUpdate: () => {}, context: { origin: "human", actor: "human", correlationId: `run_${ulid()}` },
+  });
+
+  it.skipIf(!chrome).each(["episode", "shot"] as const)("is rendered for real in a process of its own, and is in the history of a unit that is a(n) %s", async (on) => {
+    await studio();
+    const { ref, at } = unit(on);
+    piece(at);
+    const result = await render(ref, { cycles: 1 });
+    expect(result.isError, wordsOf(result)).toBe(false);
+    expect(readFileSync(join(at, "assets/sounds/theme.wav")).subarray(0, 4).toString()).toBe("RIFF");
+    expect(journal(at).map(({ data }) => (data as { path: string }).path).sort()).toEqual(["assets/sounds/theme.wav", "assets/sounds/theme.wav.music.json"]);
+  }, 60_000);
+
+  it.skipIf(!chrome || process.platform !== "linux")("stopped as it plays, leaves neither a file nor the browser", async () => {
+    await studio();
+    const { ref, at } = unit();
+    piece(at);
+    const stop = new AbortController();
+    const ended = render(ref, { seconds: 600 }, stop.signal);
+    // The browser's own processes, beside the run and its watch.
+    await until(() => under().length > 3);
+    stop.abort();
+    expect(await ended).toMatchObject({ isError: true, stopped: true });
+    await until(() => under().length === 0);
+    expect(existsSync(join(at, "assets"))).toBe(false);
+    expect(journal(at)).toEqual([]);
   }, 60_000);
 });
 

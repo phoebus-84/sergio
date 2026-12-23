@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyBaseLogger } from "fastify";
+import { MAX_SIZE, boundedAnswer, boundedUpdate, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import type { LostFile } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -30,8 +31,6 @@ export const MAX_UPDATES = 500;
 export const MAX_ENDED = 200;
 /** Ended runs of read-only tools it keeps, apart from the others: a panel asks for its choices each time it opens. */
 export const MAX_ENDED_READS = 20;
-/** What one run keeps, in characters: an update's words, its details, all its updates, and each half of its result. */
-export const MAX_SIZE = { updateText: 4 * 1024, updateDetails: 16 * 1024, updates: 512 * 1024, content: 1024 * 1024, details: 1024 * 1024, error: 4 * 1024 } as const;
 /** The most files a run that did not complete names in its line (`partial`), of those kept for it (`recovered`) and of those that are nowhere (`lost`). */
 const MAX_PARTIAL = 20;
 /** At most four progress events a second for one run: each subscriber redraws on every one. */
@@ -69,30 +68,16 @@ function asJson(value: unknown): unknown {
   }
 }
 
-const sizeOf = (value: unknown): number => (value === undefined ? 0 : JSON.stringify(value).length);
-const shortened = (text: string, most: number): string => `${text.slice(0, most)}… (cut: ${text.length} characters)`;
-
 /** Say of a run that something of it was too large to keep, in the order the contract names them. */
 function markCut(run: ToolRun, what: ToolRun["cut"][number]): void {
   if (!run.cut.includes(what)) run.cut = (["updates", "content", "details"] as const).filter((each) => each === what || run.cut.includes(each));
 }
 
-/** A result up to its size: its text cut short, a part that is not text left out whole, details too large left out. */
-function boundedResult(run: ToolRun, result: ToolRunResult): ToolRunResult {
-  let left: number = MAX_SIZE.content;
-  const content: ToolRunResult["content"] = [];
-  for (const part of result.content as { type: string; text?: unknown }[]) {
-    const size = sizeOf(part);
-    if (size <= left) content.push(part);
-    else {
-      markCut(run, "content");
-      if (part.type === "text" && typeof part.text === "string" && left > 0) content.push({ ...part, text: shortened(part.text, left) } as { type: string });
-    }
-    left = Math.max(0, left - size);
-  }
-  if (sizeOf(result.details) <= MAX_SIZE.details) return { content, details: result.details };
-  markCut(run, "details");
-  return { content, details: null };
+/** A result up to its size, the run told what was cut: here, or by a tool that ran apart, before it came (`cut`). */
+function boundedResult(run: ToolRun, result: ToolRunResult, already: readonly ("content" | "details")[] | undefined): ToolRunResult {
+  const { cut, ...kept } = already ? { ...result, cut: already } : boundedAnswer(result);
+  for (const what of cut) markCut(run, what);
+  return kept as ToolRunResult;
 }
 
 const wordsOf = (content: readonly { type: string; [key: string]: unknown }[]): string =>
@@ -215,6 +200,7 @@ export class ToolRuns {
     let result: ToolRunResult;
     let failed: boolean;
     let stopped = false;
+    let cut: readonly ("content" | "details")[] | undefined;
     try {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
@@ -225,11 +211,8 @@ export class ToolRuns {
           const now = Date.now();
           const text = said(update.text);
           const details = update.details !== undefined ? said(asJson(update.details)) : undefined;
-          const words = {
-            text: text !== null && text.length > MAX_SIZE.updateText ? shortened(text, MAX_SIZE.updateText) : text,
-            ...(details !== undefined && sizeOf(details) <= MAX_SIZE.updateDetails ? { details } : {}),
-          };
-          if (words.text !== text || (details !== undefined && !("details" in words))) markCut(run, "updates");
+          const { cut, ...words } = update.cut ? { text, ...(details !== undefined ? { details } : {}), cut: true } : boundedUpdate({ text, ...(details !== undefined ? { details } : {}) });
+          if (cut) markCut(run, "updates");
           run.updates.push({ at: new Date(now).toISOString(), ...words });
           held.sizes.push(sizeOf(words));
           held.size += held.sizes.at(-1)!;
@@ -249,6 +232,7 @@ export class ToolRuns {
       result = said({ content: Array.isArray(content) ? content : [], details: asJson(answer.details) } as ToolRunResult);
       failed = answer.isError;
       stopped = answer.stopped;
+      cut = answer.cut;
     } catch (error) {
       const words = { type: "text", text: error instanceof Error ? error.message : String(error) };
       result = said<ToolRunResult>({ content: [words], details: null });
@@ -277,7 +261,7 @@ export class ToolRuns {
         ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}), ...(lost.length > 0 ? { lost: lost.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
     }, log, run.id);
-    run.result = boundedResult(run, result);
+    run.result = boundedResult(run, result, cut);
     run.error = error;
     run.endedAt = endedAt;
     run.state = outcome;

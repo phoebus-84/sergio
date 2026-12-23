@@ -13,6 +13,14 @@ const waiting = [];
 let hear = (message) => { waiting.push(message); };
 process.on("message", (message) => hear(message));
 
+// An error nobody caught ends a process, and Node prints its own lines after it. It is told instead, and the gateway,
+// told, ends this process with all it started; by itself, should nobody be there.
+process.on("uncaughtException", (error) => {
+  console.error(error);
+  setTimeout(() => process.exit(1), 1_000);
+  if (process.connected) process.send({ broke: error instanceof Error ? error.message : String(error) });
+});
+
 new Worker(new URL("./apart-watch.mjs", import.meta.url), { workerData: { parent: Number(process.argv[2]) } }).unref();
 
 try {

@@ -1421,7 +1421,7 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   result all the same, `failed` when it broke for another reason.
   `cancelRequestedAt` says a stop had been asked, whatever came of it. A run
   is `running` until its line is in the journal: one that reads as ended has it.
-- **In a process of its own**: `pva_synthesize_sound`,
+- **In a process of its own**: `pva_synthesize_sound`, `pva_music_render`,
   `pva_stitch_video_clips` and `pva_render_graphics`. The run is the same to a
   client, but takes some seconds more to begin. Two such runs work at once: the
   next is `running` and says in its `updates` that it waits. A `DELETE` ends it

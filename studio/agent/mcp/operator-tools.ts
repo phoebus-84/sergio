@@ -167,10 +167,10 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
  */
 export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
-  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, which come with the request and are no file of the unit that a person can read first; `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and the tape and the recording are written at their final names, over what is there, with nothing kept",
+  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, where the gateway's credentials are within reach whatever environment it is given, and which come with the request and are no file of the unit that a person can read first; `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and the tape and the recording are written at their final names, over what is there, with nothing kept",
   pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
   pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
-  pva_blender_create_scene: "Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
+  pva_blender_create_scene: "runs a script with no sandbox, which can reach the gateway's credentials whatever environment it is given; and Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
 });
 
 /**
@@ -379,20 +379,20 @@ export interface OperatorToolsOptions {
    */
   environment?: Record<string, string>;
   modelRegistry?: ModelRegistryLike;
-  /** Run every tool in this process, one that says it holds it too: this is the process such a tool is run apart in. */
-  here?: boolean;
+  /** Run in this process the tools that say they hold it too: all of them (this is the process one is run apart in), or those named (a test's, whose renderer is a fake of this process). */
+  here?: boolean | readonly string[];
   log?(message: string, level: NoticeLevel): void;
 }
 
 export interface OperatorRunOptions {
   signal: AbortSignal;
   context: RunContext;
-  /** Each update the tool streams: its words, and its details when it has some. */
-  onUpdate(update: { text: string | null; details?: unknown }): void;
+  /** Each update the tool streams: its words, and its details when it has some; `cut` when they were too large to come whole from a tool that runs apart. */
+  onUpdate(update: { text: string | null; details?: unknown; cut?: true }): void;
 }
 
-/** What a tool answered, and whether it failed; `stopped` when it failed because its signal told it to stop. */
-export type OperatorResult = HostedToolResult & { isError: boolean; stopped: boolean };
+/** What a tool answered, up to a size when it ran apart (`cut` says of what), and whether it failed; `stopped` when it failed because its signal told it to stop. */
+export type OperatorResult = HostedToolResult & { isError: boolean; stopped: boolean; cut?: ("content" | "details")[] };
 
 /** The codes the studio's packages give a stop, and Node's own. */
 const STOP_CODES = new Set(["cancelled", "PROCESS_CANCELLED", "aborted", "interrupted", "ABORT_ERR"]);
@@ -488,7 +488,8 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   // A tool that holds its process while it works is run in another (./apart.ts): this one goes on answering.
-  const apart = options.here ? null : createApartRunner({ ...(options.extension ? { extension: options.extension } : {}), cwd: options.cwd, log });
+  const { here = false } = options;
+  const apart = here === true ? null : createApartRunner({ ...(options.extension ? { extension: options.extension } : {}), cwd: options.cwd, log });
 
   let closed: Promise<void> | null = null;
   return {
@@ -497,7 +498,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
     async run(name, params, { signal, context, onUpdate }) {
       if (!tools.has(name)) throw new Error(`${name} is not a tool a person runs`);
       const declared = host.tools.get(name)!.apart;
-      if (apart && declared) return apart.run(declared, name, params, { signal, context, onUpdate });
+      if (apart && declared && !(Array.isArray(here) && here.includes(name))) return apart.run(declared, name, params, { signal, context, onUpdate });
       const result = await runHostedTool(host, name, params, {
         signal,
         context,
