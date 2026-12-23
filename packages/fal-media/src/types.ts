@@ -175,6 +175,46 @@ export interface ParameterField {
   readonly description: string;
 }
 
+/** A medium, or a text, that goes in or comes out. */
+export type MediaKind = "text" | "image" | "video" | "audio" | "model3d" | "motion";
+
+/** From `min` to `max`, both included. */
+export interface Bounds {
+  readonly min?: number;
+  readonly max?: number;
+}
+
+/**
+ * What a parameter carries when it is a text or a medium rather than a
+ * setting, with the limits fal states for it that a parameter's own `min` and
+ * `max` cannot say. Whether it is required, and how many a list may hold, is
+ * read from the parameter.
+ */
+export interface InputDeclaration {
+  readonly kind: MediaKind;
+  readonly role?: "first-frame" | "last-frame" | "reference" | "source" | "mask" | "speech";
+  readonly seconds?: Bounds;
+  /** Width over height. */
+  readonly aspectRatio?: Bounds;
+  /** The files it takes, by extension. */
+  readonly formats?: readonly string[];
+}
+
+/** What an endpoint makes. A limit a parameter holds is named by that parameter, never written twice. */
+export interface OutputDeclaration {
+  readonly kind: MediaKind;
+  /** What this file is among several, as the contract's assets name it. */
+  readonly role?: string;
+  /** The parameter that says how many. */
+  readonly count?: { readonly parameter: string };
+  readonly seconds?: Bounds | { readonly parameter: string };
+  /** The parameter that names the size. */
+  readonly sizes?: { readonly parameter: string };
+  /** The parameter that names the shape. */
+  readonly aspects?: { readonly parameter: string };
+  readonly formats?: readonly string[] | { readonly parameter: string };
+}
+
 /** Capability constraints declared by an endpoint profile. */
 export interface EndpointCapabilities {
   readonly supportedAspectRatios: readonly string[];
@@ -276,6 +316,10 @@ export interface EndpointProfile {
   readonly schemaFingerprint: string;
   /** All accepted parameters for this endpoint. */
   readonly parameterSchema: readonly ParameterField[];
+  /** The parameters that carry a text or a medium, by name. */
+  readonly inputs: Readonly<Record<string, InputDeclaration>>;
+  /** What a call makes. */
+  readonly outputs: readonly OutputDeclaration[];
   /** Capability constraints. */
   readonly capabilities: EndpointCapabilities;
   /** Pricing metadata for spend estimation. */

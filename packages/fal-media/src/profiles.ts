@@ -9,6 +9,8 @@ import type {
   EndpointProfile,
   ParameterField,
   EndpointCapabilities,
+  InputDeclaration,
+  OutputDeclaration,
   PriceDeclaration,
   PriceRule,
   DeprecationInfo,
@@ -280,13 +282,31 @@ const readAtFal = (endpointId: string, rule: PriceRule): PriceDeclaration => ({
   source: { readOn: "2026-12-22", from: `https://fal.ai/models/${endpointId}/llms.txt` },
 });
 
-/** Defines an immutable profile. Throws on a price that could not be used (checkPricing). */
+/** Refuses inputs and outputs that do not agree with the parameters, naming the profile. */
+function checkMedia(profileId: string, schema: readonly ParameterField[], inputs: Readonly<Record<string, InputDeclaration>>, outputs: readonly OutputDeclaration[]): void {
+  const names = new Set(schema.map((field) => field.name));
+  const refuse = (problem: string): never => { throw new FalValidationError(`${profileId}: ${problem}`, { profileId }); };
+  for (const name of Object.keys(inputs)) if (!names.has(name)) refuse(`inputs.${name} is not a parameter`);
+  // fal is given a file by its address: one nobody declared would be offered as a setting.
+  for (const name of names) if (/_urls?$/.test(name) && !Object.hasOwn(inputs, name)) refuse(`${name} carries a file: say what it is in inputs`);
+  if (outputs.length === 0) refuse("outputs must say what is made");
+  for (const [i, output] of outputs.entries()) {
+    for (const [limit, value] of Object.entries(output)) {
+      const parameter = typeof value === "object" && value !== null && "parameter" in value ? (value as { parameter: string }).parameter : undefined;
+      if (parameter !== undefined && !names.has(parameter)) refuse(`outputs.${i}.${limit} names ${parameter}, which is not a parameter`);
+    }
+  }
+}
+
+/** Defines an immutable profile. Throws on a price that could not be used (checkPricing), and on inputs or outputs that do not agree with the parameters. */
 export function defineProfile(opts: {
   profileId: string;
   endpointId: string;
   operation: ProfileOperation;
   contractVersion: string;
   parameterSchema: ParameterField[];
+  inputs: Readonly<Record<string, InputDeclaration>>;
+  outputs: readonly OutputDeclaration[];
   capabilities: EndpointCapabilities;
   pricing: PriceDeclaration;
   deprecation?: DeprecationInfo;
@@ -296,6 +316,7 @@ export function defineProfile(opts: {
     opts.parameterSchema.map((f) => Object.freeze({ ...f })),
   );
 
+  checkMedia(opts.profileId, frozenSchema, opts.inputs, opts.outputs);
   checkPricing(opts.profileId, opts.pricing);
   const pricing = deepFreeze({ ...opts.pricing });
   const estimatedUnitCost = defaultPrice({ profileId: opts.profileId, parameterSchema: frozenSchema, pricing });
@@ -307,6 +328,8 @@ export function defineProfile(opts: {
     contractVersion: opts.contractVersion,
     schemaFingerprint: computeSchemaFingerprint(frozenSchema),
     parameterSchema: frozenSchema,
+    inputs: deepFreeze({ ...opts.inputs }),
+    outputs: deepFreeze([...opts.outputs]),
     capabilities: Object.freeze({ ...opts.capabilities }),
     pricing: Object.freeze({ ...pricing, unit: "inference" as const, estimatedUnitCost }),
     deprecation: opts.deprecation
@@ -407,6 +430,8 @@ export const fluxDevV1: EndpointProfile = defineProfile({
       description: "Whether to run the safety checker on outputs.",
     },
   ],
+  inputs: { prompt: { kind: "text" }, negative_prompt: { kind: "text" } },
+  outputs: [{ kind: "image", count: { parameter: "num_images" }, aspects: { parameter: "image_size" } }],
   capabilities: {
     supportedAspectRatios: [
       "square_hd",
@@ -520,6 +545,13 @@ export const fluxFillV1: EndpointProfile = defineProfile({
       description: "How strongly the edit is applied (0 = original, 1 = full regeneration).",
     },
   ],
+  inputs: {
+    prompt: { kind: "text" },
+    negative_prompt: { kind: "text" },
+    image_url: { kind: "image", role: "source" },
+    mask_url: { kind: "image", role: "mask" },
+  },
+  outputs: [{ kind: "image", count: { parameter: "num_images" }, aspects: { parameter: "image_size" } }],
   capabilities: {
     supportedAspectRatios: [
       "square_hd",
@@ -568,6 +600,8 @@ export const deprecationExample: EndpointProfile = defineProfile({
       description: "Output size.",
     },
   ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "image", aspects: { parameter: "image_size" } }],
   capabilities: {
     supportedAspectRatios: ["square", "landscape", "portrait"],
     supportsSeed: false,
@@ -646,6 +680,10 @@ const nanoBananaPro: EndpointProfile = defineProfile({
       description: "The seed for the random number generator.",
     },
   ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{
+    kind: "image", count: { parameter: "num_images" }, sizes: { parameter: "resolution" }, aspects: { parameter: "aspect_ratio" }, formats: { parameter: "output_format" },
+  }],
   capabilities: {
     // Declared with the aspect ratios this endpoint actually accepts, which
     // are ratio strings rather than the named sizes FLUX uses.
@@ -688,6 +726,10 @@ const FLUX3_MAX_CAPABILITIES: EndpointCapabilities = {
   defaultImageSize: "16:9",
 };
 
+const FLUX3_MAX_OUTPUTS: readonly OutputDeclaration[] = [
+  { kind: "video", seconds: { parameter: "duration" }, sizes: { parameter: "resolution" }, aspects: { parameter: "aspect_ratio" } },
+];
+
 // The list price. An account may be charged less ($0.0425 a second at
 // 720p has been seen): the studio reserves at the price fal gives the account
 // when the clip is made, not at this one (ADR-0089).
@@ -704,6 +746,8 @@ export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
   operation: "text-to-video",
   contractVersion: "v1",
   parameterSchema: FLUX3_MAX_COMMON,
+  inputs: { prompt: { kind: "text" } },
+  outputs: FLUX3_MAX_OUTPUTS,
   capabilities: FLUX3_MAX_CAPABILITIES,
   pricing: flux3MaxPricing("blackforestlabs/flux-3-max/text-to-video"),
 });
@@ -719,6 +763,12 @@ export const flux3MaxImageToVideo: EndpointProfile = defineProfile({
     { name: "end_image_url", type: "string", required: false, description: "Optional closing image (PNG, JPEG or WebP)." },
     ...FLUX3_MAX_COMMON,
   ],
+  inputs: {
+    prompt: { kind: "text" },
+    image_url: { kind: "image", role: "first-frame", formats: ["png", "jpg", "webp"] },
+    end_image_url: { kind: "image", role: "last-frame", formats: ["png", "jpg", "webp"] },
+  },
+  outputs: FLUX3_MAX_OUTPUTS,
   capabilities: { ...FLUX3_MAX_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
   pricing: flux3MaxPricing("blackforestlabs/flux-3-max/image-to-video"),
 });
@@ -786,6 +836,11 @@ const H3_CAPABILITIES: EndpointCapabilities = {
   defaultImageSize: "16:9",
 };
 
+/** The shape follows the pictures given… */
+const H3_OUTPUTS: readonly OutputDeclaration[] = [{ kind: "video", seconds: { parameter: "duration" }, sizes: { parameter: "resolution" } }];
+/** …unless the endpoint asks for one. */
+const H3_SHAPED_OUTPUTS: readonly OutputDeclaration[] = [{ ...H3_OUTPUTS[0]!, aspects: { parameter: "aspect_ratio" } }];
+
 /** Per-second prices (USD) of the three H3 endpoints, by resolution. */
 export const H3_PRICES_PER_SECOND_USD: Readonly<Record<"480P" | "768P" | "2K" | "4K", number>> = Object.freeze({
   "480P": 0.05,
@@ -817,6 +872,8 @@ export const minimaxH3TextToVideo: EndpointProfile = defineProfile({
       description: "Frame shape.",
     },
   ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: H3_SHAPED_OUTPUTS,
   capabilities: H3_CAPABILITIES,
   pricing: readAtFal("minimax/h3/text-to-video", H3_RULE),
 });
@@ -864,6 +921,12 @@ const H3_I2V_COMMON: ParameterField[] = [
   ...H3_I2V_FRAMES,
 ];
 
+const H3_I2V_INPUTS: Readonly<Record<string, InputDeclaration>> = {
+  prompt: { kind: "text" },
+  image_url: { kind: "image", role: "first-frame" },
+  end_image_url: { kind: "image", role: "last-frame" },
+};
+
 /** MiniMax H3 — image to video, including first/last frame. */
 export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
   profileId: "minimax/h3/image-to-video@v1",
@@ -871,6 +934,8 @@ export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
   operation: "image-to-video",
   contractVersion: "v1",
   parameterSchema: H3_I2V_COMMON,
+  inputs: H3_I2V_INPUTS,
+  outputs: H3_OUTPUTS,
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
   pricing: readAtFal("minimax/h3/image-to-video", H3_RULE),
 });
@@ -889,6 +954,8 @@ export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
     if (f.name === "prompt_expansion_mode") return { ...f, enumValues: ["disabled", "balanced", "quality"] };
     return f;
   }),
+  inputs: H3_I2V_INPUTS,
+  outputs: H3_OUTPUTS,
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
   pricing: readAtFal("minimax/h3-max-turbo/image-to-video", {
     per: "second",
@@ -935,6 +1002,13 @@ export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
       description: "Voice references, 2-15s each, addressed as Audio1, … Requires at least one image or video.",
     },
   ],
+  inputs: {
+    prompt: { kind: "text" },
+    reference_image_urls: { kind: "image", role: "reference" },
+    reference_video_urls: { kind: "video", role: "reference", seconds: { min: 2, max: 15 } },
+    reference_audio_urls: { kind: "audio", role: "reference", seconds: { min: 2, max: 15 } },
+  },
+  outputs: H3_SHAPED_OUTPUTS,
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 9 },
   // The page: "the first 5 reference images are free and each additional image costs $0.08".
   pricing: readAtFal("minimax/h3/reference-to-video", { ...H3_RULE, beyond: { parameter: "reference_image_urls", free: 5, add: 0.08 } }),
@@ -1006,6 +1080,11 @@ export const minimaxH3MaxLipSync: EndpointProfile = defineProfile({
     { name: "seed", type: "integer", required: false, description: "Fixing this makes a generation reproducible." },
     { name: "enable_safety_checker", type: "boolean", required: false, defaultValue: true, description: "Provider-side safety filter." },
   ],
+  inputs: {
+    image_url: { kind: "image", role: "source", aspectRatio: H3_MAX_LIP_SYNC.imageAspectRatio },
+    audio_url: { kind: "audio", role: "speech", seconds: H3_MAX_LIP_SYNC.audioSeconds },
+  },
+  outputs: [{ kind: "video", seconds: H3_MAX_LIP_SYNC.audioSeconds, sizes: { parameter: "resolution" } }],
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 1 },
   pricing: readAtFal("minimax/h3-max/lip-sync/image-to-video", {
     per: "second",
@@ -1096,6 +1175,12 @@ export const wan22TurboImageToVideo: EndpointProfile = defineProfile({
       description: "Encoder speed/size trade-off.",
     },
   ],
+  inputs: {
+    prompt: { kind: "text" },
+    image_url: { kind: "image", role: "first-frame" },
+    end_image_url: { kind: "image", role: "last-frame" },
+  },
+  outputs: [{ kind: "video", sizes: { parameter: "resolution" }, aspects: { parameter: "aspect_ratio" } }],
   capabilities: {
     supportedAspectRatios: ["16:9", "9:16", "1:1"],
     supportsSeed: true,
@@ -1173,6 +1258,8 @@ export const tripoH31ImageTo3d: EndpointProfile = defineProfile({
     { name: "quad", type: "boolean", required: false, defaultValue: false, description: "A quad mesh; it may come back as FBX." },
     { name: "enable_safety_checker", type: "boolean", required: false, defaultValue: true, description: "Input safety check." },
   ],
+  inputs: { image_url: { kind: "image", role: "source" } },
+  outputs: [{ kind: "model3d", role: "model", formats: ["glb", "fbx"] }, { kind: "image", role: "preview" }],
   capabilities: {
     supportedAspectRatios: [],
     supportsSeed: true,
@@ -1267,6 +1354,13 @@ export const hyper3dRigging: EndpointProfile = defineProfile({
       description: "The format of the rigged model.",
     },
   ],
+  inputs: {
+    model_url: { kind: "model3d", role: "source", formats: ["obj", "glb", "stl", "fbx", "usd"] },
+    image_url: { kind: "image", role: "reference" },
+    skeleton_description: { kind: "text" },
+    animation_urls: { kind: "motion", formats: ["fbx"] },
+  },
+  outputs: [{ kind: "model3d", role: "rig", formats: { parameter: "geometry_file_format" } }, { kind: "motion", role: "clip", formats: ["glb"] }],
   capabilities: {
     supportedAspectRatios: [],
     supportsSeed: false,
@@ -1356,6 +1450,8 @@ export const hunyuanMotion: EndpointProfile = defineProfile({
     },
     { name: "output_format", type: "enum", required: false, defaultValue: "fbx", enumValues: ["fbx", "dict"], description: "fbx: an animation file. dict: raw numbers." },
   ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "motion", seconds: { parameter: "duration" }, formats: ["fbx"] }],
   capabilities: {
     supportedAspectRatios: [],
     supportsSeed: true,
@@ -1414,6 +1510,8 @@ export const meshyRigging: EndpointProfile = defineProfile({
     },
     { name: "enable_safety_checker", type: "boolean", required: false, defaultValue: true, description: "Input safety check." },
   ],
+  inputs: { model_url: { kind: "model3d", role: "source", formats: ["glb"] } },
+  outputs: [{ kind: "model3d", role: "rig", formats: ["glb", "fbx"] }, { kind: "motion", role: "clip", formats: ["glb"] }],
   capabilities: {
     supportedAspectRatios: [],
     supportsSeed: false,
