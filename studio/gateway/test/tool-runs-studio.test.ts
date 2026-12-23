@@ -310,6 +310,21 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     expect(await run(EPISODE, "pva_index_media_meaning", { episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
   });
 
+  it("keeps the index out of what is the unit's: its listing, its history and its journal", async () => {
+    for (const [level, folder] of [["/api/channels/kitchen", "kitchen"], ["/api/channels/tide", "tide"]] as const) {
+      const listed = async (query: string) => (await gateway.app.inject({ method: "GET", url: `${level}/files?recursive=true${query}`, headers: operator })).body;
+      const shown = await listed("");
+      expect(shown).toContain('"entries"');
+      expect(shown).not.toMatch(/\.cache|media-index|writer\.lock/);
+      const places = readdirSync(join(library, folder), { recursive: true, encoding: "utf-8" }).map((path) => path.replaceAll("\\", "/"));
+      // Its files are where they are looked for, no lock of it is left, and nothing of it was kept as a file's history.
+      expect(places.filter((path) => path.includes("media-index")).sort()).toEqual([".cache/media-index", ".cache/media-index/index.json", ".cache/media-index/rows.1.jsonl", ".cache/media-index/vectors.1.f32"]);
+      expect(places.filter((path) => path.includes(".revisions"))).toEqual([]);
+    }
+    const about = journal().filter((line) => JSON.stringify(line).includes("meaning"));
+    expect(new Set(about.map((line) => line.type))).toEqual(new Set(["tool-run"]));
+  });
+
   it("ends the model's process when the gateway stops", async () => {
     await find(EPISODE, "pva_find_by_meaning", { description: "b" });
     // Whichever children this process has, by the argument the model's is started with.
