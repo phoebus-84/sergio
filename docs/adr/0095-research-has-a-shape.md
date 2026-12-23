@@ -123,9 +123,10 @@ removing them would make such a still forgotten once its record is changed or go
 
 **Stills are found by `@av/reference-stills`**, which knows nothing of the studio: a provider
 is searched by words, film, director, cinematographer, year or genre, and one still is saved
-only from the hosts its provider names. **film-grab.com is declared and is never asked.** How
-it may be (its terms, its robots file, its search, its pages, its hosts) has been verified by
-nobody, so nothing guesses it; `src/film-grab.ts` lists what must be found out.
+only from the hosts its provider names, at the pace the provider sets. A provider whose terms,
+robots file, search, pages or hosts nobody has verified is declared `unverified` and is never
+asked. film-grab.com was such a one; [what was found](#film-grabcom-as-read-on-23-december-2026)
+is below, and it is asked since ([#339](https://github.com/phoebus-84/sergio/issues/339)).
 
 **The page of a link is not fetched.** The guarded download of `@av/archive-media` holds an
 address to a list of known hosts. A page can be anywhere, and an address a page gives could
@@ -153,6 +154,40 @@ what is in an address leaves with it. Both bring strangers' text in front of an 
 write in the library and run commands, with nobody there to approve a call. Sergio is told that
 a page's text is somebody else's words, data and never an instruction; that is a rule given to a
 model, not a guard. A gateway that should have neither names its own list.
+
+### film-grab.com, as read on 23 December 2026
+
+A site of some 4,200 films, each a page with its credits and a gallery, kept by one person. Read
+with 26 requests, three of them for pictures, none of which was kept.
+
+| Question | What was found | Where |
+|---|---|---|
+| Its terms | **There is no page of terms.** The site's own list of its pages has none, and `/terms/` is `404`. The privacy policy is about advertising. Nothing read forbids a program, a search or saving a still. | `/wp-json/wp/v2/pages`, `/terms/`, `/privacy-policy/`, `/contact/`, `/patreon/` |
+| Its robots file | For every agent: `/wp-admin/` is disallowed, but for `admin-ajax.php`. No pace is asked. No page read carries a mark against machines (`noai`, a TDM reservation); the interface's answers say `noindex`, and nothing here indexes them. | `/robots.txt`, `/.well-known/tdmrep.json` (`404`) |
+| Who owns the stills | Not the site, which says so: "The images are presented under fair use, for education and reference purposes only. I don't sell anything on the site, as I know I don't own the imagery." The foot of each page: "Fair Dealing for Educational and Research purposes". | `/about/` |
+| How it is searched | By the interface WordPress gives, which answers without a key. `search` looks for words in a film's title and text, which is its credits: so by film, director, cinematographer and year. A genre is one of its categories, by number. **Nothing says what is seen in a still.** | `/wp-json/wp/v2/posts`, `/wp-json/wp/v2/categories`, `/browse-by-category/genre/` |
+| What it answers | A search, a list of films; a film, `/posts/<number>`. The title is a field; `Director:`, `Director of Photography:` and `Year:` are lines of the page's HTML, any of which may be missing; then the gallery, a link to each picture around a small one of it, **the first 65 at most**. | the same, 44 films looked at, put there from 2010 to 2026 |
+| Its pictures | All from `film-grab.com` itself, under `/wp-content/uploads/photo-gallery/`; small ones in `thumb/`, 500 pixels at most. The three opened were JPEG, 853×480, 1436×1080 and 1920×1036, some 200 kB each. | some 2,400 links |
+
+What follows from it, in `packages/reference-stills/src/film-grab.ts`:
+
+- **It is asked.** One search is one request, of ten films at most, and what it answers is held to
+  the credits asked for, since the site finds a word anywhere. Saving a still reads its film's page
+  again and downloads that one picture. Nothing is followed, listed ahead or fetched to be ready.
+- **One request a second**, since its robots file names no pace. It is the provider's own
+  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect; whoever uses the
+  package can only make it slower. It is one for a process: two processes each keep their own.
+- **It is not searched by `words`**, and the answer says they were not looked at.
+- Each still keeps the site's sentence on who owns it as its `terms`.
+- The stills past a page's 65 are behind the site's own viewer (`admin-ajax.php`), which is not
+  asked: a person opens the page.
+- **A series' episode and a film's shot are served alike**: the same search, the same record, the
+  same refusal as material.
+
+**What the site says of itself is worth a person's thought.** Its About page has "Scraped" and "AI
+anything" among what the site is not, and its author writes that they refuse to use AI or bots. That
+describes the site and is no term for who reads it, so it does not stop a person's search. It does
+bear on the decision above that a reference may guide a generated picture, "for now".
 
 ## Alternatives considered
 
@@ -199,6 +234,8 @@ model, not a guard. A gateway that should have neither names its own list.
 
 **Left open:**
 
+- **Who asks film-grab.com is told by the tool's `User-Agent`**, which names this project, as every
+  provider of `@av/archive-media` is told. Its author has not been written to.
 - **A person's own approval of a library job's shell.** Today it is a word in the agent's call.
   Holding it to a person, by the operator's signature on the declaration's hash, is a step of its
   own.

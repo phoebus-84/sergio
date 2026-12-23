@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createStills, PROVIDERS, type Stills } from "@av/reference-stills";
-import { FAKE_HOST, fakeFetch, fakePicture, fakeStills } from "@av/reference-stills/testing";
-import { createFilm, createScene, createShot } from "@studio/film";
+import { createStills, type Stills } from "@av/reference-stills";
+import { FAKE_HOST, fakeFetch, fakePicture, fakeStills, filmGrabFetch, waitingStills } from "@av/reference-stills/testing";
+import { checkReferences } from "@studio/episode";
+import { createFilm, createScene, createShot, ingestFootage, shotUnit, writeCut } from "@studio/film";
 import { placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 import { referenceLook, researchSources, validateResearch } from "@studio/contracts/src/research.mjs";
+import { refuseReferencesGiven } from "../src/reference-door.js";
 import { registerResearchTools } from "../src/research-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
 import { stepPerCall, withRunContext } from "../src/run-context.js";
@@ -43,7 +45,7 @@ const put = (path: string, content: string | Buffer): string => {
   return join(root, path);
 };
 const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf-8"));
-const fake = (asked: string[] = []): Stills => createStills({ userAgent: "test/1", fetch: fakeFetch(asked), minIntervalMs: 0, sleep: async () => {}, registry: [fakeStills, ...PROVIDERS] });
+const fake = (asked: string[] = []): Stills => createStills({ userAgent: "test/1", fetch: fakeFetch(asked), minIntervalMs: 0, sleep: async () => {}, registry: [fakeStills, waitingStills] });
 
 function tools(stills: Stills = fake()) {
   const found = new Map<string, { execute(...args: unknown[]): Promise<{ content: { text: string }[]; details: any }> }>();
@@ -140,15 +142,15 @@ describe("reference pictures", () => {
     expect(found.said).toContain("«The Night Ferry», Ada Rowe, ph. Tom Vail, 1975 — a lamp on the water");
     expect(found.said).toContain(`preview https://${FAKE_HOST}/small/ferry-1.png · page https://${FAKE_HOST}/films/ferry-1`);
     expect(found.said).toMatch(/fake-stills does not search by genre/);
-    expect(found.said).toMatch(/film-grab was not asked: FILMGRAB cannot be asked yet/);
+    expect(found.said).toMatch(/waiting-stills was not asked: Waiting stills cannot be asked yet/);
     expect(asked).toEqual([]);
   });
 
   it("with no provider ready, asks none and says what each waits for", async () => {
     const asked: string[] = [];
-    const found = await tools(createStills({ userAgent: "test/1", fetch: fakeFetch(asked) }))("pva_search_reference_pictures", { title: "anything" });
+    const found = await tools(createStills({ userAgent: "test/1", fetch: fakeFetch(asked), registry: [waitingStills] }))("pva_search_reference_pictures", { title: "anything" });
     expect(found.said).toMatch(/^0 stills, and no provider was asked/);
-    expect(found.details.providers).toEqual([expect.objectContaining({ id: "film-grab", ready: false })]);
+    expect(found.details.providers).toEqual([expect.objectContaining({ id: "waiting-stills", ready: false })]);
     expect(asked).toEqual([]);
   });
 
@@ -164,11 +166,45 @@ describe("reference pictures", () => {
     expect((await run("pva_reference_pictures", { ...ref, query: "rain vail" })).details.references).toHaveLength(1);
     expect(existsSync(join(root, own, "references", "the-night-ferry-1975.png"))).toBe(false);
     await expect(run("pva_save_reference_picture", { ...ref, provider: "fake-stills", still: "ferry-2" })).rejects.toThrow(/kept already: the-night-ferry-1975/);
-    for (const [more, why] of [[{ use: "free" }, /person's to say/], [{ director: "Me" }, /the provider says director/], [{ provider: "film-grab" }, /cannot be asked yet/]] as const) {
+    for (const [more, why] of [[{ use: "free" }, /person's to say/], [{ director: "Me" }, /the provider says director/], [{ provider: "waiting-stills" }, /cannot be asked yet/]] as const) {
       await expect(run("pva_save_reference_picture", { ...ref, provider: "fake-stills", still: "ferry-1", ...more })).rejects.toThrow(why);
     }
     expect(readdirSync(join(root, middle, "references"))).toHaveLength(2);
     expect(existsSync(join(root, middle, ".making")) ? readdirSync(join(root, middle, ".making")) : []).toEqual([]);
+  });
+
+  // The studio's own providers, on what film-grab.com answered when it was recorded.
+  it.each(LEVELS)("film-grab's are searched and saved as any provider's, and never become material: %s", async (_name, ref, own) => {
+    const asked: string[] = [];
+    let time = 0;
+    const run = tools(createStills({ userAgent: "test/1", fetch: filmGrabFetch(asked), now: () => time, sleep: async (ms) => { time += ms; } }));
+    const found = await run("pva_search_reference_pictures", { cinematographer: "Deakins", year: 2019, words: "a trench", limit: 2 });
+    expect(found.said).toMatch(/^2 stills from film-grab \(references only: never material\)\n- film-grab "147579-\d+": «1917», Sam Mendes, ph\. Roger Deakins, 2019 — still \d of its page\n  preview https:\/\/film-grab\.com\/\S+\/thumb\/1917_\d+\.jpg\S* · page https:\/\/film-grab\.com\/2020\/09\/01\/1917\//);
+    expect(found.said).toContain("film-grab does not search by words");
+    expect(asked).toHaveLength(1);
+
+    const still = found.details.stills[0].id;
+    await run("pva_save_reference_picture", { ...ref, provider: "film-grab", still });
+    const record = json(`${own}/references/1917-2019.reference.json`);
+    expect(record).toMatchObject({
+      use: "reference-only", useSetBy: "engine", terms: expect.stringContaining("don’t own the imagery"),
+      from: { kind: "film", title: "1917", director: "Sam Mendes", cinematographer: "Roger Deakins", year: 2019, pageUrl: "https://film-grab.com/2020/09/01/1917/", provider: "film-grab", itemId: still },
+    });
+    expect(validateResearch("ReferencePicture", record)).toEqual([]);
+
+    // Nor as a copy with another name, nor said to be free by the person themselves.
+    const kept = readFileSync(join(root, own, record.file.path));
+    const copy = put(`${own}/assets/images/take.png`, kept);
+    const refusal = /is kept as a reference only: it is a frame of «1917» \(Sam Mendes, 2019\)/;
+    expect(() => refuseReferencesGiven(root, "pva_generate_wan_video", { ...ref, imagePath: "assets/images/take.png" })).toThrow(refusal);
+    await expect(run("pva_save_reference_picture", { ...ref, id: "1917-2019", replace: true, use: "free" }, "human")).rejects.toThrow(/reference-only/);
+    expect(checkReferences(join(root, own))).toEqual({ ok: false, problems: [{ path: "assets/images/take.png", message: expect.stringMatching(refusal) }] });
+    if (ref === SHOT) {
+      await expect(ingestFootage(root, "tide", copy, { origin: "camera" })).rejects.toThrow(refusal);
+      const cut = { apiVersion: "studio.video/v1alpha1", kind: "CutTimeline", unit: shotUnit("tide", "010-shore", "010-sky"), revision: 0, format: { id: "hd-24", width: 1920, height: 1080, fps: 24 },
+        tracks: [{ id: "v1", kind: "video", role: "picture", clips: [{ id: "take", source: { path: "assets/images/take.png" }, at: 0, duration: 24 }] }] };
+      expect(() => writeCut(root, shotUnit("tide", "010-shore", "010-sky"), cut as never, { by: "person" })).toThrow(refusal);
+    }
   });
 
   it("of a file of one's own, the person says the use, and the record says who did", async () => {

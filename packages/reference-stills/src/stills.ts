@@ -4,6 +4,7 @@
 
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { ArchiveError, createHttp, extensionOf, imageSize, type HttpOptions } from "@av/archive-media";
 import { filmGrab } from "./film-grab.js";
 import { QUERY_FIELDS, type QueryField, type Still, type StillsProvider, type StillsQuery } from "./types.js";
@@ -60,9 +61,30 @@ function checked(provider: StillsProvider, still: Still): Still {
   return { ...still, provider: provider.id };
 }
 
+/** When each provider may be asked next, by the clock it is told by: the process's own is one for all. */
+const nextTurns = new WeakMap<() => number, Map<string, number>>();
+
+/**
+ * A provider's own pace, held where a request leaves: a search, a still read
+ * again, a retry, a redirect and a picture all wait their turn, and so do two
+ * `createStills` of one process.
+ */
+function paced(provider: StillsProvider, { fetch: send, now = Date.now, sleep = delay }: HttpOptions): typeof fetch {
+  const turns = nextTurns.get(now) ?? new Map<string, number>();
+  nextTurns.set(now, turns);
+  return async (input, init) => {
+    const turn = Math.max(now(), turns.get(provider.id) ?? 0);
+    turns.set(provider.id, turn + provider.minIntervalMs!);
+    if (turn > now()) await sleep(turn - now());
+    init?.signal?.throwIfAborted();
+    return (send ?? fetch)(input, init);
+  };
+}
+
 export function createStills(options: HttpOptions & { registry?: readonly StillsProvider[] }) {
   const { registry = PROVIDERS, ...httpOptions } = options;
-  const http = createHttp(httpOptions);
+  const shared = createHttp(httpOptions);
+  const https = new Map(registry.map((provider) => [provider, provider.minIntervalMs ? createHttp({ ...httpOptions, minIntervalMs: Math.max(provider.minIntervalMs, httpOptions.minIntervalMs ?? 0), fetch: paced(provider, httpOptions) }) : shared]));
   const isReady = (provider: StillsProvider): boolean => !provider.unverified?.length;
   const whyNot = (provider: StillsProvider): string => `${provider.label} cannot be asked yet. To be found out first: ${provider.unverified!.join("; ")}`;
 
@@ -92,7 +114,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
           try {
             const most = Math.min(Math.max(Math.trunc(limit), 1), 50);
             const asked = Object.fromEntries(sought.map((field) => [field, query[field]])) as StillsQuery;
-            return (await provider.search(asked, { limit: most }, http)).slice(0, most).map((still) => checked(provider, still));
+            return (await provider.search(asked, { limit: most }, https.get(provider)!)).slice(0, most).map((still) => checked(provider, still));
           } catch (error) {
             found.errors.push({ provider: provider.id, message: error instanceof Error ? error.message : String(error) });
           }
@@ -107,6 +129,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) throw new StillsError("bad-answer", `"${name}" is not a file name (letters, digits, _ -)`);
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
+      const http = https.get(provider)!;
       const still = checked(provider, await provider.item(id, http));
       if (!still.imageUrl) throw new StillsError("no-file", `${provider.label} ${id} names no picture`);
       const staged = join(dir, `${name}.download`);

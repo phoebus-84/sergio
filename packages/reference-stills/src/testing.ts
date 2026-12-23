@@ -1,7 +1,10 @@
 // A provider that is nobody's, for tests: a few made-up stills, searched in
 // memory, and a `fetch` that serves their pictures and refuses every other
-// address. Nothing here reaches the network.
+// address; one that cannot be asked yet; and a `fetch` that answers as
+// film-grab.com did when its answers were recorded. Nothing here reaches the
+// network.
 
+import { readFileSync } from "node:fs";
 import type { Still, StillsProvider } from "./types.js";
 
 export const FAKE_HOST = "stills.example.org";
@@ -50,6 +53,14 @@ export const fakeStills: StillsProvider = {
   },
 };
 
+/** One that is declared and cannot be asked yet: whatever asks it fails. */
+export const waitingStills: StillsProvider = {
+  id: "waiting-stills", label: "Waiting stills", site: "https://waiting.example.org", searches: [], downloadHosts: [],
+  unverified: ["whether its terms allow a program", "what its robots file asks"],
+  search: async () => { throw new Error("it was asked"); },
+  item: async () => { throw new Error("it was asked"); },
+};
+
 /** Serves `/large/<id>.png` of the fake's stills; any other address is an error, said in `asked`. */
 export function fakeFetch(asked: string[] = []): typeof fetch {
   return (async (input: string | URL | Request) => {
@@ -58,5 +69,31 @@ export function fakeFetch(asked: string[] = []): typeof fetch {
     const id = new RegExp(`^https://${FAKE_HOST.replaceAll(".", "\\.")}/large/([a-z0-9-]+)\\.png$`).exec(url)?.[1];
     if (!id) throw new Error(`a test asked the network for ${url}`);
     return new Response(new Uint8Array(fakePicture(1920, 1080, id)), { headers: { "content-type": "image/png" } });
+  }) as typeof fetch;
+}
+
+type RecordedPage = { id: number; link: string; title: { rendered: string }; content: { rendered: string } };
+/** What film-grab.com answered, trimmed (test/fixtures/film-grab/README.md): of this package's checkout, never published. */
+export const recordedFilmGrab = (name: "search-cinematographer" | "page-of-films" | "film"): unknown =>
+  JSON.parse(readFileSync(new URL(`../test/fixtures/film-grab/${name}.json`, import.meta.url), "utf-8"));
+
+/** Where the site keeps its pictures. */
+const PICTURE = "/wp-content/uploads/photo-gallery/";
+
+/** Answers as film-grab.com: any search with the recorded one, a film's page by its number, and a made-up picture for a still's address; any other address is an error, said in `asked`. */
+export function filmGrabFetch(asked: string[] = []): typeof fetch {
+  const found = recordedFilmGrab("search-cinematographer") as RecordedPage[];
+  const pages = [...found, ...(recordedFilmGrab("page-of-films") as RecordedPage[]), recordedFilmGrab("film") as RecordedPage];
+  return (async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    asked.push(url.href);
+    if (url.origin === "https://film-grab.com") {
+      if (url.pathname === "/wp-json/wp/v2/posts") return Response.json(found);
+      const post = /^\/wp-json\/wp\/v2\/posts\/(\d+)$/.exec(url.pathname)?.[1];
+      const page = pages.find((one) => String(one.id) === post);
+      if (post) return page ? Response.json(page) : Response.json({ code: "rest_post_invalid_id", message: "Invalid post ID.", data: { status: 404 } }, { status: 404 });
+      if (url.pathname.startsWith(PICTURE)) return new Response(new Uint8Array(fakePicture(1920, 1036, url.pathname)), { headers: { "content-type": "image/jpeg" } });
+    }
+    throw new Error(`a test asked the network for ${url.href}`);
   }) as typeof fetch;
 }

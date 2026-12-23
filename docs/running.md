@@ -320,9 +320,12 @@ those of the levels above it; of two with one id, the nearest.
   the refusal says which to mend. A copy encoded
   again or cropped is not recognised.
 - **Finding stills:** `pva_search_reference_pictures` asks the providers of
-  `@av/reference-stills`. **None is ready yet:** film-grab.com waits for how it
-  may be asked to be verified, and the tool says so. Until then the person
-  looks there and gives the file, with the film's title and credits.
+  `@av/reference-stills`: film-grab.com, by a film's title, director,
+  cinematographer, year or genre, and not by what is seen, which the site does
+  not say. It is asked once a second at most, and the machine must be allowed
+  to reach `film-grab.com`, where its pictures are too. A page shows a film's
+  first 65 stills: for another the person looks there and gives the file, with
+  the film's title and credits.
 - **Searching the web** is the harness's: Codex and Claude Code have a search
   of their own, in the desktop application too, and Pi has none. What is found
   is written down as a source, with the page's address and the day it was read.
