@@ -215,6 +215,9 @@ alike. The body that brings files into an episode is held to
   files named, as the spec's are.
 - `vpr pin add` and `renew`, and a style's renewal, still write a pin in place, with no line
   of the history; `vpr` has no way to remove one, and the agent has no tool for pins.
+- An old completion that names no attempt can be decided on, but the status' `take` and the
+  takes' listing leave its `attemptNumber` out, which `production-answers.schema.json`
+  requires: a client that validates what it reads refuses the answer. It was so before.
 - `pva_ingest_footage` and `pva_footage` take a film. The agent reads an episode's log as a
   file until they take a unit.
 - Footage taken in is in no journal, a film's or an episode's, and nothing undoes it: the
