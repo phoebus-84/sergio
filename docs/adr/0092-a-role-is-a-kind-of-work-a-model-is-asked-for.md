@@ -105,10 +105,13 @@ the voice. A workflow may now say an input's `role`.
 
 - **The tools that ask a model are found**, not listed: a test reads the program
   with the TypeScript compiler and follows what each tool's `execute` calls, down
-  to a paid or an included call, a POST by hand to anything but the gateway, or a
-  call into a package that runs models. Each one found says its roles, or is in
-  `ASK_WITHOUT_ROLE` with why. A model reached another way, as a program started
-  here or on a rented machine, is not seen.
+  to a paid or an included call, a POST written in the call to anything but the
+  gateway, or a call into a package that runs models. Each one found says its
+  roles, or is in `ASK_WITHOUT_ROLE` with why. What it misses: a `fetch` whose
+  method is not written in the call (options made elsewhere, or a wrapper's),
+  another way of making a request than `fetch`, a function reached through a value
+  the compiler cannot follow, and a model run by a program started here or on a
+  rented machine.
 - **A file a tool takes is given in one of its modes.** A parameter that names a
   file, by how it is called or by what is said of it, must be in a mode with a use
   the role has, or be said to give the model nothing. So a new one fails.
@@ -155,11 +158,6 @@ it. Only a proven pairing, the third layer, lets a stage choose a model.
   pass and a `reference` picture, and make a video.
 - **A workflow of the operator's** fits a role only when it says what its files are
   for (`role` in its inputs); one that does not is listed, and fits less.
-
-- **Two schemas know few of the capabilities.** `capability-binding` and
-  `provider-job` list 8 names of the vocabulary's 21, so a binding of
-  `video.generate` or `model.generate` cannot be written in them. The binding is
-  the next step's, and so is this.
 
 ## Alternatives considered
 
