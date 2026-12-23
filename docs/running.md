@@ -104,6 +104,10 @@ the list is `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, and
   `pva_episode_detail`, `pva_create_channel`, `pva_create_series`,
   `pva_create_episode`, `pva_create_source`, `pva_sources`,
   `pva_gather_context`.
+- **Research:** `pva_add_research_source`, `pva_research_sources`,
+  `pva_citations`, `pva_search_reference_pictures`,
+  `pva_save_reference_picture`, `pva_reference_pictures`: what informs a film
+  or an episode and does not end up in it. See [Research](#research).
 - **Skills:** `pva_list_skills`, `pva_load_skill`.
 - **Pipeline:** `pva_snapshot`, `pva_run_pipeline`, `pva_run_stage`,
   `pva_claim_stage`, `pva_complete_stage`, `pva_request_approval`,
@@ -224,6 +228,44 @@ this machine: nothing is sent anywhere and nothing is paid.
    `pva_pick_different_media` keeps the most varied of a list.
 
 Without the model these four say so, and the searches by words work as ever.
+
+### Research
+
+What informs a film or an episode and does not end up in it
+([ADR-0095](adr/0095-research-has-a-shape.md)): sources, the citations of them
+in a text, and reference pictures. All of it is free, at any level: a channel,
+a series, an episode; a film, a scene, a shot. A level sees its own records and
+those of the levels above it; of two with one id, the nearest.
+
+- **A source** is a file, `research/sources/<id>.json`: a web page, a document,
+  a book, a film, an interview or a note of one's own, with its title, author,
+  date, address, terms and the words of it that matter. `pva_add_research_source`
+  writes it, `pva_research_sources` finds it. Nothing is fetched from its
+  address. It is not a channel's `sources/<name>/`, which is
+  material episodes pin
+  ([ADR-0035](adr/0035-shared-material-is-pinned-never-copied.md)).
+- **A text cites it** in Pandoc's notation: `[@id]`, `[@id, p. 33]`,
+  `[@talk, 00:12:40; @other]`. `pva_citations` says what a text cites and
+  whether each source is there, and which texts cite a source. In a screenplay
+  put it in a note, `[[@id]]`, which is not printed. Never in words that are
+  spoken: a voice would read it.
+- **A reference picture** is in `references/`, with
+  `references/<id>.reference.json` beside it: the film, its director,
+  cinematographer and year, the page; or the person's own file.
+  `pva_save_reference_picture` keeps one, `pva_reference_pictures` lists them.
+- **`reference-only` is never material.** Footage, a cut, a timeline, the media
+  a channel reuses and a model's input all refuse it, by its record or by its
+  bytes anywhere in the project. A still of a provider is always so; of a file
+  of one's own, the person says: `reference-only` or `free`. A copy encoded
+  again or cropped is not recognised.
+- **Finding stills:** `pva_search_reference_pictures` asks the providers of
+  `@av/reference-stills`. **None is ready yet:** film-grab.com waits for how it
+  may be asked to be verified, and the tool says so. Until then the person
+  looks there and gives the file, with the film's title and credits.
+- **Searching the web** is the harness's: Codex and Claude Code have a search
+  of their own, Pi has none, and Sergio on Claude in the desktop application is
+  not allowed it (`AVG_CLAUDE_ALLOWED_TOOLS`). What is found is written down as
+  a source.
 
 ### Your other machines
 
