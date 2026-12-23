@@ -3,7 +3,7 @@
 // run from values to downloaded files. Nothing leaves the machine.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -375,5 +375,37 @@ describe("readWorkflowFile", () => {
     const entry = readWorkflowFile(path, "channel");
     expect(entry).toMatchObject({ name: "my-graph", origin: "channel", problems: [] });
     expect(entry.workflow!.kind).toBe("image");
+  });
+});
+
+describe("a file that is no workflow", () => {
+  let dir: string;
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "comfyui-files-")); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const problemOf = (name: string, within?: string) => listWorkflows([{ dir, origin: "library", ...(within ? { within } : {}) }]).find((e) => e.name === name)!.problems.map((p) => p.message).join("; ");
+
+  it("is an entry with why, and takes no other with it, nor says where it is or what it holds", () => {
+    writeFileSync(join(dir, "words.json"), "SECRET words");
+    writeFileSync(join(dir, "kinds.json"), JSON.stringify({ description: "x", kind: "image", outputs: { "1": "image" }, prompt: { "1": { class_type: "SaveImage", inputs: {} } }, bypassNodes: { a: 5 } }));
+    mkdirSync(join(dir, "folder.json"));
+    symlinkSync(join(dir, "gone"), join(dir, "dangling.json"));
+    const entries = listWorkflows([{ dir, origin: "library" }]);
+    expect(entries.filter((e) => e.workflow).map((e) => e.name)).toEqual(listWorkflows([]).map((e) => e.name));
+    expect(problemOf("words")).toMatch(/^not JSON/);
+    expect(problemOf("kinds")).toMatch(/names a node, or a list of nodes/);
+    expect(problemOf("folder")).toBe("it is not a file");
+    expect(problemOf("dangling")).toBe("it is a link to a file that is not there");
+    expect(JSON.stringify(entries.map((e) => e.problems))).not.toMatch(new RegExp(`SECRET|${dir}`));
+  });
+
+  it("is not read when a link leads out of the folder it must be in", () => {
+    const outside = mkdtempSync(join(tmpdir(), "comfyui-outside-"));
+    try {
+      writeFileSync(join(outside, "notes"), "SECRET");
+      symlinkSync(join(outside, "notes"), join(dir, "out.json"));
+      expect(problemOf("out", dir)).toMatch(/link that leads outside/);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
