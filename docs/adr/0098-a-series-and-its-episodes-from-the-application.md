@@ -117,6 +117,10 @@ journal. `studio/gateway/test/series-cost.test.ts` bounds each ratio.
   may be left with a part of it. Measured by the step's review with a style that could not be
   pinned: of 400 tries the tool failed too in 5, and 4 of those left folders with no file in
   them, which hold the name for the route until the tool makes the unit again.
+- A film made at the same instant as a channel of the same name can be refused with the
+  system's bare `ENOENT`: the channel's folder takes the place of the film's, still empty. It is
+  right to refuse it; the words are not. Read in the code, not seen. A channel and a series the
+  tool ensures ask again, and find the one that was made (#353).
 - An old bare title with a line break in it is not mended by a rename: `episode.yaml` is left,
   and said in the record's `problems`.
 - Keeping what a spec-driven episode's stages are while its files do not move, or compiling them
