@@ -11,6 +11,7 @@
 // folder is used, and a link is refused wherever it leads.
 // ---------------------------------------------------------------------------
 
+import { lstatSync, mkdirSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
@@ -52,6 +53,40 @@ export async function makeEngineFolder(level, ...names) {
       await fs.mkdir(at).catch((error) => {
         if (error.code !== "EEXIST") throw error; // another made it meanwhile: looked at again
       });
+    }
+  }
+  return at;
+}
+
+// The same two for a caller that cannot wait: a film's lease is there as soon as its render is asked for.
+
+function isFolderSync(at) {
+  const stat = lstatSync(at, { throwIfNoEntry: false });
+  if (stat && !stat.isDirectory()) throw new EngineFolderRefused(at);
+  return stat !== undefined;
+}
+
+/** `engineFolder`, at once. */
+export function engineFolderSync(level, ...names) {
+  let at = path.resolve(level);
+  for (const name of names) {
+    at = path.join(at, name);
+    if (!isFolderSync(at)) return null;
+  }
+  return at;
+}
+
+/** `makeEngineFolder`, at once. */
+export function makeEngineFolderSync(level, ...names) {
+  let at = path.resolve(level);
+  for (const name of names) {
+    at = path.join(at, name);
+    while (!isFolderSync(at)) {
+      try {
+        mkdirSync(at);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error; // another made it meanwhile: looked at again
+      }
     }
   }
   return at;

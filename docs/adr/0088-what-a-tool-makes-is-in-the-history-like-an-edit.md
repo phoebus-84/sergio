@@ -87,7 +87,9 @@ id.**
 - **The engine's own folders are its own.** `.making/`, `.revisions/`, `.cut/`,
   `.cache/recovered/` and `.cache/previews/` are made by the engine, and every name of them from the unit down is
   looked at each time they are used: a link is refused wherever it leads (`409
-  ENGINE_FOLDER`), and nothing is written, read, taken or removed through it. A file a person names
+  ENGINE_FOLDER`), and nothing is written, read, taken or removed through it. A film's render
+  lease (`.cut/render.lease.json`) is held to the same, each time it is taken, read, touched
+  or given back, and so is the lease's own name. A file a person names
   may still go through a link that stays in its unit (#280).
 - **Nothing a client sends is a name on the disk.** What is made there is named by the engine:
   a random id under `.making/`, and under `recovered/` the run's own id, which the engine made

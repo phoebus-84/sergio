@@ -13,17 +13,23 @@
 // seconds while it renders; a lease nobody touched for LAPSE_MS, or whose
 // process is gone, was left by a crash and is taken over. A render is not
 // queued behind another: it is refused, and says what is being rendered.
+//
+// The folder it is in is the engine's own (ADR-0088): a link there, or for the
+// lease itself, is never gone through, to take it, touch it, read it or give
+// it back.
 // ---------------------------------------------------------------------------
 
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, utimesSync, writeSync } from "node:fs";
+import { closeSync, lstatSync, lutimesSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder.mjs";
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { FilmError, unitKey, unitLabel, type UnitRef } from "./units.js";
 
 /** Where a film keeps what a render in progress needs, beside its units' own. */
-const LEASE_PATH = join(".cut", "render.lease.json");
+const LEASE_DIR = ".cut";
+const LEASE_NAME = "render.lease.json";
 const BEAT_MS = 2_000;
 const LAPSE_MS = 20_000;
 
@@ -53,7 +59,15 @@ function described(lease: RenderLease, who: string): string {
     : `${lease.unit} is being rendered (${lease.quality}) by ${who} since ${lease.startedAt ?? "a moment ago"}`;
 }
 
-const leaseFile = (root: string, film: string): string => join(filmPath(root, film), LEASE_PATH);
+/** Where a film's lease is, looked at now: null when its folder is not there, or is not the film's own. */
+function leaseFile(root: string, film: string): string | null {
+  try {
+    const dir = engineFolderSync(filmPath(root, film), LEASE_DIR);
+    return dir && join(dir, LEASE_NAME);
+  } catch {
+    return null;
+  }
+}
 
 function alive(pid: number): boolean {
   try {
@@ -70,13 +84,15 @@ function held(file: string): Held | null {
   let lease: unknown;
   let touched: number;
   try {
-    touched = statSync(file).mtimeMs;
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink()) return null;
+    touched = stat.mtimeMs;
     lease = JSON.parse(readFileSync(file, "utf-8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     // Half a lease: its writer is between creating it and filling it, or crashed there.
     try {
-      return Date.now() - statSync(file).mtimeMs < LAPSE_MS ? { ...TAKING } : null;
+      return Date.now() - lstatSync(file).mtimeMs < LAPSE_MS ? { ...TAKING } : null;
     } catch {
       return null;
     }
@@ -100,7 +116,8 @@ function held(file: string): Held | null {
 
 /** What is being rendered of a film right now, by any process on this machine; null when nothing is. */
 export function readRenderLease(root: string, film: string): RenderLease | null {
-  const lease = held(leaseFile(root, film));
+  const file = leaseFile(root, film);
+  const lease = file && held(file);
   if (!lease) return null;
   const { token: _token, ...rest } = lease;
   return rest;
@@ -111,9 +128,10 @@ export function readRenderLease(root: string, film: string): RenderLease | null 
  * what is being rendered, when another holds the film.
  */
 export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "final" | "preview", work: () => Promise<T>): Promise<T> {
-  const file = leaseFile(root, ref.channel);
   const mine: Held = { token: randomUUID(), unit: unitKey(ref), quality, startedAt: new Date().toISOString(), pid: process.pid, host: hostname() };
-  mkdirSync(dirname(file), { recursive: true });
+  const film = filmPath(root, ref.channel);
+  mkdirSync(film, { recursive: true });
+  const file = join(makeEngineFolderSync(film, LEASE_DIR), LEASE_NAME);
 
   const take = (): boolean => {
     let descriptor: number;
@@ -150,7 +168,8 @@ export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "f
   const beat = setInterval(() => {
     try {
       const now = new Date();
-      utimesSync(file, now, now);
+      const at = leaseFile(root, ref.channel);
+      if (at) lutimesSync(at, now, now);
     } catch { /* the lease is gone: the render finds out when it ends */ }
   }, BEAT_MS);
   beat.unref();
@@ -158,9 +177,10 @@ export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "f
     return await work();
   } finally {
     clearInterval(beat);
-    if (held(file)?.token === mine.token) {
+    const at = leaseFile(root, ref.channel);
+    if (at && held(at)?.token === mine.token) {
       try {
-        unlinkSync(file);
+        unlinkSync(at);
       } catch { /* already gone */ }
     }
   }
