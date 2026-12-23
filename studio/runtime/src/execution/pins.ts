@@ -23,11 +23,14 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   PINS_DIR,
+  checkSourcePin,
   describeChanges,
   inventory,
+  linkedSource,
+  lookAtPin,
   sourceDir,
+  sourceLink,
   sourceState,
-  validateSourcePin,
   verifyPin,
 } from "@studio/contracts/src/source-pins.mjs";
 import type { PinChange, SourcePin, SourceRef } from "@studio/contracts/src/source-pins.mjs";
@@ -58,6 +61,8 @@ export interface PinGuards {
 /** What `addPin`, `renewPin` and `removePin` refuse, by name. */
 export type PinRefusal =
   | { code: "unknown-source"; message: string }
+  /** The source is a link: what it holds is not the channel's own. */
+  | { code: "linked-source"; message: string }
   | { code: "unknown-stage"; message: string }
   | { code: "self-pin"; message: string }
   | { code: "pin-exists"; message: string }
@@ -116,6 +121,8 @@ async function readPinFiles(episodeDir: string): Promise<PinFile[]> {
     try {
       const bytes = await readFile(join(dir, name));
       hash = hashOf(bytes);
+      // A pin of a hundred thousand files is some 17 MB: read, hashed and parsed each in its turn.
+      await new Promise((resolve) => setImmediate(resolve));
       out.push({ file: name, raw: JSON.parse(bytes.toString("utf-8")), hash });
     } catch (e) {
       out.push({ file: name, raw: null, hash, error: e instanceof Error ? e.message : String(e) });
@@ -123,6 +130,14 @@ async function readPinFiles(episodeDir: string): Promise<PinFile[]> {
   }
   return out;
 }
+
+/**
+ * How long a pin another process holds is waited for. The history's own wait
+ * is longer than a lock left by a crash lasts (35 s): for a file a run made
+ * and must not lose. A person waits for this one, and can ask again.
+ */
+const PIN_WAIT_MS = 3_000;
+const patient = (by: ChangeBy): ChangeBy => ({ ...by, waitMs: by.waitMs ?? PIN_WAIT_MS });
 
 /** What the history refuses, as a pin's refusal. */
 function historyRefusal(id: string, outcome: string): PinRefusal {
@@ -143,7 +158,7 @@ async function putPin(
   }
   try {
     // The history's revision of a file is the first 16 digits of its hash.
-    await placeOutputs(episodeDir, [{ path: `${PINS_DIR}/${id}.json`, content, expected: read ? hashOf(read).slice(0, 16) : null }], by);
+    await placeOutputs(episodeDir, [{ path: `${PINS_DIR}/${id}.json`, content, expected: read ? hashOf(read).slice(0, 16) : null }], patient(by));
     return null;
   } catch (e) {
     if (!(e instanceof OutputRefused) || e.refusal.outcome === "failed") throw e;
@@ -185,13 +200,18 @@ export async function pinStaleness(
       mark(file, readers, `pin "${file}" cannot be read: ${error}`);
       continue;
     }
-    const problems = validateSourcePin(raw);
+    const problems = await checkSourcePin(raw);
     if (problems.length > 0) {
       mark(file, readers, `pin "${file}" is not valid: ${problems[0]!.path} ${problems[0]!.message}`);
       continue;
     }
     const pin = raw as SourcePin;
     const dir = sourceDir(libraryRoot, ref.channel, pin.source);
+    const link = sourceLink(libraryRoot, ref.channel, pin.source);
+    if (link) {
+      mark(pin.id, pin.usedBy, `pin "${pin.id}" cannot be checked: ${linkedSource(link)}`);
+      continue;
+    }
     if (!existsSync(dir)) {
       mark(pin.id, pin.usedBy, `${sourceLabel(pin.source)} pinned as "${pin.id}" no longer exists`);
       continue;
@@ -231,21 +251,25 @@ export async function describePins(libraryRoot: string, ref: EpisodeRef, episode
   const out: PinReport[] = [];
   for (const { file, raw, hash, error } of await readPinFiles(episodeDir)) {
     const id = file.replace(/\.json$/, "");
-    const problems = error ? [] : validateSourcePin(raw);
+    const problems = error ? [] : await checkSourcePin(raw);
     if (error || problems.length > 0) {
       out.push({ id, hash, sourceHash: null, changed: [], problem: error ?? `${problems[0]!.path} ${problems[0]!.message}` });
       continue;
     }
     const pin = raw as SourcePin;
     const dir = sourceDir(libraryRoot, ref.channel, pin.source);
+    const link = sourceLink(libraryRoot, ref.channel, pin.source);
+    if (link) {
+      out.push({ id, hash, pin, sourceHash: null, changed: [], problem: linkedSource(link) });
+      continue;
+    }
     if (!existsSync(dir)) {
       out.push({ id, hash, pin, sourceHash: null, changed: [], problem: `${sourceLabel(pin.source)} no longer exists` });
       continue;
     }
     try {
-      // Its state first: a change made while it is compared leaves a state that no longer holds.
-      const { hash: sourceHash } = await sourceState(dir);
-      out.push({ id, hash, pin, sourceHash, changed: (await verifyPin(pin, dir)).changed });
+      const { state, changed } = await lookAtPin(pin, dir);
+      out.push({ id, hash, pin, sourceHash: state.hash, changed });
     } catch (e) {
       out.push({ id, hash, pin, sourceHash: null, changed: [], problem: `cannot be checked: ${message(e)}` });
     }
@@ -279,6 +303,8 @@ export async function addPin(
     return { ok: false, refusal: { code: "unknown-stage", message: `not stages of this pipeline: ${unknown.join(", ")}` } };
   }
   const dir = sourceDir(libraryRoot, ref.channel, input.source);
+  const link = sourceLink(libraryRoot, ref.channel, input.source);
+  if (link) return { ok: false, refusal: { code: "linked-source", message: linkedSource(link) } };
   if (!existsSync(dir)) {
     return { ok: false, refusal: { code: "unknown-source", message: `${sourceLabel(input.source)} does not exist at ${dir}` } };
   }
@@ -303,7 +329,7 @@ export async function addPin(
     ...(input.paths && input.paths.length > 0 ? { paths: input.paths } : {}),
     usedBy: input.usedBy, pinnedAt: input.now.toISOString(), files,
   } as SourcePin;
-  const problems = validateSourcePin(pin);
+  const problems = await checkSourcePin(pin);
   if (problems.length > 0) {
     return { ok: false, refusal: { code: "invalid-pin", message: `${problems[0]!.path} ${problems[0]!.message}` } };
   }
@@ -333,12 +359,14 @@ export async function renewPin(
   } catch (e) {
     return { ok: false, refusal: { code: "invalid-pin", message: e instanceof Error ? e.message : String(e) } };
   }
-  const problems = validateSourcePin(raw);
+  const problems = await checkSourcePin(raw);
   if (problems.length > 0) {
     return { ok: false, refusal: { code: "invalid-pin", message: `${problems[0]!.path} ${problems[0]!.message}` } };
   }
   const pin = raw as SourcePin;
   const dir = sourceDir(libraryRoot, ref.channel, pin.source);
+  const link = sourceLink(libraryRoot, ref.channel, pin.source);
+  if (link) return { ok: false, refusal: { code: "linked-source", message: linkedSource(link) } };
   if (!existsSync(dir)) {
     return { ok: false, refusal: { code: "unknown-source", message: `${sourceLabel(pin.source)} does not exist at ${dir}` } };
   }
@@ -358,21 +386,35 @@ export async function renewPin(
   // pin reads as a changed input to everything compiled from it (avg-d5h).
   if (changed.length === 0) return { ok: true, changed, affected: [] };
   const affected = affectedBy(pipeline, pin.usedBy, ref);
-  if (affected.length > 0) {
-    // Journal first: if the record cannot land, the pin keeps its old inventory and the
-    // change stays visible. The reverse order could accept a change nobody is told to redo.
-    const trigger = `pin:${pin.id}`;
-    const written = await appendJournalEvent(episodeDir, {
-      type: "staleness-marked", actor: input.actor, episode: ref,
-      data: { stageId: trigger, trigger, affected: affected.map((stageId) => ({ stageId, path: [trigger, stageId] })), changed },
-      ...(input.by?.correlationId !== undefined ? { correlationId: input.by.correlationId } : {}),
-    });
-    if (!written) {
-      return { ok: false, refusal: { code: "journal-unwritable", message: `the journal cannot be written: pin "${pin.id}" was not renewed` } };
-    }
-  }
   const refusal = await putPin(episodeDir, input.id, { ...pin, pinnedAt: input.now.toISOString(), files }, read, input.by);
-  return refusal ? { ok: false, refusal } : { ok: true, changed, affected };
+  if (refusal) return { ok: false, refusal };
+  // Only once it is done: a renewal refused leaves the stages as they were. If the record cannot land, the pin gets
+  // its old inventory back and the change stays visible: none is accepted that nobody is told to redo.
+  if (!(await markReaders(episodeDir, ref, input, affected, { changed }))) {
+    await putBack(episodeDir, input.id, read, input.by);
+    return { ok: false, refusal: { code: "journal-unwritable", message: `the journal cannot be written: pin "${pin.id}" was not renewed` } };
+  }
+  return { ok: true, changed, affected };
+}
+
+/** Say in the journal which stages a pin's change leaves to be done again. Whether it was said; nothing to say is said. */
+async function markReaders(
+  episodeDir: string, ref: EpisodeRef, { id, actor, by }: { id: string; actor: PinActor; by?: ChangeBy }, affected: string[], what: { changed: PinChange[] } | { removed: true },
+): Promise<boolean> {
+  if (affected.length === 0) return true;
+  const trigger = `pin:${id}`;
+  return (await appendJournalEvent(episodeDir, {
+    type: "staleness-marked", actor, episode: ref,
+    data: { stageId: trigger, trigger, affected: affected.map((stageId) => ({ stageId, path: [trigger, stageId] })), ...what },
+    ...(by?.correlationId !== undefined ? { correlationId: by.correlationId } : {}),
+  })) !== null;
+}
+
+/** Give a pin back the file it had, after a change of it that could not be said. */
+async function putBack(episodeDir: string, id: string, read: Buffer, by: ChangeBy | undefined): Promise<void> {
+  const path = `${PINS_DIR}/${id}.json`;
+  if (by) await placeOutputs(episodeDir, [{ path, content: read }], patient(by));
+  else await writeAtomically(join(episodeDir, path), read.toString("utf-8"));
 }
 
 /**
@@ -400,30 +442,23 @@ export async function removePin(
   let pin: SourcePin | null = null;
   try {
     const raw: unknown = JSON.parse(read.toString("utf-8"));
-    if (validateSourcePin(raw).length === 0) pin = raw as SourcePin;
+    if ((await checkSourcePin(raw)).length === 0) pin = raw as SourcePin;
   } catch { /* its readers are not known: every stage is one */ }
   if (input.id === STYLE_PIN_ID || pin?.source.kind === "style") {
     return { ok: false, refusal: { code: "style-pin", message: `pin "${input.id}" is on the style the unit reads: it is kept by the style, and goes with it` } };
   }
   const affected = pin ? affectedBy(pipeline, pin.usedBy, ref) : pipeline.stages.map((s) => s.definition.id);
-  if (affected.length > 0) {
-    // Journal first, as for a renewal: a pin never goes without the stages that read it being told.
-    const trigger = `pin:${input.id}`;
-    const written = await appendJournalEvent(episodeDir, {
-      type: "staleness-marked", actor: input.actor, episode: ref,
-      data: { stageId: trigger, trigger, removed: true, affected: affected.map((stageId) => ({ stageId, path: [trigger, stageId] })) },
-      ...(input.by.correlationId !== undefined ? { correlationId: input.by.correlationId } : {}),
-    });
-    if (!written) {
-      return { ok: false, refusal: { code: "journal-unwritable", message: `the journal cannot be written: pin "${input.id}" was not removed` } };
-    }
-  }
   try {
     // Only the pin that was read: one renewed since, whoever waited for the file, is another.
-    await placeOutputs(episodeDir, [], input.by, { remove: [{ path, expected: hashOf(read).slice(0, 16) }] });
-    return { ok: true, affected };
+    await placeOutputs(episodeDir, [], patient(input.by), { remove: [{ path, expected: hashOf(read).slice(0, 16) }] });
   } catch (e) {
     if (!(e instanceof OutputRefused) || e.refusal.outcome === "failed") throw e;
     return { ok: false, refusal: historyRefusal(input.id, e.refusal.outcome) };
   }
+  // Once it is gone, as for a renewal; and it does not go without the stages that read it being told.
+  if (!(await markReaders(episodeDir, ref, input, affected, { removed: true }))) {
+    await putBack(episodeDir, input.id, read, input.by);
+    return { ok: false, refusal: { code: "journal-unwritable", message: `the journal cannot be written: pin "${input.id}" was not removed` } };
+  }
+  return { ok: true, affected };
 }

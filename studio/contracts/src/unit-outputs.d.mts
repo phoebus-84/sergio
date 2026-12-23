@@ -26,6 +26,8 @@ export interface ChangeBy {
   lost?: ((file: { path: string; revision?: string | undefined; why: string }) => void) | undefined;
   /** The run's: once it says to stop, no file another change holds is waited for; what has begun is finished. */
   signal?: AbortSignal | undefined;
+  /** How long a file another change holds is waited for, in milliseconds; longer than a lock left by a crash lasts, by default. */
+  waitMs?: number | undefined;
   /** Told of each file changed, by its path in the unit, once it is; and its revision, of one written. */
   placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
 }

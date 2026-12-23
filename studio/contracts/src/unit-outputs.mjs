@@ -104,7 +104,7 @@ function historyFor(dir, by = {}) {
   return {
     root, unit, levelDir: path.resolve(dir),
     origin: by.origin ?? askedBy() ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
-    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed, recovered: by.recovered, lost: by.lost, run: by.run,
+    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, ...(by.waitMs === undefined ? {} : { waitMs: by.waitMs }), placed: by.placed, recovered: by.recovered, lost: by.lost, run: by.run,
   };
 }
 

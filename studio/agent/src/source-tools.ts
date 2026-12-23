@@ -105,7 +105,7 @@ export function registerSourceTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         if (!SLUG.test(params.channel)) throw new Error(`"${params.channel}" is not a channel slug`);
-        const sources = listSources(libraryRoot(), params.channel).filter((s) => !params.status || s.status === params.status);
+        const sources = (await listSources(libraryRoot(), params.channel)).filter((s) => !params.status || s.status === params.status);
         const text = sources.length === 0 ? `${params.channel} has no sources${params.status ? ` (${params.status})` : ""}` : sources.map((s) =>
           `- ${s.name}: ${s.title ?? "(no title)"} — ${s.status ?? "no status"}${s.procedure ? `, made by ${s.procedure}` : ""}${s.problem ? ` ⚠️ ${s.problem}` : ""}`).join("\n");
         return { content: [{ type: "text" as const, text }], details: { sources } as unknown as Record<string, unknown> };

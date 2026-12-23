@@ -4,9 +4,13 @@ import { mkdtemp, mkdir, rm, writeFile, utimes, symlink, readFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  checkSourcePin,
   describeChanges,
   hashFile,
   inventory,
+  lookAtPin,
+  sourceLink,
+  sourceState,
   sourceDir,
   validateSourcePin,
   verifyPin,
@@ -137,5 +141,62 @@ describe("validateSourcePin and describeChanges", () => {
   it("names at most five changes", () => {
     const changed = Array.from({ length: 7 }, (_, i) => ({ path: `f${i}`, change: "added" }));
     assert.equal(describeChanges(changed), "f0 (added), f1 (added), f2 (added), f3 (added), f4 (added) and 2 more");
+  });
+});
+
+describe("a source that is a link, or holds one", () => {
+  it("is told by the link's name, whichever of its folders is one; a style's is the style's", async () => {
+    const root = await mkdtemp(join(tmpdir(), "source-link-"));
+    try {
+      await mkdir(join(root, "kitchen", "sources", "flour"), { recursive: true });
+      await mkdir(join(root, "kitchen", "series", "basics", "episodes"), { recursive: true });
+      await symlink(dir, join(root, "kitchen", "sources", "far"));
+      await symlink(dir, join(root, "kitchen", "style"));
+      await symlink(dir, join(root, "kitchen", "series", "basics", "episodes", "away"));
+      await mkdir(join(root, "garden"));
+      await symlink(join(root, "kitchen", "sources"), join(root, "garden", "sources"));
+      const named = (name) => ({ kind: "channel-source", name });
+      assert.equal(sourceLink(root, "kitchen", named("flour")), null);
+      assert.equal(sourceLink(root, "kitchen", named("nowhere")), null);
+      assert.equal(sourceLink(root, "kitchen", named("far")), "sources/far");
+      assert.equal(sourceLink(root, "garden", named("flour")), "sources");
+      assert.equal(sourceLink(root, "kitchen", { kind: "episode", series: "basics", episode: "away" }), "series/basics/episodes/away");
+      assert.equal(sourceLink(root, "kitchen", { kind: "style" }), null);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is not inventoried through a link above a path, and its state moves with the link alone", async () => {
+    const away = await mkdtemp(join(tmpdir(), "source-away-"));
+    try {
+      await writeFile(join(away, "secret.txt"), "one");
+      await symlink(away, join(dir, "out"));
+      await assert.rejects(inventory(dir, ["out/secret.txt"]), /out is a symlink/);
+      await assert.rejects(inventory(dir), /out is a symlink/);
+      await assert.rejects(inventory(dir, ["nowhere"]), { code: "ENOENT" });
+      const before = await sourceState(dir);
+      await writeFile(join(away, "secret.txt"), "another");
+      assert.deepEqual(await sourceState(dir), before);
+    } finally {
+      await rm(away, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a pin looked at and checked in parts", () => {
+  it("says what the whole says", async () => {
+    const pin = await pinOf();
+    await writeFile(join(dir, "takes.json"), "edited");
+    assert.deepEqual(await lookAtPin(pin, dir), { state: await sourceState(dir), changed: (await verifyPin(pin, dir)).changed });
+    const part = { ...(await pinOf(["timing"])) };
+    assert.deepEqual((await lookAtPin(part, dir)).changed, []);
+    const entry = Object.values(pin.files)[0];
+    const many = { ...pin, files: Object.fromEntries(Array.from({ length: 2500 }, (_, i) => [`f${i}`, entry])) };
+    const wrong = { "../out": entry, "short": { ...entry, hash: "sha256:1" }, "no-size": { hash: entry.hash, mtimeMs: 1 } };
+    const seen = (problems) => problems.map(({ path, message }) => `${path} ${message}`).sort();
+    for (const doc of [pin, many, { ...many, usedBy: [] }, { ...many, files: { ...many.files, ...wrong } }, { ...pin, files: [] }, {}, null]) {
+      assert.deepEqual(seen(await checkSourcePin(doc)), seen(validateSourcePin(doc)));
+    }
   });
 });

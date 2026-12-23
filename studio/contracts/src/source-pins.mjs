@@ -16,8 +16,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
+import { createReadStream, lstatSync } from "node:fs";
+import { lstat, readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -61,16 +61,119 @@ export function sourceDir(root, channel, source) {
   return episodePath(root, channel, source.series, source.episode);
 }
 
+/**
+ * The link a source is, by its path in its channel; null when it is a folder
+ * of the channel's own (ADR-0099). A source that is a link, or is in a
+ * `sources/` that is one, is not listed as one that can be used, nor pinned,
+ * renewed or read: what it holds is elsewhere, and its state here would not
+ * move with it. A style is the style's own to read.
+ */
+export function sourceLink(root, channel, source) {
+  if (source.kind === "style") return null;
+  const dir = sourceDir(root, channel, source);
+  const own = channelPath(root, channel);
+  for (const at of source.kind === "channel-source" ? [join(own, "sources"), dir] : [dir]) {
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return toPosix(relative(own, at));
+  }
+  return null;
+}
+
+/** Why a source that is a link is not used: said wherever one is met. */
+export const linkedSource = (link) => `${link} is a link, and a source is a folder of its channel's own: put the folder itself there`;
+
+// ── Work in slices ──────────────────────────────────────────────────────────
+// A source may hold a hundred thousand files, and the gateway looks at it
+// while it serves everyone else: what is computed of so many is computed a
+// little at a time.
+
+/** How long a slice may hold the process, in milliseconds. */
+const SLICE_MS = 10;
+
+/** A pause that lets the process do something else, when a slice's time is up; else nothing to wait for. */
+function slices() {
+  let since = performance.now();
+  return () => {
+    if (performance.now() - since < SLICE_MS) return undefined;
+    return new Promise((resolve) => setImmediate(resolve)).then(() => { since = performance.now(); });
+  };
+}
+
+/** How many files are looked at, or hashed, at once. */
+const TOGETHER = 16;
+
+/** `work` on each item, a few at once; the first error stops it. */
+async function eachOf(items, work) {
+  let next = 0;
+  const pause = slices();
+  await Promise.all(Array.from({ length: Math.min(TOGETHER, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next];
+      next += 1;
+      await work(item);
+      await pause();
+    }
+  }));
+}
+
+/** A file this small is read at once; a larger one as a stream. */
+const SMALL = 1 << 20;
+
 /** sha256 of a file, as a ContentHash. */
 export async function hashFile(file) {
-  // As a stream: a source holds camera originals, and no single read takes a file over 2 GiB (ADR-0099).
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 })) hash.update(chunk);
+  if ((await stat(file)).size <= SMALL) hash.update(await readFile(file));
+  // As a stream: a source holds camera originals, and no single read takes a file over 2 GiB (ADR-0099).
+  else for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 })) hash.update(chunk);
   return `sha256:${hash.digest("hex")}`;
 }
 
 const toPosix = (p) => p.split(sep).join("/");
 const hidden = (name) => name.startsWith(".") || name.startsWith("_");
+
+/** The link a path inside `dir` goes through before its last name, relative to it; null when it goes through none. */
+async function linkAbove(dir, path) {
+  const parts = path.split("/").filter((part) => part && part !== ".");
+  for (let i = 1; i < parts.length; i += 1) {
+    if ((await lstat(join(dir, ...parts.slice(0, i))).catch(() => null))?.isSymbolicLink()) return parts.slice(0, i).join("/");
+  }
+  return null;
+}
+
+/**
+ * Every file a source's scope covers now, and every link in it (never
+ * followed), by its source-relative path, sorted, with what `lstat` says of
+ * it. Hashes nothing. A path that is not there covers nothing.
+ */
+async function currentPaths(dir, paths) {
+  const found = [];
+  const folders = [];
+  const look = async (rel) => {
+    const info = await lstat(rel === "" ? dir : `${dir}${sep}${rel}`).catch(() => null);
+    if (info?.isDirectory()) folders.push({ rel, top: rel === "" });
+    else if (info && (info.isFile() || info.isSymbolicLink())) found.push([rel, info]);
+  };
+  if (paths && paths.length > 0) {
+    for (const p of paths) {
+      const above = await linkAbove(dir, p);
+      if (above !== null) found.push([above, await lstat(join(dir, above))]);
+      else await look(toPosix(relative(dir, join(dir, p))));
+    }
+  } else await look("");
+  while (folders.length > 0) {
+    const { rel, top } = folders.pop();
+    const names = (await readdir(join(dir, rel)).catch((error) => { if (error.code === "ENOENT") return []; throw error; }))
+      .filter((name) => !hidden(name) && !(top && EPISODE_STATE.has(name)));
+    await eachOf(names, (name) => look(rel === "" ? name : `${rel}/${name}`));
+  }
+  const pause = slices();
+  const byPath = new Map(found);
+  const sorted = new Map();
+  for (const path of [...byPath.keys()].sort()) {
+    sorted.set(path, byPath.get(path));
+    await pause();
+  }
+  return sorted;
+}
 
 /**
  * The files of a source, source-relative POSIX path → { hash, size, mtimeMs },
@@ -78,57 +181,33 @@ const hidden = (name) => name.startsWith(".") || name.startsWith("_");
  * A symlink is an error: a pin never points outside its source.
  */
 export async function inventory(dir, paths, { hash = hashFile } = {}) {
-  const files = {};
-  const visit = async (abs, top) => {
-    const info = await lstat(abs);
-    if (info.isSymbolicLink()) throw new Error(`${toPosix(relative(dir, abs))} is a symlink: a source cannot point outside itself`);
-    if (info.isDirectory()) {
-      for (const name of (await readdir(abs)).sort()) {
-        if (hidden(name) || (top && EPISODE_STATE.has(name))) continue;
-        await visit(join(abs, name), false);
-      }
-    } else if (info.isFile()) {
-      files[toPosix(relative(dir, abs))] = { hash: await hash(abs), size: info.size, mtimeMs: info.mtimeMs };
-    }
-  };
-  if (paths && paths.length > 0) {
-    for (const p of [...paths].sort()) {
-      // A path through a link would leave the source as surely as a link itself.
-      const parts = p.split("/").filter((part) => part && part !== ".");
-      for (let i = 1; i < parts.length; i += 1) {
-        const above = join(dir, ...parts.slice(0, i));
-        if ((await lstat(above)).isSymbolicLink()) throw new Error(`${toPosix(relative(dir, above))} is a symlink: a source cannot point outside itself`);
-      }
-      await visit(join(dir, p), false);
-    }
-  } else {
-    await visit(dir, true);
+  for (const p of paths ?? []) await lstat(join(dir, p));
+  const now = await currentPaths(dir, paths);
+  for (const [path, info] of now) {
+    if (info.isSymbolicLink()) throw new Error(`${path} is a symlink: a source cannot point outside itself`);
   }
-  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const pause = slices();
+  const files = {};
+  // Their places first, in order; then what each holds.
+  for (const [path, info] of now) {
+    files[path] = { hash: "", size: info.size, mtimeMs: info.mtimeMs };
+    await pause();
+  }
+  await eachOf([...now.keys()], async (path) => { files[path].hash = await hash(join(dir, path)); });
+  return files;
 }
 
-/** Every file path a pin's scope covers now, without hashing anything. */
-async function currentPaths(dir, paths) {
-  const found = new Map();
-  const visit = async (abs, top) => {
-    let info;
-    try {
-      info = await lstat(abs);
-    } catch {
-      return;
-    }
-    if (info.isDirectory()) {
-      for (const name of await readdir(abs)) {
-        if (hidden(name) || (top && EPISODE_STATE.has(name))) continue;
-        await visit(join(abs, name), false);
-      }
-    } else if (info.isFile() || info.isSymbolicLink()) {
-      found.set(toPosix(relative(dir, abs)), info);
-    }
-  };
-  if (paths && paths.length > 0) for (const p of paths) await visit(join(dir, p), false);
-  else await visit(dir, true);
-  return found;
+/** The state of files already looked at: see `sourceState`. */
+async function stateOf(found) {
+  const pause = slices();
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for (const [path, info] of found) {
+    hash.update(`${JSON.stringify([path, info.isSymbolicLink() ? "link" : "file", info.size, info.mtimeMs])}\n`);
+    bytes += info.size;
+    await pause();
+  }
+  return { hash: hash.digest("hex"), files: found.size, bytes };
 }
 
 /**
@@ -139,25 +218,15 @@ async function currentPaths(dir, paths) {
  * files hold is said by a pin's inventory alone.
  */
 export async function sourceState(dir) {
-  const found = [...(await currentPaths(dir))].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const hash = createHash("sha256");
-  let bytes = 0;
-  for (const [path, info] of found) {
-    hash.update(`${JSON.stringify([path, info.isSymbolicLink() ? "link" : "file", info.size, info.mtimeMs])}\n`);
-    bytes += info.size;
-  }
-  return { hash: hash.digest("hex"), files: found.length, bytes };
+  return stateOf(await currentPaths(dir));
 }
 
-/**
- * Compare a pin's inventory with its source as it is now.
- * Files whose size and mtime match are not read.
- * @returns {Promise<{changed: {path: string, change: "modified" | "added" | "removed"}[]}>}
- */
-export async function verifyPin(pin, dir, { hash = hashFile } = {}) {
-  const now = await currentPaths(dir, pin.paths);
+/** What changed of a pin's files among those found now; files whose size and mtime match are not read. */
+async function changesOf(pin, dir, now, hash) {
+  const pause = slices();
   const changed = [];
-  for (const [path, entry] of Object.entries(pin.files)) {
+  for (const path in pin.files) {
+    const entry = pin.files[path];
     const info = now.get(path);
     if (!info) {
       changed.push({ path, change: "removed" });
@@ -166,12 +235,57 @@ export async function verifyPin(pin, dir, { hash = hashFile } = {}) {
     } else if (info.size !== entry.size || info.mtimeMs !== entry.mtimeMs) {
       if ((await hash(join(dir, path))) !== entry.hash) changed.push({ path, change: "modified" });
     }
+    await pause();
   }
   for (const path of now.keys()) {
     if (!Object.hasOwn(pin.files, path)) changed.push({ path, change: "added" });
+    await pause();
   }
   changed.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { changed };
+  return changed;
+}
+
+/**
+ * Compare a pin's inventory with its source as it is now.
+ * Files whose size and mtime match are not read.
+ * @returns {Promise<{changed: {path: string, change: "modified" | "added" | "removed"}[]}>}
+ */
+export async function verifyPin(pin, dir, { hash = hashFile } = {}) {
+  return { changed: await changesOf(pin, dir, await currentPaths(dir, pin.paths), hash) };
+}
+
+/** The state a pin's source is in, and what changed in it since: `sourceState` and `verifyPin`, in one look where the pin is on all of it. */
+export async function lookAtPin(pin, dir, { hash = hashFile } = {}) {
+  const all = await currentPaths(dir);
+  const state = await stateOf(all);
+  return { state, changed: await changesOf(pin, dir, pin.paths ? await currentPaths(dir, pin.paths) : all, hash) };
+}
+
+/** `validateSourcePin`, of a pin of any size, a part of its inventory at a time. The same problems, the pin's own first. */
+export async function checkSourcePin(doc) {
+  // Whoever asks has just read and parsed it, in one go: a turn for the others first.
+  await new Promise((resolve) => setImmediate(resolve));
+  const files = doc?.files;
+  if (!files || typeof files !== "object" || Array.isArray(files)) return validateSourcePin(doc);
+  const problems = validateSourcePin({ ...doc, files: {} });
+  const pause = slices();
+  let part = {};
+  let held = 0;
+  const whole = { apiVersion: "studio.video/v1alpha1", kind: "SourcePin", id: "a", source: { kind: "style" }, usedBy: ["a"], pinnedAt: "2026-01-01T00:00:00Z" };
+  const check = async () => {
+    problems.push(...validateSourcePin({ ...whole, files: part }));
+    part = {};
+    held = 0;
+    await pause();
+  };
+  for (const path in files) {
+    if (!Object.hasOwn(files, path)) continue;
+    part[path] = files[path];
+    held += 1;
+    if (held === 1000) await check();
+  }
+  if (held > 0) await check();
+  return problems;
 }
 
 /** "a (modified), b (added)", at most `limit` of them. */

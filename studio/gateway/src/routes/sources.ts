@@ -19,7 +19,7 @@ import type {
 } from "@studio/contracts/bindings/ts/source-answers.ts";
 import { channelPath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { validateSourceAnswer, type SourceDefinition } from "@studio/contracts/src/source-answers.mjs";
-import { sourceState } from "@studio/contracts/src/source-pins.mjs";
+import { sourceLink, sourceState } from "@studio/contracts/src/source-pins.mjs";
 import { STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
 import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import { listSources } from "@studio/episode";
@@ -41,7 +41,7 @@ const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
 const STATUS_OF: Record<PinRefusal["code"], number> = {
   "invalid-pin": 400, "unknown-stage": 400, "self-pin": 400,
   "unknown-source": 404, "unknown-pin": 404,
-  "pin-exists": 409, "source-changed": 409, "pin-changed": 409, "pin-busy": 409, "pin-unwritable": 409, "style-pin": 409,
+  "pin-exists": 409, "linked-source": 409, "source-changed": 409, "pin-changed": 409, "pin-busy": 409, "pin-unwritable": 409, "style-pin": 409,
   "journal-unwritable": 500,
 };
 
@@ -115,7 +115,11 @@ export function registerSourceRoutes(app: FastifyInstance, options: SourceRouteO
       return refuse(reply, 404, ErrorCode.CHANNEL_NOT_FOUND, `There is no channel ${channel} in the library.`);
     }
     const sources: SourceListed[] = [];
-    for (const source of listSources(root, channel)) {
+    for (const source of await listSources(root, channel)) {
+      if (sourceLink(root, channel, { kind: "channel-source", name: source.name })) {
+        sources.push({ ...source, hash: null, files: 0, bytes: 0 });
+        continue;
+      }
       try {
         sources.push({ ...source, ...(await sourceState(sourcePath(root, channel, source.name))) });
       } catch (error) {

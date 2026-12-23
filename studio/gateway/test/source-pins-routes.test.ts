@@ -7,13 +7,14 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
-import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { fileLockAsked, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { placeIn } from "@studio/contracts/src/file-place.mjs";
 import { SOURCE_ROUTES, validateSourceAnswer } from "@studio/contracts/src/source-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
@@ -185,6 +186,68 @@ describe("PUT a pin", () => {
   });
 });
 
+describe("a source that is not what it seems", () => {
+  const row = async (s: Awaited<ReturnType<typeof studio>>, name: string) =>
+    (await s.ask("GET", "/api/channels/kitchen/sources")).body.sources.find((source: { name: string }) => source.name === name);
+
+  const READMES: Record<string, (s: Awaited<ReturnType<typeof studio>>, file: string) => void> = {
+    "a pipe": (_, file) => execFileSync("mkfifo", [file]),
+    "a folder": (_, file) => mkdirSync(file),
+    "a link": (s, file) => {
+      s.put("elsewhere/README.md", "---\ntitle: Not the channel's\nstatus: ready\n---\n");
+      symlinkSync(join(s.root, "elsewhere/README.md"), file);
+    },
+    "endless": (_, file) => writeFileSync(file, `---\ntitle: Long\nstatus: ready\n---\n${"x".repeat(2 * 1024 * 1024)}`),
+  };
+  for (const [what, make] of Object.entries(READMES)) {
+    it(`has a README that is ${what}: its own row says so, and the others are listed`, async () => {
+      const s = await studio();
+      mkdirSync(join(s.root, "kitchen/sources/odd"));
+      make(s, join(s.root, "kitchen/sources/odd/README.md"));
+      expect(await row(s, "odd")).toMatchObject({ title: null, status: null, problem: expect.stringMatching(/README\.md.*(not a file|is a link|over)/) });
+      expect(await row(s, "flour")).toMatchObject({ title: "Flour", status: "ready" });
+    });
+  }
+
+  it("is a link: listed as one, and pinned, renewed and read by nobody, with paths or without", async () => {
+    const s = await studio();
+    s.put("elsewhere/README.md", "---\ntitle: Not the channel's\nstatus: ready\n---\n");
+    s.put("elsewhere/takes/t.wav", "one");
+    await s.ask("PUT", `${UNIT}/pins/flour`, FLOUR);
+    symlinkSync(join(s.root, "elsewhere"), join(s.root, "kitchen/sources/far"));
+    expect(await row(s, "far")).toMatchObject({ title: null, hash: null, problem: expect.stringContaining("sources/far is a link") });
+    const far = { source: { kind: "channel-source", name: "far" }, usedBy: ["narration"] };
+    for (const body of [far, { ...far, paths: ["takes/t.wav"] }, { ...far, expectedSource: "0".repeat(64) }]) {
+      expect(await s.ask("PUT", `${UNIT}/pins/far`, body)).toMatchObject({ status: 409, body: { error: "linked-source", message: expect.stringContaining("sources/far is a link") } });
+    }
+    symlinkSync(join(s.root, "kitchen/series/basics/episodes/stock"), join(s.root, "kitchen/series/basics/episodes/away"));
+    expect(await s.ask("PUT", `${UNIT}/pins/away`, { source: { kind: "episode", series: "basics", episode: "away" }, usedBy: ["narration"], paths: ["assets/images"] }))
+      .toMatchObject({ status: 409, body: { error: "linked-source" } });
+    // One pinned while it was a folder, and moved to another disk since.
+    renameSync(join(s.root, "kitchen/sources/flour"), join(s.root, "flour-far"));
+    symlinkSync(join(s.root, "flour-far"), join(s.root, "kitchen/sources/flour"));
+    expect((await s.pins())[0]).toMatchObject({ id: "flour", sourceHash: null, problem: expect.stringContaining("is a link") });
+    expect(await s.ask("POST", `${UNIT}/pins/flour/renew`)).toMatchObject({ status: 409, body: { error: "linked-source" } });
+    expect((await s.pins()).map(({ id }) => id)).toEqual(["flour"]);
+  });
+});
+
+describe("a pin another process holds", () => {
+  it("is refused in a few seconds, and the stages that read it are left as they were", { timeout: 60_000 }, async () => {
+    const s = await studio();
+    await s.ask("PUT", `${UNIT}/pins/flour`, FLOUR);
+    s.put("kitchen/sources/flour/takes/one.wav", "one, said again");
+    const { lock } = (await placeIn(s.root, s.episode, join(s.episode, "source/pins/flour.json")))!;
+    const before = s.lines().length;
+    await withLibraryLocks(s.root, [lock], async () => {
+      const answers = await Promise.all([s.ask("DELETE", `${UNIT}/pins/flour`), s.ask("POST", `${UNIT}/pins/flour/renew`)]);
+      for (const answer of answers) expect(answer).toMatchObject({ status: 409, body: { error: "pin-busy", retryable: true } });
+    });
+    expect(s.lines()).toHaveLength(before);
+    expect(await s.pins()).toMatchObject([{ id: "flour", moved: true }]);
+  });
+});
+
 describe("two asked at once", () => {
   it("one pin is made, and the other refused", async () => {
     const s = await studio();
@@ -211,7 +274,7 @@ describe("a source that moved", () => {
     const renewed = await s.ask("POST", `${UNIT}/pins/flour/renew`, { expectedHash: moved!.hash, expectedSource: moved!.sourceHash });
     expect(renewed).toMatchObject({ status: 200, body: { pin: { id: "flour", moved: false }, changed: [{ path: "takes/one.wav", change: "modified" }] } });
     expect(renewed.body.affected[0]).toBe("narration");
-    const [, marked, written] = s.lines();
+    const [, written, marked] = s.lines();
     expect([marked, written]).toMatchObject([
       { type: "staleness-marked", actor: "human", data: { trigger: "pin:flour" } },
       { type: "file-changed", actor: "human", data: { path: "source/pins/flour.json", previous: expect.any(String) } },
@@ -247,8 +310,8 @@ describe("DELETE a pin", () => {
     expect(removed.body.affected[0]).toBe("narration");
     expect(await s.pins()).toEqual([]);
     expect(s.lines().slice(1)).toMatchObject([
-      { type: "staleness-marked", actor: "human", data: { trigger: "pin:flour", removed: true } },
       { type: "file-changed", actor: "human", data: { change: "deleted", path: "source/pins/flour.json" } },
+      { type: "staleness-marked", actor: "human", data: { trigger: "pin:flour", removed: true } },
     ]);
     expect(s.changes().at(-1)).toMatchObject({ change: "removed", by: "human" });
     expect((await s.undoLast()).status).toBe(200);
@@ -263,15 +326,18 @@ describe("DELETE a pin", () => {
     const file = join(s.episode, "source/pins/flour.json");
     const { lock } = (await placeIn(s.root, s.episode, file))!;
     let removal: ReturnType<typeof s.ask>;
-    // Another writer has the pin's file: the removal has read the pin, said its stages, and waits.
+    // Another writer has the pin's file: the removal has read the pin, and waits.
     await withLibraryLocks(s.root, [lock], async () => {
       removal = s.ask("DELETE", `${UNIT}/pins/flour?expectedHash=${pin!.hash}`);
-      while (!s.lines().some(({ type }) => type === "staleness-marked")) await new Promise((resolve) => setTimeout(resolve, 10));
+      // It waits for a lock, so it has read the pin: nothing else in this gateway asks for one.
+      while (!fileLockAsked(lock)) await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 200));
       writeFileSync(file, readFileSync(file, "utf-8").replace('"pinnedAt": "2', '"pinnedAt": "3'));
     });
     expect(await removal!).toMatchObject({ status: 409, body: { error: "pin-changed" } });
     expect(await s.pins()).toMatchObject([{ id: "flour", pinnedAt: expect.stringMatching(/^3/) }]);
     expect(s.changes().filter(({ change }) => change === "removed")).toEqual([]);
+    expect(s.lines().filter(({ type }) => type === "staleness-marked")).toEqual([]);
   });
 
   it("removes one that cannot be read, whose readers are every stage; never the style's", async () => {

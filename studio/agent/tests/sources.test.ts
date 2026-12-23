@@ -36,7 +36,7 @@ describe("sources", () => {
     expect(made.isError).toBeUndefined();
     const readme = readFileSync(join(root, "poesia", "sources", "san-martino", "README.md"), "utf-8");
     expect(readme).toMatch(/^---\nkind: source\ntitle: "San Martino"\nstatus: draft\nprocedure: "poem-source"\n---/);
-    expect(readSource(root, "poesia", "san-martino")).toEqual({ name: "san-martino", title: "San Martino", status: "draft", procedure: "poem-source" });
+    expect(await readSource(root, "poesia", "san-martino")).toEqual({ name: "san-martino", title: "San Martino", status: "draft", procedure: "poem-source" });
     expect((await run("pva_create_source", { channel: "poesia", name: "san-martino", title: "x" })).isError).toBe(true);
     expect((await run("pva_create_source", { channel: "poesia", name: "../x", title: "x" })).isError).toBe(true);
     const listed = await run("pva_sources", { channel: "poesia" });
@@ -44,11 +44,11 @@ describe("sources", () => {
     expect((await run("pva_sources", { channel: "poesia", status: "ready" })).content[0].text).toBe("poesia has no sources (ready)");
   });
 
-  it("says when a source has no README or no status", () => {
+  it("says when a source has no README or no status", async () => {
     mkdirSync(join(root, "poesia", "sources", "bare"), { recursive: true });
-    expect(readSource(root, "poesia", "bare").problem).toMatch(/no README\.md/);
+    expect((await readSource(root, "poesia", "bare")).problem).toMatch(/no README\.md/);
     writeFileSync(join(root, "poesia", "sources", "bare", "README.md"), "# Bare\n");
-    expect(readSource(root, "poesia", "bare").problem).toMatch(/no status/);
+    expect((await readSource(root, "poesia", "bare")).problem).toMatch(/no status/);
   });
 });
 
@@ -89,7 +89,7 @@ describe("the channel's own skills and instructions", () => {
     }
   });
 
-  it("names the README of the channel, the series and every pinned source", () => {
+  it("names the README of the channel, the series and every pinned source", async () => {
     writeFileSync(join(root, "poesia", "README.md"), "# Poesia\n");
     writeFileSync(join(root, "poesia", "series", "short", "README.md"), "# Short\n");
     mkdirSync(join(root, "poesia", "sources", "lampo"), { recursive: true });
@@ -97,7 +97,7 @@ describe("the channel's own skills and instructions", () => {
     const pins = join(root, "poesia", "series", "short", "episodes", "nebbia", "source", "pins");
     mkdirSync(pins, { recursive: true });
     writeFileSync(join(pins, "fonte.json"), JSON.stringify({ id: "fonte", source: { kind: "channel-source", name: "lampo" } }));
-    expect(libraryInstructions(root, "poesia", "short", "nebbia")).toEqual([
+    expect(await libraryInstructions(root, "poesia", "short", "nebbia")).toEqual([
       "poesia/README.md: the channel",
       "poesia/series/short/README.md: the series",
       'poesia/sources/lampo/README.md: source pinned as "fonte" (ready)',
