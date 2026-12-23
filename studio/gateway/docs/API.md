@@ -1397,7 +1397,9 @@ manifest that does not parse. `409 UNIT_ELSEWHERE`, with `details.unit`, when th
 link out of the library, or a link of another channel (`details.link`) leaves the library and leads back to it; `409
 LINK_NOT_TOLD`, with both, when it could not be told whether one does, or when a disk did not answer
 in 10 seconds (at once while it is known not to), and the message says why and
-what can be done. A dry run ends when its client goes away; a drop does not. One below a film that is asked is left, and is in `skipped`. A file whose
+what can be done. A drop that ended so after something went has `details.freed`: `count` versions,
+`others` (previews and the index's files), `journaled`, and `removing`, the path of what was asked to
+go and is not confirmed, which may still go; the journal's line has it as `unconfirmed`. A dry run ends when its client goes away; a drop does not. One below a film that is asked is left, and is in `skipped`. A file whose
 unit is a link has its real `folder`, which can be another channel's.
 A file in the engine's folders that the engine did not name is counted in nothing and
 left: both answers name it, in `strays`. The read is fit for a panel that opens, not to be

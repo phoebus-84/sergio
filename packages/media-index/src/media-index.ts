@@ -7,8 +7,9 @@
 // never answered, and its vectors are not read.
 // ---------------------------------------------------------------------------
 
+import { Worker } from "node:worker_threads";
 import type { Embedder } from "./embedder.js";
-import { MediaIndexError, throwIfAborted } from "./errors.js";
+import { MediaIndexError, throwIfAborted, type MediaIndexErrorCode } from "./errors.js";
 import { Store, type Row } from "./store.js";
 import { dot, meanDirection, normalised } from "./vectors.js";
 import { withPauses } from "./pauses.js";
@@ -94,6 +95,30 @@ export class MediaIndex<Meta = unknown> {
   /** Delete the index in `dir`: it holds nothing the files do not. */
   static remove(dir: string): Promise<void> {
     return Store.remove(dir);
+  }
+
+  /**
+   * The same on a thread of its own, for a process that has others to answer: a
+   * disk that does not answer keeps that thread, and neither this one nor any
+   * of those the process asks its files with. It does not keep the process alive.
+   */
+  static removeApart(dir: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(`
+        const { workerData: { store, dir }, parentPort } = require("node:worker_threads");
+        import(store).then(({ Store }) => Store.remove(dir))
+          .then(() => parentPort.postMessage({}), ({ message, code }) => parentPort.postMessage({ message, code }));
+      `, { eval: true, workerData: { store: new URL("./store.js", import.meta.url).href, dir } });
+      worker.unref();
+      worker.once("message", ({ message, code }: { message?: string; code?: string }) => {
+        void worker.terminate();
+        if (message === undefined) resolve();
+        else if (code === "busy" || code === "in-the-way") reject(new MediaIndexError(message, code satisfies MediaIndexErrorCode));
+        else reject(Object.assign(new Error(message), { code }));
+      });
+      worker.once("error", reject);
+      worker.once("exit", () => reject(new Error("the thread that removes the media index ended without saying how")));
+    });
   }
 
   get model(): string { return this.store.model; }

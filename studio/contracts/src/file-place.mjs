@@ -9,9 +9,9 @@
 // only the engine writes (#264).
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CONTAINERS, EPISODES_CONTAINER, projectKind } from "./layout.mjs";
+import * as fs from "./disk.mjs";
+import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName } from "./engine-records.mjs";
 
@@ -242,13 +242,9 @@ const posixOf = (parts) => parts.join("/");
  * scene's), its episode's (or shot's). By the layout (layout.mjs): a level is
  * a folder of the library, not a route.
  */
-function levelsHolding(root, names, folds) {
+function levelsHolding(kind, names, folds) {
   const [project, container, series, episodes] = names;
   if (!project) return [];
-  let kind = "channel";
-  try {
-    kind = projectKind(root, project);
-  } catch { /* a project that cannot be read is a channel, as the layout says */ }
   const [outer, inner] = CONTAINERS[kind];
   const depths = [1];
   if (names.length > 3 && series && container === foldName(outer, folds)) {
@@ -258,15 +254,18 @@ function levelsHolding(root, names, folds) {
   return depths;
 }
 
+/** `projectKind` of layout.mjs, for a caller that can wait for the disk. */
+export async function projectKindOf(root, project) {
+  return fs.access(path.join(root, project, FILM_MANIFEST)).then(() => "film", () => "channel");
+}
+
 /** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
 export function inUnitJournal(root, absolute) {
   const names = path.relative(root, absolute).split(path.sep);
   if (!names[0] || names[0] === "..") return false;
-  const depth = levelsHolding(root, names, false).at(-1);
-  let film = false;
-  try {
-    film = projectKind(root, names[0]) === "film";
-  } catch { /* a project that cannot be read holds no unit */ }
+  const kind = projectKind(root, names[0]);
+  const film = kind === "film";
+  const depth = levelsHolding(kind, names, false).at(-1);
   // A film's every level is a unit; a channel's and a series' own folder is none.
   return (film || depth === 5) && names[depth] === "journal";
 }
@@ -296,7 +295,7 @@ export async function placeAt(root, levelDir, real, options = {}) {
   const inLibrary = namesIn(library, real);
   if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, folds: level.folds, store: [own] };
   const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
-  const depths = levelsHolding(library.dir, inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
+  const depths = levelsHolding(await projectKindOf(library.dir, inLibrary[0]), inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
   const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
   // A level the layout does not place where the file is (a level's folder
   // reached through a link from elsewhere): its own store first, as before.

@@ -1109,3 +1109,60 @@ for (const [call, whose] of [["readdir", "another channel"], ["realpath", "anoth
     });
   }
 }
+
+/** An episode, and another channel's, each with six kept versions of a.md, and what `scripts/lib/hung-unit.mjs` says of `what`. */
+async function hungUnit(t, what, more = async () => {}) {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  const tides = at.dirOf(EPISODE), moons = path.join(at.root, "other/series/physics/episodes/moons");
+  await at.write(EPISODE, "a.md", "1", "2", "3", "4", "5", "6", "7");
+  await mkdir(moons, { recursive: true });
+  await fsp.cp(path.join(tides, ".revisions"), path.join(moons, ".revisions"), { recursive: true });
+  await more({ at, disk, tides });
+  const pipe = path.join(disk, "pipe");
+  await new Promise((resolve, reject) => execFile("mkfifo", [pipe], (error) => (error ? reject(error) : resolve())));
+  const said = await new Promise((resolve, reject) => execFile(process.execPath, [fileURLToPath(new URL("../scripts/lib/hung-unit.mjs", import.meta.url)), at.root, pipe, what], (_killed, stdout, stderr) => (stdout ? resolve(JSON.parse(stdout)) : reject(new Error(stderr)))));
+  return { at, said };
+}
+
+test("the unit's own assets/ on a disk that never answers: the drop and every plan end with the reason, nothing gone, and another channel is answered", { skip: process.platform === "win32", timeout: 60_000 }, async (t) => {
+  const { at, said } = await hungUnit(t, "assets", async ({ disk, tides }) => {
+    // Only versions of what is in assets/ can go.
+    await rm(path.join(tides, ".revisions"), { recursive: true });
+    await assetsElsewhere(disk, tides);
+  });
+  for (const name of ["drop", "plan0", "plan1", "plan2", "plan3", "again"]) {
+    assert.deepEqual([name, said[name].ended, said[name].code], [name, true, "LINK_NOT_TOLD"], said[name].message);
+    assert.match(said[name].message, /lessons\/series\/physics\/episodes\/tides\/assets.* did not answer in 1 s.*remove the link/);
+    assert.equal(said[name].after, undefined);
+  }
+  assert.deepEqual([said.revisions.ended, said.space.ended, said.space.value, said.after.ended], [true, true, 6, true]);
+  assert.equal((await readdir(path.join(at.dirOf(EPISODE), ".revisions/assets/a.png"))).length, 12);
+  assert.ok(said.drop.took < 3_000, `${said.drop.took}`);
+});
+async function assetsElsewhere(disk, tides) {
+  await mkdir(path.join(disk, "media"));
+  await writeFile(path.join(disk, "media/a.png"), "now");
+  await rm(path.join(tides, "assets"), { recursive: true, force: true });
+  await symlink(path.join(disk, "media"), path.join(tides, "assets"));
+  await mkdir(path.join(tides, ".revisions"));
+  await fsp.cp(path.join(tides, "../../../../../other/series/physics/episodes/moons/.revisions/a.md"), path.join(tides, ".revisions/assets/a.png"), { recursive: true });
+}
+
+test("a removal that a disk does not answer ends the drop: the line says what went and what is not confirmed, the unit is let go, and the rest goes once the disk is back", { skip: process.platform === "win32", timeout: 60_000 }, async (t) => {
+  const { at, said } = await hungUnit(t, "removal");
+  assert.deepEqual([said.drop.ended, said.drop.code, said.drop.after.count, said.drop.after.journaled], [true, "LINK_NOT_TOLD", 2, true], said.drop.message);
+  assert.match(said.drop.after.removing, /^lessons\/series\/physics\/episodes\/tides\/\.revisions\/a\.md\/.*__[0-9a-f]{16}$/);
+  assert.match(said.drop.message, /was ended: .*did not answer in 1 s.*2 kept versions went before, and its journal says so\. .*was asked to go and is not confirmed: it may still go/);
+  // Until it goes it is kept, and says so; the unit is not held by the run that ended.
+  assert.equal(said.held.value.filter(([kept]) => kept).length, 4);
+  assert.notEqual(said.again.code, "FILE_BUSY");
+  assert.deepEqual([said.back.ended, said.rest.ended], [true, true]);
+  assert.equal((await readdir(path.join(at.dirOf(EPISODE), ".revisions/a.md"))).filter((name) => !name.endsWith(".json")).length, 1);
+  const lines = (await readFile(path.join(at.dirOf(EPISODE), "journal/events.jsonl"), "utf-8")).trim().split("\n").map((line) => JSON.parse(line)).filter(({ type }) => type === "space-freed");
+  assert.deepEqual(lines[0].data.keptVersions.count, 2);
+  assert.deepEqual([lines[0].data.partial, lines[0].data.unconfirmed], ["interrupted", said.drop.after.removing]);
+  // Every version that went is in a line: counted, or named.
+  assert.equal(lines.reduce((sum, { data }) => sum + data.keptVersions.count, 0) + 1, 5, JSON.stringify(lines.map(({ data }) => data)));
+  assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
+});

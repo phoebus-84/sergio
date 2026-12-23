@@ -123,3 +123,5 @@ export declare function placeAt(root: string, levelDir: string, real: string, op
  * it. The key of a file that is no link is its FilePlace.lock.
  */
 export declare function entryLockIn(levelDir: string, target: string): Promise<string>;
+/** `projectKind` of layout.mjs, for a caller that can wait for the disk. */
+export declare function projectKindOf(root: string, project: string): Promise<"channel" | "film">;

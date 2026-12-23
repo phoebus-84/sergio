@@ -23,11 +23,10 @@
 // the first the one new snapshots go to.
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import * as fs from "./disk.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
@@ -38,7 +37,7 @@ const META = ".meta.json";
 /** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
 export async function revisionOfFile(file) {
   const hash = createHash("sha256");
-  await pipeline(createReadStream(file), hash);
+  await pipeline(fs.createReadStream(file), hash);
   return hash.digest("hex").slice(0, 16);
 }
 

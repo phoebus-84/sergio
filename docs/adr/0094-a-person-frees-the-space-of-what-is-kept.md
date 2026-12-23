@@ -116,21 +116,38 @@ alone, and the way through the outside is not followed to read what is on it:
   it, is dropped, for good. It is the one case of this step where something kept that a record
   names can go.
 
-**A disk that does not answer ends the plan, not the gateway.** No folder is listed on the thread's
-own time, in the library or out of it. A call on such a disk holds one of the four file threads of
-the process, and Node cannot take it back. So all that looking for links and reading records asks
-of a disk goes through one gate (`disk-gate.mjs`), one for the process:
+**A disk that does not answer ends the plan, not the gateway.** A call on such a disk holds one of the
+four file threads of the process, and Node cannot take it back. So everything a plan and a run ask of a
+disk, what they remove too, goes through one gate, one for the process:
 
 - three calls are out at once, of all plans and runs together, and each counts until it really
-  returns, waited for or not: a thread is always left for the rest of the gateway;
-- one that has not answered in 10 seconds ends the plan, or the run before anything is removed:
-  `409 LINK_NOT_TOLD`, with the link, the time, and what to do (bring the disk back, or remove the
-  link). A folder of 200,000 files, the largest measured, is listed in 0.17 to 0.24 s; the rest is
-  left to a disk that slept and has to turn. A long record is waited for as long as it comes;
+  returns, waited for or not: a thread is always left for the rest of the gateway. None is made on
+  the process's own thread;
+- one that has not answered in 10 seconds ends the plan or the run: `409 LINK_NOT_TOLD`, with the
+  place, the time, and what to do (bring the disk back, or remove the link). A folder of 200,000
+  files, the largest measured, is listed in 0.17 to 0.24 s; the rest is left to a disk that slept and
+  has to turn. A long file is read a piece at a time, and waited for as long as pieces come;
+- once one was not answered, that plan or run asks nothing more: what took the silence for an absence
+  on the way decides nothing;
 - what is known not to answer is not asked again while its call is out, so that asking again takes
   no thread more; and while all three are held so, a new plan is refused at once, with the disk named;
 - a dry run ends when its client goes away, as when the gateway stops. A drop goes on without its
   client: what it removed is in the journal.
+
+It holds by how it is made, not call by call: the modules import `disk.mjs` in place of `node:fs`, and
+within a plan or a run each of its functions goes through the gate, whichever module calls it. One test
+reads the source of every module the two import, another notes who calls `node:fs` as they run. Apart
+are only the lock files in the library's `.locks/`, which must be renewed and let go whatever another
+disk does, and the media index, which its own package removes: on a thread of its own, waited for 40
+seconds, since it can wait 30 for a writer.
+
+**A removal that is not answered may still happen.** It was asked, and nothing can take it back. The
+run ends, lets go of what it held, and writes its line then, not when the removal returns, which may be
+never: the counts are of what is known gone, `partial` is `interrupted`, and `unconfirmed` names the
+one asked for. If it goes later, its own record says when it was dropped and by which run, as that of
+any other; until then it is a kept version, and the next run can take it. Where the journal is on that
+disk too, or the three places are held, the line is written by the next run or start of the gateway,
+from the records.
 
 The run holds each channel and film it drops files of, by where they really
 are, so that two names of one are one: taken in one order, and refused at once (`409 FILE_BUSY`)
@@ -206,8 +223,8 @@ told by its name; any other file in those folders is counted in nothing, left, a
 - A disk that never answers keeps the file threads it took, up to three, until it does or the
   gateway is started again: Node cannot cancel a call. Until then the gateway answers with the
   threads left, and with three held nothing that needs the library looked through is planned or freed.
-  Only what the plan and the run ask by themselves is held to this: another route that is asked for
-  a file on that disk, the read of a film with a unit there among them, waits for it as before.
+  Only a plan and a run are held to this: another route that is asked for a file on that disk, and the
+  read of what a unit there takes (`GET …/space`), wait for it as before.
 - What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
   the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
   8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a
@@ -242,4 +259,4 @@ told by its name; any other file in those folders is counted in nothing, left, a
 
 - **A disk that hangs, for the rest of the gateway** (#331). It is older than this step: four calls
   that no answer comes to, by any route, take every file route, and one keeps a gateway that was told
-  to stop from ending. This step mends only what it asks by itself.
+  to stop from ending. This step mends only what its plan and its run ask.

@@ -7,8 +7,8 @@
 // here because both depend on this package and neither on the other.
 // ---------------------------------------------------------------------------
 
-import { readlink, realpath } from "node:fs/promises";
 import * as path from "node:path";
+import { readlink, realpath } from "./disk.mjs";
 
 /** The code of a path whose text stays inside but whose real place does not. */
 export const PATH_LINK_ESCAPE = "PATH_LINK_ESCAPE";

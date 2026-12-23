@@ -28,10 +28,12 @@ export declare class UnitElsewhere extends Error {
 
 /** What a link leads to could not be told, or a disk did not answer, and the message says why and what to do. */
 export declare class LinkUntold extends Error {
-  constructor(unit: string, untold: { message: string; link: string; remedy?: string });
+  constructor(unit: string, untold: { message: string; link: string; remedy?: string }, after?: LinkUntold["after"]);
   readonly code: "LINK_NOT_TOLD";
   readonly unit: string;
   readonly link: string;
+  /** What had gone when a disk that does not answer ended a drop: absent when nothing had. `removing`: what it was asked to remove and did not confirm. */
+  readonly after?: { count: number; others: number; journaled: boolean; removing?: string };
 }
 
 /** What a unit and every unit below it take, and whether each can be made again; null when the unit is not in the library. Reads only. */
@@ -54,7 +56,7 @@ export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFree
   /** The engine's YAML parser, for the records that are YAML: needed unless `keptVersions` is false. */
   parseYaml?: (text: string) => unknown;
   /** Remove the media index in a folder, under its own lock: needed for a drop that asks it. An error whose `code` is `busy` is said as such. */
-  removeMediaIndex?: (dir: string) => Promise<void>;
+  removeMediaIndex?: (dir: string) => Promise<void>; // on a thread of its own: it takes no place of the gate (disk.mjs, removeApart)
   /** Stops it after the file it is at; what went until then is said. A dry run is ended with its reason. */
   signal?: AbortSignal;
   /** How long a disk is waited for, for a test: ANSWER_MS of disk-gate.mjs. */
@@ -65,4 +67,4 @@ export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFree
 }): Promise<SpaceFreed | null>;
 
 /** Say in their journals what runs that were killed had dropped; how many are left, being still at work or impossible to say now. */
-export declare function sayLeftFreeing(root: string, options?: { warn?: (message: string) => void }): Promise<number>;
+export declare function sayLeftFreeing(root: string, options?: { warn?: (message: string) => void; answerMs?: number }): Promise<number>;

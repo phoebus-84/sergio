@@ -21,7 +21,7 @@ import { RecordUnreadable } from "@studio/contracts/src/kept-pointers.mjs";
 import { FreeingUnderWay, LinkUntold, UnitElsewhere, freeSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "../contracts/types.js";
-import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { isName, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { ErrorCode, GatewayError, refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf, stepOf } from "../journal/edits.js";
 
@@ -39,10 +39,10 @@ type UnitParams = { channel: string; series: string; episode: string };
 const refuse = (reply: FastifyReply, status: number, error: SpaceErrorCode, message: string, details?: Record<string, unknown>) =>
   refuseInOneShape(reply, status, error, message, details);
 
-/** Remove a media index under its own lock: loaded when it is asked for, the first time in a gateway's life if ever. */
+/** Remove a media index under its own lock, on a thread of its own, since the package waits for the disk with the thread it is on: loaded when it is asked for, the first time in a gateway's life if ever. */
 async function removeMediaIndex(dir: string): Promise<void> {
   const { MediaIndex } = await import("@av/media-index");
-  await MediaIndex.remove(dir);
+  await MediaIndex.removeApart(dir);
 }
 
 /** The routes; `stop` ends the drops under way after the file each is at, and resolves once each has said what went. */
@@ -57,11 +57,7 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
       refuse(reply, 400, "BAD_REQUEST", "A unit is named by three folder names: channel, series, episode.");
       return null;
     }
-    if (!unitFolder(root, ref)) {
-      refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
-      return null;
-    }
-    return ref;
+    return ref; // whether it is there is asked with the rest: here it would hold the thread for as long as its disk takes
   };
   const gone = (reply: FastifyReply, ref: UnitRef) => refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
 
@@ -108,7 +104,7 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
         return refuse(reply, 409, "RECORD_UNREADABLE", `${error.message}. Nothing more was dropped.`, { record: error.record, records: error.records });
       }
       if (error instanceof UnitElsewhere) return refuse(reply, 409, "UNIT_ELSEWHERE", `${error.message}. Nothing was dropped.`, { unit: error.unit, ...(error.link === undefined ? {} : { link: error.link }) });
-      if (error instanceof LinkUntold) return refuse(reply, 409, "LINK_NOT_TOLD", `${error.message}.`, { unit: error.unit, link: error.link });
+      if (error instanceof LinkUntold) return refuse(reply, 409, "LINK_NOT_TOLD", `${error.message}.`, { unit: error.unit, link: error.link, ...(error.after ? { freed: error.after } : {}) });
       if (!(error instanceof FreeingUnderWay)) throw error;
       return refuse(reply, 409, "FILE_BUSY", `${error.message}.`);
     }

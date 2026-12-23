@@ -22,18 +22,18 @@
 //   records say: each names the run that dropped it.
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { NotAnswering, asked, notTold } from "./disk-gate.mjs";
+import { NotAnswering } from "./disk-gate.mjs";
+import * as fs from "./disk.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { LOCKS_DIR, REVISIONS_DIR } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
-import { journalChange } from "./file-history.mjs";
-import { placeAt, realPathOf } from "./file-place.mjs";
+import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
-import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent, ulid } from "./journal.mjs";
 import { LinkComesBack, LinkNotTold, isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
-import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePath, sourcePath, unitLevel } from "./layout.mjs";
+import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePathAs, sourcePath, unitLevelAs } from "./layout.mjs";
+import { isWithin } from "./path-guard.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
 
@@ -47,6 +47,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PREVIEWS = [".cache", "previews"];
 const MEANING = [".cache", "media-index"];
 const MARKS = [LOCKS_DIR, "space"];
+/** How long the media index waits for a writer at work before it says it is busy (@av/media-index). */
+const INDEX_WAIT_MS = 30_000;
 /** How long a file held by another change is waited for: a moment, then it is left. */
 const WAIT_MS = 250;
 
@@ -73,37 +75,38 @@ const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(
 // ── The units asked about ───────────────────────────────────────────────────
 
 /** The units in a container, as @studio/film lists them: a folder, or a link to one. */
-async function foldersIn(dir, told) {
-  const or = (value) => (error) => {
-    if (notTold(error)) throw error;
-    return value;
-  };
-  const names = (await told(dir, () => fs.readdir(dir)).catch(or([]))).filter((name) => !/^[._]/.test(name)).sort();
-  const are = await Promise.all(names.map((name) => path.join(dir, name)).map((at) => told(at, () => fs.stat(at)).then((stat) => stat.isDirectory(), or(false))));
+async function foldersIn(dir) {
+  const names = (await fs.readdir(dir).catch(() => [])).filter((name) => !/^[._]/.test(name)).sort();
+  const are = await Promise.all(names.map((name) => fs.stat(path.join(dir, name)).then((stat) => stat.isDirectory(), () => false)));
   return names.filter((_, i) => are[i]);
 }
 
-/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. With `disk`, how long each is waited for (disk-gate.mjs). */
-async function scopeOf(root, ref, disk) {
+/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. */
+async function scopeOf(root, ref) {
+  const kind = await projectKindOf(root, ref.channel);
+  if (kind === "film" && ref.series === SELF && ref.episode !== SELF) return null; // a shot in no scene
+  const pathOf = (series, episode) => episodePathAs(kind, root, ref.channel, series, episode);
+  const dir = pathOf(ref.series, ref.episode);
+  if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
+  const level = unitLevelAs(kind, ref);
   const address = (at) => path.relative(path.resolve(root), path.resolve(at)).split(path.sep).join("/");
-  const told = disk ? (at, work) => asked({ at, link: () => address(at), ...disk }, work) : (_at, work) => work();
-  const realOf = (at) => told(at, () => realPathOf(at));
-  const dir = episodePath(root, ref.channel, ref.series, ref.episode);
-  if (!(await told(dir, () => fs.stat(dir)).then((stat) => stat.isDirectory(), (error) => { if (notTold(error)) throw error; return false; }))) return null;
-  const level = unitLevel(root, ref);
-  const units = [{ key: `${ref.channel}/${ref.series}/${ref.episode}`, dir: await realOf(dir), at: address(dir) }];
+  const library = await realPathOf(path.resolve(root));
+  fs.called(library, "");
+  const units = [];
   const add = async (series, episode) => {
-    const at = episodePath(root, ref.channel, series, episode);
-    const real = await realOf(at);
+    const at = pathOf(series, episode);
+    const real = await realPathOf(at);
+    if (!isWithin(library, real)) fs.called(real, address(at));
     if (!units.some((unit) => unit.dir === real)) units.push({ key: `${ref.channel}/${series}/${episode}`, dir: real, at: address(at) });
   };
+  await add(ref.series, ref.episode);
   if (level === "film" || level === "scene") {
-    for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER), told)) {
+    for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER))) {
       if (level === "film") await add(scene, SELF);
-      for (const shot of await foldersIn(path.join(episodePath(root, ref.channel, scene, SELF), SHOTS_CONTAINER), told)) await add(scene, shot);
+      for (const shot of await foldersIn(path.join(pathOf(scene, SELF), SHOTS_CONTAINER))) await add(scene, shot);
     }
   }
-  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realOf(path.join(root, ref.channel)), units });
+  return placed(root, { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units });
 }
 
 /**
@@ -335,14 +338,22 @@ function withHeld(root, scope, work) {
   return hold(0);
 }
 
-/** Where a link leads could not be told, or a disk did not answer, and why: what is named there is not known. */
+/**
+ * Where a link leads could not be told, or a disk did not answer, and why: what
+ * is named there is not known. `after`: what had gone when a drop was ended so
+ * (`count` of versions and `others`), and `removing`, what was asked to go and
+ * is not known to have.
+ */
 export class LinkUntold extends Error {
-  constructor(unit, { message, link, remedy = "Link to the folder that holds what is used rather than to more, make it listable, or remove the link, and ask again" }) {
-    super(`The space of ${unit} is not freed: ${message}. ${remedy}`);
+  constructor(unit, { message, link, remedy = "Link to the folder that holds what is used rather than to more, make it listable, or remove the link, and ask again" }, after) {
+    super(after
+      ? `Freeing the space of ${unit} was ended: ${message}. ${after.count} kept versions${after.others > 0 ? ` and ${after.others} files that can be made again` : ""} went before, and ${after.journaled ? "its journal says so" : "its journal will say so once it can be written"}${after.removing ? `. ${after.removing} was asked to go and is not confirmed: it may still go when the disk answers` : ""}. ${remedy}`
+      : `The space of ${unit} is not freed: ${message}. ${remedy}`);
     this.name = "LinkUntold";
     this.code = "LINK_NOT_TOLD";
     this.unit = unit;
     this.link = link;
+    if (after) this.after = after;
   }
 }
 
@@ -359,9 +370,12 @@ export class UnitElsewhere extends Error {
   }
 }
 
+const BACK = "Bring the disk it is on back, or remove the link, and ask again (the gateway may have to be started again to let go of a disk that never answers)";
+
 /** What could not be told of the disks as the space of `unit` was asked about, as its refusal. */
 const untoldOf = (unit) => (error) => {
-  if (error instanceof LinkNotTold || error instanceof NotAnswering) throw new LinkUntold(unit, error);
+  if (error instanceof LinkNotTold) throw new LinkUntold(unit, error);
+  if (error instanceof NotAnswering) throw new LinkUntold(unit, { message: error.message, link: error.link, remedy: BACK });
   throw error instanceof LinkComesBack ? new UnitElsewhere(unit, error.link) : error;
 };
 
@@ -395,32 +409,45 @@ export async function freeSpace(root, ref, {
   if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
   if (keptVersions && !parseYaml) throw new TypeError("no way to read the YAML records was given");
   if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
-  const key = `${ref.channel}/${ref.series}/${ref.episode}`;
-  const found = await scopeOf(root, ref, { answerMs, signal: dryRun ? signal : undefined }).catch(untoldOf(key));
-  if (!found) return null;
-  if (found.units[0].top === null) throw new UnitElsewhere(found.key);
-  const scope = freeable(found);
-  const rule = { olderThanDays, keepLast, keptVersions, previews, mediaIndex };
-  const at = now();
-  const run = { root, ref, scope, rule, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, cutoff: at - olderThanDays * DAY_MS };
-  if (dryRun) return answerOf(run, await drop(run, null));
-  await sayLeftFreeing(root, { warn });
-  return withHeld(root, scope, () => dropAndSay(run));
+  const names = [[path.resolve(root), ""]];
+  const work = async (free) => {
+    const found = await scopeOf(root, ref);
+    if (!found) return null;
+    if (found.units[0].top === null) throw new UnitElsewhere(found.key);
+    const scope = freeable(found);
+    const at = now();
+    return free({
+      root, ref, scope, rule: { olderThanDays, keepLast, keptVersions, previews, mediaIndex }, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn,
+      cutoff: at - olderThanDays * DAY_MS,
+    });
+  };
+  const untold = untoldOf(`${ref.channel}/${ref.series}/${ref.episode}`);
+  if (dryRun) return fs.reading({ signal, answerMs, names }, () => work(async (run) => answerOf(run, await drop(run, null)))).catch(untold);
+  await sayLeftFreeing(root, { warn, answerMs }).catch(untold);
+  // Not stopped by `signal` in the middle of a file; a disk that does not answer ends it, whatever was made of that on the way.
+  return fs.within({ answerMs, names }, () => work((run) => withHeld(root, run.scope, () => dropAndSay(run))).catch((error) => {
+    untold(error instanceof LinkUntold ? error : fs.failed() ?? error);
+  }));
 }
 
-/** Drop what the rule says, or, with no `id`, say what it would. */
-async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, answerMs, warn }, id) {
-  const disk = { signal, answerMs };
-  const pointers = once(() => pointersOf().catch(untoldOf(scope.key)));
-  const pointersOf = async () => {
-    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], disk);
-    return keptPointers(root, projects, { parseYaml, ...disk });
-  };
+/** Drop what the rule says, or, with no `id`, say what it would. Ended by a disk that does not answer (`fs.failed()`), what went until then. */
+async function drop(run, id) {
+  const { scope } = run;
   const result = { files: [], stays: [], skipped: scope.left.map((unit) => ({ what: "unit", unit, why: "elsewhere" })), strays: [], previews: null, mediaIndex: null, stopped: false };
-  const stopped = () => {
-    if (id === null) signal?.throwIfAborted(); // a dry run leaves nothing half done: it just ends
-    return signal?.aborted === true && (result.stopped = true);
-  };
+  try {
+    await dropInto(result, run, id);
+  } catch (error) {
+    if (!id || !fs.failed()) throw error;
+  }
+  return result;
+}
+
+async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, answerMs, warn }, id) {
+  const pointers = once(async () => {
+    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], { signal, answerMs });
+    return keptPointers(root, projects, { parseYaml, signal, answerMs });
+  });
+  const stopped = () => id !== null && signal?.aborted === true && (result.stopped = true);
   const leave = (what, why, error) => {
     result.skipped.push({ ...what, why });
     if (error) warn?.(`${what.path ?? what.what} was left as it is, its space not freed: ${error.message}`);
@@ -452,15 +479,17 @@ async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex
       }
     } catch (error) {
       if (error.name === "AbortError") {
+        if (!id) throw error;
         stopped();
         break;
       }
       // Records that cannot be read, or a store that is a link: nothing may be chosen. A file's own trouble is that file's.
       if (!id || !chosen) throw error;
       const busy = error instanceof FilesBusyError;
-      leave({ what: "keptVersions", unit: file.unit, path: file.path }, busy ? "busy" : "failed", busy ? null : error);
+      if (!fs.failed()) leave({ what: "keptVersions", unit: file.unit, path: file.path }, busy ? "busy" : "failed", busy ? null : error);
     }
     if (chosen.goes.length > 0) result.files.push(asFile(file, chosen.goes));
+    if (fs.failed()) throw fs.failed();
     result.stays.push(...chosen.stays);
   }
 
@@ -485,9 +514,14 @@ async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex
     result.strays.push(...index.strays);
     if (id && before.files > 0) {
       try {
-        await removeMediaIndex(path.join(scope.project, ...MEANING));
+        const at = path.join(scope.project, ...MEANING);
+        await fs.removeApart(at, () => removeMediaIndex(at), INDEX_WAIT_MS);
         for (const { file } of (await indexOf(scope)).files) if (path.basename(path.dirname(file)) === "stills") await fs.rm(file, { force: true });
       } catch (error) {
+        if (fs.failed()) {
+          fs.failed().removing ??= path.join(scope.project, ...MEANING); // how much of it went is not known
+          throw error;
+        }
         const busy = error?.code === "busy";
         leave({ what: "mediaIndex" }, busy ? "busy" : "failed", busy ? null : error);
       }
@@ -517,17 +551,25 @@ function answerOf({ scope, rule }, result, said) {
 const markOf = async (root, run) => path.join(await makeEngineFolder(await fs.realpath(root), ...MARKS), `${run}.json`);
 
 /** Write the line of what a run dropped, unless it dropped nothing. Whether nothing is left to say. */
-async function sayFreed(root, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex }, warn) {
+async function sayFreed(dir, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex, unconfirmed }, warn) {
   const bytes = kept.bytes + (previews?.bytes ?? 0) + (mediaIndex?.bytes ?? 0);
-  if (kept.count === 0 && !previews?.files && !mediaIndex?.files) return { said: true, journaled: false };
-  const written = await journalChange(root, ref, {
-    type: "space-freed",
-    data: {
-      origin, run, bytes, note: FREED_FOR_GOOD,
-      ...(rule.keptVersions ? { rule: { olderThanDays: rule.olderThanDays, keepLast: rule.keepLast }, keptVersions: kept } : {}),
-      ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(partial ? { partial } : {}),
-    },
-  }, { warn, correlationId });
+  if (kept.count === 0 && !previews?.files && !mediaIndex?.files && !unconfirmed) return { said: true, journaled: false };
+  const what = `the space-freed line of ${ref.channel}/${ref.series}/${ref.episode}`;
+  let written = false;
+  try {
+    // A unit that went took its journal with it: none is made for it.
+    if ((await fs.stat(dir)).isDirectory()) written = await appendJournalEvent(dir, {
+      type: "space-freed", actor: "human", episode: { channel: ref.channel, series: ref.series, episode: ref.episode }, correlationId,
+      data: {
+        origin, run, bytes, note: FREED_FOR_GOOD,
+        ...(rule.keptVersions ? { rule: { olderThanDays: rule.olderThanDays, keepLast: rule.keepLast }, keptVersions: kept } : {}),
+        ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(partial ? { partial } : {}), ...(unconfirmed ? { unconfirmed } : {}),
+      },
+    }) !== null;
+    if (!written) warn?.(`${what} could not be appended to its journal: what was freed is gone, and the journal does not say it yet`);
+  } catch (error) {
+    warn?.(`${what} was not written: ${error.message}`);
+  }
   return { said: written, journaled: written };
 }
 
@@ -553,11 +595,24 @@ async function dropAndSay(work) {
     throw error;
   }
   const { count, bytes } = asVersions(result.files);
-  const { said, journaled } = await sayFreed(root, ref, {
-    run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex,
-    ...(result.stopped ? { partial: "stopped" } : {}),
-  }, warn);
-  if (said) await fs.rm(mark, { force: true });
+  const ended = fs.failed();
+  const removing = ended?.removing;
+  const unconfirmed = removing && !isWriteTemporary(removing) ? path.relative(scope.library, removing).split(path.sep).join("/") : undefined;
+  const say = async () => {
+    const { said, journaled } = await sayFreed(scope.dir, ref, {
+      run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex, unconfirmed,
+      ...(ended ? { partial: "interrupted" } : result.stopped ? { partial: "stopped" } : {}),
+    }, warn);
+    if (said) await fs.rm(mark, { force: true });
+    return journaled;
+  };
+  // The run asks nothing more; its line is asked for anew, and waited for no longer than anything.
+  const journaled = ended ? await fs.within({ answerMs: work.answerMs }, () => say().catch(() => false)) : await say();
+  if (ended) {
+    const others = (result.previews?.files ?? 0) + (result.mediaIndex?.files ?? 0);
+    const after = count + others > 0 || unconfirmed ? { count, others, journaled, ...(unconfirmed ? { removing: unconfirmed } : {}) } : undefined;
+    throw new LinkUntold(scope.key, { message: ended.message, link: ended.link, remedy: BACK }, after);
+  }
   return answerOf(work, result, { run, journaled });
 }
 
@@ -566,12 +621,15 @@ async function dropAndSay(work) {
  * could not be written: from the records of the versions they dropped. One
  * still at work is left. Answers how many are left.
  */
-export async function sayLeftFreeing(root, { warn } = {}) {
+export const sayLeftFreeing = (root, { warn, answerMs } = {}) => fs.within({ answerMs, names: [[path.resolve(root), ""]] }, () => sayAllLeft(root, warn));
+
+async function sayAllLeft(root, warn) {
   const folder = await engineFolder(await fs.realpath(root), ...MARKS);
   if (!folder) return 0;
   let left = 0;
-  for (const name of await fs.readdir(folder)) {
-    if (!/^space_[0-9A-Z]{26}\.json$/.test(name)) continue;
+  const marks = (await fs.readdir(folder)).filter((name) => /^space_[0-9A-Z]{26}\.json$/.test(name));
+  for (const [i, name] of marks.entries()) {
+    const before = left;
     const mark = path.join(folder, name);
     try {
       const said = await fs.readFile(mark, "utf-8").then(JSON.parse);
@@ -586,6 +644,7 @@ export async function sayLeftFreeing(root, { warn } = {}) {
       left += 1;
       if (!(error instanceof FreeingUnderWay)) warn?.(`what a run that freed space dropped could not be said (${name}): ${error.message}`);
     }
+    if (fs.failed()) return before + marks.length - i; // a disk did not answer: this one and those after are for the next to look
   }
   return left;
 }
@@ -603,7 +662,7 @@ async function sayLeft(root, { run, unit, origin, rule, correlationId, previews,
     }
   }
   const all = [...dropped].flatMap(([file, versions]) => versions.map((one) => ({ key: `${file}\0${one.id}`, bytes: one.bytes })));
-  const { said } = await sayFreed(root, unit, {
+  const { said } = await sayFreed(scope.dir, unit, {
     run, origin, correlationId, rule, partial: "interrupted",
     kept: { count: new Set(all.map((one) => one.key)).size, files: dropped.size, bytes: sum(all, (one) => one.bytes) },
     previews: previews && lessNow(previews, measured((await previewsOf(scope)).files)),

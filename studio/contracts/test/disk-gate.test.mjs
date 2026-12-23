@@ -4,13 +4,15 @@
 import assert from "node:assert/strict";
 import { stat } from "node:fs";
 import test from "node:test";
-import { NotAnswering, ask, asked } from "../src/disk-gate.mjs";
+import { NotAnswering, ask } from "../src/disk-gate.mjs";
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 /** A call that answers when told: `went` says it is out. */
-function call(at, { answerMs = 60_000, signal } = {}) {
+function call(at, { answerMs = 60_000, signal, patient } = {}) {
   const one = { went: false };
-  one.answer = asked({ at, link: () => `link-${at}`, signal, answerMs }, (alive) => new Promise((resolve, reject) => Object.assign(one, { went: true, resolve, reject, alive })));
+  one.answer = new Promise((answered, refused) => ask({ at, link: () => `link-${at}`, signal, answerMs, patient }, (done) => {
+    Object.assign(one, { went: true, resolve: (value) => done(null, value), reject: (error) => done(error) });
+  }, (error, value) => (error ? refused(error) : answered(value))));
   one.answer.catch(() => undefined);
   return one;
 }
@@ -73,14 +75,16 @@ test("a signal ends what waits and what is out, whose place is free only once it
   await assert.rejects(call("f", { signal: stop.signal }).answer, { name: "AbortError" });
 });
 
-test("one still at it is waited for as long as it goes on", async () => {
-  const long = call("a", { answerMs: 200 });
-  for (let i = 0; i < 6; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    long.alive();
-  }
-  long.resolve("whole");
-  assert.equal(await long.answer, "whole");
+test("one that nobody waits for keeps its turn, however long nothing answers", async () => {
+  const hung = ["a", "b", "c"].map((at) => call(at, { answerMs: 30 }));
+  const closes = call("d", { patient: true });
+  for (const one of hung) await assert.rejects(one.answer, /did not answer/);
+  assert.equal(closes.went, false);
+  assert.equal(hung[0].resolve(), false); // no one heard it
+  assert.equal(closes.went, true);
+  assert.equal(closes.resolve("closed"), true);
+  assert.equal(await closes.answer, "closed");
+  for (const one of hung) one.resolve();
 });
 
 test("what answered while the process was busy past the limit is heard", async () => {

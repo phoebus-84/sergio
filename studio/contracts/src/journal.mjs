@@ -17,9 +17,9 @@
 // rewritten is not a record of anything.
 // ---------------------------------------------------------------------------
 
-import { appendFile, mkdir } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { appendFile, mkdir } from "./disk.mjs";
 
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

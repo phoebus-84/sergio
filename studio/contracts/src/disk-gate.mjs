@@ -25,18 +25,15 @@ export const AT_ONCE = 3;
  */
 export const ANSWER_MS = 10_000;
 
-/** A disk did not answer. `link`: what was asked, by its path in the library. */
+/** A disk did not answer. `link`: what a person calls the place asked about. `asked`: whether this call was made, and not refused because others are out. */
 export class NotAnswering extends Error {
-  constructor(link, ms) {
+  constructor(link, ms, asked = false) {
     super(`${link} did not answer in ${ms / 1000} s, so what is there, and what it names, is not known`);
     this.name = "NotAnswering";
     this.link = link;
-    this.remedy = "Bring the disk it is on back, or remove the link, and ask again (the gateway may have to be started again to let go of a disk that never answers)";
+    this.asked = asked;
   }
 }
-
-/** That it was not told what is there, for one of the two reasons no one who asks may take for an answer of the disk's. */
-export const notTold = (error) => error instanceof NotAnswering || error?.name === "AbortError";
 
 /** The calls that are out: `{ at, link, ms, given }`, `given` once it was given up. */
 const out = new Set();
@@ -48,25 +45,31 @@ const givenUp = () => (out.size >= AT_ONCE && [...out].every((one) => one.given)
 function next() {
   while (out.size < AT_ONCE && waiting.length > 0) waiting.shift().go();
   const stuck = givenUp();
-  if (stuck) for (const one of waiting.splice(0)) one.fail(new NotAnswering(stuck.link(), stuck.ms));
+  if (!stuck) return;
+  for (const one of waiting.splice(0)) {
+    if (one.patient) waiting.push(one);
+    else one.fail(new NotAnswering(stuck.link(), stuck.ms));
+  }
 }
 
 /**
- * Ask the disk about `at`, said as `link()` if it does not answer: `call` is given
- * what to call when it is done, as a callback of Node's, and what to call when
- * it is still at it (a file read a piece at a time). `done(error, value)` once,
- * and never after `signal` or the time has ended it. By callbacks: tens of
+ * Ask the disk about `at`, called `link()` if it does not answer: `call` is given
+ * what to call when it is done, as a callback of Node's, which says whether
+ * anyone still waited to hear it. `done(error, value)` once, and never after
+ * `signal` or the time has ended it. `patient`: one nobody waits for (a file is
+ * closed), kept for a place however long that takes. By callbacks: tens of
  * thousands are asked, and a promise for each costs more than the asking.
  */
-export function ask({ at, link, signal, answerMs = ANSWER_MS }, call, done) {
+export function ask({ at, link, signal, answerMs = ANSWER_MS, patient = false }, call, done) {
   let over = false;
   const finish = (error, value) => {
-    if (over) return;
+    if (over) return false;
     over = true;
     signal?.removeEventListener("abort", stop);
     done(error, value);
+    return true;
   };
-  const place = { go, fail: finish };
+  const place = { go, fail: finish, patient };
   function stop() {
     const i = waiting.indexOf(place);
     if (i >= 0) waiting.splice(i, 1);
@@ -75,38 +78,29 @@ export function ask({ at, link, signal, answerMs = ANSWER_MS }, call, done) {
   function go() {
     const one = { at, link, ms: answerMs, given: false };
     out.add(one);
-    const giveUp = () => {
-      one.given = true;
-      finish(new NotAnswering(link(), answerMs));
-      next();
-    };
     // Also of one nobody waits for any more: it is no less in the way.
     // What has answered while this process was busy is heard first.
-    const late = () => setImmediate(() => { if (out.has(one)) giveUp(); });
-    let clock = setTimeout(late, answerMs);
-    call((error, value) => {
-      if (!out.delete(one)) return;
-      clearTimeout(clock);
-      finish(error, value);
+    const clock = setTimeout(() => setImmediate(() => {
+      if (!out.has(one)) return;
+      one.given = true;
+      finish(new NotAnswering(link(), answerMs, true));
       next();
-    }, () => {
-      if (one.given) return;
+    }), answerMs);
+    call((error, value) => {
+      if (!out.delete(one)) return false;
       clearTimeout(clock);
-      clock = setTimeout(late, answerMs);
+      const heard = finish(error, value);
+      next();
+      return heard;
     });
   }
-  if (signal?.aborted) return finish(signal.reason);
-  for (const one of out) if (one.given && one.at === at) return finish(new NotAnswering(link(), one.ms));
-  const stuck = givenUp();
-  if (stuck) return finish(new NotAnswering(stuck.link(), stuck.ms));
+  if (signal?.aborted) return void finish(signal.reason);
+  if (!patient) {
+    for (const one of out) if (one.given && one.at === at) return void finish(new NotAnswering(link(), one.ms));
+    const stuck = givenUp();
+    if (stuck) return void finish(new NotAnswering(stuck.link(), stuck.ms));
+  }
   signal?.addEventListener("abort", stop, { once: true });
   if (out.size < AT_ONCE) go();
   else waiting.push(place);
 }
-
-/** The same of what answers a promise: `work` is handed what to call when it is still at it. */
-export const asked = (what, work) => new Promise((resolve, reject) => {
-  ask(what, (done, alive) => {
-    work(alive).then((value) => done(null, value), done);
-  }, (error, value) => (error ? reject(error) : resolve(value)));
-});
