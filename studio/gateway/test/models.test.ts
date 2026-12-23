@@ -75,8 +75,25 @@ describe("GET /api/models", () => {
     expect(of(await list("?provider=comfyui&channel=a-channel"))).toMatchObject({ origin: "a-channel", hides: "built-in" });
   });
 
+  it("says which model would do a kind of work in a unit now, by whose choice, and which tools follow it", async () => {
+    mkdirSync(join(root, "a-channel", "series", "s", "episodes", "e"), { recursive: true });
+    writeFileSync(join(root, "a-channel", "pipeline.yaml"), "models:\n  still-from-prompt: comfyui:z-image-turbo\n");
+    const { choice } = await list("?channel=a-channel&series=s&episode=e&role=still-from-prompt");
+    expect(choice).toMatchObject({
+      role: "still-from-prompt", unit: { channel: "a-channel", series: "s", episode: "e" }, refused: null,
+      binding: { rule: "unit", from: "a-channel/pipeline.yaml", model: "comfyui:z-image-turbo", declared: true },
+    });
+    expect(choice!.wouldDo.length).toBeGreaterThan(0);
+    expect(choice!.tools.length).toBeGreaterThan(0);
+    // A model of its own, which this tool cannot use: shown, and said.
+    expect(choice!.tools.find((tool) => tool.tool === "pva_generate_image")).toMatchObject({ uses: false });
+    expect((await list("?role=still-from-prompt")).choice).toBeUndefined();
+    const nowhere = await get("?channel=a-channel&series=gone&role=still-from-prompt");
+    expect([nowhere.statusCode, nowhere.json().error]).toEqual([404, "UNIT_NOT_FOUND"]);
+  });
+
   it("refuses a question it does not take, and a channel that is not there", async () => {
-    for (const query of ["?provider=someone", "?output=hologram", "?role=nothing", "?episode=e", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {
+    for (const query of ["?provider=someone", "?output=hologram", "?role=nothing", "?episode=e", "?channel=a-channel&series=s", "?channel=a-channel&role=still-from-prompt&series=..%2Fa", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {
       const answer = await get(query);
       expect(answer.statusCode, query).toBe(400);
       expect(answer.json()).toMatchObject({ error: "BAD_REQUEST" });
