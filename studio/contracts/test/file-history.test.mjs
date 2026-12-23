@@ -69,10 +69,17 @@ test("several files are decided before any is written", async (t) => {
 });
 
 test("a path out of the unit, an engine's record and a unit that is not there are refused", async (t) => {
-  const { history, lines } = await library(t);
+  const { dir, history, lines } = await library(t);
   const content = Buffer.from("x");
   assert.equal((await writeFiles(history, [{ path: "../other/a.md", content }])).outcome, "outside");
   assert.equal((await writeFiles(history, [{ path: "journal/events.jsonl", content }])).outcome, "record");
+  // The locks its writers hold: one removed would let two in.
+  await mkdir(path.join(dir, ".locks"));
+  await writeFile(path.join(dir, ".locks", "YnVkZ2V0.lock"), "{}");
+  assert.deepEqual((await writeFiles(history, [{ path: ".locks/a.lock", content }])).hit, { path: ".locks/a.lock", record: "locks" });
+  for (const name of [".locks/YnVkZ2V0.lock", ".locks"]) assert.equal((await deleteFile(history, { path: name, recursive: true })).outcome, "record");
+  assert.equal((await restoreFile(history, { path: ".locks/YnVkZ2V0.lock", id: "x" })).outcome, "record");
+  assert.equal(await readFile(path.join(dir, ".locks", "YnVkZ2V0.lock"), "utf-8"), "{}");
   assert.equal((await writeFiles({ ...history, unit: { ...UNIT, episode: "nobody" } }, [{ path: "a.md", content }])).outcome, "no-unit");
   assert.equal((await writeFiles({ ...history, unit: { ...UNIT, episode: ".." } }, [{ path: "a.md", content }])).outcome, "no-unit");
   assert.deepEqual(await lines(), []);

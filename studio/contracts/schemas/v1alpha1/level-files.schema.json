@@ -405,8 +405,8 @@
       }
     },
     "EngineRecord": {
-      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions"],
-      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents."
+      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions", "locks"],
+      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents; anything in a `.locks`, the lock files of a unit's writers (ADR-0084)."
     },
     "EngineRecordRefusal": {
       "type": "object",

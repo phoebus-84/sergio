@@ -31,6 +31,9 @@
 //                   references.ts, layout.mjs seriesReferencePath).
 //   revisions       `<level>/.revisions/…`: the store of a file's earlier
 //                   contents (file-revisions.mjs), any file or folder in it.
+//   locks           `<unit>/.locks/…`: the locks of the unit's stages and of
+//                   its spend ledger (runtime ports/file-lock.ts, budget.mjs):
+//                   one removed or written by another lets two writers in.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -43,7 +46,7 @@
 //                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
-// A path is matched by its last names (the store by any one of them), as the
+// A path is matched by its last names (the store and the locks by any one of them), as the
 // watcher always matched the session record: a file of that name in that
 // folder is the record, at whatever level the route that names it is.
 // ---------------------------------------------------------------------------
@@ -56,6 +59,9 @@ import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
 
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export const REVISIONS_DIR = ".revisions";
+
+/** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
+export const LOCKS_DIR = ".locks";
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -100,6 +106,8 @@ export function engineRecordIn(parts, folds = false) {
   const at = parts.map((part) => foldName(part, folds));
   const store = at.indexOf(REVISIONS_DIR);
   if (store >= 0) return { record: "revisions", owner: store };
+  const locks = at.indexOf(LOCKS_DIR);
+  if (locks >= 0) return { record: "locks", owner: locks };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

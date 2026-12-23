@@ -191,7 +191,7 @@ export type FileRefusal = GatewayError & {
   };
 };
 
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks";
 
 export type EngineRecordRefusal = GatewayError & {
   error?: "ENGINE_RECORD";

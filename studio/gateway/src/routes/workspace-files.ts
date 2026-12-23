@@ -242,6 +242,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-snapshot": "in a reference's frozen snapshot, which its signed approval binds",
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
+  locks: "in the folder of the locks its writers hold",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

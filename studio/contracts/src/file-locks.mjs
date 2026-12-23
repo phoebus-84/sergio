@@ -41,6 +41,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { LOCKS_DIR } from "./engine-records.mjs";
 import { LOCK_TTL_MS, readLock, reclaimLock, releaseLock, renewLock, takeLock } from "./lock-file.mjs";
 
 /** The changes asked and not yet ended, in the order they were asked. */
@@ -77,7 +78,7 @@ export function fileLocksAsked() {
 // ── Across processes ────────────────────────────────────────────────────────
 
 /** The folder of the library's lock files, at its root. */
-export const LIBRARY_LOCKS_DIR = ".locks";
+export const LIBRARY_LOCKS_DIR = LOCKS_DIR;
 
 /** Added to a lease, longer than a lock left by a crash lasts: a change asked just after one is made, not refused. */
 const WAIT_BEYOND_MS = 5_000;
