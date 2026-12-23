@@ -1,6 +1,10 @@
 // An episode on disk, produced (ADR-0036, ADR-0037). Used by the agent's
 // tools and by the stage adapters, so that each step has one implementation.
 
+export * from "./new-episode.js";
+export {
+  EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest, type EpisodeManifestAnswer, type EpisodeManifestSet,
+} from "./episode-manifest.js";
 export * from "./narration-manifest.js";
 export * from "./scene-images.js";
 export * from "./edit-timeline-builder.js";
