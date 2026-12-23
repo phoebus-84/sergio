@@ -30,7 +30,7 @@ import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor, type TurnContext } from "./turns.js";
-import { NO_TURN_FILES, type TurnFiles } from "./turn-files.js";
+import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
 import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 // The words of a turn moved to turns.ts, shared with Pi; said here too for those who import them from here.
@@ -278,7 +278,7 @@ class ClaudeSession {
     private readonly runChoice: RunChoiceKeeper,
     private readonly stderr: (line: string) => void = () => {},
     private readonly choiceTimeoutMs: number = CHOICE_CALL_TIMEOUT_MS,
-    private readonly turnFiles: TurnFiles = NO_TURN_FILES,
+    private readonly turns: UnitTurns = NO_TURN_FILES.session(episodeSlug),
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -318,7 +318,7 @@ class ClaudeSession {
     this.pending += 1;
     this.publish("agent_start", { origin, ...(answers ? { answers } : {}) });
     const { stops } = this;
-    const noted = this.turnFiles.begin(this.episodeSlug);
+    const noted = this.turns.begin();
     this.ready = this.ready.then(() => noted).then(() => {
       if (this.input.isClosed) return;
       if (this.stops === stops) {
@@ -329,7 +329,7 @@ class ClaudeSession {
       if (this.pending > 0) return;
       this.stopping = false;
       this.emit("agent_cancelled", { costUsd: this.lastTotal ?? 0, turnCostUsd: 0, turns: 0, queued: 0 });
-      this.turnFiles.end(this.episodeSlug);
+      this.turns.end();
     });
   }
 
@@ -399,7 +399,7 @@ class ClaudeSession {
     this.input.close();
     this.abort.abort();
     rmSync(this.stateDir, { recursive: true, force: true });
-    this.turnFiles.end(this.episodeSlug, atMost(this.consumed, CLOSE_WAIT_MS));
+    this.turns.close(atMost(this.consumed, CLOSE_WAIT_MS));
   }
 
   onEvent(type: string, handler: (data: Record<string, unknown>) => void): () => void {
@@ -453,7 +453,7 @@ class ClaudeSession {
     if (this.pending > 0) return;
     this.pending = 1;
     // A turn no send began here: its files are noted as it is heard, not before.
-    void this.turnFiles.begin(this.episodeSlug);
+    void this.turns.begin();
   }
 
   private handle(message: SDKMessage): void {
@@ -513,7 +513,7 @@ class ClaudeSession {
         // The turn ended: a change of model or level made during it is given now, before the next.
         if (this.pending === 0) {
           this.giveChoice();
-          this.turnFiles.end(this.episodeSlug);
+          this.turns.end();
         }
         if (this.stopping) {
           this.stopping = false;
@@ -686,7 +686,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       this.runChoice,
       (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
       this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
-      this.options.turnFiles ?? NO_TURN_FILES,
+      (this.options.turnFiles ?? NO_TURN_FILES).session(episodeSlug),
     );
     this.sessions.set(episodeSlug, session);
 

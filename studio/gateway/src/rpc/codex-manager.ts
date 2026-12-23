@@ -42,7 +42,7 @@ import { boundWords, MAX_LINE_BYTES, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor } from "./turns.js";
-import { NO_TURN_FILES, type TurnFiles } from "./turn-files.js";
+import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
 import { modelNamed, RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 export interface CodexManagerOptions {
@@ -428,7 +428,7 @@ class CodexSession {
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
     private readonly stderr: (line: string) => void,
     private readonly runChoice: RunChoiceKeeper = new RunChoiceKeeper("codex", "next-turn", null, async () => ({ models: [] })),
-    private readonly turnFiles: TurnFiles = NO_TURN_FILES,
+    readonly turns: UnitTurns = NO_TURN_FILES.session(episodeSlug),
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -451,7 +451,7 @@ class CodexSession {
 
   /** Codex has nothing of the unit's left to do: what it wrote is recorded. */
   private done(): void {
-    if (!this.busy) this.turnFiles.end(this.episodeSlug);
+    if (!this.busy) this.turns.end();
   }
 
   touch(): void {
@@ -604,7 +604,7 @@ class CodexSession {
     try {
       // The unit's files are noted as they are before Codex has the words (ADR-0090).
       const { stops } = this;
-      await this.turnFiles.begin(this.episodeSlug);
+      await this.turns.begin();
       if (this.stops !== stops) throw new Error(NOT_SENT);
       this.written = true;
       await this.client.request("turn/start", {
@@ -736,7 +736,7 @@ class CodexSession {
       else {
         this.pending = 1;
         // A turn no send began here: its files are noted as it is heard, not before.
-        void this.turnFiles.begin(this.episodeSlug);
+        void this.turns.begin();
       }
     }
     return true;
@@ -1182,7 +1182,7 @@ export class CodexSessionManager implements AgentSessionManager {
       this.options.bus.publish(createEvent("pi", type, { backend: "codex", episodeSlug, ...data }, episodeSlug));
     let session!: CodexSession;
     const stderr = (line: string) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug));
-    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr, this.runChoice, this.options.turnFiles ?? NO_TURN_FILES);
+    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr, this.runChoice, (this.options.turnFiles ?? NO_TURN_FILES).session(episodeSlug));
 
     client.on("stderr", stderr);
     client.on("notification", (method, params) => {
@@ -1196,6 +1196,7 @@ export class CodexSessionManager implements AgentSessionManager {
     });
     client.on("exit", (exit) => {
       session.exited(exit);
+      session.turns.close();
       rmSync(stateDir, { recursive: true, force: true });
       if (this.sessions.get(episodeSlug) !== session) return;
       this.sessions.delete(episodeSlug);
@@ -1279,7 +1280,7 @@ export class CodexSessionManager implements AgentSessionManager {
     this.sessions.delete(episodeSlug);
     if (session.threadId) this.resumable.set(episodeSlug, session.threadId);
     const gone = session.client.shutdown().catch(() => {});
-    this.options.turnFiles?.end(episodeSlug, gone);
+    session.turns.close(gone);
     await gone;
     rmSync(session.stateDir, { recursive: true, force: true });
     this.options.bus.publish(createEvent("pi", "session-closed", { backend: "codex", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));

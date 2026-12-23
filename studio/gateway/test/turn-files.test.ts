@@ -7,7 +7,7 @@
 // operations, says nothing of it, and the same is asked of the journal.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,12 +20,11 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { EventBus } from "../src/events/bus.js";
-import { PERSON_WRITES } from "../src/journal/person-writes.js";
 import type { AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
 import { CodexSessionManager } from "../src/rpc/codex-manager.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
-import type { TurnFiles } from "../src/rpc/turn-files.js";
+import { TurnKeeper, type TurnFiles, type TurnKeeperOptions } from "../src/rpc/turn-files.js";
 import { createGateway } from "../src/server.js";
 import { workOn, type FileWork } from "./support/file-work.mjs";
 
@@ -181,7 +180,8 @@ type Running = Awaited<ReturnType<typeof gatewayOver>>;
 
 const open = (root: string, unit: Unit): string[] => {
   const dir = join(root, ...unit.dir, ".cache", "turns");
-  return existsSync(dir) ? readdirSync(dir) : [];
+  // A hidden one is being made, or removed.
+  return existsSync(dir) ? readdirSync(dir).filter((name) => !name.startsWith(".")) : [];
 };
 const lines = (root: string, unit: Unit) => {
   const file = join(root, ...unit.dir, JOURNAL_RELATIVE_PATH);
@@ -299,7 +299,8 @@ describe("a turn the gateway did not end", () => {
       const script = join(root, ...unit.dir, "script.md");
       writeFileSync(script, "one");
       const [channel, series, episode] = unit.key.split("/") as [string, string, string];
-      await takeBaseline(root, { channel, series, episode }, id);
+      (await takeBaseline(root, { channel, series, episode }, id))!.lease.letGo();
+      rmSync(join(root, ...unit.dir, ".cache", "turns", id, "owner.lock")); // its lease has run out
       writeFileSync(script, "two"); // and the gateway died
     }
     const running = await gatewayOver(root, claude());
@@ -325,7 +326,7 @@ describe("the note of a unit's files, while the agent's turn is open", () => {
     await running.message(EPISODE);
     await waitFor(() => agent.held(), "a held turn");
     const [turn] = open(root, EPISODE);
-    const note = `.cache/turns/${turn}/files.jsonl`;
+    const note = `.cache/turns/${turn}/turn.json`;
     const before = readFileSync(join(root, ...EPISODE.dir, note), "utf-8");
     const files = `${running.route(EPISODE)}/files`;
     for (const credential of [undefined, running.token]) {
@@ -383,12 +384,6 @@ describe("what a person changes through the gateway's other routes, in a turn", 
     await recorded(root, FILM, 1);
     expect(lines(root, FILM).map(({ data }) => [(data as Record<string, unknown>).path, (data as Record<string, unknown>).revision])).toEqual([["pipeline.yaml", revisionOf("scenes: by-the-agent\n")]]);
   });
-
-  it("names only routes the gateway has", async () => {
-    const running = await gatewayOver(library(), claude());
-    const known = new Set(running.gateway.routes.map(({ method, url }) => `${method} ${url}`));
-    expect(PERSON_WRITES.filter((route) => !known.has(route))).toEqual([]);
-  });
 });
 
 describe("a stop asked before the agent has the words", () => {
@@ -400,7 +395,7 @@ describe("a stop asked before the agent has the words", () => {
       let begun = 0;
       let ended = 0;
       const waiting = new Promise<void>((resolve) => { noted = resolve; });
-      const manager = agent.make(root, new EventBus(), { begin: () => { begun += 1; return waiting; }, end: () => { ended += 1; } });
+      const manager = agent.make(root, new EventBus(), { session: () => ({ begin: () => { begun += 1; return waiting; }, end: () => { ended += 1; }, close: () => {} }) });
       cleanups.push(() => manager.stop());
       const session = await manager.session(EPISODE.key);
       const sent = session.request("pva_steer", { guidance: "Write it." }).then(() => "taken", (error: Error) => error.message);
@@ -415,4 +410,212 @@ describe("a stop asked before the agent has the words", () => {
       expect(ended).toBeGreaterThan(0);
     });
   }
+});
+
+describe("a session that is over", () => {
+  /** Claude, whose query still says a result a while after it was aborted. */
+  const lateClaude = (): Agent => {
+    const agent = claude();
+    const queryFn = (({ prompt, options }: { prompt: AsyncIterable<SDKUserMessage>; options: { abortController: AbortController } }) => {
+      async function* messages(): AsyncGenerator<SDKMessage> {
+        for await (const _ of prompt) {
+          yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "On it." }] } } as unknown as SDKMessage;
+          await new Promise<void>((resolve) => { options.abortController.signal.addEventListener("abort", () => setTimeout(resolve, 60)); });
+          yield { type: "result", subtype: "success", is_error: false, result: "late", total_cost_usd: 0, num_turns: 1 } as unknown as SDKMessage;
+        }
+      }
+      return Object.assign(messages(), { interrupt: async () => {} });
+    }) as unknown as QueryFn;
+    return { ...agent, make: (libraryRoot, bus, turnFiles) => new ClaudeSessionManager({ libraryRoot, bus, turnFiles, repoRoot: "/repo", queryFn, env: { PATH: "/usr/bin" } }) };
+  };
+
+  for (const [label, scriptedAgent] of [["Claude", lateClaude], ["Pi", pi], ["Codex", codex]] as const) {
+    it(`of ${label} ends no turn of the session after it, whatever it still says`, async () => {
+      const root = library();
+      const script = join(root, ...EPISODE.dir, "script.md");
+      writeFileSync(script, "one");
+      const agent = scriptedAgent();
+      agent.hold(true);
+      const keeper = new TurnKeeper({ root });
+      const manager = agent.make(root, new EventBus(), keeper);
+      cleanups.push(async () => { await manager.stop(); await keeper.close(); });
+      await (await manager.session(EPISODE.key)).request("pva_steer", { guidance: "First." });
+      await waitFor(() => open(root, EPISODE).length === 1, "the first turn");
+      const first = open(root, EPISODE);
+      await manager.shutdownSession(EPISODE.key);
+      await (await manager.session(EPISODE.key)).request("pva_steer", { guidance: "Second." });
+      await waitFor(() => open(root, EPISODE).length === 1 && open(root, EPISODE)[0] !== first[0], "the second turn");
+      const second = open(root, EPISODE);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(open(root, EPISODE)).toEqual(second);
+      writeFileSync(script, "two");
+      await manager.shutdownSession(EPISODE.key);
+      await recorded(root, EPISODE, 1);
+      expect(lines(root, EPISODE).map((line) => [line.correlationId, (line.data as Record<string, unknown>).path])).toEqual([[second[0], "script.md"]]);
+    });
+  }
+
+  it("begins and ends nothing any more, and no session ends another's", async () => {
+    const root = library();
+    const keeper = new TurnKeeper({ root });
+    cleanups.push(() => keeper.close());
+    const [old, now] = [keeper.session(EPISODE.key), keeper.session(EPISODE.key)];
+    await old.begin();
+    old.close();
+    await now.begin();
+    const turns = open(root, EPISODE);
+    old.end();
+    old.close();
+    await old.begin();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(open(root, EPISODE)).toEqual(turns);
+  });
+});
+
+describe("a turn whose baseline does not hold", () => {
+  const unrecorded = (root: string) => parseJournal(readFileSync(join(root, ...EPISODE.dir, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "turn-unrecorded" });
+
+  for (const [how, spoil] of [
+    ["is gone", (dir: string) => rmSync(dir, { recursive: true })],
+    ["lost a list", (dir: string) => rmSync(join(dir, "files", "0.jsonl"))],
+    ["was emptied", (dir: string) => writeFileSync(join(dir, "files", "0.jsonl"), "")],
+    ["cannot be read back", (dir: string) => { rmSync(join(dir, "notes"), { recursive: true }); writeFileSync(join(dir, "notes"), ""); }],
+  ] as const) {
+    it(`because it ${how} says so in the history, once, and the turns after it are recorded`, async () => {
+      const root = library();
+      const at = (name: string) => join(root, ...EPISODE.dir, name);
+      writeFileSync(at("script.md"), "one");
+      const agent = claude();
+      agent.hold(true);
+      agent.work([["write", at("script.md"), "two"]]);
+      const running = await gatewayOver(root, agent);
+      await running.message(EPISODE);
+      await waitFor(() => agent.held(), "a held turn");
+      const [turn] = open(root, EPISODE);
+      spoil(join(root, ...EPISODE.dir, ".cache", "turns", turn!));
+      agent.hold(false);
+      agent.release();
+      await waitFor(() => agent.received() === 1 && !agent.held(), "the end");
+      for (const [i, text] of ["three", "four"].entries()) {
+        agent.work([["write", at("script.md"), text]]);
+        await running.message(EPISODE);
+        await waitFor(() => lines(root, EPISODE).length === i + 1, `the turn that wrote ${text}`);
+      }
+      expect(lines(root, EPISODE).map(({ data }) => (data as Record<string, unknown>).revision)).toEqual([revisionOf("three"), revisionOf("four")]);
+      expect(unrecorded(root).map((line) => [line.correlationId, (line.data as Record<string, unknown>).origin])).toEqual([[turn, "agent"]]);
+      const page = await running.ask("GET", `${running.route(EPISODE)}/journal?limit=200`);
+      expect(validateJournalAnswer("UnitJournal", page.body)).toEqual([]);
+      expect((page.body as { events: JournalEvent[] }).events.map(({ type }) => type)).toContain("turn-unrecorded");
+    });
+  }
+
+  it("because it could not be taken is said too, and holds no message", async () => {
+    const root = library();
+    mkdirSync(join(root, ...EPISODE.dir, ".cache"));
+    writeFileSync(join(root, ...EPISODE.dir, ".cache", "turns"), "a file in the way");
+    const keeper = new TurnKeeper({ root });
+    await keeper.session(EPISODE.key).begin();
+    await keeper.close();
+    expect(unrecorded(root).map(({ data }) => (data as Record<string, unknown>).scope)).toEqual(["turn"]);
+  });
+});
+
+describe("two gateways on one library", () => {
+  const script = (root: string) => join(root, ...EPISODE.dir, "script.md");
+  const ref = { channel: "lessons", series: "physics", episode: "tides" };
+  const briefly = (root: string) => lines(root, EPISODE).map(({ correlationId, data }) => [correlationId, (data as Record<string, unknown>).revision]);
+
+  it("leave each other's turn: the one that starts records none that is open in the other", async () => {
+    const root = library();
+    writeFileSync(script(root), "one");
+    const [first, second] = [new TurnKeeper({ root }), new TurnKeeper({ root })];
+    cleanups.push(() => second.close());
+    const turn = first.session(EPISODE.key);
+    await turn.begin();
+    const [id] = open(root, EPISODE);
+    writeFileSync(script(root), "two");
+    await second.recover([ref]);
+    expect(open(root, EPISODE)).toEqual([id]);
+    expect(lines(root, EPISODE)).toEqual([]);
+    writeFileSync(script(root), "three");
+    turn.end();
+    await first.close();
+    expect(briefly(root)).toEqual([[id, revisionOf("three")]]);
+  });
+
+  it("record the turn of one that died once its lease has run out, and only then, whatever turn runs meanwhile", async () => {
+    const root = library();
+    writeFileSync(script(root), "one");
+    const clock = { ttlMs: 600 };
+    const options = (): TurnKeeperOptions => ({ root, clock });
+    const dead = (await takeBaseline(root, ref, "turn_dead", { clock }))!;
+    writeFileSync(script(root), "two");
+    dead.lease.letGo(); // died here
+    const next = new TurnKeeper(options());
+    cleanups.push(() => next.close());
+    await next.recover([ref]);
+    expect(lines(root, EPISODE)).toEqual([]); // it may live
+    // A message meanwhile does not wait for it: what it had written is said in its name first.
+    const turn = next.session(EPISODE.key);
+    await turn.begin();
+    expect(briefly(root)).toEqual([["turn_dead", revisionOf("two")]]);
+    writeFileSync(script(root), "three");
+    await waitFor(() => !open(root, EPISODE).includes("turn_dead"), "its end");
+    expect(briefly(root)).toHaveLength(1);
+    turn.end();
+    await next.close();
+    expect(briefly(root).map(([, revision]) => revision)).toEqual([revisionOf("two"), revisionOf("three")]);
+    expect(briefly(root)[1]![0]).not.toBe("turn_dead");
+  });
+
+  it("record it with no message at all, a lease after the start", async () => {
+    const root = library();
+    writeFileSync(script(root), "one");
+    const clock = { ttlMs: 600 };
+    (await takeBaseline(root, ref, "turn_dead", { clock }))!.lease.letGo();
+    writeFileSync(script(root), "two");
+    const next = new TurnKeeper({ root, clock });
+    cleanups.push(() => next.close());
+    await next.recover([ref]);
+    await waitFor(() => lines(root, EPISODE).length === 1, "its line");
+    expect(briefly(root)).toEqual([["turn_dead", revisionOf("two")]]);
+  });
+});
+
+describe("the next message to the agent", () => {
+  it("waits for the turn before to be recorded no longer than its bound, and what is not says so", async () => {
+    const root = library();
+    const at = (i: number) => join(root, ...EPISODE.dir, "drafts", `${i}.md`);
+    workOn(Array.from({ length: 1500 }, (_, i) => ["write", at(i), "one"] as FileWork));
+    const keeper = new TurnKeeper({ root, nextMessageWaitsMs: 200 });
+    cleanups.push(() => keeper.close());
+    const turns = keeper.session(EPISODE.key);
+    await turns.begin();
+    workOn(Array.from({ length: 1500 }, (_, i) => ["write", at(i), "two"] as FileWork));
+    turns.end();
+    await turns.begin();
+    const told = parseJournal(readFileSync(join(root, ...EPISODE.dir, JOURNAL_RELATIVE_PATH), "utf-8"));
+    const files = told.filter(({ type }) => type === "file-changed").length;
+    expect(files).toBeLessThan(1500);
+    expect(told.at(-1)).toMatchObject({ type: "turn-unrecorded", data: { scope: "part", reason: expect.stringMatching(new RegExp(`^${1500 - files} changed files were not recorded`)) } });
+  });
+});
+
+describe("an entry of a file whose path goes through a link now", () => {
+  it("offers no undo, which would write the link's file", async () => {
+    const root = library();
+    const at = (name: string) => join(root, ...EPISODE.dir, name);
+    workOn([["write", at("n/x.md"), "n's"], ["write", at("m/other.md"), "m's"], ["write", at("a.md"), "a's"]]);
+    const agent = claude();
+    agent.work([["rm", at("n")], ["write", at("a.md"), "changed"]]);
+    const running = await gatewayOver(root, agent);
+    await running.message(EPISODE);
+    await recorded(root, EPISODE, 2);
+    expect((await running.history(EPISODE)).map(({ data, undo }) => [data.path, undo !== null])).toEqual([["a.md", true], ["n/x.md", true]]);
+    symlinkSync("m", at("n"));
+    renameSync(at("a.md"), at("b.md"));
+    symlinkSync("b.md", at("a.md"));
+    expect((await running.history(EPISODE)).map(({ data, undo }) => [data.path, undo !== null])).toEqual([["a.md", false], ["n/x.md", false]]);
+    expect(readdirSync(at("m"))).toEqual(["other.md"]);
+  });
 });

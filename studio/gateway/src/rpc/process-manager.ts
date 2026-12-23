@@ -24,7 +24,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
-import { NO_TURN_FILES, type TurnFiles } from "./turn-files.js";
+import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { AgentChooser } from "./agent-choice.js";
 import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
@@ -314,7 +314,9 @@ export class PiProcessManager implements AgentSessionManager {
     this.sessions.clear();
 
     for (const session of sessions) {
-      try { await session.client.shutdown(); } catch { /* ignore */ }
+      const gone = session.client.shutdown().catch(() => { /* ignore */ });
+      session.turns.close(gone);
+      await gone;
     }
   }
 
@@ -378,7 +380,7 @@ export class PiProcessManager implements AgentSessionManager {
       client,
       Date.now(),
       (type, data) => this.bus.publish(createEvent("pi", type, { backend: "pi", episodeSlug, ...data }, episodeSlug)),
-      this.turnFiles,
+      this.turnFiles.session(episodeSlug),
     );
     instance.choiceVersion = this.runChoice.version;
 
@@ -436,6 +438,7 @@ export class PiProcessManager implements AgentSessionManager {
       if (this.sessions.get(episodeSlug) !== instance) return;
       this.sessions.delete(episodeSlug);
       instance.ended(exit);
+      instance.turns.close();
       this.bus.publish(createEvent("pi", "session-closed", { backend: "pi", episodeSlug, sessionId }, episodeSlug));
     });
 
@@ -504,7 +507,7 @@ export class PiProcessManager implements AgentSessionManager {
 
     this.sessions.delete(episodeSlug);
     const gone = instance.client.shutdown().catch(() => {});
-    this.turnFiles.end(episodeSlug, gone);
+    instance.turns.close(gone);
     await gone;
 
     this.bus.publish(createEvent(
@@ -674,7 +677,7 @@ class SessionInstance {
     client: PiRpcClient,
     lastActive: number,
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
-    private readonly turnFiles: TurnFiles = NO_TURN_FILES,
+    readonly turns: UnitTurns,
   ) {
     this.episodeSlug = episodeSlug;
     this.identity = identity;
@@ -694,7 +697,7 @@ class SessionInstance {
 
   /** Pi has nothing of the unit's left to do: what it wrote is recorded. */
   private done(): void {
-    if (!this.busy) this.turnFiles.end(this.episodeSlug);
+    if (!this.busy) this.turns.end();
   }
 
   /**
@@ -719,7 +722,7 @@ class SessionInstance {
       try {
         // The unit's files are noted as they are before Pi has the words (ADR-0090).
         const { stops } = this;
-        await this.turnFiles.begin(this.episodeSlug);
+        await this.turns.begin();
         if (this.stops !== stops) throw new Error(NOT_SENT);
         await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
           if (!response.success) return;
@@ -800,7 +803,7 @@ class SessionInstance {
     if (this.pending > 0) return;
     this.pending = 1;
     // A run Pi began by itself: the unit's files are noted as it is heard, before the model has answered.
-    void this.turnFiles.begin(this.episodeSlug);
+    void this.turns.begin();
   }
 
   /** One of Pi's events (docs/rpc.md, "Events"), read for what the record keeps. */
