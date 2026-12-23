@@ -373,6 +373,10 @@
       "limit": 20,
       "before": "evt_01KCAW2Q000000000000000002",
       "type": "stage-leased"
+    },
+    {
+      "correlationId": "run_01KCAW2Q000000000000000001",
+      "type": "file-changed"
     }
   ],
   "FilmJournalQuery": [
@@ -380,6 +384,9 @@
     {
       "limit": 200,
       "before": "evt_01KCAW2Q000000000000000002"
+    },
+    {
+      "correlationId": "run_01KCAW2Q000000000000000001"
     }
   ],
   "FilmJournalEntry": [

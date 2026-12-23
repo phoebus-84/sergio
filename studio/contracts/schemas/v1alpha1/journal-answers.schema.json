@@ -28,7 +28,8 @@
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
         "before": { "$ref": "#/$defs/Cursor", "description": "The page that ends just before this event of the unit's journal: what `earlier` named (`<id>#<offset>`), or an id (its last line). An event the journal does not hold is refused." },
-        "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." }
+        "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold." }
       }
     },
     "FilmJournalQuery": {
@@ -37,7 +38,8 @@
       "description": "What GET /api/films/:film/journal takes in its query: the newest page by default, or the page of the events made before an id.",
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
-        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." }
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. A run that went through several units of the film has its events in each." }
       }
     },
     "UnitJournal": {

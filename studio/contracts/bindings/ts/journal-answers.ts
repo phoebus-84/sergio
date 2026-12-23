@@ -20,12 +20,16 @@ export interface JournalQuery {
   before?: Cursor;
   /** Only the events of this kind; a kind the journal does not hold matches none. */
   "type"?: string;
+  /** Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold. */
+  correlationId?: string;
 }
 
 export interface FilmJournalQuery {
   limit?: Limit;
   /** The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower). */
   before?: Cursor;
+  /** Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. A run that went through several units of the film has its events in each. */
+  correlationId?: string;
 }
 
 export interface UnitJournal {

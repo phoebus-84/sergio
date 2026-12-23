@@ -128,11 +128,16 @@ must move to the engine's, together with the engine.
 
 **0.17.0** (ADR-0088) is for what a tool makes. `src/unit-outputs.mjs` puts a
 call's files in their unit through `file-history.mjs`, as one step
-(`placeOutputs`), after they were made in a hidden folder of it
-(`withStaging`). `src/file-revisions.mjs` keeps a content by a reflink or a
-hard link where it can, and says what a level's kept contents take
-(`keptVersions`). No schema refuses what it took. What an engine answers
-changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
+(`placeOutputs`, which says what it had placed when it fails), after they were
+made in the unit's `.making/` (`withStaging`). `src/file-revisions.mjs` says
+what a level's kept contents take (`keptVersions`), and a restore refuses one
+whose bytes are not those of its id. `withFileLocks` waits no longer than a
+change across processes does, and `withNameHeld` holds a name nobody waits
+for. No schema refuses what it took: both journal queries take a
+`correlationId`, one step's events, and `EngineRecord` has `staging`. **A
+`tool-run` line may carry `files` and `partial`, which a reader at 0.16.0 or
+before counts as malformed**: a client that reads journals must move with the
+engine. What an engine answers changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
 kind `delete`, which only a `restored` one had; a `tool-run` line and a
 spend's carry the event's own `correlationId`; and a `spend-settled` line
 says in `note` that the money is spent for good.

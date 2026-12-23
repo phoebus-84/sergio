@@ -73,6 +73,10 @@ export interface ToolRunData {
   cancelRequestedAt?: string;
   /** Why it did not complete; absent when it did. */
   error?: string;
+  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
+  files?: number;
+  /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
+  partial?: string[];
 }
 
 export interface JournalEvent {
