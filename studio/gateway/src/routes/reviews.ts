@@ -95,7 +95,7 @@ function legacyThreadsDir(root: string, channel: string, series: string, episode
 }
 
 /** A thread's file: in the episode, unless it exists only where threads used to be written. */
-function threadFilePath(root: string, channel: string, series: string, episode: string, threadId: string): string {
+export function threadFilePath(root: string, channel: string, series: string, episode: string, threadId: string): string {
   const current = path.join(threadsDir(root, channel, series, episode), `${threadId}.json`);
   const legacy = path.join(legacyThreadsDir(root, channel, series, episode), `${threadId}.json`);
   return existsSync(current) || !existsSync(legacy) ? current : legacy;

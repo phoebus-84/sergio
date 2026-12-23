@@ -63,6 +63,9 @@ async function appWithTwoTakes() {
     (req as { principal?: string }).principal = req.headers["x-test-principal"] === "operator" ? "operator" : "agent";
   });
   registerPersonWrites(app, root);
+  // What the agent does by itself once the handler is about to run.
+  const meanwhile: { work: (() => Promise<void>) | null } = { work: null };
+  app.addHook("preHandler", async () => { await meanwhile.work?.(); });
   const workspace = { getEpisode: async () => null } as unknown as WorkspaceService;
   registerProductionRoutes(app, {} as unknown as RuntimeClient, workspace, { libraryRoot: root, operatorKey: KEY });
   await app.ready();
@@ -79,7 +82,7 @@ async function appWithTwoTakes() {
       throw new Error(`setup failed: ${res.body}`);
     }
   }
-  return { app, dir, root };
+  return { app, dir, root, meanwhile };
 }
 
 const frame = (dir: string) => readFile(join(dir, "artifacts", "frames", "s1.png"), "utf-8");
@@ -210,27 +213,49 @@ describe("POST …/execute on a stage whose review was rejected (#235)", () => {
 describe("a stage executed and a take selected while an agent works (ADR-0090)", () => {
   for (const [principal, said] of [["operator", []], ["agent", ["artifacts/frames/s1.png"]]] as const) {
     it(`${principal === "operator" ? "by a person are not" : "with the agent's credential are"} the agent's work`, async () => {
-      const { app, dir, root } = await appWithTwoTakes();
+      const { app, dir, root, meanwhile } = await appWithTwoTakes();
+      await writeFile(join(dir, "script.md"), "at the start");
       const files = async () => parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" }).map((event) => (event.data as { path: string }).path);
       const ask = (path: string, payload: object) => app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/${path}`, payload, headers: { "x-test-principal": principal } });
-      await takeBaseline(root, REF, "turn_1");
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      // The agent rewrites a script while the handler runs: its work, whoever asked (it was swallowed by a person's).
+      meanwhile.work = () => writeFile(join(dir, "script.md"), "rewritten by the agent");
       const selected = await ask("select", { attempt: 1 });
+      meanwhile.work = null;
       expect(selected.json().ok, selected.body).toBe(true);
       expect(await frame(dir)).toBe("first illustration");
       await reconcileTurn(root, REF, "turn_1");
-      expect(await files()).toEqual(said);
+      expect(await files()).toEqual([...said, "script.md"]);
+      const line = parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" }).at(-1)!;
+      expect(await readFile(join(dir, ".revisions", "script.md", (line.data as { previous: string }).previous), "utf-8")).toBe("at the start");
 
       await rm(join(dir, "artifacts", "frames", "s1.png"));
       await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
-      await takeBaseline(root, REF, "turn_2");
+      (await takeBaseline(root, REF, "turn_2"))!.lease.letGo();
+      meanwhile.work = () => writeFile(join(dir, "script.md"), "rewritten again");
       const executed = await ask("execute", { rerun: true });
+      meanwhile.work = null;
       expect(executed.json().outcome?.status, executed.body).toBe("awaiting_review");
       // The take a person chose stands: it is put back at its path.
       expect(await frame(dir)).toBe(principal === "operator" ? "first illustration" : "third illustration");
       await reconcileTurn(root, REF, "turn_2");
       await app.close();
-      expect((await files()).slice(said.length).filter((path) => path.includes("frames"))).toEqual(said);
-      if (principal === "operator") expect(await files()).toEqual([]);
+      const later = (await files()).slice(said.length + 1);
+      expect(later.filter((path) => path.includes("frames"))).toEqual(said);
+      expect(later).toContain("script.md");
+      if (principal === "operator") expect(later).toEqual(["script.md"]);
     });
   }
+
+  it("with every stage left asked at once by a person, are theirs", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const answer = await app.inject({ method: "POST", url: `${BASE}/execute`, payload: {}, headers: { "x-test-principal": "operator" } });
+    expect(answer.statusCode, answer.body).toBe(200);
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" })).toEqual([]);
+  });
 });
