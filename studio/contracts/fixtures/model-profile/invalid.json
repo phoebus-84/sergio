@@ -10,7 +10,7 @@
   {"name": "two inputs of one name", "definition": "ModelProfile", "base": 0, "code": "named-twice", "patch": [{"op": "replace", "path": "/inputs/1/name", "value": "image_url"}]},
   {"name": "a needed parameter that is not there", "definition": "ModelProfile", "base": 1, "code": "no-parameter", "patch": [{"op": "replace", "path": "/parameters/required", "value": ["weights"]}]},
   {"name": "parameters that are no JSON Schema", "definition": "ModelProfile", "base": 0, "code": "json-schema", "patch": [{"op": "replace", "path": "/parameters/properties/seed", "value": {"type": "whole"}}]},
-  {"name": "parameters open to any name", "definition": "ModelProfile", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/parameters/additionalProperties", "value": true}]},
+  {"name": "parameters open or not, nobody knows", "definition": "ModelProfile", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/parameters/additionalProperties", "value": "some"}]},
   {"name": "a price of nothing", "definition": "ModelProfile", "base": 0, "code": "exclusiveMinimum", "patch": [{"op": "replace", "path": "/price/rule/amount/amounts/480P", "value": 0}]},
   {"name": "a price in two shapes", "definition": "ModelProfile", "base": 3, "code": "oneOf", "patch": [{"op": "add", "path": "/price/amount", "value": 1}]},
   {"name": "a file to fetch over plain http", "definition": "ModelProfile", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/where/files/0/url", "value": "http://example.org/model.safetensors"}]},
@@ -23,5 +23,9 @@
   {"name": "an unusable model with no reason", "definition": "ModelList", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/unusable/0/problems", "value": []}]},
   {"name": "a question about a unit", "definition": "ModelQuery", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/episode", "value": "e"}]},
   {"name": "a channel that is a path", "definition": "ModelQuery", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/channel", "value": "../a"}]},
-  {"name": "a provider asked that is none", "definition": "ModelQuery", "base": 1, "code": "enum", "patch": [{"op": "replace", "path": "/provider", "value": "someone"}]}
+  {"name": "a provider asked that is none", "definition": "ModelQuery", "base": 1, "code": "enum", "patch": [{"op": "replace", "path": "/provider", "value": "someone"}]},
+  {"name": "limits held in a place there is not", "definition": "ModelProfile", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/inputs/1/limitsAt", "value": ["the-moon"]}]},
+  {"name": "a model not found, on no day", "definition": "ModelProfile", "base": 6, "code": "required", "patch": [{"op": "remove", "path": "/notFound/on"}]},
+  {"name": "an estimate that is none", "definition": "ModelProfile", "base": 4, "code": "const", "patch": [{"op": "replace", "path": "/price/estimate", "value": false}]},
+  {"name": "a file by its place on the machine", "definition": "ModelList", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/unusable/0/file", "value": "/home/x/broken.json"}]}
 ]

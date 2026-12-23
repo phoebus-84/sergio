@@ -39,10 +39,14 @@ export interface ModelInput {
   count?: Bounds;
   /** How long each may be. */
   seconds?: Bounds;
+  /** Of a text, how long it may be. */
+  characters?: Bounds;
   /** Width over height. */
   aspectRatio?: Bounds;
   /** The files it takes, by extension. */
   formats?: string[];
+  /** The only places that hold it to its limits, when the model runs in others too, which hold it to none. Absent: everywhere it runs. */
+  limitsAt?: Place[];
   description?: string;
 }
 
@@ -66,7 +70,8 @@ export interface ModelParameters {
   "type": "object";
   properties: Record<string, Record<string, unknown>>;
   required?: string[];
-  additionalProperties: false;
+  /** true: it may take more than is said here. */
+  additionalProperties: boolean;
 }
 
 export interface AmountTable {
@@ -142,6 +147,8 @@ export interface RatePrice {
   per: "thousand-characters" | "minute" | "run" | "view";
   /** published: the provider's own, written in the engine. operator: the account's, from the library's settings. */
   from: "published" | "operator";
+  /** The provider does not report what a call cost: the ledger is settled at this. */
+  estimate?: true;
 }
 
 export interface MachinePrice {
@@ -182,8 +189,7 @@ export interface ModelPack {
 }
 
 export interface ModelPlace {
-  /** cloud: the provider's machines. this-machine: where the engine runs. own-server: the operator's ComfyUI. rented: a machine the studio rents and installs. */
-  places: ("cloud" | "this-machine" | "own-server" | "rented")[];
+  places: Place[];
   /** The weights it needs there. */
   files?: ModelFile[];
   packs?: ModelPack[];
@@ -215,11 +221,18 @@ export interface ModelProfile {
   /** When, and on what, it last ran well for real; absent: the declaration does not say it ever did. */
   verifiedOn?: string;
   deprecation?: ModelDeprecation;
+  /** The provider answered that there is no such model. */
+  notFound?: {
+    on: string;
+    message: string;
+  };
 }
 
 export interface UnusableModel {
   id: string;
   origin: string;
+  /** The file that declares it, by its path in the library. */
+  file?: string;
   problems: string[];
 }
 
@@ -237,3 +250,5 @@ export interface ModelQuery {
   /** Only those that make this. */
   output?: MediaKind;
 }
+
+export type Place = "cloud" | "this-machine" | "own-server" | "rented";

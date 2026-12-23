@@ -131,6 +131,10 @@
           "$ref": "#/$defs/Bounds",
           "description": "How long each may be."
         },
+        "characters": {
+          "$ref": "#/$defs/Bounds",
+          "description": "Of a text, how long it may be."
+        },
         "aspectRatio": {
           "$ref": "#/$defs/Bounds",
           "description": "Width over height."
@@ -143,6 +147,15 @@
             "minLength": 1
           },
           "description": "The files it takes, by extension."
+        },
+        "limitsAt": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "description": "The only places that hold it to its limits, when the model runs in others too, which hold it to none. Absent: everywhere it runs."
         },
         "description": {
           "type": "string",
@@ -231,7 +244,8 @@
           }
         },
         "additionalProperties": {
-          "const": false
+          "type": "boolean",
+          "description": "true: it may take more than is said here."
         }
       }
     },
@@ -610,6 +624,10 @@
             "operator"
           ],
           "description": "published: the provider's own, written in the engine. operator: the account's, from the library's settings."
+        },
+        "estimate": {
+          "const": true,
+          "description": "The provider does not report what a call cost: the ledger is settled at this."
         }
       }
     },
@@ -759,15 +777,9 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "enum": [
-              "cloud",
-              "this-machine",
-              "own-server",
-              "rented"
-            ]
+            "$ref": "#/$defs/Place"
           },
-          "uniqueItems": true,
-          "description": "cloud: the provider's machines. this-machine: where the engine runs. own-server: the operator's ComfyUI. rented: a machine the studio rents and installs."
+          "uniqueItems": true
         },
         "files": {
           "type": "array",
@@ -882,6 +894,25 @@
         },
         "deprecation": {
           "$ref": "#/$defs/ModelDeprecation"
+        },
+        "notFound": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on",
+            "message"
+          ],
+          "description": "The provider answered that there is no such model.",
+          "properties": {
+            "on": {
+              "type": "string",
+              "format": "date"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },
@@ -902,6 +933,11 @@
         "origin": {
           "type": "string",
           "minLength": 1
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^[^/\\\\]",
+          "description": "The file that declares it, by its path in the library."
         },
         "problems": {
           "type": "array",
@@ -958,6 +994,16 @@
           "description": "Only those that make this."
         }
       }
+    },
+    "Place": {
+      "type": "string",
+      "enum": [
+        "cloud",
+        "this-machine",
+        "own-server",
+        "rented"
+      ],
+      "description": "cloud: the provider's machines. this-machine: where the engine runs. own-server: the operator's ComfyUI. rented: a machine the studio rents and installs."
     }
   }
 }

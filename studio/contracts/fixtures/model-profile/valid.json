@@ -220,7 +220,11 @@
         {
           "name": "text",
           "kind": "text",
-          "required": true
+          "required": true,
+          "characters": {
+            "min": 1,
+            "max": 5000
+          }
         },
         {
           "name": "reference",
@@ -230,7 +234,10 @@
           "seconds": {
             "min": 3,
             "max": 30
-          }
+          },
+          "limitsAt": [
+            "this-machine"
+          ]
         }
       ],
       "outputs": [
@@ -245,7 +252,7 @@
       "parameters": {
         "type": "object",
         "properties": {},
-        "additionalProperties": false
+        "additionalProperties": true
       },
       "price": {
         "basis": "machine-time"
@@ -334,7 +341,8 @@
         "amount": 0.3,
         "currency": "USD",
         "per": "thousand-characters",
-        "from": "published"
+        "from": "published",
+        "estimate": true
       },
       "where": {
         "places": [
@@ -428,6 +436,10 @@
         "places": [
           "cloud"
         ]
+      },
+      "notFound": {
+        "on": "2026-12-22",
+        "message": "The provider answered 404."
       }
     },
     {
@@ -746,7 +758,8 @@
           "origin": "library",
           "problems": [
             "outputs: node id → image | video | audio"
-          ]
+          ],
+          "file": ".render/comfyui/workflows/broken.json"
         }
       ]
     },
