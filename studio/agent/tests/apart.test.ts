@@ -17,6 +17,7 @@ import { JOURNAL_RELATIVE_PATH, parseJournal, ulid, type JournalEvent } from "@s
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { AT_ONCE, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
 import { createToolHost, type HostedTool } from "../mcp/host.js";
+import { endTree } from "../mcp/process-tree.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorResult, type OperatorTools } from "../mcp/operator-tools.js";
 
 const FAKES = new URL("./fixtures/apart-tools.ts", import.meta.url).href;
@@ -221,6 +222,20 @@ describe("its end", () => {
     expect(wordsOf(died!)).toMatch(/ended by SIGKILL before it answered: .*short of memory/);
     expect(wordsOf(gaveUp!)).toBe("pva_synthesize_sound ended (code 3) before it answered: a library gave up");
     expect(await run(ref, "makes").ended).toMatchObject({ isError: false });
+  }, 60_000);
+
+  it("the process goes before the programs under it: it never sees them end, and says nothing of it", async () => {
+    const seen = join(dir, "seen");
+    const ready = join(dir, "ready");
+    const root = spawn(process.execPath, ["-e", `
+      const { spawn } = require("node:child_process"); const fs = require("node:fs");
+      const under = Array.from({ length: 30 }, () => spawn("sleep", ["60"], { stdio: "ignore" }));
+      for (const each of under) each.on("exit", () => fs.appendFileSync(${JSON.stringify(seen)}, "one\\n"));
+      fs.writeFileSync(${JSON.stringify(ready)}, under.map(({ pid }) => pid).join(" "));`], { detached: true, stdio: "ignore" });
+    await until(() => existsSync(ready) && readFileSync(ready, "utf8").split(" ").length === 30);
+    await endTree(root.pid!);
+    await until(() => ![root.pid!, ...readFileSync(ready, "utf8").split(" ")].some(isRunning));
+    expect(existsSync(seen)).toBe(false);
   }, 60_000);
 
   it("a run that is over leaves no program behind it", async () => {

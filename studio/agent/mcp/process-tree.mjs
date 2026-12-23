@@ -59,7 +59,9 @@ export async function endTree(pid) {
     return;
   }
   const under = await descendantsOf(pid);
+  // The group first, `pid` with it: a tool that saw its program end would go on, and answer that it failed.
+  // Last when the process that asks is in it (the watch of a run apart), or the others would be left.
+  if (pid !== process.pid) endGroup(pid);
   for (const each of under) kill(each, "SIGKILL");
-  // The group last: `pid` is in it, and may be the process that asks (the watch of a run apart).
-  endGroup(pid);
+  if (pid === process.pid) endGroup(pid);
 }

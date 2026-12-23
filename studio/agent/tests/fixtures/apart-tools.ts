@@ -91,7 +91,11 @@ export default function (api: never): void {
     async places(_params, unit) {
       await withFileLocks([join(unit, "assets/slow.txt")], async () => {
         say("placing", process.pid);
-        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        // Held for 700 ms at a time, as a loaded machine holds it: it answers, and late.
+        for (const end = Date.now() + 4_000; Date.now() < end;) {
+          for (const held = Date.now() + 700; Date.now() < held;) Math.sqrt(2);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
       });
       const { signal: _stopped, ...by } = runBy();
       await putInUnit(library, unit, [{ path: join(unit, "assets/slow.txt"), content: "whole" }], { by });

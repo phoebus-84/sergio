@@ -35,8 +35,10 @@ export const AT_ONCE = 2;
 export const STOP_MS = 3_000;
 /** The same for one that is putting what it made in its unit, which is not cut in two: the bound of any stop. */
 export const STOP_PLACING_MS = 8_000;
-/** How long it has to say whether it is: one that holds its process does not answer. */
-const ANSWER_MS = 250;
+/** How often it is asked whether it is, from the stop on. */
+const ASK_MS = 250;
+/** How old its answer may be: a loaded machine answers late, and one that holds its process does not answer. */
+const ANSWER_MS = 1_000;
 /** What is kept of what the process printed, to say why it ended. */
 const MOST_SAID = 4 * 1024;
 
@@ -155,7 +157,8 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
     /** End it with all under it: from here it says nothing more. */
     const end = () => (ending ??= child.pid === undefined ? Promise.resolve() : endTree(child.pid));
 
-    let placing: ((yes: boolean) => void) | null = null;
+    /** When it last said that it is putting files in place; 0 when it last said that it is not. */
+    let placing = 0;
     child.on("message", (message: FromRun) => {
       if ("ready" in message) {
         if (signal.aborted) return;
@@ -169,7 +172,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
       } else if ("recovered" in message) context.recovered?.(message.recovered);
       else if ("lost" in message) context.lost?.(message.lost);
       else if ("log" in message) log(...message.log);
-      else if ("placing" in message) placing?.(message.placing);
+      else if ("placing" in message) placing = message.placing ? Date.now() : 0;
       else {
         if ("answer" in message) result = message.answer;
         else failed = message.failed;
@@ -177,28 +180,24 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
       }
     });
 
-    /** Whether it says that it is putting files in place. */
-    const isPlacing = () => new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), ANSWER_MS);
-      placing = (yes) => { clearTimeout(timer); resolve(yes); };
-      send({ placing: true });
-    });
     let timer: NodeJS.Timeout | undefined;
     const stop = () => {
       // Nothing of the tool has run: there is nothing to wait for.
       if (!begun) return void end();
       send({ stop: true });
       const from = Date.now();
-      const look = async () => {
-        if (Date.now() - from < STOP_PLACING_MS - 2 * ANSWER_MS && await isPlacing()) {
-          if (!ended) timer = setTimeout(look, ANSWER_MS);
+      const look = () => {
+        if (ended || result || failed !== null) return;
+        const now = Date.now();
+        if (now - from < (now - placing < ANSWER_MS ? STOP_PLACING_MS : STOP_MS) - ASK_MS) {
+          send({ placing: true });
+          timer = setTimeout(look, ASK_MS);
           return;
         }
-        if (ended || result || failed !== null) return;
         unheard = true;
-        await end();
+        void end();
       };
-      timer = setTimeout(look, STOP_MS - ANSWER_MS);
+      look();
     };
 
     const over = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
