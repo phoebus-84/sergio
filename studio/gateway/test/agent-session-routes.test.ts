@@ -35,6 +35,7 @@ import { LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import type { TurnFiles } from "../src/rpc/turn-files.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
+import { writeWhole } from "./support/whole-file.js";
 
 const CHANNEL = "open-source-atlas";
 const SERIES = "runtime-guides";
@@ -709,7 +710,7 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's ses
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(pi.lines("commands.jsonl").filter((command) => command.type === "prompt")).toHaveLength(prompts);
 
-      writeFileSync(join(pi.dir, "self-turn"), JSON.stringify({ unit: join(CHANNEL, "series", SERIES, "episodes", EPISODE), text: "New review activity just arrived: New review thread on \"scene-2\"." }));
+      writeWhole(join(pi.dir, "self-turn"), JSON.stringify({ unit: join(CHANNEL, "series", SERIES, "episodes", EPISODE), text: "New review activity just arrived: New review thread on \"scene-2\"." }));
       let entries: AgentEntry[] = [];
       for (let i = 0; i < 200; i++) {
         entries = (await read(running, EPISODE_UNIT, `?after=${sent.body.entry.id}&limit=200`)).entries;
@@ -1175,7 +1176,7 @@ describe("a unit's session with Pi, over its RPC", () => {
       expect((await running.request(`${unit}/messages`, { method: "POST", body: { text: "Take your time." } })).status).toBe(202);
       await until(running, unit, "working");
       await waitFor(() => existsSync(join(pi.dir, "holding")), "a held turn");
-      writeFileSync(join(pi.dir, "die"), "out of memory");
+      writeWhole(join(pi.dir, "die"), "out of memory");
       const page = await until(running, unit, "none");
       let last = page.entries.at(-1);
       for (let i = 0; i < 100 && last?.kind !== "turn-end"; i++) {
@@ -1792,7 +1793,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect((await running.request(`${shot}/messages`, { method: "POST", body: { text: "Take your time." } })).status).toBe(202);
       await until(running, shot, "working");
       await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
-      writeFileSync(join(codex.dir, "die"), "out of memory");
+      writeWhole(join(codex.dir, "die"), "out of memory");
       const page = await until(running, shot, "none");
       let last = page.entries.at(-1);
       for (let i = 0; i < 100 && last?.kind !== "turn-end"; i++) {

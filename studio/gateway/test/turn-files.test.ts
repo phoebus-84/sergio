@@ -32,6 +32,7 @@ import { PiProcessManager } from "../src/rpc/process-manager.js";
 import { TurnKeeper, type TurnFiles, type TurnKeeperOptions, type TurnWait } from "../src/rpc/turn-files.js";
 import { createGateway } from "../src/server.js";
 import { workOn, type FileWork } from "./support/file-work.mjs";
+import { writeWhole } from "./support/whole-file.js";
 
 const EPISODE = { key: "lessons/physics/tides", dir: ["lessons", "series", "physics", "episodes", "tides"] };
 const FILM = { key: "tide/_/_", dir: ["tide"] };
@@ -129,7 +130,7 @@ function scripted(name: "pi" | "codex", make: (command: string, dir: string, ...
     held: () => existsSync(file("holding")),
     release: () => writeFileSync(file("release"), ""),
     received: () => (existsSync(file("received.jsonl")) ? readFileSync(file("received.jsonl"), "utf-8").trim().split("\n").length : 0),
-    die: () => writeFileSync(file("die"), "out of memory"),
+    die: () => writeWhole(file("die"), "out of memory"),
     make: (...rest) => make(command, dir, ...rest),
   };
 }
