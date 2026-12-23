@@ -1,0 +1,80 @@
+// GET /api/models (ADR-0091): what the studio's packages declare, held to the
+// contracts' schema, with a library's and a channel's own ComfyUI workflows.
+// No provider is asked: any request out fails the test.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
+import type { ModelList } from "../src/contracts/types.js";
+import { registerModelRoutes } from "../src/routes/models.js";
+
+let root: string;
+let app: FastifyInstance;
+const asked = vi.fn(async () => { throw new Error("no test asks a provider"); });
+
+beforeEach(async () => {
+  vi.stubGlobal("fetch", asked);
+  root = mkdtempSync(join(tmpdir(), "gw-models-"));
+  mkdirSync(join(root, "a-channel", "comfyui", "workflows"), { recursive: true });
+  writeFileSync(join(root, "a-channel", "comfyui", "workflows", "z-image-turbo.json"), JSON.stringify({
+    description: "The channel's own", kind: "image", inputs: { prompt: { type: "text" } }, outputs: { "9": "image" },
+    prompt: { "9": { class_type: "SaveImage", inputs: { text: "{{prompt}}", filename_prefix: "{{outputPrefix}}" } } },
+  }));
+  app = Fastify();
+  registerModelRoutes(app, { root });
+  await app.ready();
+}, 60_000);
+
+afterEach(async () => {
+  await app.close();
+  rmSync(root, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+  expect(asked).not.toHaveBeenCalled();
+});
+
+const get = async (query = "") => app.inject({ method: "GET", url: `/api/models${query}` });
+const list = async (query = ""): Promise<ModelList> => {
+  const answer = await get(query);
+  expect(answer.statusCode, answer.body).toBe(200);
+  expect(validateModelProfile("ModelList", answer.json())).toEqual([]);
+  return answer.json();
+};
+
+describe("GET /api/models", () => {
+  it("lists every provider's models, in the contracts' shape", async () => {
+    const { models, unusable } = await list();
+    expect([...new Set(models.map((m) => m.provider))].sort()).toEqual(["atlas", "codex", "comfyui", "elevenlabs", "fal", "local"]);
+    expect(unusable).toEqual([]);
+    expect(JSON.stringify(models)).not.toContain(root);
+  }, 60_000);
+
+  it("narrows by provider, by what goes in and by what comes out", async () => {
+    const { models } = await list("?provider=fal&input=image&output=video");
+    expect(models.length).toBeGreaterThan(0);
+    for (const model of models) {
+      expect(model.provider).toBe("fal");
+      expect(model.inputs.map((i) => i.kind)).toContain("image");
+      expect(model.outputs.map((o) => o.kind)).toContain("video");
+    }
+  });
+
+  it("has a channel's own workflows with the channel, in place of the built-in ones", async () => {
+    const of = ({ models }: ModelList) => models.find((m) => m.id === "comfyui:z-image-turbo")!.runs;
+    expect(of(await list("?provider=comfyui"))).toMatchObject({ origin: "built-in" });
+    expect(of(await list("?provider=comfyui&channel=a-channel"))).toMatchObject({ origin: "a-channel", hides: "built-in" });
+  });
+
+  it("refuses a question it does not take, and a channel that is not there", async () => {
+    for (const query of ["?provider=someone", "?output=hologram", "?episode=e", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {
+      const answer = await get(query);
+      expect(answer.statusCode, query).toBe(400);
+      expect(answer.json()).toMatchObject({ error: "BAD_REQUEST" });
+    }
+    const missing = await get("?channel=nowhere");
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ error: "CHANNEL_NOT_FOUND" });
+  });
+});

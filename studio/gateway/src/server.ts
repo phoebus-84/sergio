@@ -25,6 +25,7 @@ import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { registerModelRoutes } from "./routes/models.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
 import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
@@ -488,6 +489,8 @@ export async function createGateway(
     },
   });
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
+  // The models the studio can reach, whoever runs them (ADR-0091).
+  registerModelRoutes(app, { root: libraryRoot });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────
