@@ -497,7 +497,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     });
     await placeOutputs(episodeDir, [
       ...timeline.files, { path: outputPath, temporary: madePath }, { path: join(outputDir, snapshot), content: decision.text }, { path: reportPath, content: report },
-    ], by);
+    ], by, { rescue: true });
     if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
     if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
     await placeOutputs(episodeDir, [{ path: join(outputDir, "current.json"), content: serialize({ renderId, path: `${renderId}.mp4` }) }], by);

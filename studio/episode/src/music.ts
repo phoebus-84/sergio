@@ -344,7 +344,7 @@ export async function renderMusic(dir: string, request: MusicRequest, options: M
     // Every file with its record, or none; what they replace kept (ADR-0088).
     const outputs = [];
     for (const file of [...files, { path: recordPath, bytes: `${JSON.stringify(record, null, 2)}\n` }]) outputs.push({ path: await place(file.path), content: file.bytes });
-    await placeOutputs(dir, outputs, options.by);
+    await placeOutputs(dir, outputs, options.by, { rescue: true });
     return { record, recordPath };
   });
 }

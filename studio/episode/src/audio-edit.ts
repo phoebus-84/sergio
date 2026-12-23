@@ -387,7 +387,7 @@ export async function editAudio(dir: string, recipe: EditRecipe, options: { now?
     await placeOutputs(dir, [
       { path: recipe.output.path, temporary: outputPath }, { path: recordPath, content: `${JSON.stringify(record, null, 2)}\n` },
       { path: `${recipe.output.path}${PEAKS_SUFFIX}`, content: peaks },
-    ], options.by);
+    ], options.by, { rescue: true });
     return { record, recordPath };
   });
 }
