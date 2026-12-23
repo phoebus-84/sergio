@@ -43,8 +43,10 @@ export interface FileChangedData {
   to?: string;
   /** The file's revision once written, created, uploaded or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete and a folder, and for an upload before ADR-0084. */
   revision?: string;
-  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too. */
+  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too; and one that was there and could not be kept, which `notKept` says. */
   previous: string | null;
+  /** Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back. */
+  notKept?: true;
   /** Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept. */
   fromNothing?: true;
   /** The id of the kept content put back; only on `restored`. */

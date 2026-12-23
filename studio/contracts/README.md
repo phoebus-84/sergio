@@ -18,8 +18,9 @@ must write alike, which this package is where both the gateway and the agent
 can reach: the journal (`src/journal.mjs`), the spend ledger
 (`src/budget.mjs`), and a unit's files with their earlier contents
 (`src/file-history.mjs`, one call that keeps, writes and journals, on
-`src/file-place.mjs`, `src/file-locks.mjs` and `src/file-revisions.mjs`;
-ADR-0084).
+`src/file-place.mjs`, `src/file-locks.mjs` and `src/file-revisions.mjs`,
+ADR-0084; and `src/turn-files.mjs`, what the agent wrote by itself in a turn,
+ADR-0090).
 
 ## Schema families
 
@@ -125,6 +126,17 @@ engine at 0.14.0 or before (v0.8.0's: no `undo`), and theirs rejects this
 one's (a property they do not know); their readers also count every line that
 says `fromNothing` as malformed. A client pinned to an older contracts version
 must move to the engine's, together with the engine.
+
+What the agent writes by itself in a turn, with its harness's own tools, is in
+the same history (ADR-0090, contracts 0.18.0): `src/turn-files.mjs` takes a
+unit's baseline when a turn starts (`takeBaseline`) and, when it ends, says
+each file that is not as it was and keeps what it held (`reconcileTurn`). The
+gateway calls both. `src/file-history.mjs` asks it, at each change, to tell the
+agent's work from the change; a writer that does not go through
+`file-history.mjs` does so around what it does for a person (`settleTurns`,
+`noteTurns`). 0.18.0 adds `notKept` on a `file-changed` event: a file was there
+and its content was not kept. The schema is closed, so a reader at an earlier
+version counts a line that says it as malformed.
 
 ## A signed address of a library file
 
