@@ -170,6 +170,18 @@ using it.
 
 ### Films
 
+What informs the work and does not end up in it, at any level, an episode's or a film's:
+
+- `pva_add_research_source`, `pva_research_sources` — a page, a book, a film, an interview, a note,
+  written down with where it is and the words that matter. The engine has no web search: use your
+  harness's when it has one, and save what you rely on. If it has none, say so and ask the person.
+- `pva_citations` — a text cites a source as `[@id, p. 33]`; this checks it. Never put a citation in
+  words that are spoken.
+- `pva_search_reference_pictures`, `pva_save_reference_picture`, `pva_reference_pictures` — stills of
+  films to look at. `reference-only` means never material: footage, cuts, timelines and models refuse
+  it. Of the person's own file, ask them which it is; never set `free` for them, and never copy,
+  crop or re-encode a reference to get past a refusal.
+
 A request for a film, a short, a trailer, a music video, a documentary — one work,
 not an episode of a series — is a **film**, made with the film tools:
 

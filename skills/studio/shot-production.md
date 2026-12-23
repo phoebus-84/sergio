@@ -131,7 +131,10 @@ Rules that hold whatever the source:
   reserve, for any tool and its parameters, and spends nothing.
 - **Continuity comes from references.** When a model takes reference
   images, give it the character sheet and the previous shot's last frame
-  (`pva_cut_frame` on that shot's cut writes one).
+  (`pva_cut_frame` on that shot's cut writes one). A picture kept as
+  `reference-only` (`pva_reference_pictures`) is refused as a frame, as a
+  picture to edit and, for now, as a guide: say in the prompt what you take
+  from it.
 - **Still plus motion before video.** A still that is right, animated with
   a small move — by a video model, or by a `zoom` in the shot's cut — is
   cheaper and far more controllable than asking a video model for the

@@ -70,7 +70,7 @@ points at filed where the tools look for them:
 
 | section | says | its files |
 | --- | --- | --- |
-| Look | Aspect and frame, palette, light, lens character, grain, what the camera never does. If generated: the model and the words every prompt carries. If graded: the grade, as effects from `pva_cut_effects`. | `bible/`, `references/` |
+| Look | Aspect and frame, palette, light, lens character, grain, what the camera never does. If generated: the model and the words every prompt carries. If graded: the grade, as effects from `pva_cut_effects`. | `bible/`, `references/` (`pva_reference_pictures`: one that is `reference-only` is described in words, never given to a model or cut in) |
 | Characters | One entry each: who they are, what they look like in words a model can hold to, what they wear, how they speak. | `characters/<name>.md` and reference images |
 | Voices | Which voice speaks each character and the narration: a speaker or a clone from `pva_voices`, with the direction for the read. | `voices/` |
 | Locations | Each place: what it is, its light at each time of day, what is always in frame. | `locations/<name>.md` and reference images; for a place many shots return to, a 3D set in `locations/<name>/sets/` |

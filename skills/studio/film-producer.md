@@ -33,6 +33,7 @@ own pipeline, its own cut and its own renders (ADR-0050):
 library/<film>/                      the film       film.yaml      pipeline film-project
   bible/ characters/ locations/      what every scene and shot is held to
   references/ voices/ sources/ skills/
+  research/sources/                  what informs the film: a record each (pva_research_sources)
   footage/                           what was shot, recorded or bought (catalog.json)
   music/                             the score: composed as code, generated, licensed or supplied
   scenes/<scene>/                    a scene        scene.yaml     pipeline film-scene
@@ -101,8 +102,11 @@ of date — but it cannot make a shot's media or a scene's sound for you.
    preference the planning follows and says when it departs from, never a
    rule a shot is refused by.
 2. Put what the person gave you where it belongs before writing anything:
-   a script or notes under `sources/`, reference pictures under `references/`,
-   footage through `pva_ingest_footage` (the `footage-ingest` skill).
+   a script or notes under `sources/`; a link, a book, an interview as a
+   research source (`pva_add_research_source`, naming the file when it has
+   one); reference pictures with `pva_save_reference_picture`, asking the
+   person whether each is `reference-only` or theirs to use (a frame of
+   somebody's film is `reference-only`, with its title and credits); footage through `pva_ingest_footage` (the `footage-ingest` skill).
 3. Read the film's own skills (`pva_list_skills`): a film can carry its own
    procedures under `skills/`, as can a scene.
 4. Run the film's pipeline: `pva_run_pipeline` on `<film>/_/_`.
