@@ -430,6 +430,44 @@ it("a level's research changes nothing of an episode's making, of its record, no
   expect(again.createdFiles.map((file) => file.replace("/ebb/", "/neap/"))).toEqual(createdFiles);
 });
 
+// ── Beside the space a unit takes (ADR-0094) ────────────────────────────────
+
+it("an episode made here has its space measured and freed, what a killed making left is in none, and the series' journal says what went", async () => {
+  const s = await studio();
+  const person = { authorization: `Bearer ${s.operator}` };
+  const ask = async (method: "GET" | "PUT" | "POST", url: string, payload?: object) => {
+    const response = await s.gateway.app.inject({ method, url, headers: person, ...(payload ? { payload } : {}) });
+    expect(response.statusCode, `${url}: ${response.body}`).toBeLessThan(300);
+    return response.json();
+  };
+  await s.make({ title: "Spring" });
+  const fresh = await ask("GET", `${EPISODES}/spring/space`);
+  // Beside the episode, where a making is hidden: in no unit's space.
+  mkdirSync(s.dir(".neap.77.1.sergio-write"));
+  writeFileSync(join(s.dir(".neap.77.1.sergio-write"), "episode.json"), "x".repeat(10_000));
+  expect(await ask("GET", `${EPISODES}/spring/space`)).toEqual(fresh);
+
+  for (const content of ["one", "two", "three"]) await ask("PUT", `${EPISODES}/spring/file/notes.md`, { content });
+  const kept: SeriesJournal = await s.ask("journal", `${SERIES}/journal`);
+  // The second writing replaced "one": of the versions kept, the oldest.
+  const second = kept.entries.filter(({ event }) => event.type === "file-changed")[1]!;
+  expect(second).toMatchObject({ undo: { kind: "restore" }, noLongerKept: null });
+  expect(await ask("GET", `${EPISODES}/spring/space`)).not.toEqual(fresh);
+  // The space route on a clock forty days ahead, so that what is kept is old.
+  const { default: Fastify } = await import("fastify");
+  const { registerSpaceRoutes } = await import("../src/routes/space.js");
+  const ahead = Fastify();
+  cleanups.push(() => ahead.close());
+  ahead.decorateRequest("principal", "operator");
+  registerSpaceRoutes(ahead, { root: s.root, now: () => Date.now() + 40 * 24 * 60 * 60_000 });
+  const dropped = await ahead.inject({ method: "POST", url: `${EPISODES}/spring/space/free`, payload: { dryRun: false, keepLast: 1 } });
+  expect(dropped.statusCode, dropped.body).toBe(200);
+  const freed: SeriesJournal = await s.ask("journal", `${SERIES}/journal`);
+  expect(freed.entries[0]!.event.type).toBe("space-freed");
+  const { undo, noLongerKept } = freed.entries.find(({ event }) => event.id === second.event.id)!;
+  expect([undo, noLongerKept]).toEqual([null, { id: (second.undo as { body: { id: string } }).body.id, droppedAt: expect.any(String) }]);
+});
+
 // ── What waits for a person ─────────────────────────────────────────────────
 
 const PIPELINE = `pipeline:
