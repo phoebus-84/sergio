@@ -182,7 +182,8 @@ What follows from it, in `packages/reference-stills/src/film-grab.ts`:
   failed, so that at the site it can only be longer; whoever uses the package can only make it
   slower. It is one for a process: two processes each keep their own.
 - **What it answers is a stranger's.** A search and a page are asked of `film-grab.com` alone, over
-  https, at every redirect, as a picture is; no more than 4 MB of an answer is read, where the
+  https, at every redirect, as a picture is, and only where that name leads to a public address
+  ([ADR-0100](0100-what-the-archives-are-asked-goes-only-where-the-provider-says.md)); no more than 4 MB of an answer is read, where the
   largest seen is under 1 MB; a title or a name is given with no markup and no control character;
   and a page made to be slow to read is not.
 - **It is not searched by `words`**, and the answer says they were not looked at.

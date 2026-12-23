@@ -1,11 +1,13 @@
 // film-grab.com, on what it answered when it was read (fixtures/film-grab):
 // nothing here asks the site.
 
+import { createServer, type AddressInfo } from "node:net";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createStills, filmGrab, PROVIDERS, type StillsQuery } from "../src/index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGuardedFetch } from "@av/public-fetch";
+import { createStills, filmGrab, PROVIDERS, type StillsProvider, type StillsQuery } from "../src/index.js";
 import { filmGrabFetch, recordedFilmGrab } from "../src/testing.js";
 
 let dir: string;
@@ -194,6 +196,59 @@ describe("a page of film-grab that is not what it should be", () => {
     for (const piece of ["<", "<a ", "<a >", "<a ><div >", "<img ", "<a href=\"", " ", "<br ", "</p", "&", "&lt;", "Director ", "Director: ", "<a data-image-id=\"1\" "]) {
       expect(await cost(fill(piece)) / quiet, piece).toBeLessThan(60);
       expect(await cost(honest, fill(piece)) / quiet, `a title of ${piece}`).toBeLessThan(60);
+    }
+  });
+});
+
+describe("a request to film-grab at an address that is not public", () => {
+  /** A place on this machine that counts who connects to it, and a `fetch` that finds film-grab.com there. */
+  async function here(refused?: readonly string[]) {
+    let connected = 0;
+    const server = createServer((socket) => { connected++; socket.on("error", () => undefined); socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n[]"); });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    const lookup = ((_name: string, _options: unknown, done: (error: null, found: { address: string; family: number }[]) => void) => done(null, [{ address: "127.0.0.1", family: 4 }])) as never;
+    const guarded = createGuardedFetch({ lookup, ...(refused ? { refused } : {}) });
+    const fetch = ((url: string, init?: RequestInit) => guarded(url.replace("https://film-grab.com/", `http://film-grab.com:${(server.address() as AddressInfo).port}/`), init)) as typeof globalThis.fetch;
+    return { fetch, connected: () => connected, close: () => server.close() };
+  }
+  const id = `6-${/data-image-id="(\d+)"/.exec((recordedFilmGrab("film") as { content: { rendered: string } }).content.rendered)![1]}`;
+  const refusal = { code: "host-refused", message: expect.stringMatching(/not at a public address/) };
+
+  it("is refused where its name leads, for a search, a film's page and a picture, and nothing is connected to", async () => {
+    const place = await here();
+    const open = await here([]);
+    try {
+      expect((await clocked(place.fetch).stills.search({ film: "x" })).errors).toEqual([{ provider: "film-grab", message: refusal.message }]);
+      await expect(clocked(place.fetch).stills.save("film-grab", id, { dir, name: "a" })).rejects.toMatchObject(refusal);
+      const picture = ((url: string, init?: RequestInit) => (url.includes("/wp-json/") ? filmGrabFetch(asked)(url, init) : place.fetch(url, init))) as typeof fetch;
+      await expect(clocked(picture).stills.save("film-grab", id, { dir, name: "a" })).rejects.toMatchObject(refusal);
+      expect(asked).toHaveLength(1);
+      expect(place.connected()).toBe(0);
+      expect(readdirSync(dir)).toEqual([]);
+      // The place is there: who may connect to this machine does.
+      expect((await clocked(open.fetch).stills.search({ film: "x" })).errors).toEqual([]);
+      expect(open.connected()).toBe(1);
+    } finally {
+      place.close();
+      open.close();
+    }
+  });
+
+  it("is refused by the fetch a provider is asked with when none is given, by a name and as numbers", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error("the process's own fetch was asked"); });
+    try {
+      for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+        const moved: StillsProvider = {
+          ...filmGrab, site: `https://${host}`, hosts: [host], downloadHosts: [host],
+          search: async (_query, _options, http) => { await http.json(`https://${host}/wp-json/wp/v2/posts`); return { stills: [] }; },
+          item: async () => ({ provider: "film-grab", id, film: { title: "X" }, pageUrl: "https://film-grab.com/x", imageUrl: `https://${host}/a.jpg` }),
+        };
+        const stills = createStills({ userAgent: "test/1", registry: [moved], sleep: async () => undefined, now: (() => { let time = 0; return () => (time += 1000); })() });
+        expect((await stills.search({ film: "x" })).errors, host).toEqual([{ provider: "film-grab", message: refusal.message }]);
+        await expect(stills.save("film-grab", id, { dir, name: "a" }), host).rejects.toMatchObject(refusal);
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

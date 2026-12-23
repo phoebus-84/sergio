@@ -6,6 +6,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ArchiveError, createHttp, extensionOf, imageSize, type HttpOptions } from "@av/archive-media";
+import { guardedFetch } from "@av/public-fetch";
 import { filmGrab } from "./film-grab.js";
 import { QUERY_FIELDS, type QueryField, type Still, type StillsHttp, type StillsProvider, type StillsQuery } from "./types.js";
 
@@ -80,7 +81,7 @@ const paces = new WeakMap<() => number, Map<string, Pace>>();
  * asked of its site is asked one at a time (`inTurn`), and each request that
  * leaves, a retry, a redirect and a picture among them (`fetch`), waits from
  * when the one before was answered: when it was only asked for, it may still
- * have been waiting for its connection.
+ * have been waiting for its connection. It connects only to public addresses.
  */
 function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now = monotonic, sleep = delay }: HttpOptions) {
   const sites = paces.get(now) ?? new Map<string, Pace>();
@@ -94,7 +95,7 @@ function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now =
     fetch: (async (input, init) => {
       await wait();
       try {
-        return await (send ?? fetch)(input, init);
+        return await (send ?? guardedFetch)(input, init);
       } finally {
         pace.last = now();
       }
