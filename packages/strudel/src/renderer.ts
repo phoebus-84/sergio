@@ -16,6 +16,7 @@ import type { Browser, BrowserContext, JSHandle, Route } from "playwright-core";
 import { findChrome, type ChromeSearch } from "./chrome.js";
 import { StrudelError } from "./errors.js";
 import { IGNORED_CONTROLS, ignoredControlHint } from "./ignored-controls.js";
+import { fetchForPiece } from "./network.js";
 import type { BuiltinSound, InspectOptions, Inspection, PartSummary, PieceOptions, Problem, RenderOptions, Rendering, Request } from "./types.js";
 
 const ORIGIN = "https://strudel.local";
@@ -144,6 +145,7 @@ function queryHint(message: string): string {
 function requestProblems(requests: Request[]): Problem[] {
   return requests.flatMap((request): Problem[] => {
     if (request.outcome === "blocked") return [{ level: "error", code: "blocked-request", message: `${request.url} was not fetched: the network is off. Keep the samples in the workspace and load them by relative path, or allow the network` }];
+    if (request.outcome === "refused") return [{ level: "error", code: "refused-request", message: `${request.url} was not fetched: ${request.reason}` }];
     if (request.outcome === "missing") return [{ level: "error", code: "missing-file", message: `${request.path ?? request.url} is not an audio file the piece can load` }];
     return [];
   });
@@ -172,10 +174,15 @@ class Session {
             requests.push({ url: url.href, outcome: "blocked" });
             return await route.abort("blockedbyclient");
           }
-          const response = await route.fetch();
-          const body = await response.body();
-          requests.push({ url: url.href, outcome: response.ok() ? "fetched" : "missing", bytes: body.length, sha256: sha256(body) });
-          return await route.fulfill({ response, body });
+          const asked = route.request();
+          const answer = await fetchForPiece({ url: url.href, method: asked.method(), headers: asked.headers(), body: asked.postDataBuffer() }).catch((error: Error & { cause?: Error }) => error);
+          if (answer instanceof Error) {
+            requests.push({ url: url.href, outcome: "refused", reason: answer.cause instanceof Error ? `${answer.message}: ${answer.cause.message}` : answer.message });
+            return await route.abort("failed");
+          }
+          const { ok, ...given } = answer;
+          requests.push({ url: url.href, outcome: ok ? "fetched" : "missing", bytes: given.body.length, sha256: sha256(given.body) });
+          return await route.fulfill(given);
         }
         const path = decodeURIComponent(url.pathname);
         if (path === "/") return await route.fulfill({ contentType: "text/html", body: "<!doctype html><meta charset=\"utf-8\"><title>strudel</title><body></body>" });

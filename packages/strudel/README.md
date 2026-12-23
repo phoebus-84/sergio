@@ -81,8 +81,9 @@ them before writing PCM).
 - **Samples**: with `files: dir`, a piece may load the audio files under that
   directory by relative path — `samples({ rain: 'assets/rain.wav' })`, in
   single quotes: double quotes make a pattern. Nothing else is served. The
-  network is off unless `network: true`. Every request is in `requests`, with
-  the hash of what answered it.
+  network is off unless `network: true`; then an address is asked over https,
+  at a public address, up to 256 MiB, and one that is not is `refused`. Every
+  request is in `requests`, with the hash of what answered it.
 
 The render is not Strudel's own export, which triggers every event before
 rendering starts. Here the offline context is stepped every 10 ms: ducking,

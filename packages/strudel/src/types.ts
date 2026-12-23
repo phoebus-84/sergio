@@ -12,7 +12,7 @@ export interface Problem {
     | "unknown-part"
     | "ignored-control"
     | "orbit-conflict"
-    | "blocked-request"
+    | "blocked-request" | "refused-request"
     | "missing-file"
     | "render"
     | "dense";
@@ -74,7 +74,9 @@ export interface Request {
   url: string;
   /** Relative to `files`, for a file of the workspace. */
   path?: string;
-  outcome: "served" | "fetched" | "blocked" | "missing";
+  /** `refused`: the network was allowed, and this could not be asked, or not read; `reason` says why. */
+  outcome: "served" | "fetched" | "blocked" | "missing" | "refused";
+  reason?: string;
   bytes?: number;
   sha256?: string;
 }
