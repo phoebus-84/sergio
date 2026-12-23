@@ -27,5 +27,13 @@
   {"name": "limits held in a place there is not", "definition": "ModelProfile", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/inputs/1/limitsAt", "value": ["the-moon"]}]},
   {"name": "a model not found, on no day", "definition": "ModelProfile", "base": 6, "code": "required", "patch": [{"op": "remove", "path": "/notFound/on"}]},
   {"name": "an estimate that is none", "definition": "ModelProfile", "base": 4, "code": "const", "patch": [{"op": "replace", "path": "/price/estimate", "value": false}]},
-  {"name": "a file by its place on the machine", "definition": "ModelList", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/unusable/0/file", "value": "/home/x/broken.json"}]}
+  {"name": "a file by its place on the machine", "definition": "ModelList", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/unusable/0/file", "value": "/home/x/broken.json"}]},
+  {"name": "a kind of work of no capability", "definition": "ModelRole", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/capability", "value": "video.imagine"}]},
+  {"name": "work that gives nothing", "definition": "ModelRole", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/gives", "value": []}]},
+  {"name": "work that makes nothing", "definition": "ModelRole", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/makes", "value": []}]},
+  {"name": "work for one kind of unit", "definition": "ModelRole", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/unit", "value": "shot"}]},
+  {"name": "work that names its model", "definition": "ModelRole", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/model", "value": "fal:owner/clip"}]},
+  {"name": "a model said to do work the list has not", "definition": "ModelList", "base": 0, "code": "no-role", "patch": [{"op": "replace", "path": "/models/1/roles", "value": ["something-else"]}]},
+  {"name": "a list with no word on the kinds of work", "definition": "ModelList", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/roles"}]},
+  {"name": "a kind of work asked that is none", "definition": "ModelQuery", "base": 2, "code": "no-role", "patch": [{"op": "replace", "path": "/role", "value": "something-else"}]}
 ]

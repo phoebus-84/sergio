@@ -41,10 +41,16 @@ import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
 export const MOTION_TOOL = "pva_generate_motion";
+/** What the tool asks a model for (ADR-0092). */
+export const MOTION_ROLES: ToolRoles = {
+  asks: { "from a sentence": { role: "motion-from-words" } },
+  besides: { rigPath: "the rig the motion is carried to, here, once it is made" },
+};
 export const STOCK_CLIPS_TOOL = "pva_stock_clips";
 
 /** The catalogue as lines: an id, what the clip is, how long, whether it comes round. */

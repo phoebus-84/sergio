@@ -1,0 +1,165 @@
+{
+  "kinds": {
+    "still-from-prompt": 5,
+    "still-from-references": 1,
+    "picture-edited": 1,
+    "clip-from-prompt": 4,
+    "clip-from-first-frame": 5,
+    "clip-between-frames": 4,
+    "picture-that-speaks": 1,
+    "speech-from-text": 7,
+    "speech-like-a-sample": 2,
+    "speech-like-a-transcribed-sample": 6,
+    "speech-in-a-described-voice": 3,
+    "words-timed": 1,
+    "voice-isolated": 1,
+    "music-from-words": 1,
+    "model-from-picture": 1,
+    "rig-for-a-model": 2,
+    "motion-from-words": 1,
+    "place-posed": 1,
+    "place-as-splat": 2,
+    "place-as-mesh": 1,
+    "place-seen": 1
+  },
+  "models": {
+    "fal:fal-ai/flux/dev@v1": [
+      "still-from-prompt"
+    ],
+    "fal:fal-ai/flux/fill@v1": [],
+    "fal:fal-ai/nano-banana-pro@v1": [
+      "still-from-prompt"
+    ],
+    "fal:blackforestlabs/flux-3-max/text-to-video@v1": [
+      "clip-from-prompt"
+    ],
+    "fal:blackforestlabs/flux-3-max/image-to-video@v1": [
+      "clip-from-first-frame",
+      "clip-between-frames"
+    ],
+    "fal:minimax/h3/text-to-video@v1": [
+      "clip-from-prompt"
+    ],
+    "fal:minimax/h3/image-to-video@v1": [
+      "clip-from-first-frame",
+      "clip-between-frames"
+    ],
+    "fal:minimax/h3-max-turbo/image-to-video@v1": [
+      "clip-from-first-frame",
+      "clip-between-frames"
+    ],
+    "fal:minimax/h3/reference-to-video@v1": [
+      "clip-from-prompt"
+    ],
+    "fal:minimax/h3-max/lip-sync/image-to-video@v1": [
+      "picture-that-speaks"
+    ],
+    "fal:wan/v2.2-a14b/image-to-video/turbo@v1": [
+      "clip-from-first-frame",
+      "clip-between-frames"
+    ],
+    "fal:tripo3d/h3.1/image-to-3d@v1": [
+      "model-from-picture"
+    ],
+    "fal:hyper3d/rigging@v1": [
+      "rig-for-a-model"
+    ],
+    "fal:meshy/rigging@v1": [
+      "rig-for-a-model"
+    ],
+    "fal:fal-ai/hunyuan-motion@v1": [
+      "motion-from-words"
+    ],
+    "comfyui:ace-step-v1-music": [
+      "music-from-words"
+    ],
+    "comfyui:flux2-klein-edit": [
+      "picture-edited"
+    ],
+    "comfyui:wan22-ti2v-5b": [
+      "clip-from-prompt",
+      "clip-from-first-frame"
+    ],
+    "comfyui:z-image-turbo": [
+      "still-from-prompt"
+    ],
+    "comfyui:speech/speaker": [
+      "speech-from-text"
+    ],
+    "comfyui:speech/clone": [
+      "speech-like-a-sample",
+      "speech-like-a-transcribed-sample"
+    ],
+    "comfyui:speech/saved-voice": [
+      "speech-from-text"
+    ],
+    "comfyui:speech/clean-clone": [
+      "speech-like-a-sample",
+      "speech-like-a-transcribed-sample"
+    ],
+    "comfyui:speech/clean": [
+      "voice-isolated"
+    ],
+    "comfyui:speech/design": [
+      "speech-in-a-described-voice"
+    ],
+    "codex:gpt-6.1-sol": [
+      "still-from-prompt",
+      "still-from-references"
+    ],
+    "local:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit": [
+      "speech-from-text"
+    ],
+    "local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit": [
+      "speech-from-text"
+    ],
+    "local:mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit": [
+      "speech-like-a-transcribed-sample"
+    ],
+    "local:mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit": [
+      "speech-like-a-transcribed-sample"
+    ],
+    "local:mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit": [
+      "speech-in-a-described-voice"
+    ],
+    "local:Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice": [
+      "speech-from-text"
+    ],
+    "local:Qwen/Qwen3-TTS-12Hz-0.6B-Base": [
+      "speech-like-a-transcribed-sample"
+    ],
+    "local:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice": [
+      "speech-from-text"
+    ],
+    "local:Qwen/Qwen3-TTS-12Hz-1.7B-Base": [
+      "speech-like-a-transcribed-sample"
+    ],
+    "local:Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign": [
+      "speech-in-a-described-voice"
+    ],
+    "elevenlabs:text-to-speech": [
+      "speech-from-text"
+    ],
+    "elevenlabs:forced-alignment": [
+      "words-timed"
+    ],
+    "atlas:images2PosedRGBD": [
+      "place-posed"
+    ],
+    "atlas:posedImages2Splats.draft": [
+      "place-as-splat"
+    ],
+    "atlas:posedImages2Splats.refined": [
+      "place-as-splat"
+    ],
+    "atlas:splats2Mesh": [
+      "place-as-mesh"
+    ],
+    "atlas:atlasGenerate.perView": [
+      "place-seen"
+    ],
+    "atlas:atlasTextToImage": [
+      "still-from-prompt"
+    ]
+  }
+}

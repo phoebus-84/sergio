@@ -69,7 +69,10 @@ has never seen the graph can run it:
   `boolean`, `choice` (with `options`), `seed` (picked at random when absent,
   and returned), `model` (a file a loader reads), or a file: `image`,
   `audio`, `video`, uploaded to the server's input folder under its
-  content's hash, its name filled in.
+  content's hash, its name filled in. A text or a file may say its `role`:
+  what it is for (`first-frame`, `source`, `voice-sample`…: `INPUT_ROLES`).
+  Without one, whoever asks for a clip from a first frame is not offered a
+  workflow that takes a picture.
 - **outputs**: node id → `image`, `video` or `audio`. Every file the node
   saved is downloaded, whatever key the server lists it under.
 - **requires**: `models` names a loader node's input; the file is the value

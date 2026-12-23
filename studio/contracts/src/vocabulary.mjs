@@ -12,6 +12,11 @@ export const CAPABILITIES = Object.freeze([
   "speech.synthesize",
   // Word timing from audio and the text it says (avg-8hs.2): forced alignment.
   "speech.align",
+  // A voice taken out of a recording, without the music and the noise round it.
+  "speech.isolate",
+  // Music made by a model from words (ADR-0055). Music written as code is not
+  // this: it is rendered, and no model answers.
+  "music.generate",
   "graphics.render",
   // Motion graphics rendered frame-accurately, as distinct from a still
   // graphic: a different provider, different outputs, and a stage should be

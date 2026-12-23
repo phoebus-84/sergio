@@ -30,8 +30,8 @@ pipeline it was not tried in. Three layers do that:
 
 1. **Profile**: what a model is. What it takes and makes, what it costs, where
    it runs. This record.
-2. **Role**: what a stage needs, as a shape a profile satisfies or does not.
-   Next.
+2. **Role**: what a stage needs, as a shape a profile satisfies or does not:
+   [ADR-0092](0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md).
 3. **Proven pairing**: this profile, in this pipeline's stage, was tried, and
    here is the evidence. Next, and then the how-to.
 
