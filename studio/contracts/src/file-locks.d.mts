@@ -19,6 +19,8 @@ export declare class FilesBusyError extends Error {
 export interface HeldLocks {
   /** Throws FilesBusyError when the locks are no longer held, by the lock files or by this process's own clock: asked just before what changes a file. */
   check(): Promise<void>;
+  /** The same of the lock of one key, with nothing of this process's between it and what is done next: for a line appended at once. */
+  checkNow(key?: string): void;
   /** Whether the locks are no longer held. */
   lost(): Promise<boolean>;
 }

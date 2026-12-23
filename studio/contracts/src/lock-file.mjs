@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 /** How long a lock holds from when it was taken, or last renewed. */
@@ -30,6 +31,15 @@ export async function readLock(file) {
   } catch (error) {
     if (error.code === "ENOENT") return null;
     return { token: null, resource: null, until: NaN };
+  }
+}
+
+/** `readLock`, with nothing of this process's between it and what is done next: for the last look before a change made at once. */
+export function readLockNow(file) {
+  try {
+    return parseLock(readFileSync(file, "utf-8"));
+  } catch {
+    return null;
   }
 }
 

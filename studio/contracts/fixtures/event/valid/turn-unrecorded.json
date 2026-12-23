@@ -1,0 +1,19 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000009",
+  "episodeRef": {
+    "channel": "lighthouse",
+    "series": "010-shore",
+    "episode": "020-close"
+  },
+  "at": "2026-12-15T10:03:00.000Z",
+  "actor": "gateway",
+  "type": "turn-unrecorded",
+  "correlationId": "turn_01KCAW2Q000000000000000001",
+  "data": {
+    "scope": "turn",
+    "reason": "The note of the unit's files taken when the turn began is gone.",
+    "origin": "agent"
+  }
+}

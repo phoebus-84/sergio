@@ -42,7 +42,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { LOCKS_DIR } from "./engine-records.mjs";
-import { LOCK_TTL_MS, readLock, reclaimLock, releaseLock, renewLock, takeLock } from "./lock-file.mjs";
+import { LOCK_TTL_MS, readLock, readLockNow, reclaimLock, releaseLock, renewLock, takeLock } from "./lock-file.mjs";
 
 /** The changes asked and not yet ended, in the order they were asked. */
 const asked = [];
@@ -98,6 +98,8 @@ export class FilesBusyError extends Error {
     this.code = "FILE_BUSY";
   }
 }
+
+const LOST = "The file's lock was lost while it was being changed, and another process may be changing it: nothing was changed, try again";
 
 /** What a lock's file is called: its key is a path, which can be longer than a name may be. */
 const lockName = (key) => `${createHash("sha256").update(key).digest("hex")}.lock`;
@@ -205,8 +207,20 @@ class HeldLocks {
 
   /** Throws FilesBusyError when the locks are no longer held: asked just before what changes a file. */
   async check() {
-    if (await this.lost()) {
-      throw new FilesBusyError("The file's lock was lost while it was being changed, and another process may be changing it: nothing was changed, try again");
+    if (await this.lost()) throw new FilesBusyError(LOST);
+  }
+
+  /**
+   * The same of the lock of one key (or of every one, when none is its own),
+   * at once: for a change made in the same breath, a line appended, which
+   * nothing after could stop. What is left is a process stopped between two
+   * of its system calls.
+   */
+  checkNow(key) {
+    const own = this.locks.filter((lock) => lock.resource === key);
+    if (this.ranOut() || (own.length > 0 ? own : this.locks).some((lock) => readLockNow(lock.file)?.token !== lock.token)) {
+      this.gone = true;
+      throw new FilesBusyError(LOST);
     }
   }
 }

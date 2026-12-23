@@ -25,7 +25,8 @@ export type JournalEventType =
   | "cut-changed"
   | "file-changed"
   | "manifest-changed"
-  | "tool-run";
+  | "tool-run"
+  | "turn-unrecorded";
 
 export interface EpisodeRef {
   channel: string;

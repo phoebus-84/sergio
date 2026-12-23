@@ -113,6 +113,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "manifest-changed",
   // A tool a person ran through the gateway, once it ended (ADR-0085).
   "tool-run",
+  // What an agent wrote by itself in a turn that could not be recorded (ADR-0090).
+  "turn-unrecorded",
 ]);
 
 /**
@@ -162,6 +164,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "file-changed": ["change", "path", "kind", "previous", "origin"],
   "manifest-changed": ["document", "keys", "origin"],
   "tool-run": ["tool", "origin", "outcome", "correlationId", "params"],
+  "turn-unrecorded": ["scope", "reason", "origin"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */

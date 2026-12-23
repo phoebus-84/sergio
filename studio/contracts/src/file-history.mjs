@@ -450,7 +450,7 @@ export async function writeFiles(history, files) {
         ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
         path: place.key, kind: "file", revision,
       });
-      await changed(revision);
+      await changed();
       written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
     }
     return { outcome: "written", files: written };
@@ -491,7 +491,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     const previous = await recordRevision(place.store, place.real, "restore");
     if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null }, held))) return { outcome: "not-a-file", path: named };
     await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
-    await changed(revision);
+    await changed();
     return { outcome: "restored", path: named, key: place.key, previous };
   });
 }
@@ -545,7 +545,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
       // Deleting an episode's artifacts by accident is not recoverable from here.
       const entries = (await fs.readdir(place.real)).length;
       if (entries > 0 && !recursive) return { outcome: "not-empty", path: named, entries };
-      const changed = await besideTurns(history, held, [place.real]);
+      const changed = await besideTurns(history, held, [place.real], { tree: true });
       const remove = await takeAway(history, levelDir, held, place.real);
       await say(history, { change: "deleted", path: place.key, kind: "directory", previous: null });
       await changed();
@@ -699,7 +699,7 @@ export async function moveFile(history, { from: source, to: destination, namedFr
 
     await fs.mkdir(path.dirname(to), { recursive: true });
     const directory = stat.isDirectory();
-    const changed = await besideTurns(history, held, [await entryPathOf(from), await entryPathOf(to)]);
+    const changed = await besideTurns(history, held, [await entryPathOf(from), await entryPathOf(to)], { tree: directory });
     if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat);
     else {
       await held.check();

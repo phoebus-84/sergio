@@ -112,6 +112,10 @@ export declare function inUnitJournal(root: string, absolute: string): boolean;
 export declare function placeIn(root: string, levelDir: string, target: string, options?: {
   folds?: boolean;
 }): Promise<FilePlace | null>;
+/** The same of a path that is not followed: `real` is where it is, a link itself included. */
+export declare function placeAt(root: string, levelDir: string, real: string, options?: {
+  folds?: boolean;
+}): Promise<FilePlace | null>;
 /**
  * The one key of a path's entry itself, for a change that takes the entry
  * and not what it leads to (a move, a delete of a link): its folders' links
