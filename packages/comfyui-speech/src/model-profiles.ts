@@ -5,7 +5,7 @@
 // reader's, who holds this to its own type.
 
 import { DEFAULT_NODE_SETTINGS } from "./config.js";
-import { DEFAULT_REFERENCE_SECONDS, DEFAULT_SAMPLING, MAX_VOICE_DESCRIPTION, QWEN_NODE_LANGUAGES, QWEN_NODE_SPEAKERS } from "./speech.js";
+import { DEFAULT_REFERENCE_SECONDS, DEFAULT_SAMPLING, MAX_VOICE_DESCRIPTION, QWEN_NODE_LANGUAGES, QWEN_NODE_SPEAKERS, SAMPLING_LIMITS } from "./speech.js";
 import { loadWorkflow, WORKFLOW_NAMES, type WorkflowName } from "./workflows.js";
 
 interface Input { name: string; kind: "text" | "audio"; required: boolean; role?: "source" | "voice-sample"; description: string }
@@ -19,8 +19,8 @@ const REFERENCE: readonly Input[] = [
 const SPEECH: Settings = {
   language: { type: "string", enum: [...QWEN_NODE_LANGUAGES], default: "Auto" },
   seed: { type: "integer", minimum: 0, description: "Omitted: a random one, returned." },
-  temperature: { type: "number", minimum: 0.1, maximum: 2, default: DEFAULT_SAMPLING.temperature },
-  repetitionPenalty: { type: "number", minimum: 1, maximum: 2, default: DEFAULT_SAMPLING.repetitionPenalty },
+  temperature: { type: "number", minimum: SAMPLING_LIMITS.temperature.min, maximum: SAMPLING_LIMITS.temperature.max, default: DEFAULT_SAMPLING.temperature },
+  repetitionPenalty: { type: "number", minimum: SAMPLING_LIMITS.repetitionPenalty.min, maximum: SAMPLING_LIMITS.repetitionPenalty.max, default: DEFAULT_SAMPLING.repetitionPenalty },
   device: { type: "string", default: DEFAULT_NODE_SETTINGS.device },
   precision: { type: "string", default: DEFAULT_NODE_SETTINGS.precision },
   attention: { type: "string", default: DEFAULT_NODE_SETTINGS.attention },
