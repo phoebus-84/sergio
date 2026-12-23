@@ -204,6 +204,7 @@ export class ToolRuns {
     const { ref, run, controller } = held;
     const said = <T>(value: T): T => withoutLibraryPlace(value, root);
     let lastSaid = 0;
+    let over = false;
     // The files it changes, in the unit and in the others it goes through, as it changes them.
     const changed = new Set<string>();
     // What it made and could not put there, where the engine keeps it.
@@ -217,7 +218,7 @@ export class ToolRuns {
         context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); } },
         onUpdate: (update) => {
           // A tool that goes on talking after it ended says nothing of the run any more.
-          if (run.state !== "running") return;
+          if (over) return;
           const now = Date.now();
           const text = said(update.text);
           const details = update.details !== undefined ? said(asJson(update.details)) : undefined;
@@ -251,27 +252,33 @@ export class ToolRuns {
       failed = true;
     }
 
-    run.endedAt = new Date().toISOString();
-    run.result = boundedResult(run, result);
     // `cancelled` is what became of the run, not what was asked: a tool that
     // gave its result all the same completed, and its files are there; one
     // that broke for another reason failed, and says a stop had been asked.
     const outcome = !failed ? "completed" as const : stopped ? "cancelled" as const : "failed" as const;
-    run.state = outcome;
+    let error: string | null = null;
     if (failed) {
       const words = wordsOf(result.content) || (outcome === "cancelled" ? "stopped" : "the tool failed and did not say why");
-      run.error = words.length > MAX_SIZE.error ? shortened(words, MAX_SIZE.error) : words;
-      if (outcome === "failed") log.warn(`${run.tool} on ${run.unit} (${run.id}) failed: ${run.error}`);
+      error = words.length > MAX_SIZE.error ? shortened(words, MAX_SIZE.error) : words;
+      if (outcome === "failed") log.warn(`${run.tool} on ${run.unit} (${run.id}) failed: ${error}`);
     }
-    this.forgetOldest();
 
+    // Its line first: whoever reads that a run has ended finds it in the
+    // journal. Until then it is running, though nothing it says is taken any more.
+    over = true;
+    const endedAt = new Date().toISOString();
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(run.error !== null ? { error: run.error } : {}),
+      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : {}),
         files: changed.size, ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
         ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
     }, log, run.id);
+    run.result = boundedResult(run, result);
+    run.error = error;
+    run.endedAt = endedAt;
+    run.state = outcome;
+    this.forgetOldest();
     const end = { origin: run.origin, startedAt: run.startedAt, endedAt: run.endedAt };
     if (outcome === "completed") this.say("tool-run.completed", run, end);
     else this.say("tool-run.failed", run, { ...end, state: outcome, error: run.error, cancelRequestedAt: run.cancelRequestedAt });

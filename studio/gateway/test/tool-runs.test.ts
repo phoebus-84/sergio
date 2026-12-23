@@ -3,7 +3,8 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fsp, { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -308,6 +309,44 @@ describe("what is kept", () => {
     expect((await gateway.app.inject({ method: "GET", url: `/library/${data.recovered[0]}`, headers: operator })).statusCode).toBe(404);
     expect(readdirSync(join(dir, "out"))).toEqual([]);
     rmSync(join(at, "linked"));
+  });
+
+  it("a run reads as running until its line is in the journal, whoever asks and whenever", async () => {
+    const { body } = await run(EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "held" });
+    // Asked over and over from its start: the first answer that says it has ended finds its line.
+    let state = "running";
+    while (state === "running") {
+      state = (await ask("GET", `${EPISODE}/tool-runs/${body.id}`)).body.state;
+      if (state === "running") await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(lineOf(body.id, ...EP)).toHaveLength(1);
+  });
+
+  it("while its line is being written it is still running, takes nothing more, and no other run of its tool starts", async () => {
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    let reached!: () => void;
+    const writing = new Promise<void>((resolve) => { reached = resolve; });
+    const real = fsp.appendFile;
+    const open = fsp.open;
+    const isJournal = (at: unknown) => String(at).endsWith("events.jsonl");
+    fsp.appendFile = (async (at: string, ...rest: unknown[]) => { if (isJournal(at)) { reached(); await held; } return (real as any)(at, ...rest); }) as typeof fsp.appendFile;
+    fsp.open = (async (at: string, flags: string, ...rest: unknown[]) => { if (isJournal(at) && /[aw+]/.test(String(flags))) { reached(); await held; } return (open as any)(at, flags, ...rest); }) as typeof fsp.open;
+    syncBuiltinESMExports();
+    try {
+      const { body } = await run(EPISODE, "pva_edit_audio");
+      await writing;
+      const during = (await ask("GET", `${EPISODE}/tool-runs/${body.id}`)).body;
+      expect([during.state, during.endedAt, during.error, lineOf(body.id, ...EP)]).toEqual(["running", null, null, []]);
+      expect((await run(EPISODE, "pva_edit_audio")).status).toBe(409);
+      letGo();
+      expect(await ended(EPISODE, body.id)).toMatchObject({ state: "failed", error: "no recipe in kitchen" });
+      expect(lineOf(body.id, ...EP)).toHaveLength(1);
+    } finally {
+      letGo();
+      Object.assign(fsp, { appendFile: real, open });
+      syncBuiltinESMExports();
+    }
   });
 
   it("the line says how many files the run changed, and names those a run that failed leaves", async () => {
