@@ -14,7 +14,6 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { TEXT_READ_LIMIT, registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
 import { FILE_BODY_LIMIT, registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
-import { MAX_SNAPSHOT_BYTES } from "../src/routes/revisions.js";
 import { TEXT_LIMIT } from "../src/lib/text-limit.js";
 
 const LIMIT = 1024;
@@ -97,10 +96,9 @@ describe("a text read through file/* (#234)", () => {
     expect(unknown.statusCode).toBe(404);
   });
 
-  it("has one limit for a text, 8 MiB, read, kept and written, and a body that holds it escaped", () => {
+  it("has one limit for a text, 8 MiB, read and written, and a body that holds it escaped", () => {
     expect(TEXT_LIMIT).toBe(8 * 1024 * 1024);
     expect(TEXT_READ_LIMIT).toBe(TEXT_LIMIT);
-    expect(MAX_SNAPSHOT_BYTES).toBe(TEXT_LIMIT);
     expect(FILE_BODY_LIMIT).toBe(2 * TEXT_LIMIT);
   });
 

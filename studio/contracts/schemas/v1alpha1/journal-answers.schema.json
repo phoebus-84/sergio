@@ -43,11 +43,12 @@
     "UnitJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "events", "earlier", "malformed"],
+      "required": ["unit", "events", "undo", "earlier", "malformed"],
       "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
+        "undo": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }] }, "description": "For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084)." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
       }
@@ -91,6 +92,18 @@
         }
       }
     },
+    "DeleteFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "method", "path", "body"],
+      "description": "Take a file away again that the entry put back where nothing was (the undo of a delete, undone; ADR-0084): the delete of the unit's level, guarded by the revision the entry left (refused 409 when the file moved on). The delete keeps the file, so its own entry's undo brings it back. The request is whole in its path: `body` is null, and none is sent.",
+      "properties": {
+        "kind": { "const": "delete" },
+        "method": { "const": "DELETE" },
+        "path": { "type": "string", "pattern": "^/api/channels/[^/]+/series/[^/]+/episodes/[^/]+/files\\?path=[^&]+&expectedRevision=[0-9a-f]{16}$" },
+        "body": { "type": "null" }
+      }
+    },
     "SelectTake": {
       "type": "object",
       "additionalProperties": false,
@@ -112,8 +125,8 @@
       }
     },
     "Undo": {
-      "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }],
-      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before. A request like any other, refused as it would be."
+      "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }, { "$ref": "#/$defs/DeleteFile" }],
+      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where a restore found none. A request like any other, refused as it would be."
     },
     "FilmJournalEntry": {
       "type": "object",
@@ -123,7 +136,7 @@
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
         "event": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" },
-        "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept." }
+        "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept." }
       }
     },
     "FilmJournal": {

@@ -1,0 +1,695 @@
+// ---------------------------------------------------------------------------
+// A file changed as history keeps it (ADR-0084)
+// ---------------------------------------------------------------------------
+// One mechanism makes a file's change one a person can see in the history and
+// put back: what the change replaces is kept in the store of its earlier
+// contents (file-revisions.mjs), the file is changed, and one `file-changed`
+// line says it in the unit's journal, with the id the earlier content is kept
+// under (ADR-0065, ADR-0070). The three were done by each of the gateway's
+// routes for itself, in code nothing but the gateway could call.
+//
+// Here they are one call: `writeFiles`, `restoreFile`, `deleteFile`. Each
+// names the library, the unit whose history it is, the files by their paths
+// in it, and who asked; each resolves a path to the file it really is
+// (file-place.mjs), refuses the records only the engine writes, and does the
+// rest under the file's lock (file-locks.mjs), the line included, so the
+// journal says the changes of a file in the order they were made. Whoever
+// changes a unit's file calls these, and keeps, writes and journals nothing
+// itself.
+//
+// A holder that lost its lock (frozen past its lease, or the clock jumped)
+// changes nothing, though nothing can compare a lock and rename a file in one
+// step. Every change of a file goes in one order: take the lock, remove what
+// earlier changes of the file left beside it (`clear`), keep what the file
+// holds, make the new file beside it, ask the lock, rename. Whoever takes the
+// lock after that last question removes the new file before it keeps anything,
+// so the late rename has nothing to rename and fails; and whoever held it
+// before had its own removed the same way. So what a rename replaces is what
+// was kept. And where nothing was kept, nothing being there, the new file is
+// given its name only if that is free still (`nameIfFree`). A delete has no
+// new file to remove, so it asks again after: see `takeAway`.
+//
+// A refusal is an answer, `{ outcome, path }`, never a throw: nothing was
+// changed. What throws is the system's (a full disk): when the earlier
+// content cannot be kept, the file is not changed.
+// ---------------------------------------------------------------------------
+
+import * as fs from "node:fs/promises";
+import { statSync } from "node:fs";
+import * as path from "node:path";
+import { createHash } from "node:crypto";
+import { appendJournalEvent } from "./journal.mjs";
+import { episodePath } from "./layout.mjs";
+import { entryLockIn, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
+import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
+import { recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { isTemporaryOf, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
+
+/** The revision of some bytes: the first 16 hex digits of their SHA-256. */
+export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+
+// ── The journal's line ──────────────────────────────────────────────────────
+
+/** One folder's name, never a way out of the library. */
+const isName = (part) => typeof part === "string" && part.length > 0 && part !== "." && part !== ".." && !/[/\\\u0000]/.test(part);
+
+/** The unit's folder when it is in the library, else null. */
+function unitDir(root, ref) {
+  if (![ref.channel, ref.series, ref.episode].every(isName)) return null;
+  try {
+    const dir = episodePath(root, ref.channel, ref.series, ref.episode);
+    return statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    return null; // a name that is none, a film's shot outside a scene, or nothing there
+  }
+}
+
+/**
+ * Append one line about a change made to the unit's journal (ADR-0070): after
+ * the change, never instead of it. Resolves whether it was written; never
+ * throws: a line that cannot be appended leaves the change as it was made,
+ * and `warn` is told which was lost.
+ */
+export async function journalChange(root, ref, line, { writer = "gateway", warn, correlationId } = {}) {
+  const dir = unitDir(root, ref);
+  // A unit's journal folder changed through the file routes says nothing of
+  // itself: a line about it would be written into the journal it replaced,
+  // and offered an undo that could never hold.
+  if (dir && line.type === "file-changed" && [line.data.path, line.data.to].some((at) => at !== undefined && inUnitJournal(root, path.join(dir, at)))) {
+    return false;
+  }
+  const what = `${line.type} of ${ref.channel}/${ref.series}/${ref.episode}`;
+  if (!dir) {
+    warn?.(`the ${what} was not journaled: the unit's folder is gone`);
+    return false;
+  }
+  try {
+    const written = await appendJournalEvent(dir, {
+      type: line.type,
+      actor: line.data.origin === "human" ? "human" : writer,
+      episode: { channel: ref.channel, series: ref.series, episode: ref.episode },
+      data: { ...line.data },
+      correlationId,
+    });
+    if (!written) warn?.(`the ${what} could not be appended to its journal: the change stands, and the journal does not say it`);
+    return written !== null;
+  } catch (error) {
+    warn?.(`the ${what} was not journaled, the line was refused: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}
+
+/** Say a file's change in the unit's journal; nothing for a level that is no unit (a channel's, a series' own files). */
+async function say(history, data) {
+  if (!history.unit) return;
+  await journalChange(history.root, history.unit, { type: "file-changed", data: { ...data, origin: history.origin } }, history);
+}
+
+// ── What a change is refused for ────────────────────────────────────────────
+
+/**
+ * Why a change made against `expected` is refused; null when it is not. A
+ * revision, or several any of which will do: the file is at it. `"*"`:
+ * something is there. `null`: nothing is. Undefined, or an empty list: no
+ * guard.
+ */
+async function staleAgainst(target, expected) {
+  if (expected === null) return presentAt(target);
+  if (!expected || (Array.isArray(expected) && expected.length === 0)) return null;
+  if (expected === "*") {
+    const there = await fs.stat(target).then(() => true, () => false);
+    return there ? null : { message: "No file to write over: * asks for one that is there", currentRevision: null };
+  }
+  let actual;
+  try {
+    actual = await revisionOfFile(target);
+  } catch (error) {
+    // The caller read the file at `expected`; it has gone since. Writing would
+    // bring a deleted file back without a word (#239).
+    if (error.code === "ENOENT") {
+      return { message: `File is gone since it was read at ${expected}`, currentRevision: null };
+    }
+    return null; // not a file's path: the write answers that
+  }
+  const any = typeof expected === "string" ? [expected] : expected;
+  return any.includes(actual)
+    ? null
+    : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
+}
+
+/**
+ * A change asked over no file (the undo of a delete) refused when something
+ * is at the path now: it would replace work made since the delete.
+ */
+async function presentAt(target) {
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  const currentRevision = stat.isFile() ? await revisionOfFile(target) : null;
+  return { message: "A file is at this path now: the restore asked that none be", currentRevision };
+}
+
+/**
+ * Whether a file can be written at `real`: nothing is there but a regular
+ * file, whose content can be kept, and the nearest of its folders that is
+ * there is a folder (not a file the path goes through). What `putAt`
+ * refuses, asked before anything is written.
+ */
+async function writableAt(real) {
+  const there = await fs.lstat(real).catch(() => null);
+  if (there) return there.isFile();
+  for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
+    const stat = await fs.stat(dir).catch(() => null);
+    if (stat) return stat.isDirectory();
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
+/** Whether anything is at a path, a link to nothing included. */
+const isThere = (at) => fs.lstat(at).then(() => true, () => false);
+
+/**
+ * Remove what a change of `file` left beside it and in its store when it was
+ * stopped: a file written and not yet in place, one deleted and not yet
+ * removed. One taken away by a delete that had not made sure it stood is put
+ * back: it may be another's. Under the file's lock, where the only change that
+ * can have one is one that lost it, and is stopped by this. Any other file's
+ * is left: it may be being written.
+ *
+ * A folder the file is in may be the one taken away: the delete held its
+ * lock, which is this file's too, so it is put back first.
+ */
+async function clear(history, levelDir, held, { file, folds, store }) {
+  const root = await fs.realpath(history.root);
+  const above = [];
+  for (let at = path.dirname(file); at.startsWith(root + path.sep); at = path.dirname(at)) above.unshift(at);
+  for (const folder of above) await clearName(history, levelDir, held, folder, folds, ["removing"]);
+  await clearName(history, levelDir, held, file, folds, ["write", "removing", "removed"]);
+  if (store) await removeHalfKept(store, () => held.check());
+}
+
+async function clearName(history, levelDir, held, file, folds, kinds) {
+  const name = path.basename(file);
+  const dir = path.dirname(file);
+  const entries = await fs.readdir(dir).catch((error) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+    throw error;
+  });
+  const left = entries.map((entry) => ({ at: path.join(dir, entry), ...temporaryOf(entry) }))
+    .filter(({ at, what }) => kinds.includes(what) && isTemporaryOf(path.basename(at), name, folds));
+  if (left.length > 0) await held.check();
+  for (const { at, of, what } of left) {
+    if (what === "removing") await putBack(history, levelDir, at, path.join(dir, of ?? name));
+    else await fs.rm(at, { recursive: true, force: true });
+  }
+}
+
+/** What `clear` needs of a file's place. */
+const leftOf = (place, file = place.real) => ({ file, folds: place.folds, store: place.store });
+
+/**
+ * Give `target` what is at `at`, unless something is there: false then, and
+ * `at` stays. In one step, by a second name: nothing is ever replaced. Where
+ * the file system has no hard links, a rename once nothing is seen there.
+ */
+async function nameIfFree(at, target) {
+  try {
+    if ((await fs.lstat(at)).isSymbolicLink()) await fs.symlink(await fs.readlink(at), target);
+    else await fs.link(at, target);
+    return true;
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw error;
+    if (await isThere(target)) return false;
+    await fs.rename(at, target);
+    return true;
+  }
+}
+
+/**
+ * Put back what a delete that does not stand took away. Where something is at
+ * its place again, a file's content is kept as that place's earlier one; a
+ * folder is put back file by file. Nothing to do when whoever took the lock
+ * did it first.
+ */
+async function putBack(history, levelDir, aside, target) {
+  const stat = await fs.lstat(aside).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!stat) return;
+  if (stat.isDirectory()) {
+    if (await fs.rename(aside, target).then(() => true, () => false)) return;
+    const gone = (error) => { // put back meanwhile by another
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    };
+    for (const entry of await fs.readdir(aside).catch(gone)) await putBack(history, levelDir, path.join(aside, entry), path.join(target, entry));
+    await fs.rmdir(aside).catch(gone);
+    return;
+  }
+  let back = false;
+  try {
+    back = await nameIfFree(aside, target);
+  } catch (error) {
+    // Gone since: put back by another. A file where its folder was: kept below.
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    if (!(await isThere(aside))) return;
+  }
+  if (!back && stat.isFile()) {
+    const there = await fs.lstat(target).catch(() => null);
+    const same = there !== null && there.ino === stat.ino && there.dev === stat.dev;
+    const place = same ? null : await placeIn(history.root, levelDir, target);
+    if (place) await recordRevision(place.store, aside, "delete");
+  }
+  await fs.rm(aside, { force: true });
+}
+
+/**
+ * Take a file, a link or a folder away from `target`, and only what is there
+ * while the lock is held. It is moved beside itself, and the lock asked after:
+ * held still, no other process changed it since it was kept. Then its second
+ * name says that the delete stands, which fails when whoever took the lock
+ * since has put it back (`clear`). When it does not stand it is put back
+ * here, and the change is refused. Answers how to remove what was taken, once
+ * the delete is said.
+ */
+async function takeAway(history, levelDir, held, target) {
+  const aside = removingFor(target);
+  const removed = removedFor(target);
+  await held.check();
+  await fs.rename(target, aside);
+  try {
+    await held.check();
+    await fs.rename(aside, removed);
+  } catch (cause) {
+    try {
+      await putBack(history, levelDir, aside, target);
+    } catch (error) {
+      if (await isThere(aside)) {
+        throw new Error(`The file's lock was lost while it was being deleted, and it could not be put back whole: what was not is at ${aside}`, { cause: error });
+      }
+    }
+    throw cause.code === "ENOENT" ? new FilesBusyError() : cause;
+  }
+  // Deleted, whatever comes of this: what is left is removed by the next change of it.
+  return () => fs.rm(removed, { recursive: true, force: true })
+    .catch((error) => history.warn?.(`what was deleted could not be removed whole, and the rest is at ${removed}: ${error.message}`));
+}
+
+/**
+ * Write a file through a temporary one beside it, making its folders; null
+ * when the path cannot be a file's: it names a folder, or one of its folders
+ * is a file (#242). A reader never sees half a file, and a write that fails
+ * leaves the file as it was (#211). The file keeps the mode of the one it
+ * replaces (a script stays executable); a new one takes the default. A rename
+ * makes a new file: another hard link to the old one keeps the old content.
+ * The bytes are given, or the caller's file (moved: it stays where it is
+ * until the change is made, and as it was if it is not), or a kept one (copied:
+ * it stays kept). With `fresh`, nothing was at the path, and nothing that came
+ * since is replaced. Answers what the file is once in place; refused, by a
+ * throw, when the lock is not held at the last moment.
+ */
+async function putAt(target, { content, temporary: given, kept, fresh }, held, warn) {
+  const temporary = temporaryFor(target);
+  let lent;
+  try {
+    const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    if (kept !== undefined) await fs.copyFile(kept, temporary, fs.constants.COPYFILE_FICLONE);
+    else if (given !== undefined) lent = await lend(given, temporary, target);
+    else await fs.writeFile(temporary, content);
+    if (lent && !(await fs.lstat(temporary)).isFile()) { // changed for a link since it was looked at
+      await fs.rm(temporary, { force: true });
+      return null;
+    }
+    if (mode !== null) await fs.chmod(temporary, mode);
+    const stat = await fs.stat(temporary);
+    await held.check();
+    if (!fresh) await fs.rename(temporary, target);
+    else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
+    // The change is made, whatever comes of this.
+    if (lent) await takeGiven(given, lent, target).catch((error) => warn?.(`the file moved into place could not be removed from ${given}: ${error.message}`));
+    if (fresh) await fs.rm(temporary, { force: true }).catch(() => undefined);
+    return stat;
+  } catch (error) {
+    // One file by two names until then: its mode was changed under both.
+    if (lent?.linked) await fs.chmod(given, lent.mode).catch(() => undefined);
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    const code = error.code;
+    // Removed under us, by a change that took the lock, or one that lost it as this one took it.
+    if (code === "ENOENT" && ["rename", "link", "lstat"].includes(error.syscall)) throw new FilesBusyError();
+    if (code === "EISDIR" || code === "ENOTDIR" || code === "EEXIST") return null;
+    throw error;
+  }
+}
+
+/**
+ * Put the caller's file at `to` too, and leave it where it is: a second name
+ * for it (a hard link) on one file system, else a copy. A copy also of the
+ * file being replaced given as its own new content: a rename over another
+ * name of itself does nothing.
+ */
+async function lend(given, to, target) {
+  const [own, there] = await Promise.all([fs.lstat(given), fs.stat(target).catch(() => null)]);
+  const same = there !== null && own.ino === there.ino && own.dev === there.dev;
+  if (!same && (await fs.link(given, to).then(() => true, () => false))) return { linked: true, mode: own.mode & 0o7777 };
+  await fs.copyFile(given, to, fs.constants.COPYFILE_FICLONE);
+  return { linked: false };
+}
+
+/** Remove the caller's file once its content is in place at `target`, unless it is that file. */
+async function takeGiven(given, lent, target) {
+  if (!lent.linked) {
+    const [left, now] = await Promise.all([fs.lstat(given), fs.lstat(target)]);
+    if (left.ino === now.ino && left.dev === now.dev) return;
+  }
+  await fs.rm(given, { force: true });
+}
+
+/** The history's level: its folder, the unit's own when none is named; null when the unit is not in the library. */
+const levelOf = (history) => history.levelDir ?? (history.unit ? unitDir(history.root, history.unit) : null);
+
+/** Make a change under the locks of its files, held against every process; refused when another keeps one. */
+async function locked(history, named, locks, change) {
+  try {
+    return await withLibraryLocks(history.root, locks, change, { ...history.lockClock, ...(history.waitMs === undefined ? {} : { waitMs: history.waitMs }) });
+  } catch (error) {
+    if (error instanceof FilesBusyError) return { outcome: "busy", path: named };
+    throw error;
+  }
+}
+
+/** What the line says of what was there: the id it is kept under, or that nothing was. */
+const replaced = (previous) => (previous ? { previous: previous.id } : { previous: null, fromNothing: true });
+
+// ── The changes ─────────────────────────────────────────────────────────────
+
+/**
+ * Write files of a unit, or of a level that is none: the one way (#211,
+ * ADR-0084). Every one is decided before any is written, under all their
+ * locks at once: one that cannot be leaves none of the others written, nor
+ * journaled. Then each, in the order given, has what it replaces kept, is
+ * put in place whole, and is said in the unit's journal. When the locks are
+ * lost between two, the refusal says which were written before (`written`).
+ *
+ * A path that is a symbolic link, or goes through one, is written where it
+ * leads: the link stays a link, and the lock and the earlier contents are
+ * the real file's. Where it leads out of the level, the write is refused.
+ */
+export async function writeFiles(history, files) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
+  const asked = [];
+  for (const file of files) {
+    const named = file.named ?? file.path;
+    const target = path.resolve(levelDir, file.path);
+    const hit = await recordTouched(levelDir, target, named);
+    if (hit) return { outcome: "record", path: named, hit };
+    if (file.limit !== undefined && file.content !== undefined && file.content.length > file.limit) {
+      return { outcome: "too-large", path: named, size: file.content.length, limit: file.limit };
+    }
+    const place = await placeIn(history.root, levelDir, target);
+    if (!place) return { outcome: "outside", path: named };
+    // A link moved into the unit would lead out of it.
+    if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
+    const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
+    asked.push({ file, named, place, revision });
+  }
+  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
+    for (const { file, named, place } of asked) {
+      if (place.key) await clear(history, levelDir, held, leftOf(place)); // the level's own folder is refused below
+      if (file.create && (await fs.lstat(place.real).then(() => true, () => false))) return { outcome: "exists", path: named };
+      const stale = await staleAgainst(place.real, file.expected);
+      if (stale) return { outcome: "stale", path: named, stale };
+      if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+    }
+    const written = [];
+    for (const { file, named, place, revision } of asked) {
+      let previous, stat;
+      try {
+        previous = await recordRevision(place.store, place.real, "edit");
+        stat = await putAt(place.real, { ...file, fresh: previous === null }, held, history.warn);
+      } catch (error) {
+        if (written.length > 0 && (await held.lost())) return { outcome: "busy", path: named, written };
+        throw error;
+      }
+      if (!stat) return { outcome: "not-a-file", path: named };
+      await say(history, {
+        ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
+        path: place.key, kind: "file", revision,
+      });
+      written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
+    }
+    return { outcome: "written", files: written };
+  });
+}
+
+/**
+ * Put a kept content back over the file, keeping the one it replaces: a
+ * restore is a change like any other, and is undone like one. `allow` is
+ * asked under the lock, with the kept content's file, and stops the restore
+ * with what it answers, unless null.
+ */
+export async function restoreFile(history, { path: asked, named = asked, id, expected, allow }) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: named };
+  const target = path.resolve(levelDir, asked);
+  if (target === path.resolve(levelDir)) return { outcome: "not-a-file", path: named };
+  const hit = await recordTouched(levelDir, target, named);
+  if (hit) return { outcome: "record", path: named, hit };
+  // The real file, as a write names it: one lock and one store of earlier
+  // contents however the path is spelled (#251), and no restore through a
+  // link out of the level (#211).
+  const place = await placeIn(history.root, levelDir, target);
+  if (!place) return { outcome: "outside", path: named };
+  if (!place.key) return { outcome: "not-a-file", path: named };
+  return locked(history, named, [place.lock], async (held) => {
+    await clear(history, levelDir, held, leftOf(place));
+    // Refused as a write is when the file moved on from the state the caller saw (#239).
+    const stale = await staleAgainst(place.real, expected);
+    if (stale) return { outcome: "stale", path: named, stale };
+    const kept = await revisionFile(place.store, id);
+    if (!kept) return { outcome: "unknown", path: named };
+    const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
+    if (refusal) return { outcome: "refused", path: named, refusal };
+    if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+    const revision = await revisionOfFile(kept.file);
+    const previous = await recordRevision(place.store, place.real, "restore");
+    if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null }, held))) return { outcome: "not-a-file", path: named };
+    await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
+    return { outcome: "restored", path: named, key: place.key, previous };
+  });
+}
+
+/**
+ * Delete a file, its content kept so that a delete is recoverable; or a
+ * folder, whose content is not, and which must be empty unless `recursive`.
+ * With `expected`, only the file at that revision: a file changed since, one
+ * gone, and a folder or a link in its place are refused.
+ * `allow` is asked before the lock, with where the path really leads, and
+ * stops the delete with what it answers, unless null.
+ */
+export async function deleteFile(history, { path: asked, named = asked, expected, recursive = false, allow }) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: named };
+  const target = path.resolve(levelDir, asked);
+  if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
+  // A record only the engine writes, or a folder that holds one (#264).
+  const hit = await recordTouched(levelDir, target, named, { tree: true });
+  if (hit) return { outcome: "record", path: named, hit };
+  const place = await placeIn(history.root, levelDir, target);
+  if (!place) return { outcome: "outside", path: named };
+  if (!place.key) return { outcome: "root", path: named };
+  const refusal = allow ? await allow({ real: place.real }) : null;
+  if (refusal) return { outcome: "refused", path: named, refusal };
+  // The lock is the real file's, as a write's is, and the entry's (a link
+  // removed is the link); a folder's holds every file under it, so a folder
+  // deleted whole waits for a change of one of its files (#251).
+  return locked(history, named, [place.lock, await entryLockIn(levelDir, target)], async (held) => {
+    await clear(history, levelDir, held, leftOf(place));
+    if (expected !== undefined) {
+      const there = await fs.lstat(target).catch(() => null);
+      const stale = there && !there.isFile()
+        ? { message: `What is at this path is not the file read at ${expected}`, currentRevision: null }
+        : await staleAgainst(place.real, expected);
+      if (stale) return { outcome: "stale", path: named, stale };
+    }
+    // A path that is itself a link: the link is removed, never what it names.
+    if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
+      await clear(history, levelDir, held, leftOf(place, target));
+      const remove = await takeAway(history, levelDir, held, target);
+      await say(history, { change: "deleted", path: path.relative(path.resolve(levelDir), target).split(path.sep).join("/"), kind: "file", previous: null });
+      await remove();
+      return { outcome: "deleted", path: named, previous: null };
+    }
+    const stat = await fs.stat(place.real).catch(() => null);
+    if (!stat) return { outcome: "missing", path: named };
+    if (stat.isDirectory()) {
+      // Deleting an episode's artifacts by accident is not recoverable from here.
+      const entries = (await fs.readdir(place.real)).length;
+      if (entries > 0 && !recursive) return { outcome: "not-empty", path: named, entries };
+      const remove = await takeAway(history, levelDir, held, place.real);
+      await say(history, { change: "deleted", path: place.key, kind: "directory", previous: null });
+      await remove();
+      return { outcome: "deleted", path: named, previous: null };
+    }
+    const previous = await recordRevision(place.store, place.real, "delete");
+    const remove = await takeAway(history, levelDir, held, place.real);
+    await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
+    await remove();
+    return { outcome: "deleted", path: named, previous };
+  });
+}
+
+/**
+ * Make a folder where nothing is, and the folders it is in. A path through a
+ * link is made where it leads, inside the level.
+ */
+export async function makeFolder(history, { path: asked, named = asked }) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: named };
+  const target = path.resolve(levelDir, asked);
+  const hit = await recordTouched(levelDir, target, named);
+  if (hit) return { outcome: "record", path: named, hit };
+  const place = await placeIn(history.root, levelDir, target);
+  if (!place) return { outcome: "outside", path: named };
+  if (!place.key) return { outcome: "exists", path: named };
+  return locked(history, named, [place.lock], async (held) => {
+    await clear(history, levelDir, held, leftOf(place));
+    if (await isThere(place.real)) return { outcome: "exists", path: named };
+    await held.check();
+    await fs.mkdir(place.real, { recursive: true });
+    await say(history, { change: "created", path: place.key, kind: "directory", previous: null });
+    return { outcome: "made", path: named, key: place.key };
+  });
+}
+
+/**
+ * Put back what a delete killed midway left at `hidden`, a path in the level
+ * of a name that says so. False, and nothing done, when a change of it is
+ * under way in any process (never waited for: a reader asks this), or when
+ * the name was too long to say whose it is (its next change finds it).
+ */
+export async function putBackLeft(history, hidden) {
+  const levelDir = levelOf(history);
+  const left = temporaryOf(path.basename(hidden));
+  if (!levelDir || left?.what !== "removing" || left.of === null) return false;
+  const file = path.join(path.dirname(path.resolve(levelDir, hidden)), left.of);
+  // A folder reached through a link out of the level is not the level's to change.
+  if (!(await placeIn(history.root, levelDir, path.dirname(file)))) return false;
+  const { folds } = await realLevelOf(levelDir);
+  const lock = await entryLockIn(levelDir, file);
+  if (fileLockAsked(lock)) return false;
+  const result = await locked({ ...history, waitMs: 0 }, file, [lock], async (held) => {
+    await clear(history, levelDir, held, { file, folds });
+    return { outcome: "back" };
+  });
+  return result.outcome === "back";
+}
+
+/**
+ * Remove a file (or a link) that has been given its new place from its old
+ * one, `from`, if it is that one still (`isIt`): one written there since by
+ * whoever took the lock stays.
+ */
+async function removeMoved(history, levelDir, from, isIt) {
+  for (;;) {
+    const aside = removingFor(from);
+    const removed = removedFor(from);
+    try {
+      await fs.rename(from, aside);
+      if (!(await isIt(aside))) {
+        await putBack(history, levelDir, aside, from);
+        return;
+      }
+      await fs.rename(aside, removed);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      if (await isThere(from)) continue; // put back by whoever took the lock: taken again
+      return;
+    }
+    await fs.rm(removed, { force: true });
+    return;
+  }
+}
+
+/**
+ * Give a file (or a link) a new name, where nothing is: made ready beside its
+ * new place as a written file is, so that whoever takes the lock stops it,
+ * and removed from the old place last, so that it is never at neither.
+ */
+async function moveOne(history, levelDir, held, from, to, stat) {
+  const temporary = temporaryFor(to);
+  // Held open, so that no file made since can have its number.
+  const open = stat.isFile() ? await fs.open(from, "r").catch(() => null) : null;
+  try {
+    const link = stat.isSymbolicLink() ? await fs.readlink(from) : null;
+    const own = open ? await open.stat() : stat;
+    if (link !== null) await fs.symlink(link, temporary);
+    else if (!(await lend(from, temporary, to)).linked) {
+      await fs.chmod(temporary, own.mode & 0o7777);
+      await fs.utimes(temporary, own.atime, own.mtime);
+    }
+    await held.check();
+    if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    // Moved, whatever comes of this.
+    await removeMoved(history, levelDir, from, async (at) => {
+      const now = await fs.lstat(at);
+      return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
+    }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    if (error.code === "ENOENT") throw new FilesBusyError(); // it, or what was made ready, went
+    throw error;
+  } finally {
+    await open?.close();
+  }
+}
+
+/**
+ * Move or rename a file, a link or a folder of a level to a path where
+ * nothing is. The entry is moved: a link moved is the link. `allow` is asked
+ * under the lock and stops the move with what it answers, unless null.
+ *
+ * A folder is renamed in one step, which replaces no file and no folder that
+ * holds something.
+ */
+export async function moveFile(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: namedFrom };
+  const base = path.resolve(levelDir);
+  const [from, to] = [path.resolve(base, source), path.resolve(base, destination)];
+  if (from === base) return { outcome: "not-a-file", path: namedFrom };
+  // Both paths under their locks, taken at once (#251): a move of a file a
+  // write waits on, or onto a path being made, waits its turn.
+  const { folds } = await realLevelOf(levelDir);
+  return locked(history, namedFrom, [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)], async (held) => {
+    for (const file of [from, to]) await clear(history, levelDir, held, { file, folds });
+    const stat = await fs.lstat(from).catch(() => null);
+    if (!stat) return { outcome: "missing", path: namedFrom };
+    if (await isThere(to)) return { outcome: "exists", path: namedTo };
+    // A record only the engine writes, or a folder that holds one, moved
+    // away; a file moved onto one's place (#264).
+    const hit = await recordTouched(levelDir, from, namedFrom, { tree: true, to: { target: to, named: namedTo } });
+    if (hit) return { outcome: "record", path: hit.path, hit };
+    const refusal = allow ? await allow() : null;
+    if (refusal) return { outcome: "refused", path: namedFrom, refusal };
+
+    await fs.mkdir(path.dirname(to), { recursive: true });
+    const directory = stat.isDirectory();
+    if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat);
+    else {
+      await held.check();
+      await fs.rename(from, to);
+    }
+    const key = (at) => path.relative(base, at).split(path.sep).join("/");
+    await say(history, { change: "moved", path: key(from), to: key(to), kind: directory ? "directory" : "file", previous: null });
+    return { outcome: "moved", path: namedFrom, directory };
+  });
+}

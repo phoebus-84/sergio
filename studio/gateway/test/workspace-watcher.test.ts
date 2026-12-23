@@ -68,7 +68,7 @@ describe("the library's watcher", () => {
     const script = "lessons/series/physics/episodes/tides/artifacts/script.md";
     writeFileSync(join(root, script), "one");
     await heard(script, "written");
-    expect((await writeText(level, join(root, script), Buffer.from("two"), { root })).outcome).toBe("written");
+    expect((await writeText(join(root, script), Buffer.from("two"), { history: { root, levelDir: level, unit: null, origin: "agent" } })).outcome).toBe("written");
     await expect.poll(() => events.some((e) => e.type === "file-changed" && e.data.path === native(script)), { timeout: 5_000, interval: 20 }).toBe(true);
     // The temporary file is made before the rename: had it been said, it would be said first.
     const inLevel = events.filter((e) => e.type === "file-changed" && String(e.data.path).startsWith(native("lessons/series/physics/episodes/tides/artifacts/")));
@@ -96,12 +96,15 @@ describe("the library's watcher", () => {
     mkdirSync(join(root, "lessons/.cache/media/ab12/.poster.partial"), { recursive: true });
     writeFileSync(join(root, "lessons/.cache/media/ab12/.poster.partial/poster.jpg"), "jpeg");
     writeFileSync(join(root, episode, ".cache/remotion/segments/0002.mp4"), "later");
+    // Nor of the library's locks, made and removed with every change of a file (ADR-0084).
+    mkdirSync(join(root, ".locks"));
+    writeFileSync(join(root, ".locks/ab12.lock"), "{}");
     writeFileSync(join(root, episode, "artifacts/script.md"), "a sentinel, written last");
     await heard(`${episode}/artifacts/script.md`, "written");
     await new Promise((r) => setTimeout(r, 100));
     expect(all).toContain(native(`${episode}/artifacts/script.md`));
-    expect(all.filter((path) => path.split(sep).includes(".cache"))).toEqual([]);
-    expect([...(watcher as unknown as { folders: Map<string, unknown> }).folders.keys()].filter((dir) => dir.split(sep).includes(".cache"))).toEqual([]);
+    expect(all.filter((path) => path.split(sep).includes(".cache") || path.startsWith(".locks"))).toEqual([]);
+    expect([...(watcher as unknown as { folders: Map<string, unknown> }).folders.keys()].filter((dir) => dir.split(sep).includes(".cache") || dir === ".locks")).toEqual([]);
   });
 
   it("says a folder was made, and names no unit for a path outside every unit", async () => {

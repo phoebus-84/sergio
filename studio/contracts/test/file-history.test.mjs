@@ -1,0 +1,199 @@
+// A unit's file changed as history keeps it, called as a tool calls it: by
+// the unit and the path in it, with no gateway (ADR-0084).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fsp, { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { parseJournal } from "../src/journal.mjs";
+import { isWriteTemporary } from "../src/write-temporary.mjs";
+
+const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
+
+async function library(t) {
+  const root = await mkdtemp(path.join(tmpdir(), "file-history-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, "lessons", "series", "physics", "episodes", "tides");
+  await mkdir(dir, { recursive: true });
+  const lines = async () => parseJournal(await readFile(path.join(dir, "journal", "events.jsonl"), "utf-8").catch(() => ""), { strict: true });
+  return { root, dir, lines, history: { root, unit: UNIT, origin: "agent", writer: "pi" }, text: (name) => readFile(path.join(dir, name), "utf-8") };
+}
+
+test("a file written in a unit keeps what it replaces, and the journal says it, by whom", async (t) => {
+  const { dir, history, lines, text } = await library(t);
+  const [first] = (await writeFiles(history, [{ path: "assets/a.png", content: Buffer.from("one") }])).files;
+  assert.equal(first.previous, null);
+  const result = await writeFiles(history, [{ path: "assets/a.png", content: Buffer.from("two"), expected: first.revision }]);
+  assert.equal(result.outcome, "written");
+  assert.equal(await text("assets/a.png"), "two");
+  const { id } = result.files[0].previous;
+  assert.equal(await readFile(path.join(dir, ".revisions", "assets", "a.png", id), "utf-8"), "one");
+  const line = (await lines()).at(-1);
+  assert.deepEqual([line.type, line.actor, line.episodeRef], ["file-changed", "pi", UNIT]);
+  assert.deepEqual(line.data, { change: "written", path: "assets/a.png", kind: "file", revision: revisionOf("two"), previous: id, origin: "agent" });
+
+  const back = await restoreFile(history, { path: "assets/a.png", id, expected: revisionOf("two") });
+  assert.equal(back.outcome, "restored");
+  assert.equal(await text("assets/a.png"), "one");
+  assert.equal((await deleteFile(history, { path: "assets/a.png" })).outcome, "deleted");
+  assert.deepEqual((await lines()).map((l) => l.data.change), ["written", "written", "restored", "deleted"]);
+});
+
+test("bytes already on disk are moved into place, with the mode of what they replace", async (t) => {
+  const { root, dir, history, text } = await library(t);
+  const made = path.join(root, "made.tmp");
+  await writeFile(path.join(dir, "run.sh"), "one", { mode: 0o755 });
+  await writeFile(made, "two", { mode: 0o600 });
+  // Refused, the caller's file is still the caller's.
+  const stale = await writeFiles(history, [{ path: "run.sh", temporary: made, expected: revisionOf("not it") }]);
+  assert.equal(stale.outcome, "stale");
+  assert.equal(await readFile(made, "utf-8"), "two");
+
+  const result = await writeFiles(history, [{ path: "run.sh", temporary: made }]);
+  assert.equal(result.files[0].revision, revisionOf("two"));
+  assert.equal(await text("run.sh"), "two");
+  assert.equal((await stat(path.join(dir, "run.sh"))).mode & 0o777, 0o755);
+  await assert.rejects(stat(made));
+  assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".sergio-write")), []);
+});
+
+test("a file whose name is as long as a name can be is written, moved and deleted, and its leftovers found", async (t) => {
+  const { dir, history, text } = await library(t);
+  const [name, to] = ["a", "b"].map((letter) => letter.repeat(252) + ".md");
+  for (const content of ["one", "two"]) assert.equal((await writeFiles(history, [{ path: name, content: Buffer.from(content) }])).outcome, "written");
+  // Stopped before it was certain: moved beside itself, and never put back.
+  const back = withCalls(t, { rename: (call) => async (from, at) => {
+    if (at.endsWith(".sergio-removed") || from.endsWith(".sergio-removing")) throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "rename" });
+    return call(from, at);
+  }, link: failing("EIO", () => true) });
+  await assert.rejects(deleteFile(history, { path: name }));
+  back();
+  const [hidden] = (await readdir(dir)).filter((entry) => entry.endsWith(".sergio-removing"));
+  assert.ok(isWriteTemporary(hidden));
+  // Another file's change leaves it, its own puts it back.
+  assert.equal((await writeFiles(history, [{ path: to, content: Buffer.from("other") }])).outcome, "written");
+  assert.ok((await readdir(dir)).includes(hidden));
+  assert.equal((await deleteFile(history, { path: to })).outcome, "deleted");
+  assert.equal((await moveFile(history, { from: name, to })).outcome, "moved");
+  assert.equal(await text(to), "two");
+  assert.equal((await deleteFile(history, { path: to })).outcome, "deleted");
+  assert.deepEqual((await readdir(dir)).sort(), [".revisions", "journal"]);
+});
+
+test("the level's own folder is there already, and is no file", async (t) => {
+  const { history } = await library(t);
+  assert.equal((await makeFolder(history, { path: "." })).outcome, "exists");
+  assert.equal((await writeFiles(history, [{ path: ".", content: Buffer.from("x") }])).outcome, "not-a-file");
+  assert.equal((await writeFiles(history, [{ path: ".", content: Buffer.from("x"), create: true }])).outcome, "exists");
+});
+
+test("several files are decided before any is written", async (t) => {
+  const { dir, history, lines } = await library(t);
+  await mkdir(path.join(dir, "sub"));
+  const refused = await writeFiles(history, [{ path: "a.md", content: Buffer.from("a") }, { path: "sub", content: Buffer.from("b") }]);
+  assert.deepEqual(refused, { outcome: "not-a-file", path: "sub" });
+  await assert.rejects(stat(path.join(dir, "a.md")));
+  assert.deepEqual(await lines(), []);
+});
+
+test("a path out of the unit, an engine's record and a unit that is not there are refused", async (t) => {
+  const { dir, history, lines } = await library(t);
+  const content = Buffer.from("x");
+  assert.equal((await writeFiles(history, [{ path: "../other/a.md", content }])).outcome, "outside");
+  assert.equal((await writeFiles(history, [{ path: "journal/events.jsonl", content }])).outcome, "record");
+  // The locks its writers hold: one removed would let two in.
+  await mkdir(path.join(dir, ".locks"));
+  await writeFile(path.join(dir, ".locks", "YnVkZ2V0.lock"), "{}");
+  assert.deepEqual((await writeFiles(history, [{ path: ".locks/a.lock", content }])).hit, { path: ".locks/a.lock", record: "locks" });
+  for (const name of [".locks/YnVkZ2V0.lock", ".locks"]) assert.equal((await deleteFile(history, { path: name, recursive: true })).outcome, "record");
+  assert.equal((await restoreFile(history, { path: ".locks/YnVkZ2V0.lock", id: "x" })).outcome, "record");
+  assert.equal(await readFile(path.join(dir, ".locks", "YnVkZ2V0.lock"), "utf-8"), "{}");
+  assert.equal((await writeFiles({ ...history, unit: { ...UNIT, episode: "nobody" } }, [{ path: "a.md", content }])).outcome, "no-unit");
+  assert.equal((await writeFiles({ ...history, unit: { ...UNIT, episode: ".." } }, [{ path: "a.md", content }])).outcome, "no-unit");
+  assert.deepEqual(await lines(), []);
+});
+
+test("nothing is replaced nor deleted whose content cannot be kept", async (t) => {
+  const { dir, history, lines, text } = await library(t);
+  await writeFile(path.join(dir, "a.png"), "one");
+  // The store's folder for the file cannot be made: a file is in its place.
+  await mkdir(path.join(dir, ".revisions"));
+  await writeFile(path.join(dir, ".revisions", "a.png"), "in the way");
+  await assert.rejects(writeFiles(history, [{ path: "a.png", content: Buffer.from("two") }]));
+  await assert.rejects(deleteFile(history, { path: "a.png" }));
+  assert.equal(await text("a.png"), "one");
+  assert.deepEqual(await lines(), []);
+});
+
+/** Replace calls of node:fs/promises, as every module sees them, while the test runs. */
+function withCalls(t, calls) {
+  const real = { ...fsp };
+  Object.assign(fsp, Object.fromEntries(Object.entries(calls).map(([name, make]) => [name, make(real[name])])));
+  syncBuiltinESMExports();
+  const back = () => { Object.assign(fsp, real); syncBuiltinESMExports(); };
+  t.after(back);
+  return back;
+}
+const failing = (code, when) => (call) => async (...args) => {
+  if (when(...args)) throw Object.assign(new Error(code), { code, syscall: "test" });
+  return call(...args);
+};
+
+test("a change that fails leaves the caller's file where it was, as it was", async (t) => {
+  const { root, dir, history, lines, text } = await library(t);
+  const made = path.join(root, "made.tmp");
+  await writeFile(path.join(dir, "run.sh"), "one", { mode: 0o755 });
+  await writeFile(made, "two", { mode: 0o600 });
+  const isFinal = (from, to) => to === path.join(dir, "run.sh") || to.endsWith("/run.sh");
+  for (const calls of [
+    { rename: failing("EIO", isFinal) },
+    // From another file system: copied, not linked.
+    { rename: failing("EIO", isFinal), link: failing("EXDEV", () => true) },
+  ]) {
+    const back = withCalls(t, calls);
+    await assert.rejects(writeFiles(history, [{ path: "run.sh", temporary: made }]), { code: "EIO" });
+    back();
+    assert.deepEqual([await text("run.sh"), await readFile(made, "utf-8")], ["one", "two"]);
+    assert.equal((await stat(made)).mode & 0o777, 0o600);
+    assert.deepEqual((await readdir(dir)).filter((name) => /sergio-/.test(name)), []);
+  }
+  assert.deepEqual(await lines(), []);
+
+  // Copied from another file system, it is removed once the change is made.
+  const back = withCalls(t, { link: failing("EXDEV", () => true) });
+  assert.equal((await writeFiles(history, [{ path: "run.sh", temporary: made }])).outcome, "written");
+  back();
+  assert.equal(await text("run.sh"), "two");
+  await assert.rejects(stat(made), { code: "ENOENT" });
+});
+
+test("a caller's file that is a link, or no regular file, is refused before anything moves", async (t) => {
+  const { root, dir, history, lines, text } = await library(t);
+  await writeFile(path.join(dir, "a.png"), "one");
+  await writeFile(path.join(root, "outside.png"), "outside");
+  await symlink("outside.png", path.join(root, "link.tmp"));
+  await mkdir(path.join(root, "folder.tmp"));
+  for (const name of ["link.tmp", "folder.tmp"]) {
+    const temporary = path.join(root, name);
+    assert.deepEqual(await writeFiles(history, [{ path: "b.png", content: Buffer.from("b") }, { path: "a.png", temporary }]), { outcome: "not-a-file", path: "a.png", temporary });
+    await lstat(temporary);
+  }
+  assert.equal(await text("a.png"), "one");
+  await assert.rejects(stat(path.join(dir, "b.png")));
+  assert.deepEqual(await lines(), []);
+});
+
+test("a file given as its own new content, by its name or a hard link, stays", async (t) => {
+  const { root, dir, history, text } = await library(t);
+  await writeFile(path.join(dir, "a.png"), "one");
+  assert.equal((await writeFiles(history, [{ path: "a.png", temporary: path.join(dir, "a.png") }])).outcome, "written");
+  assert.equal(await text("a.png"), "one");
+  await link(path.join(dir, "a.png"), path.join(root, "same.tmp"));
+  assert.equal((await writeFiles(history, [{ path: "a.png", temporary: path.join(root, "same.tmp") }])).outcome, "written");
+  assert.equal(await text("a.png"), "one");
+  await assert.rejects(stat(path.join(root, "same.tmp")));
+  assert.deepEqual((await readdir(dir)).filter((name) => /sergio-/.test(name)), []);
+});

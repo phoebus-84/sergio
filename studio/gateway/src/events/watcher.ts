@@ -18,7 +18,8 @@ import * as path from "node:path";
 import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { isWriteTemporary } from "../lib/write-temporary.js";
+import { isWriteTemporary } from "@studio/contracts/src/write-temporary.mjs";
+import { LIBRARY_LOCKS_DIR } from "@studio/contracts/src/file-locks.mjs";
 import { unitKey } from "@studio/film";
 import { unitContaining } from "./production-watch.js";
 
@@ -39,8 +40,12 @@ export interface WatcherOptions {
  * measures' (a project's .cache/media). The machine's own, rebuilt from the
  * library, read by no client: a render or a measure writes many files there,
  * half-made ones among them, and none is news. Not said, and not watched.
+ * Nor are the library's own locks, made and removed with every change.
  */
-const inCache = (rel: string): boolean => rel.split(path.sep).includes(".cache");
+const isMachines = (rel: string): boolean => {
+  const names = rel.split(path.sep);
+  return names.includes(".cache") || names[0] === LIBRARY_LOCKS_DIR;
+};
 
 const NATIVE_RECURSIVE = process.platform === "darwin" || process.platform === "win32";
 
@@ -122,16 +127,17 @@ export class WorkspaceWatcher {
     // the agent says or does; `session-entry` announces it (ADR-0064).
     if (isSessionRecord(path.dirname(filename), path.basename(filename))) return;
     // The file a save is written through before its rename: the save is
-    // said of the file it writes, once.
-    if (isWriteTemporary(filename)) return;
-    if (inCache(filename)) return;
+    // said of the file it writes, once. A folder being deleted is renamed so
+    // too: nothing in it is news.
+    if (filename.split(path.sep).some(isWriteTemporary)) return;
+    if (isMachines(filename)) return;
     this.pendingPaths.add(filename);
     this.scheduleFlush();
   }
 
   /** Watch a folder and every folder under it that is not watched yet. */
   private watchTree(relDir: string): void {
-    if (this.stopped || this.folders.has(relDir) || inCache(relDir)) return;
+    if (this.stopped || this.folders.has(relDir) || isMachines(relDir) || isWriteTemporary(relDir)) return;
     const dir = path.join(this.root, relDir);
     let watch: fs.FSWatcher;
     let inode: number | null = null;
@@ -252,7 +258,7 @@ export class WorkspaceWatcher {
     }
     for (const entry of entries) {
       const rel = path.join(relDir, entry.name);
-      if (inCache(rel)) continue;
+      if (isMachines(rel)) continue;
       this.changed(rel);
       if (entry.isDirectory()) this.pendingUnder(rel);
     }

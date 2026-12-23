@@ -51,6 +51,8 @@ export interface JournalEventInput {
   episode: EpisodeRef;
   stageId?: string;
   data?: Record<string, unknown>;
+  /** Shared by the events of one step (ADR-0084). */
+  correlationId?: string;
   /** Defaults to now. Supply only to record an event that already happened. */
   at?: string;
 }

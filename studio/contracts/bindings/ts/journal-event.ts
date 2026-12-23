@@ -41,10 +41,12 @@ export interface FileChangedData {
   kind: "file" | "directory";
   /** Where it was moved to; only on `moved`. */
   to?: string;
-  /** The text's revision once written, created or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete, a folder and an upload. */
+  /** The file's revision once written, created, uploaded or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete and a folder, and for an upload before ADR-0084. */
   revision?: string;
-  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept (a new file, a folder, an upload, a move, a content too large to keep). */
+  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too. */
   previous: string | null;
+  /** Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept. */
+  fromNothing?: true;
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;
   origin: Origin;
@@ -82,7 +84,7 @@ export interface JournalEvent {
   actor: Actor;
   "type": EventType;
   data: EventData;
-  /** Optional correlation ID linking causally related events. */
+  /** The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway, the `X-Correlation-Id` of the request that asked, or the one made for it. */
   correlationId?: string;
   /** Optional causation ID — the event that directly caused this one. */
   causationId?: string;

@@ -1,0 +1,34 @@
+// A file's earlier contents, kept beside the work.
+// Kept alongside file-revisions.mjs so TypeScript consumers get the same contract.
+
+import type { RevisionMeta } from "../bindings/ts/level-files.ts";
+import type { StorePlace } from "./file-place.mjs";
+
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+export declare function revisionOfFile(file: string): Promise<string>;
+/** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
+export type { RevisionMeta };
+/** Where one file's earlier contents are: the place new ones are kept first, then older places, read only. */
+export type FileStore = readonly StorePlace[];
+/**
+ * Snapshot a file's current content before it is overwritten or deleted,
+ * whatever its size and type (ADR-0084): copied on disk, never read into
+ * memory. Throws when it cannot be kept.
+ *
+ * Returns null when there is nothing to snapshot, which is the normal case for
+ * a file being created for the first time.
+ */
+export declare function recordRevision(places: FileStore, absPath: string, reason?: RevisionMeta["reason"]): Promise<RevisionMeta | null>;
+/** Remove the copies that changes of a file left half made in its store when they were stopped, under its lock; `gone` is asked before the first is. */
+export declare function removeHalfKept(places: FileStore, gone: () => Promise<void>): Promise<void>;
+/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
+export declare function listRevisions(places: FileStore): Promise<RevisionMeta[]>;
+/**
+ * Where one snapshot's bytes are, with their size; null when there is no such
+ * snapshot, or only its record was kept (a file over 8 MiB, before ADR-0084).
+ * For a reader that streams them rather than holding them (#234).
+ */
+export declare function revisionFile(places: FileStore, id: string): Promise<{
+  file: string;
+  size: number;
+} | null>;

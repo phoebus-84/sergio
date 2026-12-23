@@ -17,8 +17,8 @@ import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { engineRecordAt } from "../src/workspace/engine-records.js";
-import { probeCaseFolding, type CaseProbeFs } from "../src/workspace/file-place.js";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
+import { probeCaseFolding, type CaseProbeFs } from "@studio/contracts/src/file-place.mjs";
 import { isSessionRecord } from "../src/agent/session-record.js";
 
 const REF = { channel: "acme", series: "s1", episode: "ep-01" };
@@ -125,6 +125,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt(["templates", "look", "references", "first.withdrawal.json"])).toBe("reference");
       expect(engineRecordAt([".revisions", "notes.md", "x.meta.json"])).toBe("revisions");
       expect(engineRecordAt(["series", "s1", ".revisions"])).toBe("revisions");
+      expect(engineRecordAt([".locks", "YnVkZ2V0.lock"])).toBe("locks");
       expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
       expect(engineRecordAt(["journal"])).toBeNull();
       expect(engineRecordAt(["templates", "look", "1.0.0", "series-template.json"])).toBeNull();

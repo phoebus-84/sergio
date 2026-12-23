@@ -18,8 +18,8 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { computeRevision } from "../src/routes/workspace-files.js";
-import { placeIn } from "../src/workspace/file-place.js";
-import { fileLocksAsked, withFileLocks } from "../src/workspace/file-locks.js";
+import { placeIn } from "@studio/contracts/src/file-place.mjs";
+import { fileLocksAsked, withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 
 const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
 

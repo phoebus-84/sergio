@@ -15,8 +15,8 @@
 // the query says none) and `earlier` names its oldest when there are older
 // ones, to ask `before` with. A unit's page is in the order of its journal's
 // lines, oldest first; a film's is every event of the film, its scenes and
-// its shots, newest first by id, each with its unit and, where the engine
-// keeps what was there, what a client asks to put it back (`undo`). A
+// its shots, newest first by id, each with its unit. Both say, where the
+// engine keeps what was there, what a client asks to put it back (`undo`). A
 // journal is read through JournalReader, which indexes each once and reads a
 // page's lines alone. A unit not in the library is 404; a journal that cannot
 // be read is an error for the unit's route and is named with why in the
@@ -71,15 +71,26 @@ const unitRoute = (ref: UnitRef) =>
  * What a client asks to put back what an event changed, where the engine
  * keeps what was there (#189): a file's earlier content kept by the gateway
  * (`file-changed` with `previous`), restored over the file as the event
- * left it; the take a stage stood on before (`take-selected` with
+ * left it, or, for one restored where nothing was, taken away again; the take a stage stood on before (`take-selected` with
  * `previous`), selected while the event's take is still the one. Nothing
  * for a cut, whose earlier state is overwritten, nor for anything else.
  */
 export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   const data = event.data as Record<string, unknown>;
   if (event.type === "file-changed") {
-    if (typeof data.previous !== "string" || typeof data.path !== "string") return null;
-    if (!["written", "restored", "deleted"].includes(String(data.change))) return null;
+    if (typeof data.path !== "string") return null;
+    // A file put back where nothing was (a delete undone): undone by taking it
+    // away again, as the entry left it. The delete keeps it in turn (ADR-0084).
+    if (data.change === "restored" && data.fromNothing === true && typeof data.revision === "string") {
+      return {
+        kind: "delete",
+        method: "DELETE",
+        path: `${unitRoute(ref)}/files?path=${segment(data.path)}&expectedRevision=${data.revision}`,
+        body: null,
+      };
+    }
+    if (typeof data.previous !== "string") return null;
+    if (!["written", "uploaded", "restored", "deleted"].includes(String(data.change))) return null;
     // Offered only with a guard that holds: what the entry left, so that work
     // made since is refused, never overwritten.
     if (data.change !== "deleted" && typeof data.revision !== "string") return null;
@@ -300,7 +311,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     schema: {
       description:
         "A page of a unit's journal, oldest first in the order of its lines: the last `limit` events (1 to 200, 50 by default), " +
-        "or those just before the event `before`; `earlier` names the page before. UnitJournal in journal-answers.schema.json.",
+        "or those just before the event `before`, and in `undo`, for each, what puts it back where the engine can; `earlier` names the page before. UnitJournal in journal-answers.schema.json.",
       tags: ["production"],
     } as never,
   }, async (request, reply) => {
@@ -325,7 +336,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], earlier: null, malformed: index?.malformed ?? 0 };
+    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], earlier: null, malformed: index?.malformed ?? 0 };
     if (!index) {
       if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
       return answer;
@@ -336,6 +347,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         const page = await unitPageFromFile(reader, index, limit, cursor, type);
         if (!page.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
         answer.events = page.events.map(({ event }) => event);
+        answer.undo = answer.events.map((event) => undoOf(ref, event as JournalEvent));
         const oldest = page.events[0];
         answer.earlier = page.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
         return answer;
@@ -359,6 +371,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     for (; at >= 0 && !older; at -= 1) older = !type || index.kindAt(at) === type;
     try {
       answer.events = await reader.events(index, places);
+      answer.undo = answer.events.map((event) => undoOf(ref, event as JournalEvent));
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);

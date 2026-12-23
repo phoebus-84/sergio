@@ -12,7 +12,14 @@ Language-neutral contracts shared by every Sergio module.
 
 ## Does not own
 
-Filesystem mutation, pipeline execution, creative skills, provider calls, rendering, or UI behavior.
+Pipeline execution, creative skills, provider calls, rendering, or UI behavior.
+Nor filesystem mutation, but for the records that several processes write and
+must write alike, which this package is where both the gateway and the agent
+can reach: the journal (`src/journal.mjs`), the spend ledger
+(`src/budget.mjs`), and a unit's files with their earlier contents
+(`src/file-history.mjs`, one call that keeps, writes and journals, on
+`src/file-place.mjs`, `src/file-locks.mjs` and `src/file-revisions.mjs`;
+ADR-0084).
 
 ## Schema families
 
@@ -101,6 +108,24 @@ out of the library (403 `outside-library`), or a write the system refused
 because something else wrote into it, `details.left` names what stayed.
 The making is said on the event stream as `workspace` `unit-created`
 (`UnitCreated` in `gateway-event.schema.json`).
+
+## A file's history
+
+A file's history has one contract and one writer (ADR-0084, contracts
+0.15.0): `src/file-history.mjs` keeps what a change of a unit's file
+replaces, makes the change and writes its `file-changed` line, under a lock
+that holds across processes, for the gateway and for whoever else changes a
+unit's files. 0.15.0 adds, on a `file-changed` event, `fromNothing` and the
+`correlationId` of the step it is part of; the `DeleteFile` undo; and `undo`
+to `UnitJournal`, required as the engine always answers it. A client that
+reads `undo` meets a third `kind`, `delete`, whose request has no body. It
+also adds `locks` to `EngineRecord`: a unit's `.locks/`.
+
+**0.15.0 breaks `UnitJournal` both ways:** its schema rejects the answer of an
+engine at 0.14.0 or before (v0.8.0's: no `undo`), and theirs rejects this
+one's (a property they do not know); their readers also count every line that
+says `fromNothing` as malformed. A client pinned to an older contracts version
+must move to the engine's, together with the engine.
 
 ## A signed address of a library file
 
@@ -261,7 +286,7 @@ records of the same facts are `execution-event.schema.json` and
 
 ## Media found by what they show
 
-`src/media-meaning.mjs` (ADR-0087, contracts 0.15.0) names the answer of each
+`src/media-meaning.mjs` (ADR-0087, contracts 0.16.0) names the answer of each
 tool that searches by meaning (`MEANING_TOOLS`: `MediaIndexRefreshed`,
 `MediaFound`, `MediaPicked`) and how they refuse (`MeaningRefusal`: a `code`
 and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's

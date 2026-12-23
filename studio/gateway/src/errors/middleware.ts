@@ -1,3 +1,4 @@
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { GatewayError, ErrorCode, correlationFor, withoutLibraryPlace, type ErrorCodeType } from "./index.js";
@@ -59,6 +60,12 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
         details: { reason: error.code },
       });
       return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
+    }
+
+    // A move or a folder made of files another process holds (ADR-0084).
+    if (error instanceof FilesBusyError) {
+      const gwErr = new GatewayError({ code: ErrorCode.FILE_BUSY, message: error.message, correlationId });
+      return reply.status(gwErr.statusCode).send(gwErr.toJSON());
     }
 
     const status = error.statusCode;

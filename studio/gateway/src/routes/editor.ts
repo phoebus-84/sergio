@@ -18,15 +18,12 @@ import {
   isTextFile,
   writeText,
   realTargetIn,
-  refuseStale,
-  refuseOutside,
-  refuseRecord,
+  refuseChange,
   refuseTooLarge,
   announceWrite,
-  keptId,
   type TextWrite,
 } from "./workspace-files.js";
-import { journalEdit, originOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
+import { historyOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
@@ -156,20 +153,12 @@ async function putText(
     { absolute: absPath, after: text, named: filePath }, ...(real ? [{ absolute: real.real, after: text, named: filePath }] : []),
   ]);
   if (refusal) return refuseToAgent(reply, refusal);
-  const result = await writeText(levelDir, absPath, text, { root: journal.root, expected, limit, named: filePath });
-  if (result.outcome === "record") return refuseRecord(reply, result.hit);
+  const result = await writeText(absPath, text, { history: historyOf(journal.root, levelDir, unit, request), expected, limit, named: filePath });
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
-  if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
-  if (result.outcome === "outside") return refuseOutside(reply, filePath);
-  if (result.outcome !== "written") {
+  if (result.outcome === "not-a-file" || result.outcome === "exists") {
     return refuse(reply, 400, ErrorCode.BAD_REQUEST, `Not a file's path: ${filePath} names a folder, or goes through a file`, { path: filePath });
   }
-  if (unit) {
-    await journalEdit(journal.root, unit, {
-      type: "file-changed",
-      data: { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous), origin: originOf(request) },
-    }, request.log);
-  }
+  if (result.outcome !== "written") return refuseChange(reply, result, expected);
   noteCutWrites(journal.root, request, [absPath], request.log);
   return written(result);
 }

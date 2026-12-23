@@ -29,7 +29,7 @@ import { ulid } from "@studio/contracts/src/journal.mjs";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import type { AgentEntry, EntryId } from "@studio/contracts/bindings/ts/agent-session.ts";
 import type { EventBus, EventSubscriber, GatewayEvent } from "../events/bus.js";
-import { isAgentSessionRecord } from "../workspace/engine-records.js";
+import { isAgentSessionRecord } from "@studio/contracts/src/engine-records.mjs";
 
 export type { AgentEntry, EntryId };
 
