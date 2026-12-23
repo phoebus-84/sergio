@@ -89,7 +89,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       try {
         let target = url;
         for (let redirects = 0; ; redirects++) {
-          if (allowedHosts && !safeUrl(target, allowedHosts)) throw new ArchiveError("http", "Download URL outside provider CDN allowlist");
+          if (allowedHosts && !safeUrl(target, allowedHosts)) throw new ArchiveError("http", "URL outside the provider's allowlist");
           response = await doFetch(target, { method, body, headers: { "User-Agent": options.userAgent, ...headers }, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal, redirect: allowedHosts ? "manual" : "follow" });
           if (!allowedHosts || ![301, 302, 303, 307, 308].includes(response.status)) break;
           const location = response.headers.get("location");
@@ -127,7 +127,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
 
   return {
     userAgent: options.userAgent,
-    async json(url, { headers, cache = true, method = "GET", body } = {}) {
+    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes } = {}) {
       options.signal?.throwIfAborted();
       const file = cache ? cacheFile(url, headers, body) : undefined;
       if (file) {
@@ -137,9 +137,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
         } catch { /* a miss */ }
       }
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, undefined, method, payload);
+      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, payload);
       const timer = setTimeout(abort, timeoutMs);
-      const text = await response.text().finally(() => clearTimeout(timer));
+      const text = await (maxBytes === undefined ? response.text() : textUpTo(response, maxBytes, url)).finally(() => clearTimeout(timer));
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.
@@ -206,6 +206,28 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       return { sha256: `sha256:${hash.digest("hex")}`, bytes, mime: (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase() };
     },
   };
+}
+
+/** A body as text, up to `maxBytes`: past them the rest is not read. */
+async function textUpTo(response: Response, maxBytes: number, url: string): Promise<string> {
+  const refused = () => new ArchiveError("too-large", `${publicUrl(url)} answered more than ${maxBytes} bytes`);
+  if (Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw refused();
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  for (let bytes = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder().decode(Buffer.concat(chunks));
+    bytes += value.length;
+    if (bytes > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw refused();
+    }
+    chunks.push(value);
+  }
 }
 
 /** Retry-After in milliseconds: seconds, or an HTTP date. */

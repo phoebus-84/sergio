@@ -80,7 +80,11 @@ export interface SearchOptions {
 
 /** The HTTP a provider is given: polite, retried, cached. */
 export interface Http {
-  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown }): Promise<unknown>;
+  /**
+   * `allowedHosts`: the only hosts asked, over https, checked at every redirect. `maxBytes`: the most
+   * that is read of an answer. Left out, a redirect is followed wherever it goes and an answer read whole.
+   */
+  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: string[]; maxBytes?: number }): Promise<unknown>;
   userAgent: string;
   /** Provider-required download accounting, never cached or automatically retried. */
   notify?(url: string, options: { method: "PATCH"; headers?: Record<string, string> }): Promise<void>;
