@@ -14,6 +14,7 @@ import { ArchiveError, type Archive, type LicencePolicy, type MediaType, type Qu
 import {
   ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, renderAttributions, validateMediaProvenance, type MediaProvenance,
 } from "@studio/contracts/src/media-provenance.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 export const MEDIA_DIRS: Record<MediaType, string> = {
   image: "assets/images", video: "assets/video", audio: "assets/sounds", animation: "assets/animations", font: "assets/fonts",
@@ -71,12 +72,12 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   try {
-    const got = await options.archive.fetch(options.provider, options.id, {
+    const got = await reportMaking(staging, () => options.archive.fetch(options.provider, options.id, {
       dir: staging, name: options.name,
       ...(options.policy ? { policy: options.policy } : {}), ...(options.quality ? { quality: options.quality } : {}), ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
       ...(options.rendition ? { rendition: options.rendition } : {}),
       probe: async (file) => probeMedia(file),
-    });
+    }));
     const fileName = got.file.slice(staging.length + 1);
     const evidenceText = `${JSON.stringify(got.item.raw, null, 2)}\n`;
     const evidenceHash = sha256(evidenceText);
@@ -108,13 +109,13 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
     const problems = validateMediaProvenance(record);
     if (problems.length > 0) throw new ArchiveError("bad-response", `the provider's record does not make a valid provenance: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
     mkdirSync(join(workspaceDir, EVIDENCE_DIR), { recursive: true });
-    writeFileSync(join(workspaceDir, evidencePath), evidenceText);
+    reportWrite(join(workspaceDir, evidencePath), () => writeFileSync(join(workspaceDir, evidencePath), evidenceText));
     // The new file and its record first; the old one goes only once they are in place.
-    renameSync(got.file, join(dir, fileName));
+    reportWrite(join(dir, fileName), () => renameSync(got.file, join(dir, fileName)));
     const recordPath = `${folder}/${options.name}${PROVENANCE_SUFFIX}`;
     writeFileSync(join(workspaceDir, `${recordPath}.tmp`), `${JSON.stringify(record, null, 2)}\n`);
-    renameSync(join(workspaceDir, `${recordPath}.tmp`), join(workspaceDir, recordPath));
-    for (const old of taken) if (old !== fileName) rmSync(join(dir, old), { force: true });
+    reportWrite(join(workspaceDir, recordPath), () => renameSync(join(workspaceDir, `${recordPath}.tmp`), join(workspaceDir, recordPath)));
+    for (const old of taken) if (old !== fileName) reportWrite(join(dir, old), () => rmSync(join(dir, old), { force: true }));
     writeAttributions(workspaceDir);
     return { record, path: record.file.path, recordPath };
   } finally {
@@ -164,7 +165,8 @@ export function readProvenance(workspaceDir: string): { records: { path: string;
 /** ATTRIBUTIONS.md again, from every valid record. Returns its path, relative to the workspace. */
 export function writeAttributions(workspaceDir: string): string {
   const { records } = readProvenance(workspaceDir);
-  writeFileSync(join(workspaceDir, ATTRIBUTIONS_FILE), renderAttributions(records.map((r) => r.record)));
+  const file = join(workspaceDir, ATTRIBUTIONS_FILE);
+  reportWrite(file, () => writeFileSync(file, renderAttributions(records.map((r) => r.record))));
   return ATTRIBUTIONS_FILE;
 }
 

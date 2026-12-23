@@ -127,26 +127,54 @@ one's (a property they do not know); their readers also count every line that
 says `fromNothing` as malformed. A client pinned to an older contracts version
 must move to the engine's, together with the engine.
 
-What the agent writes by itself in a turn, with its harness's own tools, is in
-the same history (ADR-0090, contracts 0.18.0): `src/turn-files.mjs` takes a
-unit's baseline when a turn starts (`takeBaseline`) and, when it ends, says
-each file that is not as it was and keeps what it held (`reconcileTurn`). The
-gateway calls both. `src/file-history.mjs` asks it, at each change, to tell the
-agent's work from the change. **Code that writes a unit's files without
-`file-history.mjs` reports each**, as it writes it: `reportWrite(files, work)`
-for what is done at once, `reportMaking(files, work)` for what takes a while
-(`src/write-ledger.mjs`). It costs nothing outside a person's request, and what
-is not reported is said to be the agent's. 0.18.0 adds, on a `file-changed`
-event, `notKept` (a file was there and its content was not kept),
-`revisionUnknown` (its bytes were not read) and the origin `unknown` (it was
-changed while a writer that cannot report ran); the event `turn-unrecorded`, for what of a turn could not be recorded,
-and for files it only touched; `turns` to `EngineRecord`: a unit's
-`.cache/turns/`, where the baseline is, and its `journal/turns/`, the whole
-lists a line counts (the mark of an open turn is among the library's `locks`); and the gateway's event `turn-recording`, said while a
-message to the agent waits for its last turn to be recorded, or for its own to
-be prepared.
-The schema is closed, so a reader at an earlier version counts such lines as
-malformed.
+**0.17.0** (ADR-0088) is for what a tool makes. `src/unit-outputs.mjs` puts a
+call's files in their unit through `file-history.mjs`, as one step
+(`placeOutputs`, which says what it had placed when it fails, and with `rescue`
+what became of each file it could not put), after they were
+made in the unit's `.making/` (`withStaging`; `openStaging` for one that outlives a
+function). `orRescue` keeps what a longer piece of work had made when it fails. `src/file-revisions.mjs` says
+what a level's kept contents take (`keptVersions`), and a restore refuses one
+whose bytes are not those of its id. `withFileLocks` waits no longer than a
+change across processes does, and `withNameHeld` holds a name nobody waits
+for. No schema refuses what it took: both journal queries take a
+`correlationId`, one step's events (a unit's journal then says in `elsewhere`
+which others hold more of it), and `EngineRecord` has `staging`.
+`src/recovered.mjs` keeps what could not be put in place in the unit's
+`.cache/recovered/`, or in the next place that can hold it, and answers for each file, `src/engine-folder.mjs` holds the engine's own folders to
+be no link, and `src/step-id.mjs` is the shape of a step's id. **A
+`tool-run` line may carry `files`, `partial`, `recovered` and `lost`, which a reader at 0.16.0 or
+before counts as malformed**: a client that reads journals must move with the
+engine. What an engine answers changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
+kind `delete`, which only a `restored` one had; a `tool-run` line and a
+spend's carry the event's own `correlationId`; and a `spend-settled` line
+says in `note` that the money is spent for good.
+
+**0.18.0** (ADR-0090) is for what the agent writes by itself in a turn, with its
+harness's own tools or a shell. `src/turn-files.mjs` takes a unit's baseline when
+a turn starts (`takeBaseline`) and, when it ends, says in the same history each
+file that is not as it was and keeps what it held (`reconcileTurn`); the gateway
+calls both. `src/file-history.mjs` asks it, at each change, to tell the agent's
+work from the change. **Code that writes a unit's files without
+`file-history.mjs` reports each**, as it writes it (`src/write-ledger.mjs`):
+`reportWrite(files, work)` for what is done at once, `reportMaking(files, work)`
+for what takes a while. It costs nothing outside a person's request, and what is
+not reported is said to be the agent's. `placeOutputs` with no `origin` is for
+whoever the request in progress is made for.
+
+**What breaks for a client.** The schemas are closed, so a reader at 0.17.0 or
+before counts these as malformed, and a client that reads journals or events must
+move with the engine:
+
+- a `file-changed` line may say `notKept` (a file was there and its content was
+  not kept), `revisionUnknown` (its bytes were not read) and the `origin`
+  `unknown` (it was changed while a writer that cannot report ran);
+- `turn-unrecorded` is a new kind of line: what of a turn could not be recorded,
+  and the files it only touched, counted, with the first 20 and, in `list`, the
+  file that has them all;
+- `turn-recording` is a new event of the gateway: a message to the agent waits,
+  for its last turn to be recorded or its own to be prepared;
+- `EngineRecord` has `turns`: a unit's `.cache/turns/`, where the baseline is, and
+  its `journal/turns/`. The mark of an open turn is among the library's `locks`.
 
 ## A signed address of a library file
 

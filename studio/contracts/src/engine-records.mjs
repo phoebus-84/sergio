@@ -40,6 +40,9 @@
 //                   And `<unit>/journal/turns/<turn>.json`: the whole lists a
 //                   turn's line in the journal names the first of.
 //                   The rest of `.cache` is anyone's to remove.
+//   staging         `<unit>/.making/…`: what a tool at work has made so far,
+//                   and who is at work there (unit-outputs.mjs, withStaging):
+//                   removed by its own run, or by the next once it is dead.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -52,7 +55,7 @@
 //                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
-// A path is matched by its last names (the store and the locks by any one of them), as the
+// A path is matched by its last names (the store, the locks and the staging by any one of them), as the
 // watcher always matched the session record: a file of that name in that
 // folder is the record, at whatever level the route that names it is.
 // ---------------------------------------------------------------------------
@@ -71,6 +74,9 @@ export const LOCKS_DIR = ".locks";
 
 /** The folder of a unit's open turns (turn-files.mjs), in its cache. */
 export const TURNS_DIR = ".cache/turns";
+
+/** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
+export const STAGING_DIR = ".making";
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -123,6 +129,8 @@ export function engineRecordIn(parts, folds = false) {
   for (let i = 0; i + TURNS.length <= at.length; i++) {
     if (TURNS.every((name, j) => at[i + j] === name)) return { record: "turns", owner: i };
   }
+  const staging = at.indexOf(STAGING_DIR);
+  if (staging >= 0) return { record: "staging", owner: staging };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

@@ -88,7 +88,7 @@ describe("a film over the reader's bound (#228)", () => {
       const ref = { channel: "tide", series: "010-shore", episode: shot };
       const lines = [];
       for (let i = 0; i < 1000; i += 1) {
-        lines.push(JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, data: { stageId: "plan", note: `${n}-${i}-${pad}` } })));
+        lines.push(JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, correlationId: `step_${i % 100 === 7 ? "rare" : "often"}`, data: { stageId: "plan", note: `${n}-${i}-${pad}` } })));
       }
       const file = join(root, "tide", "scenes", "010-shore", "shots", shot, "journal", "events.jsonl");
       await writeFile(file, `${lines.join("\n")}\n`);
@@ -133,12 +133,27 @@ describe("a film over the reader's bound (#228)", () => {
       }
       expect(seen[0]).toHaveLength(6000);
     }
+    // The events of one step alone, page after page, are each of them once, whether the lines are kept or not.
+    for (const app of apps) {
+      const seen: string[] = [];
+      let cursor = "";
+      for (;;) {
+        const { entries, earlier } = await page(app, `limit=7&correlationId=step_rare${cursor}`);
+        seen.push(...entries.map((e) => e.event.id));
+        expect(entries.every((e) => (e.event as { correlationId?: string }).correlationId === "step_rare")).toBe(true);
+        if (!earlier) break;
+        cursor = `&before=${encodeURIComponent(earlier)}`;
+      }
+      expect(seen).toHaveLength(60);
+      expect(new Set(seen).size).toBe(60);
+      expect([...seen].sort().reverse()).toEqual(seen);
+    }
     // A unit's page of a journal whose lines are not kept is the same too.
-    for (const query of ["", "?limit=3", "?type=approval-requested&limit=10"]) {
+    for (const query of ["", "?limit=3", "?type=approval-requested&limit=10", "?limit=5&correlationId=step_rare"]) {
       const url = `/api/channels/tide/series/010-shore/episodes/050-shot/journal${query}`;
       const [a, b] = await Promise.all(apps.map(async (app) => (await app.inject({ method: "GET", url })).json()));
       expect(a).toEqual(b);
-      const back = `/api/channels/tide/series/010-shore/episodes/050-shot/journal?limit=5&before=${encodeURIComponent(a.earlier)}`;
+      const back = `/api/channels/tide/series/010-shore/episodes/050-shot/journal?limit=5${query.includes("correlationId") ? "&correlationId=step_rare" : ""}&before=${encodeURIComponent(a.earlier)}`;
       const [c, d] = await Promise.all(apps.map(async (app) => (await app.inject({ method: "GET", url: back })).json()));
       expect(c).toEqual(d);
       expect(c.events).toHaveLength(5);

@@ -99,10 +99,18 @@ const freezing = (call, when, side = "before") => `
     return answer;
   };`;
 
+/** Run `then` once what the file holds is kept: a reflink, or a copy. */
+const onceKept = (then) => `
+  fsp.copyFile = async (from, to, ...rest) => {
+    const answer = await real.copyFile(from, to, ...rest);
+    if (String(to).includes(".keeping.")) { ${then} }
+    return answer;
+  };`;
+
 // Each step of a write at which the process can stop, the last one after it
 // asked whether it holds the lock.
 for (const [step, wrap] of [
-  ["as it keeps the earlier content", freezing("copyFile", "() => true", "after")],
+  ["as it keeps the earlier content", onceKept("freeze();")],
   ["before it makes the new file", freezing("writeFile", "(file) => String(file).endsWith('.sergio-write')")],
   ["between asking the lock and the rename", freezing("rename", "(from, to) => to.endsWith('a.md')")],
 ]) {
@@ -138,7 +146,7 @@ test("a writer frozen after its rename has made its change, and both lines name 
 });
 
 for (const [step, wrap] of [
-  ["as it keeps the content", freezing("copyFile", "() => true", "after")],
+  ["as it keeps the content", onceKept("freeze();")],
   ["between asking the lock and taking the file away", freezing("rename", "(from) => from.endsWith('a.md')")],
 ]) {
   test(`a delete frozen ${step} never deletes what another wrote since`, async (t) => {
@@ -198,7 +206,7 @@ test("a writer whose renewals stall stops when its lease runs out by its own clo
   // copy takes two leases. Nobody else wants the file.
   const stalled = other(t, at, WRITE, { clock: "{ ttlMs: 400 }", wrap: `
     fsp.open = async (...args) => { await ms(1_600); return real.open(...args); };
-    fsp.copyFile = async (...args) => { await real.copyFile(...args); await ms(800); };` });
+    ${onceKept("await ms(800);")}` });
   assert.deepEqual(await stalled.result(), { outcome: "busy", path: "a.md" });
   assert.equal(await at.text("a.md"), "first");
   assert.deepEqual(await at.lines(), []);
@@ -214,7 +222,7 @@ test("a renewal the system refuses is tried again, and the change is made", asyn
       failed = true;
       throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "open" });
     };
-    fsp.copyFile = async (...args) => { await real.copyFile(...args); await ms(3_200); };` });
+    ${onceKept("await ms(3_200);")}` });
   assert.equal((await once.result()).outcome, "written");
   assert.equal(await at.text("a.md"), "theirs");
 });
@@ -223,13 +231,10 @@ test("a clock that jumped an hour ahead: the lock is taken, and its first holder
   const at = await library(t);
   await writeFile(path.join(at.dir, "a.md"), "first");
   // The holder is not frozen, only slow, and its own lease has not run out: 30 s, the real one.
-  const slow = other(t, at, WRITE, { clock: "{}", wrap: `
-    fsp.copyFile = async (...args) => {
-      await real.copyFile(...args);
+  const slow = other(t, at, WRITE, { clock: "{}", wrap: onceKept(`
       process.stdout.write("copied\\n");
       await new Promise((resolve) => process.stdin.once("data", resolve));
-      process.stdin.destroy();
-    };` });
+      process.stdin.destroy();`) });
   await slow.says("copied");
   const mine = await writeFiles({ ...at.history, waitMs: 2_000, lockClock: { now: () => Date.now() + HOUR } }, [{ path: "a.md", content: Buffer.from("mine") }]);
   assert.equal(mine.outcome, "written");
@@ -254,11 +259,11 @@ test("what killed changes left of a file is removed by its next change, and noth
   const at = await library(t);
   const quick = { ...at.history, lockClock: { ttlMs: TTL } };
   for (const name of ["a.md", "b.md"]) await writeFile(path.join(at.dir, name), "first");
-  for (const [call, when] of [
-    ["copyFile", "() => true"], // a copy to keep, whole and not yet named
-    ["rename", "(from, to) => to.endsWith('a.md')"], // a file written and not renamed
+  for (const [call, wrap] of [
+    ["keep", onceKept("freeze();")], // what is kept, whole and not yet named
+    ["rename", freezing("rename", "(from, to) => to.endsWith('a.md')")], // a file written and not renamed
   ]) {
-    const killed = other(t, at, WRITE, { wrap: freezing(call, when, call === "copyFile" ? "after" : "before") });
+    const killed = other(t, at, WRITE, { wrap });
     await killed.says("frozen");
     killed.child.kill("SIGKILL");
     await new Promise((resolve) => killed.child.on("close", resolve));

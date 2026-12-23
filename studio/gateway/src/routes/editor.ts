@@ -159,7 +159,7 @@ async function putText(
     return refuse(reply, 400, ErrorCode.BAD_REQUEST, `Not a file's path: ${filePath} names a folder, or goes through a file`, { path: filePath });
   }
   if (result.outcome !== "written") return refuseChange(reply, result, expected);
-  await noteCutWrites(journal.root, request, [absPath], request.log);
+  noteCutWrites(journal.root, request, [absPath], request.log);
   return written(result);
 }
 

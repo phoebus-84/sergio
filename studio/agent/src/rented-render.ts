@@ -43,7 +43,7 @@ import {
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
-import { runActor } from "./run-context.js";
+import { runActor, runBy, runStep } from "./run-context.js";
 import {
   centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
   leastCap, nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
@@ -227,7 +227,7 @@ async function buildApproved(
   log(`building the Remotion image on ${name}: about ${Math.round(estimate.seconds)} s, $${estimate.usd.toFixed(3)} at its cap of $${estimate.pricePerHour}/h; ` +
     `$${ceiling.usd.toFixed(3)} reserved (approved $${approvedUsd}${ceiling.budgetBound ? ", within the library's budget" : ""}), the builder stopped after ${limitSeconds} s if not done`);
   const outcome = await withSpend<Built>(ledgerDir, {
-    episode: LIBRARY_LEDGER_REF, actor: runActor(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
+    episode: LIBRARY_LEDGER_REF, actor: runActor(), correlationId: runStep(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
     purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(ceiling.usd) }, priced: true, envelope,
     detail: {
       kind: "rented-machine", provider, machine: name, job: REMOTION_IMAGE_JOB, units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour,
@@ -470,8 +470,8 @@ export interface RentedRenderRequest {
   /** The render-worker settings for the other machines (render-hosts.json, the machines file, ssh). */
   remote: Omit<SharedRendererOptions, "hosts" | "assembleOn" | "key" | "engines" | "onLog" | "signal" | "speedsFile">;
   speedsFile?: string;
-  /** One episode's renders one at a time (output/current.json): the tool's file mutation queue. */
-  queue?: <R>(episodeDir: string, task: () => Promise<R>) => Promise<R>;
+  /** The turn of these episodes' renders (in-turn.ts), all taken before a machine starts: a refusal costs nothing. */
+  turn?: <R>(episodes: readonly EpisodeJob[], task: () => Promise<R>) => Promise<R>;
   owner?: string;
   signal?: AbortSignal;
   onLog?: (line: string) => void;
@@ -519,12 +519,12 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   const hosts = request.hosts?.length ? request.hosts : [request.machine];
   const assembleOn = request.assembleOn ?? request.machine;
   const atOnce = Math.max(1, Math.floor(request.episodesAtOnce ?? role.episodesAtOnce ?? 1));
-  const queue = request.queue ?? (async <R>(_dir: string, task: () => Promise<R>) => task());
+  const turn = request.turn ?? (async <R>(_episodes: readonly EpisodeJob[], task: () => Promise<R>) => task());
   const outcomes = new Map<string, EpisodeOutcome>();
   const started: RentedRenderResult["machines"] = [];
   const failed: RentedRenderResult["failed"] = [];
 
-  await Promise.all(plan.groups.map(async (group, index) => {
+  await turn(ready, () => Promise.all(plan.groups.map(async (group, index) => {
     const names = group.episodes.map((e) => nameOf(e.ref));
     try {
       const outcome = await runRented({
@@ -545,8 +545,8 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
           });
           session.ready();
           const engines = { [machine.name]: { target, exec: session.exec } };
-          const settled = await pool(group.episodes, atOnce, (episode) => queue(episode.dir, () => deps.renderEpisode(episode.dir, {
-            episodeRef: episode.ref,
+          const settled = await pool(group.episodes, atOnce, (episode) => deps.renderEpisode(episode.dir, {
+            episodeRef: episode.ref, by: runBy(),
             ...(request.profile ? { profile: request.profile } : {}),
             ...(request.label ? { label: request.label } : {}),
             render: deps.renderer({
@@ -555,7 +555,7 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
               onLog: (line) => log(`${episode.ref.episode}: ${line}`), signal: session.signal,
             }),
             onProgress: (p) => request.onProgress?.(episode.ref, p),
-          })));
+          }));
           const warm = await prepared.warm;
           if (!warm.skipped) log(`${machine.name}: disk warm-up ${warm.ok ? "done" : "failed (only slower)"} in ${Math.round(warm.seconds)} s`);
           return { settled, installed: prepared.installed };
@@ -576,7 +576,7 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
         outcomes.set(nameOf(episode.ref), { ref: episode.ref, ok: false, error: messageOf(e), ...(typeof code === "string" ? { code } : {}), machine: index + 1 });
       }
     }
-  }));
+  })));
 
   const ordered = request.episodes.map((e) => outcomes.get(nameOf(e.ref)) ?? refusedOutcomes.find((r) => nameOf(r.ref) === nameOf(e.ref))!).filter(Boolean);
   return { plan, episodes: ordered, machines: started, failed };

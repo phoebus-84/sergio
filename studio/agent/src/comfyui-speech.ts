@@ -30,9 +30,9 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import {
   cleanAndClone,
   cleanVoice,
@@ -54,7 +54,7 @@ import {
 } from "@av/comfyui-speech";
 import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
-import { writePlace } from "./trust-guards.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
 
 export const COMFYUI_PROVIDER = "comfyui-qwen";
 export const COMFYUI_URL_ENV = "AVG_COMFYUI_URL";
@@ -440,11 +440,8 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
   const narrationDir = join(r.dir, "artifacts", "narration");
   const audioPath = join(narrationDir, `${r.sceneId}.wav`);
   const receiptPath = join(narrationDir, `${r.sceneId}.synthesis.json`);
-  mkdirSync(await writePlace(r.libraryRoot, r.dir, narrationDir), { recursive: true });
-  writeFileSync(await writePlace(r.libraryRoot, r.dir, audioPath), wav);
   // The separated voice the model learned from, kept to be listened to: a bad separation explains a bad clone.
   const cleanedName = `${r.sceneId}.cleaned-reference.flac`;
-  if (speech.cleanedReference) writeFileSync(await writePlace(r.libraryRoot, r.dir, join(narrationDir, cleanedName)), speech.cleanedReference.audio);
 
   const sampling = {
     ...(r.temperature !== undefined ? { temperature: r.temperature } : {}),
@@ -498,7 +495,11 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
     estimatedCost: { amount: 0, currency: "USD" },
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(await writePlace(r.libraryRoot, r.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
+  await putInUnit(r.libraryRoot, r.dir, [
+    { path: audioPath, content: wav },
+    ...(speech.cleanedReference ? [{ path: join(narrationDir, cleanedName), content: speech.cleanedReference.audio }] : []),
+    { path: receiptPath, content: jsonText(receipt) },
+  ]);
   return {
     audioPath,
     receiptPath,
@@ -514,6 +515,8 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
 
 export interface ComfyUiCleanRequest {
   libraryRoot: string;
+  /** The workspace the voice is kept in: its files are put there (ADR-0088). */
+  dir: string;
   /** The recording, already checked to be inside the workspace. */
   input: { absolutePath: string; relativePath: string };
   /** Where the WAV goes, already checked; relative to the workspace. */
@@ -541,8 +544,6 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
     }), r.signal);
   const wav = await flacToWav(cleaned.audio, false, r.signal);
   r.signal?.throwIfAborted();
-  mkdirSync(await writePlace(r.libraryRoot, r.libraryRoot, dirname(r.output.absolutePath)), { recursive: true });
-  writeFileSync(await writePlace(r.libraryRoot, r.libraryRoot, r.output.absolutePath), wav);
   const durationSeconds = Math.round(wavSeconds(wav) * 1000) / 1000;
   const recordPath = `${r.output.absolutePath}.clean.json`;
   const record = {
@@ -561,6 +562,7 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
     estimatedCost: { amount: 0, currency: "USD" },
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(await writePlace(r.libraryRoot, r.libraryRoot, recordPath), `${JSON.stringify(record, null, 2)}\n`);
+  // Never over a file that came to that name while the server worked.
+  await putInUnit(r.libraryRoot, r.dir, [{ path: r.output.absolutePath, content: wav, expected: null }, { path: recordPath, content: jsonText(record) }]);
   return { recordPath, durationSeconds, elapsedSeconds: cleaned.elapsedSeconds, record };
 }

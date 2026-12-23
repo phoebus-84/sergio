@@ -38,8 +38,6 @@ const REPORTED: Record<string, string> = {
   [`PUT ${FILM_UNIT}/cut`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/assemble`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/accept`]: "film cut-store.ts",
-  [`POST ${FILM_UNIT}/cut/frame`]: "film cut-render.ts",
-  [`POST ${FILM_UNIT}/cut/render`]: "film cut-render.ts, after the answer",
   [`PUT ${FILM_UNIT}/manifest`]: "film authoring.ts",
   [`PUT ${FILM_UNIT}/control`]: "routes/films.ts",
   "POST /api/films/:film/scenes": "film authoring.ts, style pins.ts",
@@ -56,9 +54,6 @@ const REPORTED: Record<string, string> = {
   [`PATCH ${UNIT}/reviews/:threadId/messages/:messageId`]: "routes/reviews.ts",
   [`PATCH ${UNIT}/reviews/:threadId/resolve`]: "routes/reviews.ts",
   [`POST ${UNIT}/assets/select`]: "routes/assets.ts",
-  [`POST ${CHANNEL}/music/render`]: "episode music.ts",
-  [`POST ${SERIES}/music/render`]: "episode music.ts",
-  [`POST ${UNIT}/music/render`]: "episode music.ts",
   [`POST ${UNIT}/stages/:stage/select`]: "runtime execution/takes.ts",
   [COMPLETE]: "runtime execution/takes.ts",
   [`POST ${UNIT}/stages/:stage/execute`]: "the adapters, episode, film and runtime execution/takes.ts",
@@ -72,12 +67,16 @@ const REPORTED: Record<string, string> = {
  */
 const UNREPORTED: Record<string, string> = {
   [`POST ${UNIT}/snapshot`]: "the runtime's CLI writes it, another process (runtime/client.ts)",
-  [`POST ${UNIT}/tool-runs`]: "a tool of the agent's, which writes with its own code (tools/tool-runs.ts); what it writes through a writer that reports, or the history function, is the person's",
 };
 
 /** The routes that change files through the history function, which tells a person's change from the agent's itself. */
 const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((level) => [
   `POST ${level}/files`, `PUT ${level}/files`, `DELETE ${level}/files`, `PUT ${level}/file/*`, `POST ${level}/upload`, `POST ${level}/move`, `POST ${level}/revisions/restore`,
+  `POST ${level}/music/render`,
+]).concat([
+  `POST ${FILM_UNIT}/cut/render`,
+  // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
+  `POST ${UNIT}/tool-runs`,
 ]);
 
 /** The routes that write no file of a unit that a turn could be open on, and why. */
@@ -95,6 +94,7 @@ const WRITES_NOTHING: Record<string, string> = {
   [`POST ${UNIT}/agent/messages`]: "writes the record of the unit's session",
   [`POST ${UNIT}/agent/stop`]: "stops the turn",
   [`DELETE ${UNIT}/tool-runs/:run`]: "stops a tool",
+  [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
   [`POST ${CHANNEL}/music/check`]: "evaluates a piece",
   [`POST ${SERIES}/music/check`]: "evaluates a piece",
   [`POST ${UNIT}/music/check`]: "evaluates a piece",
@@ -124,7 +124,7 @@ export function registerPersonWrites(app: FastifyInstance, root: string): void {
       done();
       return;
     }
-    const ledger = requestLedger(root, { warn: (message) => request.log.warn(message) });
+    const ledger = requestLedger(root, { origin: originOf(request), warn: (message) => request.log.warn(message) });
     ledgers.set(request, ledger);
     withLedger(ledger, done);
   });

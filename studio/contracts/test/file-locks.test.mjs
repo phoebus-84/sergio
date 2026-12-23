@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
-import { withLibraryLocks } from "../src/file-locks.mjs";
+import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
 import { parseJournal } from "../src/journal.mjs";
 
@@ -148,4 +148,28 @@ test("a lock is renewed while it is held, and stays its holder's past its first 
     const another = await import("../src/file-locks.mjs?another");
     await assert.rejects(another.withLibraryLocks(root, [file], async () => undefined, { waitMs: 0, now: () => first.until + 1 }), { code: "FILE_BUSY" });
   }, { ttlMs: 3_000 });
+});
+
+test("a name held while something is made is refused to a second at once, and nobody who changes files there waits for it", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "name-held-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const name = path.join(root, "film", "assets", "clip.mp4");
+  const taken = () => new Error("taken");
+  let done;
+  const making = withNameHeld(root, name, () => new Promise((resolve) => { done = resolve; }), taken);
+  while (!done) await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(withNameHeld(root, name, async () => undefined, taken), /taken/);
+  // Another process sees it too, by its file.
+  const elsewhere = await import("../src/file-locks.mjs?another-process");
+  await assert.rejects(elsewhere.withNameHeld(root, name, async () => undefined, taken), /taken/);
+  assert.equal(await withLibraryLocks(root, [path.join(root, "film")], async () => "deleted", { waitMs: 0 }), "deleted");
+  done("made");
+  assert.equal(await making, "made");
+  // Free again; and one a crash left is taken once its lease has lapsed.
+  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+  await withNameHeld(root, name, async () => {
+    const [left] = await readdir(path.join(root, ".locks"));
+    await writeFile(path.join(root, ".locks", left), JSON.stringify({ token: "dead", expiresAt: new Date(0).toISOString(), resource: name }));
+  }, taken);
+  assert.equal(await withNameHeld(root, name, async () => "again", taken), "again");
 });

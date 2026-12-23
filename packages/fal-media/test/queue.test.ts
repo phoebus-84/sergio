@@ -262,6 +262,18 @@ describe("queue submission", () => {
     ).rejects.toThrow(FalTimeoutError);
   });
 
+  it("says which job it was once fal has it, whatever broke the wait; not of one fal says failed", async () => {
+    const asked = async (id: string, status: number, answer: Record<string, unknown>): Promise<{ requestId?: string }> => {
+      server.reset();
+      const q = queue("minimax/h3/text-to-video", id);
+      server.expect("POST", "/minimax/h3/text-to-video", 200, { request_id: id, status: "IN_QUEUE", ...q.urls });
+      server.expect("GET", q.statusPath, status, answer);
+      return client().submitAndWait(input()).then(() => { throw new Error("it was to fail"); }, (error: { requestId?: string }) => error);
+    };
+    expect((await asked("req-q-7", 403, { detail: "forbidden" })).requestId).toBe("req-q-7");
+    expect((await asked("req-q-8", 200, { status: "FAILED", error: "no" })).requestId).toBeUndefined();
+  });
+
   it("still refuses an unregistered contract version", async () => {
     const bad = { ...input(), binding: { ...input().binding, contractVersion: "v99" } };
     await expect(client().submitAndWait(bad)).rejects.toMatchObject({

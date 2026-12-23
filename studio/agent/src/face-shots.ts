@@ -105,7 +105,7 @@ export function lineOf(dir: string, take: string, options: { role?: string; feel
   });
   return {
     take, built, frames: sampleFace(built.track, options.fps), seconds: built.track.duration,
-    timeline: `artifacts/face/${options.name}.face.json`, timelineSha256: createHash("sha256").update(readFileSync(built.path)).digest("hex"),
+    timeline: `artifacts/face/${options.name}.face.json`, timelineSha256: createHash("sha256").update(built.text).digest("hex"),
   };
 }
 

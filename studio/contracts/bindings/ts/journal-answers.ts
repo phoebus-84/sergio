@@ -20,12 +20,16 @@ export interface JournalQuery {
   before?: Cursor;
   /** Only the events of this kind; a kind the journal does not hold matches none. */
   "type"?: string;
+  /** Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold. */
+  correlationId?: string;
 }
 
 export interface FilmJournalQuery {
   limit?: Limit;
   /** The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower). */
   before?: Cursor;
+  /** Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. A run that went through several units of the film has its events in each. */
+  correlationId?: string;
 }
 
 export interface UnitJournal {
@@ -38,6 +42,15 @@ export interface UnitJournal {
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
   malformed: number;
+  /** With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say. */
+  elsewhere?: StepElsewhere[];
+}
+
+export interface StepElsewhere {
+  unit: UnitKey;
+  level: UnitLevel;
+  /** How many; null when that journal cannot be read, and may hold some. */
+  events: number | null;
 }
 
 export interface UnitLines {

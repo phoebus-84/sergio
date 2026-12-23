@@ -6,7 +6,9 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { paidCall } from "@studio/agent/src/spend.ts";
-import { runContext } from "@studio/agent/src/run-context.ts";
+import { answeringFor, owe } from "@studio/agent/src/paid-work.ts";
+import { runBy, runContext } from "@studio/agent/src/run-context.ts";
+import { placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 
 type Update = (update: unknown) => void;
 interface Api { registerTool(tool: unknown): void; on(event: string, handler: () => void): void }
@@ -31,10 +33,10 @@ export default function (pi: Api): void {
         for (let i = 0; i < 600; i++) onUpdate({ content: text("u".repeat(8_000)), details: { padding: "d".repeat(40_000) } });
         return { content: [...text("r".repeat(3_000_000)), { type: "image", data: "i".repeat(3_000_000), mimeType: "image/png" }], details: { padding: "p".repeat(3_000_000) } };
       }
-      // Writes in the unit, by itself and through a writer that reports what it writes.
+      // Writes in the unit as a tool places what it makes, and through a writer that reports what it writes.
       if (params.soundId === "writes") {
         const unit = join(library, String(params.channel), "series", String(params.series), "episodes", String(params.episode));
-        writeFileSync(join(unit, "by-itself.md"), "the tool's");
+        await placeOutputs(unit, [{ path: "placed.md", content: "the tool's" }], runBy());
         reportWrite(join(unit, "reported.md"), () => writeFileSync(join(unit, "reported.md"), "the tool's"));
       }
       onUpdate({ content: text("one"), details: { done: 1 } });
@@ -47,8 +49,19 @@ export default function (pi: Api): void {
   // Fails, by throwing or by answering that it did.
   pi.registerTool({
     name: "pva_edit_audio", label: "Fake edit", description: "Fails.",
-    parameters: unitTool({ answers: { type: "boolean" } }),
-    async execute(_id: string, params: { answers?: boolean }) {
+    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" }, loses: { type: "boolean" } }),
+    async execute(_id: string, params: { loses?: boolean; under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+      if (params.loses) return answeringFor(async () => {
+        owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c1", requestId: "req-1", files: [{ name: "c1.mp4", address: "https://cdn.example/c1.mp4" }] });
+        owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c2", files: [{ name: "c2.mp4", address: "https://cdn.example/c2.mp4?Signature=5ecre7" }] });
+        throw new Error("the address did not answer");
+      });
+      if (params.puts) {
+        const by = runBy();
+        await placeOutputs(join(library, params.channel, "series", params.series, "episodes", params.episode), Array.from({ length: params.puts }, (_, i) => ({ path: `${params.under ?? by.correlationId}/${i}.txt`, content: `${i}` })), by, { rescue: true });
+        if (params.breaks) throw new Error("it broke after");
+        return { content: text("put") };
+      }
       if (params.answers) return { content: text("refused"), details: { code: "no" }, isError: true };
       throw new Error(`no recipe in ${join(library, "kitchen")}`);
     },

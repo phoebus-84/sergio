@@ -413,6 +413,17 @@ describe("file revisions", () => {
     expect(await res.text()).toBe("draft one");
   });
 
+  it("does not restore a version whose kept bytes are not those it was kept as, and says it is damaged", async () => {
+    await write("torn.md", "version A");
+    await write("torn.md", "version B");
+    const [kept] = await revisions("torn.md");
+    await fs.writeFile(join(TMP2, "acme", ".revisions", "torn.md", kept.id), "scribbled");
+    const res = await fetch(`${ch()}/revisions/restore`, { method: "POST", headers: json(), body: JSON.stringify({ path: "torn.md", id: kept.id }) });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "REVISION_DAMAGED", message: expect.stringMatching(/kept version is damaged/), details: { path: "torn.md", id: kept.id } });
+    expect(await fs.readFile(join(TMP2, "acme", "torn.md"), "utf-8")).toBe("version B");
+  });
+
   it("restores an old version, and the restore is itself undoable", async () => {
     await write("script.md", "version A");
     await write("script.md", "version B");

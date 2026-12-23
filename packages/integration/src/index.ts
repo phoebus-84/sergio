@@ -77,6 +77,13 @@ export interface MoneyService {
    * `perform` is never called.
    */
   paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<PaidOutcome<T>>): Promise<T>;
+  /**
+   * The bytes of a file a paid call answered with by its address. Whatever
+   * fails after it, the studio keeps them, or says where they still are: so
+   * what was paid for is fetched by this, not by `fetch`. Throws `HTTP <status>`
+   * when the address does not give it.
+   */
+  fetch(address: string, signal?: AbortSignal): Promise<Buffer>;
 }
 
 /**
@@ -98,6 +105,28 @@ export interface PathService {
    * The way to read a file the tool sends out (to a provider, a model).
    */
   read(relative: string): Promise<Buffer>;
+}
+
+/** A file a tool made, for the studio to put in the unit. */
+export interface MadeFile {
+  /** Where, relative to the unit. */
+  path: string;
+  /** What it holds; or `temporary`, not both. */
+  content?: Uint8Array | string;
+  /** A file already on disk, moved into place: one made in the folder `making` gives. */
+  temporary?: string;
+}
+
+/**
+ * How a tool's files get in the unit: never by writing them there itself. The
+ * studio keeps what each replaces and says each in the unit's history, the
+ * files of one call as one step, so that they are put back as one.
+ */
+export interface FileService {
+  /** Put files in the unit, all decided before any is written: a file, and the record beside it, are given together. Refused as `paths.inside` refuses. */
+  put(files: readonly MadeFile[]): Promise<void>;
+  /** Do `work` with a folder for what a program writes itself, on the unit's file system, seen by nobody and removed after, whatever came of the work. */
+  making<T>(work: (folder: string) => Promise<T>): Promise<T>;
 }
 
 /**
@@ -261,10 +290,11 @@ export interface StudioServices {
   keys: KeyService;
 }
 
-/** What it does, besides, for a call in a unit: money on its ledger, paths inside it, and rented machines paid from it. */
+/** What it does, besides, for a call in a unit: money on its ledger, paths inside it, files put in it, and rented machines paid from it. */
 export interface UnitServices extends StudioServices {
   money: MoneyService;
   paths: PathService;
+  files: FileService;
   rented: RentedService;
 }
 

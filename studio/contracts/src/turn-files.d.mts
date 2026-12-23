@@ -1,8 +1,9 @@
 // What an agent writes by itself in a turn, in the history (ADR-0090).
 // Kept alongside turn-files.mjs so TypeScript consumers get the same contract.
 
+// Its types name none of file-history.d.mts, as unit-outputs.d.mts says why.
+
 import type { EpisodeRef } from "./journal.mjs";
-import type { FileHistory } from "./file-history.mjs";
 import type { WriteLedger } from "./write-ledger.mjs";
 import type { HeldLocks, LibraryLockOptions } from "./file-locks.mjs";
 
@@ -79,14 +80,14 @@ export interface TakenOver { says: string | null }
 export declare function takeOver(root: string, unit: EpisodeRef, id: string, clock?: TurnClock): Promise<TakenOver | null>;
 
 /** For file-history.mjs: say what the agent did to files (or, with `tree`, in folders) whose lock is held, and answer what to call once they are changed. */
-export declare function besideTurns(history: FileHistory, held: HeldLocks, files: readonly string[], options?: { tree?: boolean }): Promise<() => Promise<void>>;
+export declare function besideTurns(history: { root: string; warn?: ((message: string) => void) | undefined }, held: HeldLocks, files: readonly string[], options?: { tree?: boolean }): Promise<() => Promise<void>>;
 
 /**
  * The ledger of one request made for a person: hand it to `withLedger`
  * (write-ledger.mjs) around the request's work. What its writers report is
  * theirs; nothing else is. `settled` resolves once it is all noted, or after `waitMs`.
  */
-export declare function requestLedger(root: string, options?: { warn?: (message: string) => void }): WriteLedger & { settled(waitMs: number): Promise<void> };
+export declare function requestLedger(root: string, options?: { warn?: (message: string) => void; origin?: "human" | "agent" }): WriteLedger & { settled(waitMs: number): Promise<void> };
 
 /** Run `work`, which writes files of the unit for a person and cannot report them: what is last changed as it ran is said to be of `unknown` origin. */
 export declare function besideUnreported<T>(root: string, unit: EpisodeRef, id: string, work: () => Promise<T>): Promise<T>;

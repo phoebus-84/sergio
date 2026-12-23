@@ -131,6 +131,8 @@ export declare function readBudget(episodeDir: string, opts?: { envelope?: Budge
 export interface ReserveInput {
   episode: EpisodeRef;
   actor?: JournalActor;
+  /** The step the spend is part of: the run that asked for it (ADR-0088). */
+  correlationId?: string;
   capability: string;
   provider: string;
   profile?: string;
@@ -147,10 +149,14 @@ export interface ReserveInput {
 interface CloseInput {
   episode: EpisodeRef;
   actor?: JournalActor;
+  /** The step the spend is part of: the run that asked for it (ADR-0088). */
+  correlationId?: string;
   reserveId: string;
   now?: () => number;
 }
 
+/** What the line of a spend says of undoing what it paid for (ADR-0088). */
+export declare const SPENT_FOR_GOOD: string;
 export declare function reserveSpend(episodeDir: string, input: ReserveInput): Promise<LedgerResult<{ reserveId: string }>>;
 export declare function settleSpend(
   episodeDir: string,

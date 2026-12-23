@@ -84,6 +84,8 @@ export async function synthesizeNonverbalBuzz(options: {
   seed?: string;
   gain?: number;
   sampleRate?: number;
+  /** Puts the sound in place; written at outputPath by default. */
+  write?: (wav: Buffer) => Promise<void>;
 }): Promise<NonverbalAudioResult> {
   if (!NONVERBAL_EMOTIONS.includes(options.emotion)) throw new Error(`Unsupported nonverbal emotion: ${options.emotion}`);
   if (!Number.isFinite(options.durationSeconds) || options.durationSeconds < 0.1 || options.durationSeconds > 8) {
@@ -128,8 +130,10 @@ export async function synthesizeNonverbalBuzz(options: {
   }
 
   const outputPath = path.resolve(options.outputPath);
-  await mkdir(path.dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, buffer);
+  await (options.write ?? (async (wav) => {
+    await mkdir(path.dirname(outputPath), { recursive: true });
+    await writeFile(outputPath, wav);
+  }))(buffer);
 
   return {
     outputPath,

@@ -24,7 +24,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { fbxToGlb } from "@av/blender/model-file";
@@ -42,12 +42,14 @@ import {
   type EndpointProfile,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
+import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
 
 export const RIG_TOOL = "pva_rig_model";
 
@@ -358,23 +360,16 @@ export function registerRigTools(pi: ExtensionAPI): void {
         clearInterval(heartbeat);
       }
 
-      const fetchBytes = async (url: string, what: string): Promise<Buffer> => {
-        const fetched = await fetch(url, { signal });
-        if (!fetched.ok) throw new Error(`Failed to download ${what} (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
-        return Buffer.from(await fetched.arrayBuffer());
-      };
+      const fetchBytes = (url: string, what: string): Promise<Buffer> => fetchOwed(url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download ${what} (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
       const rigOutput = result.outputs.find((o) => o.role === "rig");
       if (!rigOutput) throw new Error(`${terms.label} completed without a rigged model`);
       const rigBytes = await fetchBytes(rigOutput.url, "the rig");
       const rigKind = modelExtension(rigBytes) ?? ([".glb", ".fbx"].includes(extname(rigOutput.fileName ?? "").toLowerCase()) ? extname(rigOutput.fileName!).toLowerCase() : ".glb");
       const rigFile = `${params.rigId}${rigKind}`;
 
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
-      // A second attempt may come back with other files: what the name held before goes.
-      for (const entry of readdirSync(modelDir)) {
-        if (entry.startsWith(`${params.rigId}.`)) rmSync(join(modelDir, entry), { force: true });
-      }
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, rigFile)), rigBytes);
+      const outputs: Output[] = [{ path: join(modelDir, rigFile), content: rigBytes }];
       const files: { role: string; file: string; sha256: string; bytes: number }[] = [
         { role: "rig", file: rigFile, sha256: createHash("sha256").update(rigBytes).digest("hex"), bytes: rigBytes.length },
       ];
@@ -393,7 +388,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
             : output.role === "rig-fbx" ? `${params.rigId}.fbx`
             : null;
           if (!file || file === rigFile) continue;
-          writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, file)), bytes);
+          outputs.push({ path: join(modelDir, file), content: bytes });
           files.push({ role: output.role, file, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
           if (clip) clips.push({ name: clip, file, exam: examineRig(bytes) });
         } catch {
@@ -427,7 +422,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
         clips: clips.map((clip) => ({ name: clip.name, file: clip.file, clips: clip.exam.clips, findings: clip.exam.findings })),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
+      outputs.push({ path: provenancePath, content: jsonText(provenance) });
+      // A second attempt may come back with other files: what the name held before goes, kept.
+      await putInUnit(LIBRARY_ROOT, dir, outputs, { remove: othersNamed(modelDir, `${params.rigId}.`, outputs) });
 
       const clipLines = clips.map((clip) => {
         const inside = clip.exam.clips.find((one) => !one.still) ?? clip.exam.clips[0];

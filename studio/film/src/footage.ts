@@ -318,11 +318,12 @@ export async function inspectMedia(
   if (media.kind === "video") {
     if (options.sheet !== false) {
       const name = `${slugOf(basename(file, extname(file)))}.sheet.jpg`;
-      const sheet = await contactSheet(file, await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit"), {
+      const place = await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit");
+      const sheet = await reportMaking(place, () => contactSheet(file, place, {
         ...(media.duration ? { duration: media.duration } : {}),
         ...(options.columns ? { columns: options.columns } : {}),
         ...(options.rows ? { rows: options.rows } : {}),
-      });
+      }));
       inspection.sheet = libraryRelative(root, sheet.output);
       inspection.sheetInstants = sheet.instants;
     }

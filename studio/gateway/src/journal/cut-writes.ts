@@ -43,9 +43,9 @@ export function cutUnitAt(root: string, absolute: string): UnitRef | null {
  * request's credential. Never throws: the write stands either way, and a
  * cut that cannot be read is said by its own status.
  */
-export async function noteCutWrites(
+export function noteCutWrites(
   root: string, request: Pick<FastifyRequest, "principal">, absolutes: readonly string[], log?: Pick<FastifyBaseLogger, "warn">,
-): Promise<void> {
+): void {
   for (const absolute of absolutes) {
     const ref = cutUnitAt(root, absolute);
     if (!ref) continue;

@@ -107,6 +107,39 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("speech that was paid for", () => {
+  /** The tool as a host runs it: a run, which answers for what is made for it. */
+  const asARun = async (params: Record<string, unknown> = {}) => {
+    const { registerCapabilityTools } = await import("../src/capability-tools.js");
+    const { stepPerCall } = await import("../src/run-context.js");
+    const map: ToolMap = new Map();
+    registerCapabilityTools(stepPerCall({ registerTool: (t: { name: string }) => map.set(t.name, t as never) }) as never);
+    return map.get("pva_synthesize_speech")!.execute("call-1", { ...REF, sceneId: "line-1", text: TEXT, provider: "elevenlabs", voiceId: VOICE, ...params }, undefined, undefined, undefined)
+      .then((r: any) => ({ failed: Boolean(r.isError), said: r.content.map((part: { text: string }) => part.text).join("\n") as string }), (error: Error) => ({ failed: true, said: error.message }));
+  };
+
+  it("is not asked for where the unit cannot be worked in: nothing is sent, reserved or spent", async () => {
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(dir, ".making"));
+    expect(await asARun()).toMatchObject({ failed: true, said: expect.stringMatching(/not a folder of its own/) });
+    expect([requests, journal()]).toEqual([[], []]);
+  });
+
+  it("is kept when it cannot be put in its place, and the answer says where, with its request where it is not", async () => {
+    fetchMock.mockImplementationOnce(async (url: string, init?: { body?: string }) => {
+      requests.push({ url, body: {}, key: undefined });
+      rmSync(join(dir, "artifacts"), { recursive: true, force: true });
+      writeFileSync(join(dir, "artifacts"), "a file where the folder was");
+      return Response.json({ audio_base64: pcm().toString("base64"), alignment: alignment(String(JSON.parse(init!.body!).text)) }, { headers: { "request-id": "req-eleven-1" } });
+    });
+    const kept = await asARun();
+    expect(kept.failed).toBe(true);
+    const at = /line-1\.wav is kept at (\S+\.wav)/.exec(kept.said)?.[1];
+    expect(at, kept.said).toBeTruthy();
+    expect(readFileSync(at!).toString("latin1", 0, 4)).toBe("RIFF");
+  });
+});
+
 describe("pva_synthesize_speech with provider elevenlabs", () => {
   it("says in its description what ElevenLabs costs and defaults to, from the profile", async () => {
     const tool = (await tools()).get("pva_synthesize_speech")!;
@@ -159,7 +192,7 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
   it("reserves the profile's price for the text on the episode's ledger, and settles it", async () => {
     budget(10_000_000);
     await speak();
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({
       capability: "speech.synthesize", provider: "elevenlabs", profile: "elevenlabs-speech-synthesis", purpose: "speech line-1",
@@ -200,7 +233,7 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
     const result = await speak();
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("no such voice");
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
   });
 
   it("never switches provider: each one refuses the other's parameters, and the paid one must be named", async () => {
@@ -249,7 +282,7 @@ describe("from an ElevenLabs synthesis to a timed take, with one paid call", () 
     expect(timing.alignment).toMatchObject({ provider: "elevenlabs", model: SPEECH.defaultModel, method: "forced" });
     // One request to ElevenLabs, one reservation: the alignment cost nothing.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 
   it("offers synthesis among the align providers", async () => {

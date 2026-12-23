@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { deleteFile, journalChange, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { placeOutputs, withStaging } from "../src/unit-outputs.mjs";
 import { withLibraryLocks } from "../src/file-locks.mjs";
 import { appendJournalEvent, parseJournal } from "../src/journal.mjs";
 import { reportMaking, reportWrite, withLedger } from "../src/write-ledger.mjs";
@@ -269,7 +270,7 @@ test("the engine's records, caches, kept takes, files being written and Pi's tra
   const { begin, dir, end, lines, put } = await library(t);
   await begin();
   for (const name of [
-    ".cache/remotion/a.png", ".cut/w.mp4", "node_modules/x/index.js", ".locks/a.lock", ".revisions/a.md/1", "attempts/script/1/script.md",
+    ".cache/remotion/a.png", ".cache/recovered/run_1/1.mp4", ".cache/previews/frame.jpg", ".making/8a/clip.mp4", ".making/8a.lock", "artifacts/.making/8b/x.md", ".cut/w.mp4", "node_modules/x/index.js", ".locks/a.lock", ".revisions/a.md/1", "attempts/script/1/script.md",
     "journal/agent-session.jsonl", "journal/notes.md", ".a.md.1.2.sergio-write",
   ]) await put(name, "x");
   await put("2026-01-02T03-04-05-678Z_pi-1-abcd.jsonl", '{"type":"session","version":3}\n');
@@ -294,7 +295,7 @@ test("a link is said as a link, its target never read, and a cache that leads el
   await rm(at(".cache"), { recursive: true });
   await mkdir(path.join(root, "elsewhere"));
   await symlink(path.join(root, "elsewhere"), at(".cache"));
-  await assert.rejects(begin("turn_2"), /through a link/);
+  await assert.rejects(begin("turn_2"), /it is a link, or a file/);
   assert.deepEqual(await readdir(path.join(root, "elsewhere")), []);
 });
 
@@ -358,8 +359,15 @@ test("a file a request takes long to make is nobody's until it is made, and one 
     writeFileSync(at("output/c.mp4"), "half");
     throw new Error("stopped");
   })), /stopped/);
+  // In a folder of its own, under names its answer says: those, and no other that came there.
+  await asked(root, () => reportMaking(at("got"), async () => {
+    await mkdir(at("got"));
+    writeFileSync(at("got/x.hdr"), "x");
+    return { file: at("got/x.hdr") };
+  }, { made: ({ file }) => [file] }));
+  writeFileSync(at("got/y.hdr"), "the agent's");
   await end("turn_2");
-  assert.deepEqual((await lines()).map(brief), [["created", "output/b.mp4"], ["created", "output/c.mp4"]]);
+  assert.deepEqual((await lines()).map(brief), [["created", "output/b.mp4"], ["created", "got/y.hdr"], ["created", "output/c.mp4"]]);
 });
 
 test("what a request writes as a turn's baseline is taken is a person's, whichever the baseline found", async (t) => {
@@ -413,12 +421,17 @@ test("what changed while a writer that cannot report ran is said to be of unknow
   const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
   await put("before.md", "the agent's");
   await pause();
+  let begun = false;
+  const first = besideUnreported(root, EPISODE, "run_0", async () => { begun = true; });
+  assert.ok(begun, "it starts at once");
+  await first;
+  await pause();
   await besideUnreported(root, EPISODE, "run_1", async () => {
     await put("during.md", "whose?");
     await put("both.md", "whose?");
     // The gateway may stop here: from when it ran is on disk already.
     await pause();
-    assert.equal((await readdir(at(".cache/turns/turn_1/windows"))).length, 1);
+    assert.ok((await readdir(at(".cache/turns/turn_1/windows"))).includes("run_1.json"));
   });
   await pause();
   await put("after.md", "the agent's");
@@ -1020,4 +1033,94 @@ test("how many texts had no copy as a turn began is kept in its record", async (
   await end();
   assert.equal(JSON.parse(await readFile(at("journal/turns/turn_1.json"), "utf-8")).textsWithNoCopy, 3);
   assert.equal((await writeFiles(person, [{ path: "journal/turns/turn_1.json", content: Buffer.from("{}") }])).outcome, "record");
+});
+
+test("what a tool places in the agent's turn is said once, by its own line, and what the shell does to it after is told from it", async (t) => {
+  const { at, begin, dir, end, lines, put, text } = await library(t);
+  await put("notes.md", "at the start");
+  await put("clip.mp4", "the first clip");
+  await begin();
+  await writeFile(at("notes.md"), "the shell's");
+  const placed = await withStaging(dir, async (staging) => {
+    await writeFile(path.join(staging, "clip.mp4"), "the tool's clip");
+    // A turn that ends as a tool works finds nothing of what it is making.
+    assert.ok((await readdir(at(".making"))).length > 0);
+    return placeOutputs(dir, [{ path: "clip.mp4", temporary: path.join(staging, "clip.mp4") }, { path: "clip.json", content: "{}" }, { path: "notes.md", content: "the tool's" }], { correlationId: "run_1" });
+  });
+  assert.equal(placed.length, 3);
+  await writeFile(at("notes.md"), "the shell's again");
+  await end();
+  const all = await lines();
+  assert.deepEqual(all.map((line) => [line.correlationId, ...brief(line)]), [
+    ["run_1", "written", "clip.mp4"], ["run_1", "written", "clip.json"],
+    ["turn_1", "written", "notes.md"], ["run_1", "written", "notes.md"], ["turn_1", "written", "notes.md"],
+  ]);
+  const kept = async (name) => Promise.all((await readdir(at(`.revisions/${name}`))).filter((id) => !id.endsWith(".meta.json")).sort().map((id) => text(`.revisions/${name}/${id}`)));
+  assert.deepEqual(await kept("clip.mp4"), ["the first clip"]);
+  assert.deepEqual((await kept("notes.md")).sort(), ["at the start", "the shell's", "the tool's"]);
+  const previous = await Promise.all(all.slice(2).map((line) => text(`.revisions/notes.md/${line.data.previous}`)));
+  assert.deepEqual(previous, ["at the start", "the shell's", "the tool's"]);
+});
+
+test("keeping a file, or putting one back, for a person or a tool is no change of the agent's, nor of its times", async (t) => {
+  const { at, begin, end, lines, person, put, text } = await library(t);
+  for (const name of ["a.md", "clip.mp4", "beside.mp4"]) await put(name, "one");
+  await begin();
+  const before = await stat(at("clip.mp4"), { bigint: true });
+  // Kept, and not replaced: the change is refused once the copy is made.
+  const { recordRevision } = await import("../src/file-revisions.mjs");
+  await recordRevision([{ levelDir: at("."), key: "clip.mp4" }], at("clip.mp4"), "edit");
+  const after = await stat(at("clip.mp4"), { bigint: true });
+  assert.deepEqual([after.ctimeNs, after.ino, after.nlink], [before.ctimeNs, before.ino, 1n]);
+  for (const name of ["a.md", "clip.mp4"]) {
+    const { files: [{ previous }] } = await writeFiles(person, [{ path: name, content: Buffer.from("two") }]);
+    assert.equal((await restoreFile(person, { path: name, id: previous.id })).outcome, "restored");
+    assert.equal(await text(name), "one");
+  }
+  await end();
+  assert.deepEqual((await lines()).map((line) => [line.data.origin, ...brief(line)]), ["a.md", "clip.mp4"].flatMap((name) => [["human", "written", name], ["human", "restored", name]]));
+  // And what is kept of the agent's own change is bytes of its own.
+  await begin("turn_2");
+  await writeFile(at("a.md"), "the agent's");
+  await end("turn_2", { open: true }); // the turn's own copy is there still
+  const { previous } = (await lines()).at(-1).data;
+  assert.equal((await stat(at(`.revisions/a.md/${previous}`))).nlink, 1);
+  await end("turn_2");
+});
+
+test("a link where a turn keeps its records is refused: nothing is written, read or removed through it", async (t) => {
+  for (const [name, broken] of [["the turns' own records", "journal/turns"], ["the baseline", ".cache/turns"], ["the marks", null]]) {
+    const { root, at, begin, end, lines, put } = await library(t);
+    const elsewhere = path.join(root, "elsewhere");
+    for (const folder of ["turn_9", ".closed-turn_8"]) await mkdir(path.join(elsewhere, folder), { recursive: true });
+    await writeFile(path.join(elsewhere, "turn_1.lock"), "somebody's");
+    const link = broken ? at(broken) : path.join(root, ".locks", "turns");
+    await mkdir(path.dirname(link), { recursive: true });
+    for (let i = 0; i < 3; i += 1) await put(`${i}.md`, "0123456789");
+    await symlink(elsewhere, link);
+    if (broken === "journal/turns") {
+      await begin("turn_1", { totalBytes: 10 });
+      for (let i = 0; i < 3; i += 1) await utimes(at(`${i}.md`), 1, 1);
+      const warned = [];
+      assert.equal((await end("turn_1", { warn: (message) => warned.push(message) })).outcome, "closed");
+      assert.match(warned.join(), /it is a link, or a file/, name);
+      assert.equal(unrecorded(await lines())[0]?.list, undefined, name);
+    } else {
+      await assert.rejects(begin(), { code: "ENGINE_FOLDER" }, name);
+      assert.equal(await closeUnrecorded(root, EPISODE, "turn_1", "why"), true, name);
+      assert.deepEqual(unrecorded(await lines()).map(({ scope }) => scope), ["turn"], name);
+      await turnsLeft(root, EPISODE);
+      await dropGone(root);
+      await writeFiles({ root, unit: EPISODE, origin: "human" }, [{ path: "0.md", content: Buffer.from("a person's") }]);
+    }
+    assert.deepEqual((await readdir(elsewhere)).sort(), [".closed-turn_8", "turn_1.lock", "turn_9"], name);
+    assert.equal(await readFile(path.join(elsewhere, "turn_1.lock"), "utf-8"), "somebody's", name);
+  }
+});
+
+test("what is placed for a person's request with nobody named is a person's", async (t) => {
+  const { root, dir, lines } = await library(t);
+  await withLedger(requestLedger(root, { origin: "human" }), () => placeOutputs(dir, [{ path: "a.md", content: "a" }], { writer: "runtime" }));
+  await placeOutputs(dir, [{ path: "b.md", content: "b" }], { writer: "runtime" });
+  assert.deepEqual((await lines()).map(({ data }) => data.origin), ["human", "agent"]);
 });

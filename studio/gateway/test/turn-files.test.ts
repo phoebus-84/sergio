@@ -665,7 +665,7 @@ describe("the next message to the agent", () => {
     ]);
     // One that comes when all is recorded waits for nothing, and nothing is said.
     turns.end();
-    await waitFor(() => open(root, EPISODE).length === 0, "the end");
+    await waitFor(() => !existsSync(join(root, ...EPISODE.dir, ".cache", "turns")), "the end, its copies gone too");
     await new Promise((resolve) => setTimeout(resolve, 50));
     waits.length = 0;
     await turns.begin();

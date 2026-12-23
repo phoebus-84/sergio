@@ -14,7 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
@@ -23,6 +23,7 @@ import { remotionRecipe } from "@av/render-worker";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
+import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
@@ -162,19 +163,19 @@ afterEach(() => {
 
 type ToolResult = { isError?: boolean; content: { text: string }[]; details: Record<string, unknown> };
 
-async function batchTool(params: Record<string, unknown>): Promise<ToolResult> {
+async function batchTool(params: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
   const { registerRentedRenderTools } = await import("../src/rented-render-tools.js");
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
   registerRentedRenderTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
   // the operator's cap, unless the test says otherwise: a rented machine starts only with one
-  return tools.get("pva_compose_videos")!.execute("call-1", { approvedUsd: 20, ...params }, undefined, undefined, undefined);
+  return tools.get("pva_compose_videos")!.execute("call-1", { approvedUsd: 20, ...params }, signal, undefined, undefined);
 }
 
-async function composeTool(params: Record<string, unknown>): Promise<ToolResult> {
+async function composeTool(params: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
   const { registerCapabilityTools } = await import("../src/capability-tools.js");
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
   registerCapabilityTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
-  return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, approvedUsd: 20, ...params }, undefined, undefined, undefined);
+  return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, approvedUsd: 20, ...params }, signal, undefined, undefined);
 }
 
 /** What `sergio machines image` and `build-image` run (rented-admin.ts). */
@@ -437,5 +438,46 @@ describe("the installation's Remotion image: asked first, built only on the oper
     expect(allGone()).toBe(true);
     const library = await readBudget(join(root, ".render", "spend"));
     expect(library.rentedMachines.at(-1)).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", ok: false, error: expect.stringContaining("npm install failed") } });
+  });
+});
+
+describe("the turn is taken before anything that costs", () => {
+  it.each([
+    ["one episode", (signal: AbortSignal) => composeTool({ episode: "ep-a", host: "cloud-render" }, signal)],
+    ["a batch with one of them at work", (signal: AbortSignal) => batchTool({ channel: CH, series: SER, machine: "cloud-render" }, signal)],
+  ])("while another render of an episode is at work, no machine starts for %s; refused, nothing was started, reserved or left", async (_what, ask) => {
+    episode("ep-a");
+    episode("ep-b");
+    let done!: () => void;
+    const other = withFileLocks([`turn:${join(episodePath(root, CH, SER, "ep-a"), "output", "current.json")}`], () => new Promise<void>((resolve) => { done = resolve; }));
+    const stop = new AbortController();
+    const asked = ask(stop.signal);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const started = runs().length;
+    stop.abort();
+    const refused = await asked;
+    done();
+    await other;
+    expect(started).toBe(0);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toMatch(/nothing was started or spent/);
+    expect([runs().length, leases(), rendered]).toEqual([0, [], []]);
+    for (const ep of ["ep-a", "ep-b"]) {
+      expect((await ledger(ep)).rentedMachines).toEqual([]);
+      expect(existsSync(join(episodePath(root, CH, SER, ep), "journal"))).toBe(false);
+    }
+    // Its turn come, it renders.
+    expect((await ask(new AbortController().signal)).isError).toBeUndefined();
+  });
+
+  it("nor where one of the units cannot be worked in: no machine for any, nothing reserved", async () => {
+    for (const ep of ["ep-a", "ep-b"]) episode(ep);
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(episodePath(root, CH, SER, "ep-b"), ".making"));
+    const refused = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toMatch(/not a folder of its own/);
+    expect([runs().length, leases(), rendered]).toEqual([0, [], []]);
+    for (const ep of ["ep-a", "ep-b"]) expect((await ledger(ep)).rentedMachines).toEqual([]);
   });
 });

@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { engineRecordIn } from "@studio/contracts/src/engine-records.mjs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { musicReadiness } from "@studio/episode";
 import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit } from "@studio/film";
@@ -96,9 +96,12 @@ function tree(dir: string, below = ""): Map<string, string> {
 async function during(s: Studio, unit: Ref, work: () => Promise<unknown>) {
   const dir = unit === FILM ? s.film : s.episode;
   const before = tree(dir);
-  const said = () => (parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) as { type: string; data: { path?: string; to?: string; reason?: string; origin?: string } }[])
-    .filter(({ type }) => type === "file-changed" || type === "turn-unrecorded");
-  const already = said().length;
+  // A tool's or a render's files are said in the journal of the unit they are in: a scene's, for a film's turn.
+  const units = [dir, ...(unit === FILM ? (readdirSync(dir, { recursive: true, encoding: "utf-8" }).filter((name) => name.endsWith(join("journal", "events.jsonl")) && name !== JOURNAL_RELATIVE_PATH).map((name) => dirname(dirname(join(dir, name))))) : [])];
+  const said = () => units.flatMap((at) => (parseJournal(readFileSync(join(at, JOURNAL_RELATIVE_PATH), "utf-8")) as { type: string; data: { path?: string; to?: string; reason?: string; origin?: string } }[])
+    .filter(({ type }) => type === "file-changed" || type === "turn-unrecorded").map((event) => (event.data.path === undefined ? event : { ...event, data: { ...event.data, path: relative(dir, join(at, event.data.path)) } })));
+  const already = new Set(said().map((event) => JSON.stringify(event)));
+  const since = () => said().filter((event) => !already.has(JSON.stringify(event)));
   const taken = await takeBaseline(s.root, unit, "turn_1");
   try {
     await work();
@@ -108,9 +111,9 @@ async function during(s: Studio, unit: Ref, work: () => Promise<unknown>) {
   const after = tree(dir);
   await reconcileTurn(s.root, unit, "turn_1");
   return {
-    unknown: said().slice(already).filter(({ data }) => data.origin === "unknown").map(({ data }) => data.path).sort(),
+    unknown: since().filter(({ data }) => data.origin === "unknown").map(({ data }) => data.path).sort(),
     changed: [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name)).sort(),
-    agents: said().slice(already).filter(({ data }) => data.origin === "agent").flatMap(({ data }) => [data.path, data.to, data.reason].filter((each) => each !== undefined)).sort(),
+    agents: since().filter(({ data }) => data.origin === "agent").flatMap(({ data }) => [data.path, data.to, data.reason].filter((each) => each !== undefined)).sort(),
   };
 }
 
@@ -152,7 +155,6 @@ const attempts = { apiVersion: "1", assets: [{ id: "g", attempts: [{ id: "a", st
 const CASES: Record<string, Case> = {
   "PUT /api/films/:film/units/:scene/:shot/cut": { unit: FILM, first: withCut, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/cut`, { ops: [{ op: "add-clip", track: "v1", clip: { id: "d", source: { color: "#ffffff" }, duration: 6 } }], expectedRevision: revision(s) }) },
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": { unit: FILM, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/assemble`, {}) },
-  "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview") },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/manifest`, { set: { title: "High tide" } }) },
   "PUT /api/films/:film/units/:scene/:shot/control": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/control`, { shots: "by-hand" }) },
@@ -310,6 +312,7 @@ const strudel = (dir: (s: Studio) => string) => (s: Studio) => s.put(dir(s), "mu
 
 interface Quiet { unit?: Ref; first?: (s: Studio) => unknown; ask: (s: Studio) => Promise<unknown>; needs?: boolean }
 const QUIET: Record<string, Quiet> = {
+  "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
   "POST /api/channels": { ask: (s) => s.ask("person", "POST", "/api/channels", { slug: "another", title: "Another" }) },
   "POST /api/channels/:channel/series": { first: (s) => writeFileSync(join(s.root, "lessons", "channel.json"), "{}"), ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series", { slug: "biology", title: "Biology" }) },
   "POST /api/films": { unit: FILM, ask: (s) => s.ask("person", "POST", "/api/films", { slug: "lamp", title: "Lamp", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } }) },
@@ -363,10 +366,6 @@ const UNREPORTED: Record<string, { ask: (s: Studio) => Promise<unknown>; unknown
   "POST /api/channels/:channel/series/:series/episodes/:episode/snapshot": {
     ask: (s) => s.ask("person", "POST", `${CHANNELS}/snapshot`, {}), unknown: [".snapshots/v1.json", "pipeline.snapshot.yaml"], claimed: [],
   },
-  "POST /api/channels/:channel/series/:series/episodes/:episode/tool-runs": {
-    ask: async (s) => { await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } }); await pause(300); },
-    unknown: ["by-itself.md"], claimed: ["reported.md"],
-  },
 };
 describe("a route whose writer cannot report", () => {
   for (const [route, { ask, unknown, claimed }] of Object.entries(UNREPORTED)) {
@@ -380,6 +379,20 @@ describe("a route whose writer cannot report", () => {
       expect(found).toEqual({ changed: ["before.md", ...unknown, ...claimed].sort(), agents: ["before.md"], unknown });
     });
   }
+});
+
+describe("a tool a person runs", () => {
+  it("has its files said once, as the person's, or not at all; and the agent's meanwhile are the agent's", { timeout: 60_000 }, async () => {
+    const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS });
+    const found = await during(s, EPISODE, async () => {
+      await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } });
+      s.put(s.episode, "beside.md", "the agent's");
+      await pause(300);
+    });
+    expect(found).toEqual({ changed: ["beside.md", "placed.md", "reported.md"], agents: ["beside.md"], unknown: [] });
+    const placed = parseJournal(readFileSync(join(s.episode, JOURNAL_RELATIVE_PATH), "utf-8"), { type: "file-changed" }).filter(({ data }) => (data as { path: string }).path === "placed.md");
+    expect(placed.map(({ data, correlationId }) => [(data as { origin: string }).origin, /^run_/.test(correlationId!)])).toEqual([["human", true]]);
+  });
 });
 
 // ── A route that refuses, having written ────────────────────────────────────
@@ -428,13 +441,14 @@ describe("with no turn open on the unit", () => {
     const s = await studio();
     s.put(s.episode, "assets/manifest.json", JSON.stringify(attempts));
     const asked = { files: 0 };
-    const real = fsp.readdir;
+    const real = { readdir: fsp.readdir, lstat: fsp.lstat };
     // What is looked at of the unit to tell whose its files are; the gateway's start looks for turns left, too.
-    (fsp as { readdir: unknown }).readdir = async (dir: string, ...rest: unknown[]) => {
+    const counted = (call: keyof typeof real) => async (...args: unknown[]) => {
       const stack = new Error().stack ?? "";
-      if (String(dir).startsWith(s.episode) && /person-writes|turn-files\.mjs/.test(stack) && !stack.includes("turnsLeft")) asked.files += 1;
-      return (real as (...args: unknown[]) => Promise<unknown>)(dir, ...rest);
+      if (String(args[0]).startsWith(s.episode) && /turn-files\.mjs|engine-folder\.mjs/.test(stack) && !stack.includes("turnsLeft") && !stack.includes("recover")) asked.files += 1;
+      return (real[call] as (...args: unknown[]) => Promise<unknown>)(...args);
     };
+    for (const call of ["readdir", "lstat"] as const) (fsp as unknown as Record<string, unknown>)[call] = counted(call);
     syncBuiltinESMExports();
     try {
       s.put(s.episode, "attempts/script/1/script.md", "one");
@@ -444,7 +458,7 @@ describe("with no turn open on the unit", () => {
       await s.ask("person", "POST", `${CHANNELS}/assets/select`, { attemptId: "a" });
       taken!.lease.letGo();
     } finally {
-      (fsp as { readdir: unknown }).readdir = real;
+      Object.assign(fsp, real);
       syncBuiltinESMExports();
     }
     expect(asked.files).toBe(0);

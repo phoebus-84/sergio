@@ -15,7 +15,9 @@
 // decoded once (contracts' `canonicalLibraryPath`), and the file served is
 // the one under the library with exactly those names, refused when a link
 // leads out of the library or through a dot file, or when the disk found it
-// under another case.
+// under another case. Of the engine's own dot folders one thing is served: a
+// frame the editor shows (`<unit>/.cache/previews/`), by its exact name and
+// through no link at all.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { promises as fsp } from "node:fs";
@@ -26,6 +28,7 @@ import {
   canonicalLibraryPath,
 } from "@studio/contracts/src/library-signature.mjs";
 import type { LibrarySignatures } from "@studio/contracts/bindings/ts/library-answers.ts";
+import { PREVIEWS } from "@studio/film";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 import type { LibrarySigner } from "../auth/library-signature.js";
 
@@ -66,6 +69,13 @@ function refusal(request: FastifyRequest, statusCode: 401 | 403 | 404, message: 
   return new GatewayError({ code, message, statusCode, ...(reason ? { details: { reason } } : {}) });
 }
 
+/** Whether a path is a frame the editor shows, as @studio/film names one (`PREVIEWS`), in a folder that is no dot folder. */
+const isPreview = (segments: readonly string[]): boolean => {
+  const [name = "", ...folders] = [...segments].reverse();
+  return /^frame-[0-9]{6,}-r[0-9]+\.jpg$/.test(name) && folders.slice(0, PREVIEWS.length).reverse().join("/") === PREVIEWS.join("/")
+    && folders.length > PREVIEWS.length && folders.slice(PREVIEWS.length).every((folder) => !folder.startsWith("."));
+};
+
 /**
  * The file under `root` named by `segments`, as a path relative to the
  * library's real root, or null when none may be served: not there, not a
@@ -76,7 +86,8 @@ function refusal(request: FastifyRequest, statusCode: 401 | 403 | 404, message: 
  * `render.mp4`, which is the path signed only by accident).
  */
 export async function servedFile(root: string, segments: readonly string[], fs: MountFs = nodeFs): Promise<{ realRoot: string; relative: string } | null> {
-  if (segments.length === 0 || segments.some((s) => s.startsWith("."))) return null;
+  const preview = isPreview(segments);
+  if (segments.length === 0 || (!preview && segments.some((s) => s.startsWith(".")))) return null;
   let realRoot: string;
   let real: string;
   try {
@@ -88,7 +99,7 @@ export async function servedFile(root: string, segments: readonly string[], fs: 
   const relative = path.relative(realRoot, real);
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
   const parts = relative.split(path.sep);
-  if (parts.some((p) => p.startsWith(".") || p === "")) return null;
+  if (preview ? parts.join("/") !== segments.join("/") : parts.some((p) => p.startsWith(".") || p === "")) return null;
   if (parts.join("/") !== segments.join("/")) {
     // A link inside the library, or a disk that found the name under
     // another case: each name asked must be one its folder holds, as written.
@@ -154,7 +165,8 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const segments = canonical.slice("/library/".length).split("/");
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
-    return reply.sendFile(file.relative, file.realRoot, { maxAge: 0, dotfiles: "deny" });
+    // A dot name gets here only as a preview, which `servedFile` let through by its exact name.
+    return reply.sendFile(file.relative, file.realRoot, { maxAge: 0, dotfiles: isPreview(segments) ? "allow" : "deny" });
   };
 
   app.get("/library/*", {

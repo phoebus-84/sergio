@@ -4,14 +4,17 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, realpath, readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, PATH_LINK_ESCAPE } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
+import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 
 const identity = {
   channel: Type.String(), series: Type.String(), episode: Type.String(),
@@ -91,6 +94,41 @@ async function attempt(ref: Episode, scene: string) {
   const outputDir = await blenderEpisodePath(libraryRoot, ref, `assets/blender/${scene}/${randomUUID()}`);
   return { libraryRoot, outputDir };
 }
+/** What names `from`, in a value and all it holds, names `to`. */
+function movedTo<T>(value: T, from: string, to: string): T {
+  if (typeof value === "string") return value.split(from).join(to) as T;
+  if (Array.isArray(value)) return value.map((item) => movedTo(item, from, to)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, movedTo(item, from, to)])) as T;
+  return value;
+}
+
+/** An attempt's files as they go in the unit: its records say where they are there, not where they were made. */
+async function attemptFiles(made: string, final: string): Promise<Output[]> {
+  return Promise.all((await stagedFiles(made, final)).map(async (file) => {
+    if (!["manifest.json", "request.json"].includes(basename(file.path))) return file;
+    return { path: file.path, content: jsonText(movedTo(JSON.parse(await readFile(file.temporary, "utf8")), made, final)) };
+  }));
+}
+
+/** Whether every frame of an attempt was drawn: what failed since is the joining, minutes against hours. */
+function allDrawn(made: string, frames: number): boolean {
+  try {
+    return readdirSync(join(made, "frames")).filter((name) => /^\d{6}\.png$/.test(name) && statSync(join(made, "frames", name)).size > 0).length >= frames;
+  } catch {
+    return false;
+  }
+}
+
+/** A failed attempt's error with the end of what Blender or FFmpeg said: the attempt goes, with its logs, unless its frames are all drawn (`keptAt`). */
+function failedAttempt(error: Error, made: string, keptAt?: string): Error {
+  const said = ["encode.log", "blender.log"].map((name) => {
+    try { return readFileSync(join(made, name), "utf8").trim().split("\n").slice(-8).join("\n"); } catch { return ""; }
+  }).find(Boolean);
+  const why = error.message.replace(/; attempt: .*$/s, "").replace(/; see \S+$/, "");
+  const left = keptAt ? `every frame was drawn and is kept in ${keptAt}/frames: join them into the video rather than render again` : "nothing was kept";
+  return new Error(`${why}: ${left}${said ? `. The last it said:\n${said}` : ""}`, { cause: error });
+}
+
 const text = (value: unknown) => [{ type: "text" as const, text: JSON.stringify(value, null, 2) }];
 
 export function registerBlenderTools(pi: ExtensionAPI): void {
@@ -156,51 +194,67 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
       const where = await placeBlender(libraryRoot, params.machine, signal, { channel: params.channel, series: params.series });
       const waiting = blenderApprovalAnswer(where, libraryRoot, asked, params.approvedUsd);
       if (waiting) return waiting;
-      const prepared: { sceneId: string; outputDir: string; spec: BlenderJobSpec<Awaited<ReturnType<typeof runBlender>>> }[] = [];
-      for (const { item, mode, merged, frames, engine } of asked) {
-        const { outputDir } = await attempt(params, item.sceneId);
-        const blendPath = await blenderEpisodePath(libraryRoot, params, item.blendPath);
-        if (!(await stat(blendPath)).isFile()) throw new Error(`Save ${item.blendPath} before rendering`);
-        const request = { mode, outputDir, blendPath, trustedInput: params.trustedInput, ...(Object.keys(merged).length > 0 ? { settings: merged } : {}) };
-        prepared.push({
-          sceneId: item.sceneId, outputDir,
-          spec: {
-            kind: "render", request, local: () => runBlender(request, { signal, timeoutMs: params.timeoutMs }),
-            key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [resolve(libraryRoot, params.channel)],
-            frames, engine, timeoutMs: params.timeoutMs,
-          },
-        });
-      }
-      const say = (status: Record<string, unknown>) => onUpdate?.({ content: text(status), details: {} });
-      say({ status: "rendering", scenes: prepared.map((p) => p.sceneId), machine: where.kind === "local" ? "local" : where.machine.name, ...(where.kind === "rented" ? { rented: true } : {}) });
-      const batch = await runBlenderBatch(where, prepared.map((p) => p.spec), {
-        libraryRoot, unit: { channel: params.channel, series: params.series, episode: params.episode },
-        ...(signal ? { signal } : {}), onLog: (line) => say({ status: "rendering", log: line }),
-        ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
-      });
       const episodeDir = episodePath(libraryRoot, params.channel, params.series, params.episode);
-      const ranOn = (machine?: Parameters<typeof placeLines>[1]) => placeLines(where, machine, batch.rented)[0]?.trim() ?? "this machine";
-      const rented = batch.rented ? {
-        machine: batch.rented.machine, provider: batch.rented.provider, type: batch.rented.type, region: batch.rented.region,
-        seconds: Math.round(batch.rented.seconds), startSeconds: batch.rented.startSeconds !== undefined ? Math.round(batch.rented.startSeconds) : undefined,
-        pricePerHour: batch.rented.pricePerHour, cost: batch.rented.cost, estimate: { seconds: Math.round(batch.rented.estimate.seconds), usd: batch.rented.estimate.usd, basis: batch.rented.estimate.basis },
-        ledger: batch.rented.ledger, deleted: true,
-      } : undefined;
-      if (!params.batch) {
-        const only = batch.results[0]!;
-        if (!only.ok) throw only.error;
-        const result = only.value;
-        return {
-          content: text({ ...result, episodeRelativeMedia: result.mediaPath ? relative(episodeDir, result.mediaPath) : undefined, ranOn: ranOn(result.machine), ...(rented ? { rented } : {}) }),
-          details: { ...result, ...(rented ? { rented } : {}) },
-        };
-      }
-      const results = batch.results.map((r, i) => r.ok
-        ? { sceneId: prepared[i]!.sceneId, ok: true, outputDir: r.value.outputDir, mediaPath: r.value.mediaPath, frameCount: r.value.frameCount, episodeRelativeMedia: r.value.mediaPath ? relative(episodeDir, r.value.mediaPath) : undefined }
-        : { sceneId: prepared[i]!.sceneId, ok: false, error: r.error.message });
-      const failed = results.filter((r) => !r.ok).length;
-      const summary = { rendered: results.length - failed, failed, ranOn: ranOn(), ...(rented ? { rented } : {}), results };
-      return { content: text(summary), details: summary, ...(failed === results.length ? { isError: true as unknown as boolean } : {}) };
+      // Blender and FFmpeg write in a hidden folder of the unit; what a scene gave is put in its attempt's folder once it is whole.
+      return withStaging(episodeDir, async (staging) => {
+        const prepared: { sceneId: string; outputDir: string; finalDir: string; spec: BlenderJobSpec<Awaited<ReturnType<typeof runBlender>>> }[] = [];
+        for (const { item, mode, merged, frames, engine } of asked) {
+          const { outputDir: finalDir } = await attempt(params, item.sceneId);
+          const outputDir = join(staging, basename(finalDir));
+          const blendPath = await blenderEpisodePath(libraryRoot, params, item.blendPath);
+          if (!(await stat(blendPath)).isFile()) throw new Error(`Save ${item.blendPath} before rendering`);
+          const request = { mode, outputDir, blendPath, trustedInput: params.trustedInput, ...(Object.keys(merged).length > 0 ? { settings: merged } : {}) };
+          prepared.push({
+            sceneId: item.sceneId, outputDir, finalDir,
+            spec: {
+              kind: "render", request, local: () => runBlender(request, { signal, timeoutMs: params.timeoutMs }),
+              key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [resolve(libraryRoot, params.channel)],
+              frames, engine, timeoutMs: params.timeoutMs,
+            },
+          });
+        }
+        const say = (status: Record<string, unknown>) => onUpdate?.({ content: text(status), details: {} });
+        say({ status: "rendering", scenes: prepared.map((p) => p.sceneId), machine: where.kind === "local" ? "local" : where.machine.name, ...(where.kind === "rented" ? { rented: true } : {}) });
+        const batch = await runBlenderBatch(where, prepared.map((p) => p.spec), {
+          libraryRoot, unit: { channel: params.channel, series: params.series, episode: params.episode },
+          ...(signal ? { signal } : {}), onLog: (line) => say({ status: "rendering", log: line }),
+          ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
+        });
+        const files: Output[] = [];
+        for (const [i, r] of batch.results.entries()) {
+          const { outputDir, finalDir } = prepared[i]!;
+          if (r.ok) {
+            files.push(...await attemptFiles(outputDir, finalDir));
+            r.value = movedTo(r.value, outputDir, finalDir);
+          } else if (asked[i]!.mode === "animation" && allDrawn(outputDir, asked[i]!.frames)) {
+            files.push(...await attemptFiles(outputDir, finalDir));
+            r.error = failedAttempt(r.error, outputDir, relative(episodeDir, finalDir));
+          } else r.error = failedAttempt(r.error, outputDir);
+        }
+        if (files.length > 0) await putInUnit(libraryRoot, episodeDir, files);
+        const ranOn = (machine?: Parameters<typeof placeLines>[1]) => placeLines(where, machine, batch.rented)[0]?.trim() ?? "this machine";
+        const rented = batch.rented ? {
+          machine: batch.rented.machine, provider: batch.rented.provider, type: batch.rented.type, region: batch.rented.region,
+          seconds: Math.round(batch.rented.seconds), startSeconds: batch.rented.startSeconds !== undefined ? Math.round(batch.rented.startSeconds) : undefined,
+          pricePerHour: batch.rented.pricePerHour, cost: batch.rented.cost, estimate: { seconds: Math.round(batch.rented.estimate.seconds), usd: batch.rented.estimate.usd, basis: batch.rented.estimate.basis },
+          ledger: batch.rented.ledger, deleted: true,
+        } : undefined;
+        if (!params.batch) {
+          const only = batch.results[0]!;
+          if (!only.ok) throw only.error;
+          const result = only.value;
+          return {
+            content: text({ ...result, episodeRelativeMedia: result.mediaPath ? relative(episodeDir, result.mediaPath) : undefined, ranOn: ranOn(result.machine), ...(rented ? { rented } : {}) }),
+            details: { ...result, ...(rented ? { rented } : {}) },
+          };
+        }
+        const results = batch.results.map((r, i) => r.ok
+          ? { sceneId: prepared[i]!.sceneId, ok: true, outputDir: r.value.outputDir, mediaPath: r.value.mediaPath, frameCount: r.value.frameCount, episodeRelativeMedia: r.value.mediaPath ? relative(episodeDir, r.value.mediaPath) : undefined }
+          : { sceneId: prepared[i]!.sceneId, ok: false, error: r.error.message });
+        const failed = results.filter((r) => !r.ok).length;
+        const summary = { rendered: results.length - failed, failed, ranOn: ranOn(), ...(rented ? { rented } : {}), results };
+        return { content: text(summary), details: summary, ...(failed === results.length ? { isError: true as unknown as boolean } : {}) };
+      });
     },
   });
   pi.registerTool({
@@ -228,7 +282,10 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
       if (!params.fileKey) throw new Error("fileKey required; list files first");
       const { outputDir } = await attempt(params, "downloads");
       await mkdir(dirname(outputDir), { recursive: true });
-      const result = await downloadAsset(params.assetId, params.fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal });
+      const { assetId, fileKey } = params;
+      const result = await reportMaking(outputDir, () => downloadAsset(assetId, fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal }), {
+        made: (asset) => [asset.path, join(outputDir, "asset.json")],
+      });
       return { content: text(result), details: result };
     },
   });

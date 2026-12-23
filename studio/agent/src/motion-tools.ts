@@ -22,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { sampleClip } from "@av/blender/clip-sample";
@@ -31,6 +31,7 @@ import {
   HYPER3D_CLIP_CATEGORIES, HYPER3D_CLIPS_ENDPOINT, readStockClips, type Hyper3dClipCategory, type StockClip,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { FACINGS, type Facing } from "./glb.js";
 import { retargetClip, type RetargetReport } from "./retarget.js";
@@ -38,6 +39,9 @@ import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
+import { runBy } from "./run-context.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
+import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
 export const MOTION_TOOL = "pva_generate_motion";
@@ -79,6 +83,8 @@ export interface CarryRequest {
   inPlace?: boolean;
   map?: Record<string, string>;
   signal?: AbortSignal;
+  /** The run it is part of; the one in progress by default. */
+  by?: ChangeBy;
 }
 
 export interface Carried {
@@ -119,9 +125,8 @@ export async function carryClip(request: CarryRequest, extra: Record<string, unk
     });
     // Built beside the rig, so a link there, dangling or not, could lead out: both places are checked first.
     const { clip: clipFull, provenance: provenanceFull } = clipPlaces(request.libraryRoot, request.episodeDir, request.rigFull, request.name);
-    writeFileSync(clipFull, bytes);
     const exam = examineRig(bytes);
-    writeFileSync(provenanceFull, `${JSON.stringify({
+    const provenance = {
       version: 1,
       clip: basename(clipFull),
       clipSha256: sha256(bytes),
@@ -137,7 +142,8 @@ export async function carryClip(request: CarryRequest, extra: Record<string, unk
       ...extra,
       report,
       madeAt: new Date().toISOString(),
-    }, null, 2)}\n`);
+    };
+    await putInUnit(request.libraryRoot, request.episodeDir, [{ path: clipFull, content: bytes }, { path: provenanceFull, content: jsonText(provenance) }], request.by ? { by: request.by } : {});
     return {
       clipFull, provenanceFull, report, action: clip.action, actions: clip.actions, bytes: bytes.length,
       failures: exam.findings.filter((finding) => finding.level === "fail").map((finding) => finding.message),
@@ -340,11 +346,11 @@ export function registerMotionTools(pi: ExtensionAPI): void {
 
       const output = result.outputs.find((o) => o.role === "motion");
       if (!output) throw new Error("Hunyuan Motion completed without a motion");
-      const fetched = await fetch(output.url, { signal });
-      if (!fetched.ok) throw new Error(`Failed to download the motion (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
-      const motionBytes = Buffer.from(await fetched.arrayBuffer());
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, motionDir), { recursive: true });
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, motionFull), motionBytes);
+      const motionBytes = await fetchOwed(output.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download the motion (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
+      // The motion and the clip carried from it are one step.
+      const by = runBy();
       const seed = result.details?.["seed"] !== undefined ? Number(result.details["seed"]) : params.seed;
       const generation = {
         provider: "fal.ai", model: "Hunyuan Motion", endpointId: hunyuanMotion.endpointId, profileId: result.profileId,
@@ -353,16 +359,17 @@ export function registerMotionTools(pi: ExtensionAPI): void {
         ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),
         estimatedCost: { amount: HUNYUAN_MOTION.priceUsd, currency: "USD" }, cost: result.cost,
       };
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(motionDir, `${params.name}.provenance.json`)), `${JSON.stringify({
+      const motionProvenance = {
         version: 1, file: `${params.name}.fbx`, sha256: sha256(motionBytes), bytes: motionBytes.length, ...generation, completedAt: result.completedAt.toISOString(),
-      }, null, 2)}\n`);
+      };
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: motionFull, content: motionBytes }, { path: join(motionDir, `${params.name}.provenance.json`), content: jsonText(motionProvenance) }], { by });
 
       const price = result.cost ? `$${result.cost.amount}` : `~${usd(HUNYUAN_MOTION.priceUsd)}`;
       const kept = `assets/motion/${params.name}.fbx — ${(motionBytes.length / 1024 / 1024).toFixed(1)}MB, Hunyuan Motion${seed !== undefined ? `, seed ${seed}` : ""}, ${price}`;
       let carried;
       try {
         carried = await carryClip({
-          libraryRoot: LIBRARY_ROOT, episodeDir: dir, rigFull, sourceFull: motionFull, name: params.name,
+          libraryRoot: LIBRARY_ROOT, episodeDir: dir, rigFull, sourceFull: motionFull, name: params.name, by,
           ...(params.faces ? { faces: params.faces } : {}), ...(params.inPlace ? { inPlace: true } : {}), ...(signal ? { signal } : {}),
         }, { tool: MOTION_TOOL, generation });
       } catch (error) {

@@ -1,8 +1,8 @@
 // One file, one lock (#239, #251).
 // Kept alongside file-locks.mjs so TypeScript consumers get the same contract.
 
-/** Run `work` once no change asked before it holds one of `keys` or a folder of one; release them however it ends. */
-export declare function withFileLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T>;
+/** Run `work` once no change asked before it holds one of `keys` or a folder of one; release them however it ends. Throws FilesBusyError when they do not come free in `waitMs` (a lease and 5 seconds by default), or `signal` stops the wait. */
+export declare function withFileLocks<T>(keys: readonly string[], work: () => Promise<T>, options?: { waitMs?: number; signal?: AbortSignal }): Promise<T>;
 /** How many changes hold or wait for a lock now: none once every request has ended. */
 export declare function fileLocksAsked(): number;
 /** Whether a change asked in this process holds or waits for `key`, or for a folder of it or a file in it. */
@@ -17,16 +17,18 @@ export declare class FilesBusyError extends Error {
 }
 /** What a change holds while it is made. */
 export interface HeldLocks {
-  /** Throws FilesBusyError when the locks are no longer held, by the lock files or by this process's own clock: asked just before what changes a file. */
-  check(): Promise<void>;
+  /** Throws FilesBusyError when the locks are no longer held, by the lock files or by this process's own clock: asked just before what changes a file. With `key`, only that lock's file is read. */
+  check(key?: string): Promise<void>;
   /** The same of the lock of one key, with nothing of this process's between it and what is done next: for a line appended at once. */
   checkNow(key?: string): void;
   /** Whether the locks are no longer held. */
-  lost(): Promise<boolean>;
+  lost(key?: string): Promise<boolean>;
 }
 export interface LibraryLockOptions {
-  /** How long to wait for a lock another process holds; a lease and 5 seconds by default. */
+  /** How long to wait for a lock another change holds, of this process or another; a lease and 5 seconds by default. */
   waitMs?: number;
+  /** Stops the wait, never what is done once the locks are held. */
+  signal?: AbortSignal;
   /** How long a lock holds from when it was taken or last renewed; every process of a library has the default, and only a test another. */
   ttlMs?: number;
   /** The wall clock, which the lock files are compared by; a test's to give. */
@@ -36,3 +38,5 @@ export interface LibraryLockOptions {
 }
 /** Run `work` as the only change, in any process of this machine, of the files `keys` name in the library at `root`; throws FilesBusyError when one does not come free in `waitMs`, and when `work` meets a system's error after its locks were lost. */
 export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: (held: HeldLocks) => Promise<T>, options?: LibraryLockOptions): Promise<T>;
+/** Run `work` while `name` is held against every process of the machine; a second holder gets `taken`'s error at once. No lock on a file: nobody waits for it, so it can be held while a provider or a program works. */
+export declare function withNameHeld<T>(root: string, name: string, work: () => Promise<T>, taken: () => Error): Promise<T>;

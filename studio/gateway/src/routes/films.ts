@@ -13,6 +13,7 @@
 // same one twice, and so that a person can stop one.
 // ---------------------------------------------------------------------------
 
+import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -35,8 +36,8 @@ import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProg
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
-import { journalEdit, originOf } from "../journal/edits.js";
-import { refuse, refuseCarried } from "../errors/index.js";
+import { byOf, journalEdit, originOf } from "../journal/edits.js";
+import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -70,6 +71,8 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
   if (error instanceof FilmError) {
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   }
+  // One of the engine's own folders in the unit is a link (ADR-0088).
+  if (error instanceof EngineFolderRefused) return refuseCarried(reply, 409, root, error);
   const e = error as { code?: string; message?: string; problems?: unknown[] };
   if (typeof e?.code === "string" && Array.isArray(e.problems)) {
     return refuseCarried(reply, 422, root, { code: e.code, message: e.message ?? e.code, problems: e.problems });
@@ -577,7 +580,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const ref = existingUnitFrom(request);
       const body = (request.body ?? {}) as { frame?: number; width?: number };
-      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))) });
+      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))), preview: true });
       // Relative to the library: the static mount serves it.
       return { ...frame, url: `/library/${frame.path.split("/").map(encodeURIComponent).join("/")}` };
     } catch (error) {
@@ -628,6 +631,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     void renderUnit(root, ref, {
       quality,
       actor: request.principal === "operator" ? "human" : "gateway",
+      by: byOf(request),
       signal: job.controller.signal,
       ...(range ? { range } : {}),
       ...(body.cascade === false ? { cascade: false } : {}),
@@ -641,7 +645,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
           publish("render.progress", ref, { ...job.progress, quality });
         }
       },
-    }).then(async (render: UnitRender) => {
+    }).then((render: UnitRender) => {
       const flatten = (r: UnitRender): { unit: string; renderId: string; reused: boolean }[] =>
         [...r.cascaded.flatMap(flatten), { unit: unitKey(r.unit), renderId: r.renderId, reused: r.reused }];
       publish("render.completed", ref, {
@@ -660,7 +664,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).catch((error: unknown) => {
       const e = error as { code?: string; message?: string; problems?: unknown[] };
       request.log.warn(`render of ${unitLabel(ref)} failed: ${e.message ?? String(error)}`);
-      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: e.message ?? String(error), problems: e.problems ?? [] });
+      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });

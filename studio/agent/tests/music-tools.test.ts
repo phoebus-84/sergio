@@ -109,13 +109,19 @@ describe("music tools", () => {
       expect(readdirSync(outside)).toEqual([]);
       rmSync(join(src(), "assets", "sounds"));
 
-      // The output is given and inside; its temporary file is a link out.
+      // The output is given and inside; what was once its temporary file is a link out, and nothing is written through it.
       mkdirSync(join(src(), "assets", "sounds"));
       symlinkSync(join(outside, "b.wav"), join(src(), "assets", "sounds", "b.wav.tmp"));
       const tmp = await run("pva_music_render", { ...where, path: "music/sigla.strudel", cycles: 1, output: "assets/sounds/b.wav" });
-      expect(tmp.isError, tmp.content[0].text).toBe(true);
+      expect(tmp.isError, tmp.content[0].text).toBeFalsy();
       expect(readdirSync(outside)).toEqual([]);
-      expect(existsSync(join(src(), "assets", "sounds", "b.wav"))).toBe(false);
+      expect(existsSync(join(src(), "assets", "sounds", "b.wav"))).toBe(true);
+
+      // The output itself is a link out.
+      symlinkSync(join(outside, "c.wav"), join(src(), "assets", "sounds", "c.wav"));
+      const through = await run("pva_music_render", { ...where, path: "music/sigla.strudel", cycles: 1, output: "assets/sounds/c.wav" });
+      expect(through.isError, through.content[0].text).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }

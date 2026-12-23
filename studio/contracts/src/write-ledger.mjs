@@ -95,9 +95,10 @@ export function reportWrite(files, work) {
  * Make `files` by `work`, which takes a while: another program, most often.
  * Until it is done they, and what is written beside them under a longer name
  * (`<file>.partial.mp4`) or in them, are nobody's yet. One that fails has made
- * nothing that is reported.
+ * nothing that is reported. `made`: the files it made in a folder of its own
+ * among `files`, whose names its answer says.
  */
-export async function reportMaking(files, work) {
+export async function reportMaking(files, work, { made: madeBy = () => [] } = {}) {
   if (!shared.asked.getStore()) return work();
   const names = listed(files);
   const start = ledgerOf(names);
@@ -105,7 +106,7 @@ export async function reportMaking(files, work) {
   for (const file of names) shared.making.set(file, (shared.making.get(file) ?? 0) + 1);
   try {
     const made = await work();
-    const end = ledgerOf(names);
+    const end = ledgerOf([...names, ...listed(madeBy(made))]);
     if (end) for (const file of end.over) end.ledger.add({ file, after: look(file, end.ledger.text), at: Date.now() });
     return made;
   } finally {
@@ -115,6 +116,11 @@ export async function reportMaking(files, work) {
       else shared.making.delete(file);
     }
   }
+}
+
+/** Who the request in progress is made for, `human` or `agent`; undefined outside one that has a ledger. */
+export function askedBy() {
+  return shared.asked.getStore()?.origin;
 }
 
 /** Whether a file is being made by a request that will report it. */

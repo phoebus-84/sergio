@@ -11,15 +11,15 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   analyzeAudio, encodeWav, findChrome, levelAudio, StrudelError, StrudelRenderer, strudelVersion,
   type AudioAnalysis, type Inspection, type Leveled, type Problem, type Rendering,
 } from "@av/strudel";
+import { placeOutputs, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { MUSIC_DIR, MUSIC_EXTENSION, MUSIC_RENDER_SUFFIX, validateMusicRender, type MusicRenderRecord, type MusicStem } from "@studio/contracts/src/music-renders.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 export type MusicErrorCode = "bad-request" | "no-such-piece" | "bad-code" | "no-browser" | "render-failed";
 
@@ -92,6 +92,8 @@ export interface MusicOptions {
    * throws to refuse. Without it, the path is joined to the workspace.
    */
   place?: (relative: string) => Promise<string>;
+  /** Who asked, and the run it is part of: the agent, a run of its own, by default. */
+  by?: ChangeBy;
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -339,17 +341,10 @@ export async function renderMusic(dir: string, request: MusicRequest, options: M
 
     const recordPath = `${output}${MUSIC_RENDER_SUFFIX}`;
     const place = options.place ?? (async (rel: string) => join(dir, rel));
-    const write = async (rel: string, bytes: Buffer | string) => {
-      const temporary = await place(`${rel}.tmp`);
-      mkdirSync(dirname(temporary), { recursive: true });
-      // A new file: never through whatever is at the temporary name.
-      rmSync(temporary, { force: true });
-      writeFileSync(temporary, bytes, { flag: "wx" });
-      const file = await place(rel);
-      reportWrite(file, () => renameSync(temporary, file));
-    };
-    for (const file of files) await write(file.path, file.bytes);
-    await write(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+    // Every file with its record, or none; what they replace kept (ADR-0088).
+    const outputs = [];
+    for (const file of [...files, { path: recordPath, bytes: `${JSON.stringify(record, null, 2)}\n` }]) outputs.push({ path: await place(file.path), content: file.bytes });
+    await placeOutputs(dir, outputs, options.by, { rescue: true });
     return { record, recordPath };
   });
 }

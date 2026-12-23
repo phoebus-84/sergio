@@ -25,14 +25,16 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
+import { oweFiles } from "./paid-work.js";
 import { writePlace } from "./trust-guards.js";
+import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
 export const QWEN_RENTED_PROVIDER = "qwen";
 /** The job type of the executor estimates this is measured as: one second of speech. */
@@ -290,71 +292,64 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
     const spoken = await session.exec(`~/qwen-venv/bin/python ${REMOTE_DIR}/qwen_tts_batch.py`, { stdin: JSON.stringify(request), onStderrLine: log, signal: session.signal });
     if (spoken.code !== 0) throw new Error(`the speech runner failed on ${machine.name} (exit ${spoken.code}): ${spoken.stderr.split("\n").filter((l) => l.trim()).slice(-4).join(" | ")}`);
     const results = parseResults(spoken.stdout, checked.map((c) => c.line.sceneId));
-    mkdirSync(await writePlace(o.libraryRoot, o.dir, narrationDir), { recursive: true });
     const rented = {
       machine: machine.name, provider: machine.provider, type: session.lease.type, ...(session.lease.region ? { region: session.lease.region } : {}),
       lease: session.lease.id, pricePerHour: session.lease.pricePerHour, ledger: session.ledger,
     };
-    // Every line is fetched to a temporary file first: a failure on the third changes nothing in artifacts/narration.
-    const parts = new Map<string, string>();
-    const dropParts = () => { for (const p of parts.values()) rmSync(p, { force: true }); };
-    try {
-    for (const c of checked) {
-      const file = results.files.find((f) => f.name === c.line.sceneId)!;
-      const part = join(narrationDir, `${c.line.sceneId}.wav.${batchId}.part`);
-      parts.set(c.line.sceneId, part);
-      const sink = createWriteStream(await writePlace(o.libraryRoot, o.dir, part));
-      const got = await session.exec(`cat ${remoteOut}/${c.line.sceneId}.wav`, { stdout: sink, signal: session.signal });
-      if (!sink.writableFinished) await finished(sink).catch(() => undefined);
-      if (got.code !== 0) {
-        rmSync(part, { force: true });
-        throw new Error(`${c.line.sceneId}.wav could not be fetched from ${machine.name} (exit ${got.code})`);
+    // Every line is fetched first, into a hidden folder of the unit: a failure on the third changes nothing in artifacts/narration.
+    return withStaging(o.dir, async (staging) => {
+      const parts = new Map<string, string>();
+      for (const c of checked) {
+        const file = results.files.find((f) => f.name === c.line.sceneId)!;
+        const part = join(staging, `${parts.size + 1}.wav`);
+        parts.set(c.line.sceneId, part);
+        const sink = createWriteStream(part);
+        const got = await session.exec(`cat ${remoteOut}/${c.line.sceneId}.wav`, { stdout: sink, signal: session.signal });
+        if (!sink.writableFinished) await finished(sink).catch(() => undefined);
+        if (got.code !== 0) throw new Error(`${c.line.sceneId}.wav could not be fetched from ${machine.name} (exit ${got.code})`);
+        if (sha256(readFileSync(part)) !== file.sha256) throw new Error(`${c.line.sceneId}.wav changed between the machine and the workspace`);
+        // Said by a machine that is paid for, and gone with it: owed from here (paid-work.ts).
+        oweFiles(o.dir, `speech ${c.line.sceneId}`, [{ path: `${c.line.sceneId}.wav`, temporary: part }]);
       }
-      const bytes = readFileSync(part);
-      if (sha256(bytes) !== file.sha256) {
-        rmSync(part, { force: true });
-        throw new Error(`${c.line.sceneId}.wav changed between the machine and the workspace`);
+      // Nothing is replaced until every line is here (and, unless asked, nothing that exists is replaced at all).
+      if (!o.replace) {
+        const there = checked.flatMap((c) => [`${c.line.sceneId}.wav`, `${c.line.sceneId}.synthesis.json`].filter((f) => existsSync(join(narrationDir, f))));
+        if (there.length > 0) throw new Error(`artifacts/narration got ${there.join(", ")} while the machine was speaking: nothing was overwritten`);
       }
-    }
-    } catch (e) {
-      dropParts();
-      throw e;
-    }
-    // Nothing is replaced until every line is here (and, unless asked, nothing that exists is replaced at all).
-    if (!o.replace) {
-      const there = checked.flatMap((c) => [`${c.line.sceneId}.wav`, `${c.line.sceneId}.synthesis.json`].filter((f) => existsSync(join(narrationDir, f))));
-      if (there.length > 0) { dropParts(); throw new Error(`artifacts/narration got ${there.join(", ")} while the machine was speaking: nothing was overwritten`); }
-    }
-    const takes: QwenTake[] = [];
-    for (const c of checked) {
-      const file = results.files.find((f) => f.name === c.line.sceneId)!;
-      const audioPath = join(narrationDir, `${c.line.sceneId}.wav`);
-      renameSync(parts.get(c.line.sceneId)!, await writePlace(o.libraryRoot, o.dir, audioPath));
-      const model = results.models[c.mode]!;
-      const receipt: Record<string, unknown> = {
-        provider: QWEN_RENTED_PROVIDER,
-        method: c.mode === "voice" ? "custom-voice" : "voice-clone",
-        model: { repository: model.repo, revision: model.revision, size },
-        qwenTts: pins.qwenTts,
-        ...(c.mode === "voice" ? { speaker: c.line.voice, ...(c.line.instruct ? { instruct: c.line.instruct } : {}) }
-          : { reference: { path: c.line.referenceAudioPath, sha256: c.reference!.sha256, textSha256: sha256(c.line.referenceText!) }, consent: c.consent }),
-        language: c.line.language ?? "auto",
-        seed: file.seed,
-        text: c.line.text,
-        wav: `artifacts/narration/${c.line.sceneId}.wav`,
-        wavSha256: file.sha256,
-        durationSeconds: file.seconds,
-        batch: { id: batchId, lines: file.batch, seconds: file.batchSeconds, rtf: file.rtf, gpu: results.gpu ?? null, torch: results.torch ?? null },
-        rented,
-        cost: { amount: null, currency: "USD", paidBy: `rented machine ${machine.name}, lease ${session.lease.id}: the batch's cost is in the ${rented.ledger} ledger` },
-        createdAt: new Date().toISOString(),
-      };
-      const receiptPath = join(narrationDir, `${c.line.sceneId}.synthesis.json`);
-      writeFileSync(await writePlace(o.libraryRoot, o.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
-      takes.push({ sceneId: c.line.sceneId, audioPath, receiptPath, durationSeconds: file.seconds, receipt });
-      log(`${c.line.sceneId}: ${file.seconds.toFixed(1)} s → artifacts/narration/${c.line.sceneId}.wav`);
-    }
-    return { takes, gpu: results.gpu ?? null };
+      const takes: QwenTake[] = [];
+      const outputs: Output[] = [];
+      const only = o.replace ? {} : { expected: null };
+      for (const c of checked) {
+        const file = results.files.find((f) => f.name === c.line.sceneId)!;
+        const audioPath = join(narrationDir, `${c.line.sceneId}.wav`);
+        const model = results.models[c.mode]!;
+        const receipt: Record<string, unknown> = {
+          provider: QWEN_RENTED_PROVIDER,
+          method: c.mode === "voice" ? "custom-voice" : "voice-clone",
+          model: { repository: model.repo, revision: model.revision, size },
+          qwenTts: pins.qwenTts,
+          ...(c.mode === "voice" ? { speaker: c.line.voice, ...(c.line.instruct ? { instruct: c.line.instruct } : {}) }
+            : { reference: { path: c.line.referenceAudioPath, sha256: c.reference!.sha256, textSha256: sha256(c.line.referenceText!) }, consent: c.consent }),
+          language: c.line.language ?? "auto",
+          seed: file.seed,
+          text: c.line.text,
+          wav: `artifacts/narration/${c.line.sceneId}.wav`,
+          wavSha256: file.sha256,
+          durationSeconds: file.seconds,
+          batch: { id: batchId, lines: file.batch, seconds: file.batchSeconds, rtf: file.rtf, gpu: results.gpu ?? null, torch: results.torch ?? null },
+          rented,
+          cost: { amount: null, currency: "USD", paidBy: `rented machine ${machine.name}, lease ${session.lease.id}: the batch's cost is in the ${rented.ledger} ledger` },
+          createdAt: new Date().toISOString(),
+        };
+        const receiptPath = join(narrationDir, `${c.line.sceneId}.synthesis.json`);
+        outputs.push({ path: audioPath, temporary: parts.get(c.line.sceneId)!, ...only }, { path: receiptPath, content: jsonText(receipt), ...only });
+        takes.push({ sceneId: c.line.sceneId, audioPath, receiptPath, durationSeconds: file.seconds, receipt });
+      }
+      // All the lines, or none: one step in the history (ADR-0088).
+      await putInUnit(o.libraryRoot, o.dir, outputs);
+      for (const take of takes) log(`${take.sceneId}: ${take.durationSeconds.toFixed(1)} s → artifacts/narration/${take.sceneId}.wav`);
+      return { takes, gpu: results.gpu ?? null };
+    });
   });
   const { result, ...rented } = outcome;
   // the estimate the run was held to (made again by the door; the same as the one logged unless a run was measured in between)

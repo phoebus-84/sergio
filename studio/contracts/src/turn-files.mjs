@@ -18,7 +18,7 @@
 // each file they write while a person's request is served (write-ledger.mjs):
 // what the agent had done to it before is said, and its state noted, the same
 // (`requestLedger`). What is not reported is never a person's. A writer that
-// cannot report, a tool of the agent's that a person runs, says when it runs
+// cannot report, another program of the engine's, says when it runs
 // (`besideUnreported`): what changes meanwhile is said to be of unknown origin.
 //
 // On disk, in the unit's `.cache/turns/<turn>/`, for any process to read:
@@ -64,10 +64,11 @@ import { appendFileSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { CONTAINERS, episodePath, projectKind } from "./layout.mjs";
+import { engineFolder, engineFolderSync, makeEngineFolder } from "./engine-folder.mjs";
 import { LOCKS_DIR, TURNS_DIR, engineRecordIn } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks } from "./file-locks.mjs";
 import { LOCK_TTL_MS, readLock, readLockNow, reclaimLock, renewLock, takeLock } from "./lock-file.mjs";
-import { entryPathOf, placeAt, realPathOf } from "./file-place.mjs";
+import { entryPathOf, placeAt } from "./file-place.mjs";
 import { beingMade } from "./write-ledger.mjs";
 import { recordCopy, revisionOfFile } from "./file-revisions.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
@@ -318,7 +319,29 @@ function isAsSaid(said, now, revision) {
 // ── Whose a turn is ─────────────────────────────────────────────────────────
 
 const keyOf = ({ channel, series, episode }) => `${channel}/${series}/${episode}`;
-const markOf = async (root, id) => path.join(await fs.realpath(root), LOCKS_DIR, "turns", `${id}.lock`);
+/** Where the library marks its open turns; `make` it, or its path all the same when it is not there. Throws EngineFolderRefused when a name of it is a link. */
+async function marksDir(root, make = false) {
+  const real = await fs.realpath(root);
+  return (await (make ? makeEngineFolder : engineFolder)(real, LOCKS_DIR, "turns")) ?? path.join(real, LOCKS_DIR, "turns");
+}
+const markOf = async (root, id) => path.join(await marksDir(root), `${id}.lock`);
+
+/** Remove a turn's mark, and the folder with the last; nothing through a link. */
+async function dropMark(root, id) {
+  try {
+    const dir = await marksDir(root);
+    await fs.rm(path.join(dir, `${id}.lock`), { force: true });
+    await fs.rmdir(dir).catch(() => undefined);
+  } catch (error) {
+    if (error.code !== "ENGINE_FOLDER") throw error;
+  }
+}
+
+/** A unit's folder of open turns; null when it is not there, or is reached through a link. */
+const turnsIn = (unitDir) => engineFolder(unitDir, ...TURNS_DIR.split("/")).catch((error) => {
+  if (error.code === "ENGINE_FOLDER" || error.code === "ENOTDIR") return null;
+  throw error;
+});
 
 /** How far a turn is, as its mark says after its unit. */
 const TAKING = "taking";
@@ -348,7 +371,8 @@ const stageOf = async (root, id) => readMark((await readLock(await markOf(root, 
 
 /** The marks of the library's open turns: `{ id, unit, stage }`, the unit null when a mark cannot be read. */
 async function marks(root) {
-  const dir = path.join(await fs.realpath(root), LOCKS_DIR, "turns");
+  const dir = await marksDir(root).catch(() => null);
+  if (!dir) return [];
   const names = (await fs.readdir(dir).catch(() => [])).filter((name) => name.endsWith(".lock"));
   return Promise.all(names.map(async (name) => ({ id: name.slice(0, -".lock".length), ...readMark((await readLock(path.join(dir, name)))?.resource) })));
 }
@@ -362,7 +386,7 @@ export async function unitsWithTurns(root) {
 export async function dropGone(root) {
   for (const { id, unit } of await marks(root)) {
     if (unit === null) continue;
-    if ((await unitFolder(root, unitIn(unit))) === null) await fs.rm(await markOf(root, id), { force: true });
+    if ((await unitFolder(root, unitIn(unit))) === null) await dropMark(root, id);
   }
 }
 
@@ -408,12 +432,12 @@ const CLOSED = ".closed-";
 export async function turnsLeft(root, unit, { mine = null, seen = new Map(), ...clock } = {}) {
   const found = { living: [], dead: [] };
   const unitDir = await unitFolder(root, unit);
-  const turns = unitDir && path.join(unitDir, TURNS_DIR);
+  const turns = unitDir && await turnsIn(unitDir);
   const names = turns ? await fs.readdir(turns).catch(() => []) : [];
   const marked = (await marks(root)).filter((mark) => mark.unit === keyOf(unit)).map(({ id }) => id);
   for (const id of [...new Set([...marked, ...names.filter((name) => !name.startsWith("."))])].filter((id) => id !== mine).sort()) {
     if (await lives(root, id, { seen, ...clock })) found.living.push(id);
-    else if (!unitDir) await fs.rm(await markOf(root, id), { force: true });
+    else if (!unitDir) await dropMark(root, id);
     // All said, and stopped before it was removed; or stopped before the agent had its words.
     else if ((await stageOf(root, id)) !== OPEN) await closed(root, unitDir, id);
     else found.dead.push(id);
@@ -431,11 +455,10 @@ export async function turnsLeft(root, unit, { mine = null, seen = new Map(), ...
  * said when its owner last renewed it, for `reconcileTurn` to be told (`dead`).
  */
 export async function takeOver(root, unit, id, { ttlMs = LOCK_TTL_MS, now = Date.now } = {}) {
-  const file = await markOf(root, id);
-  const held = await readLock(file);
-  if (held) await reclaimLock(file, held, ttlMs);
   try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
+    const file = path.join(await marksDir(root, true), `${id}.lock`);
+    const held = await readLock(file);
+    if (held) await reclaimLock(file, held, ttlMs);
     return (await takeLock(file, markFor(unit, OPEN), now, ttlMs)) === null ? null : { says: saysOf(held) };
   } catch {
     return null;
@@ -492,11 +515,9 @@ export async function takeBaseline(root, unit, id, { limits = {}, clock = {} } =
   if (!unitDir) return null;
   const film = isFilm(root, unit);
   const started = performance.now();
-  const turns = path.join(unitDir, TURNS_DIR);
-  if ((await realPathOf(turns)) !== turns) throw new Error(`${TURNS_DIR} is reached through a link`);
+  const turns = await makeEngineFolder(unitDir, ...TURNS_DIR.split("/"));
   const making = path.join(turns, `.${id}`);
-  const mark = await markOf(root, id);
-  await fs.mkdir(path.dirname(mark), { recursive: true });
+  const mark = path.join(await marksDir(root, true), `${id}.lock`);
   const lease = new Lease(await takeLock(mark, markFor(unit, TAKING), clock.now, clock.ttlMs), clock);
   try {
     await fs.mkdir(making, { recursive: true });
@@ -604,6 +625,7 @@ class OpenTurn {
 
   /** The unit's open turn `id`; null when there is none, or it has closed. */
   static async at(root, unitDir, id) {
+    if (!(await turnsIn(unitDir))) return null;
     let text;
     try {
       text = await fs.readFile(path.join(unitDir, TURNS_DIR, id, "turn.json"), "utf-8");
@@ -724,7 +746,8 @@ class OpenTurn {
 async function turnsOver(root, file) {
   const found = [];
   for (const dir of [...new Set([file, ...await levelsOver(root, file)])]) {
-    const ids = await fs.readdir(path.join(dir, TURNS_DIR)).catch(() => []);
+    const turns = await turnsIn(dir);
+    const ids = turns ? await fs.readdir(turns).catch(() => []) : [];
     for (const id of ids.filter((name) => !name.startsWith("."))) {
       const turn = await OpenTurn.at(root, dir, id).catch(() => null);
       if (turn) found.push(turn);
@@ -864,11 +887,14 @@ async function settleMove(root, turn, from, to, held, warn) {
  * the turns with the last.
  */
 async function closed(root, unitDir, id) {
-  await markAs(root, id, SAID);
-  const turns = path.join(unitDir, TURNS_DIR);
+  await markAs(root, id, SAID).catch((error) => {
+    if (error.code !== "ENGINE_FOLDER") throw error;
+  });
+  const turns = await turnsIn(unitDir);
+  if (!turns) return dropMark(root, id);
   const aside = path.join(turns, `${CLOSED}${id}-${process.pid}-${(copies += 1)}`);
   const there = await fs.rename(path.join(turns, id), aside).then(() => true, () => false);
-  await fs.rm(await markOf(root, id), { force: true });
+  await dropMark(root, id);
   // Being written in, what is left is hidden, and removed by whoever looks next.
   // Its files a few at once: asked for all together, tens of thousands hold the event loop.
   for (const name of there ? ["content", "notes"] : []) {
@@ -877,7 +903,6 @@ async function closed(root, unitDir, id) {
   }
   if (there) await fs.rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => undefined);
   await fs.rmdir(turns).catch(() => undefined);
-  await fs.rmdir(path.dirname(await markOf(root, id))).catch(() => undefined);
 }
 
 const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -907,9 +932,8 @@ const RECORDS = "journal/turns";
 async function keepRecord(turn, { touched, unrecorded }, warn) {
   if (touched.length + unrecorded.length + turn.uncopied === 0) return null;
   const at = `${RECORDS}/${turn.id}.json`;
-  const file = path.join(turn.unitDir, at);
   try {
-    await fs.mkdir(path.dirname(file), { recursive: true });
+    const file = path.join(await makeEngineFolder(turn.unitDir, ...RECORDS.split("/")), `${turn.id}.json`);
     const temporary = `${file}.${process.pid}.${(copies += 1)}`;
     await fs.writeFile(temporary, `${JSON.stringify({ turn: turn.id, unit: turn.unit, endedAt: new Date().toISOString(), textsWithNoCopy: turn.uncopied, touched, unrecorded }, null, 2)}\n`);
     await fs.rename(temporary, file);
@@ -928,7 +952,7 @@ async function keepRecord(turn, { touched, unrecorded }, warn) {
 export async function closeUnrecorded(root, unit, id, reason, warn) {
   const unitDir = await unitFolder(root, unit);
   if (unitDir === null) {
-    await fs.rm(await markOf(root, id), { force: true });
+    await dropMark(root, id);
     return true;
   }
   if (!tell({ unitDir, unit, id }, [{ scope: "turn", reason }], warn)) return false;
@@ -962,7 +986,7 @@ async function putOff(root, turn, left) {
 export async function reconcileTurn(root, unit, id, { warn, waitMs = WAIT_MS, last = false, open = false, dead = null, until = () => Infinity, progress = () => {} } = {}) {
   const unitDir = await unitFolder(root, unit);
   if (!unitDir) {
-    await fs.rm(await markOf(root, id), { force: true });
+    await dropMark(root, id);
     return { outcome: "closed", changed: 0, left: 0 };
   }
   // Another gateway's, which has nothing to say yet or no more.
@@ -1110,7 +1134,7 @@ async function reconcile(root, turn, { warn, waitMs, until, open, rest, progress
   // Never waits here for another process: what it holds is come back to, once the rest is done.
   const under = async (batch) => {
     const locks = await Promise.all(batch.flat().map(async (at) => (await placeOf(root, turn, at)).lock));
-    await withLibraryLocks(root, locks, say(batch), { waitMs: 0, queueMs: 0 });
+    await withLibraryLocks(root, locks, say(batch), { waitMs: 0 });
   };
   const late = () => performance.now() >= until();
   const saidAlready = async (paths) => {
@@ -1219,7 +1243,7 @@ async function underLocks(root, files, waitMs, work) {
   const open = [];
   for (const place of places) if (place?.key && (await turnsOver(root, place.real)).length > 0) open.push(place);
   if (open.length === 0) return;
-  await withLibraryLocks(root, open.map(({ lock }) => lock), (held) => work(held, open.map(({ real }) => real)), { waitMs, queueMs: waitMs });
+  await withLibraryLocks(root, open.map(({ lock }) => lock), (held) => work(held, open.map(({ real }) => real)), { waitMs });
 }
 
 // ── What a request writes, reported ─────────────────────────────────────────
@@ -1235,14 +1259,16 @@ const NOTE_WITHIN_MS = 60_000;
  * when it was changed again before it was noted. `settled` resolves once all
  * that was reported is noted, or after `waitMs`.
  */
-export function requestLedger(root, { warn } = {}) {
-  const marked = path.join(realpathSync(root), LOCKS_DIR, "turns");
+export function requestLedger(root, { warn, origin } = {}) {
+  const real = realpathSync(root);
   const noting = new Set();
   return {
+    origin,
     open(file) {
-      let names;
+      let marked, names;
       try {
-        names = readdirSync(marked).filter((name) => name.endsWith(".lock"));
+        marked = engineFolderSync(real, LOCKS_DIR, "turns");
+        names = marked ? readdirSync(marked).filter((name) => name.endsWith(".lock")) : [];
       } catch {
         return false;
       }
@@ -1297,7 +1323,7 @@ async function noteSoon(root, file, warn) {
       if (!dirs.some((dir) => dir !== null && file.startsWith(dir + path.sep))) {
         const place = await placeAt(root, root, file);
         if (!place?.key || (await turnsOver(root, place.real)).length === 0) shared.written.delete(file);
-        else await withLibraryLocks(root, [place.lock], (held) => noteWritten(root, file, held, warn), { waitMs: 2_000, queueMs: 2_000 });
+        else await withLibraryLocks(root, [place.lock], (held) => noteWritten(root, file, held, warn), { waitMs: 2_000 });
       } else why = "a turn was being begun";
     } catch (error) {
       why = messageOf(error);

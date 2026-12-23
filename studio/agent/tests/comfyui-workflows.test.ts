@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { comfyUiWorkflowsStatus, listGeneratedMusic } from "../src/comfyui-workflows.js";
@@ -222,6 +222,30 @@ describe("pva_comfyui_run", () => {
     expect(JSON.stringify(receipt)).not.toContain("comfy.test");
     const journal = readFileSync(join(dir, "journal", "events.jsonl"), "utf-8").trim().split("\n").map((l) => JSON.parse(l));
     expect(journal.at(-1)).toMatchObject({ type: "artifact-written", data: { provider: "comfyui", workflow: "z-image-turbo", paths: ["assets/images/s1.png"], gpuSeconds: 42.5, cost: { amount: 0 } } });
+  });
+
+  it("keeps what the server made when it can no longer go where it was to, and says where", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "pva-comfy-outside-"));
+    const served = globalThis.fetch;
+    // The folder becomes a link out while the picture comes.
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      if (new URL(String(input)).pathname === "/view") {
+        mkdirSync(join(dir, "assets"), { recursive: true });
+        rmSync(join(dir, "assets/images"), { recursive: true, force: true });
+        symlinkSync(outside, join(dir, "assets/images"));
+      }
+      return served(input, init);
+    });
+    try {
+      const r = await runIn({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "a lighthouse at dusk" } });
+      expect(r.error, r.text).toBe(true);
+      const at = /made for z-image-turbo s1, is kept at (\S+)/.exec(r.text)?.[1];
+      expect(at, r.text).toBeTruthy();
+      expect(readFileSync(at!, "utf-8")).toMatch(/^pixels of /);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("takes the library's defaults for its server, so a model named otherwise needs no copy of the workflow", async () => {

@@ -16,6 +16,8 @@ export interface Written {
 }
 
 export interface WriteLedger {
+  /** Who the request is made for. */
+  origin?: "human" | "agent" | undefined;
   /** Whether a turn is open over a file: asked at once, before each write. */
   open(file: string): boolean;
   /** Whether a file is a small text, whose bytes are kept. */
@@ -30,7 +32,13 @@ export declare function withLedger<T>(ledger: WriteLedger, work: () => T): T;
 export declare function reportWrite<T>(files: string | readonly string[], work: () => T): T;
 
 /** Make `files` by `work`, which takes a while; reported once it has. Outside a ledger, `work` alone. */
-export declare function reportMaking<T>(files: string | readonly string[], work: () => Promise<T>): Promise<T>;
+export declare function reportMaking<T>(files: string | readonly string[], work: () => Promise<T>, options?: {
+  /** The files it made in a folder of its own among `files`, whose names its answer says. */
+  made?: (answer: T) => string | readonly string[];
+}): Promise<T>;
+
+/** Who the request in progress is made for; undefined outside one that has a ledger. */
+export declare function askedBy(): "human" | "agent" | undefined;
 
 /** Whether a file is being made by a request that will report it. */
 export declare function beingMade(file: string): boolean;

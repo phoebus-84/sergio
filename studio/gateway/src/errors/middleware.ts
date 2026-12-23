@@ -1,6 +1,7 @@
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
+import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { GatewayError, ErrorCode, correlationFor, withoutLibraryPlace, type ErrorCodeType } from "./index.js";
 
 /** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
@@ -59,6 +60,12 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
         correlationId,
         details: { reason: error.code },
       });
+      return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
+    }
+
+    // One of the engine's own folders in a unit is a link (ADR-0088).
+    if (error instanceof EngineFolderRefused) {
+      const gwErr = new GatewayError({ code: ErrorCode.ENGINE_FOLDER, message: error.message, correlationId });
       return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
     }
 

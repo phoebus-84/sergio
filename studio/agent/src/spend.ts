@@ -28,7 +28,9 @@ import {
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 
-import { runActor } from "./run-context.js";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { filesIn, madeFor, owe, withStagingTaken } from "./paid-work.js";
+import { runActor, runStep } from "./run-context.js";
 
 export type { SpendCall };
 
@@ -112,7 +114,9 @@ export function falCall(capability: string, profile: PricedProfile, parameters: 
 /**
  * Reserve, perform, settle. `perform` marks `call.sending()` just before the
  * request leaves and `call.refused()` when the provider rejects it; it
- * returns the value and, when the provider says, what it charged.
+ * returns the value and, when the provider says, what it charged; and in
+ * `made`, where the value holds more than what was made, that part of it
+ * (with `sent`, the request, when the provider repeats it).
  *
  * Throws `SpendRefused` without calling `perform` when the budget says no;
  * the tool turns that into its error, with the figures in the message.
@@ -120,21 +124,38 @@ export function falCall(capability: string, profile: PricedProfile, parameters: 
 export async function paidCall<T>(
   target: PaidCallTarget,
   call: PaidCall,
-  perform: (spend: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string }>,
+  perform: (spend: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string; made?: unknown; sent?: unknown }>,
 ): Promise<T> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   // The ledger is the episode's journal; in a film, the journal of the level that declares the budget.
   const { envelope, ledgerDir: dir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
   const { estimate, priced, profile, note } = call.estimate ?? falEstimate(call.model);
-  return withSpend(dir, {
-    episode: ref, actor: runActor(),
+  const unit = episodePath(target.libraryRoot, target.channel, target.series, target.episode);
+  // A place to work in the unit first, proven: refused, nothing is reserved or asked. What is answered is then owed (paid-work.ts).
+  return withStagingTaken([unit], () => withSpend(dir, {
+    episode: ref, actor: runActor(), correlationId: runStep(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
     estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
-  }, perform, {
+  }, (spend) => answered(unit, call.purpose, spend, perform), {
     // The work happened and its output is on disk; the reservation stays
     // open, so the budget keeps counting it until someone looks.
     onLedgerError: (e) => console.warn(`spend ledger: ${e.message}`),
-  });
+  }));
+}
+
+/** Perform a call, and owe what it answers; of one that broke off once it was sent, the request it is known by. */
+async function answered<T, R extends { value: T; providerRequestId?: string; made?: unknown; sent?: unknown }>(unit: string, what: string, spend: SpendCall, perform: (spend: SpendCall) => Promise<R>): Promise<R> {
+  let refused = false;
+  const watched: SpendCall = { ...spend, sending: () => spend.sending(), refused: () => { refused = true; spend.refused(); } };
+  try {
+    const answer = await perform(watched);
+    owe({ dir: unit, what, requestId: answer.providerRequestId, files: filesIn(answer.made ?? answer.value, what, answer.sent) });
+    return answer;
+  } catch (error) {
+    const requestId = (error as { requestId?: unknown } | null)?.requestId;
+    if (!refused && typeof requestId === "string") owe({ dir: unit, what, requestId, files: [] });
+    throw error;
+  }
 }
 
 /**
@@ -159,23 +180,27 @@ export async function includedCall<T>(
   const nothing: Money = { currency: envelope?.currency ?? "USD", micros: 0 };
   const warn = (e: Error): void => console.warn(`spend ledger: ${e.message}`);
   let reached = false;
-  try {
-    return await withSpend(ledgerDir, {
-      episode: ref, actor: runActor(),
-      capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
-      // No envelope: there is no price to hold against a limit.
-      estimate: nothing, priced: true, envelope: null,
-    }, async () => {
-      reached = true;
-      // `sending()` is never marked: a failure here charged nothing, so the
-      // reservation is released, not settled.
-      return { value: await perform(), cost: nothing };
-    }, { onLedgerError: warn });
-  } catch (error) {
-    if (!(error instanceof SpendRefused) || reached) throw error;
-    warn(error);
-    return perform();
-  }
+  const unit = episodePath(target.libraryRoot, target.channel, target.series, target.episode);
+  const drawn = () => madeFor(unit, call.purpose, perform);
+  return withStagingTaken([unit], async () => {
+    try {
+      return await withSpend(ledgerDir, {
+        episode: ref, actor: runActor(), correlationId: runStep(),
+        capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
+        // No envelope: there is no price to hold against a limit.
+        estimate: nothing, priced: true, envelope: null,
+      }, async () => {
+        reached = true;
+        // `sending()` is never marked: a failure here charged nothing, so the
+        // reservation is released, not settled.
+        return { value: await drawn(), cost: nothing };
+      }, { onLedgerError: warn });
+    } catch (error) {
+      if (!(error instanceof SpendRefused) || reached) throw error;
+      warn(error);
+      return drawn();
+    }
+  });
 }
 
 /** A provider's cost report as ledger money, or null when it sent none. */
@@ -201,6 +226,6 @@ export async function settleLeftOpen(
 ): Promise<boolean> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
+  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
 }

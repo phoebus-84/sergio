@@ -295,7 +295,7 @@ describe("pva_generate_avatar_speech", () => {
     budget(100_000_000);
     const resolution = AVATAR_RESOLUTIONS[0]!;
     await generate({ resolution });
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     const expected = toMicros(h3MaxLipSyncPriceUsd(resolution, OK_SECONDS));
     expect(events[0]!.data).toMatchObject({
@@ -352,14 +352,14 @@ describe("pva_generate_avatar_speech", () => {
     budget(100_000_000);
     fetchMock.mockImplementationOnce(async () => Response.json({ detail: "no storage" }, { status: 403 }));
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     expect(submitted).toBeUndefined();
 
     const real = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string, init?: { method?: string }) =>
       url === QUEUE && init?.method === "POST" ? Response.json({ detail: "bad audio" }, { status: 422 }) : real(url, init));
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released", "spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released", "spend-reserved", "spend-released"]);
   });
 
   it("refuses before spending: a taken shotId, paths outside the episode, a wrong file type, no FAL_KEY", async () => {

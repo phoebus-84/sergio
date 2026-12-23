@@ -28,5 +28,22 @@ paths:
   tool takes what it reserves from the function named there, never from a
   second copy of the price (ADR-0086). A fal model's price is the rule in its
   profile, read by `priceOf` alone (ADR-0089). An integration's tool says its `price`.
+- A tool never writes a file at its final name in a unit. What it makes, and
+  the records beside it, go in at the end of the call, all at once, by
+  `putInUnit` (`src/unit-writes.ts`); what a program writes itself is made in
+  `withStaging`'s folder. In `@studio/episode` and `@studio/film` it is
+  `placeOutputs`, handed who asked (`by: runBy()`). A tool on `OPERATOR_TOOLS`
+  needs its case in `tests/kept-outputs.test.ts`, or its reason in
+  `WRITES_UNJOURNALED` (ADR-0088).
+- A tool holds no lock on a file while a provider, a program or anything slow
+  works. Two runs that must not make the same thing at once: `withNameHeld`
+  (the second is refused) or `inTurn` (it waits a while), never Pi's
+  `withFileMutationQueue` around a render. A failure says what it kept and where.
+- What a provider made is never lost without a word. Pay through `paidCall`,
+  `includedCall` or `runRented` alone: they take the run's staging before
+  anything costs, and what they answer is owed until it is in the unit
+  (`src/paid-work.ts`). Download with `fetchOwed`, never `fetch`; work in
+  `withStaging` of `unit-writes.ts`, never in the system's temporary folder;
+  put `answeringFor` around each item of a batch that fails on its own.
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.

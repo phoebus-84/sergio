@@ -4,7 +4,9 @@
 
 Proposed; accepted when the change that implements it is merged. Extends
 [ADR-0084](0084-what-replaces-a-file-keeps-what-it-replaced.md) (the history function,
-its vocabulary and its locks) and
+its vocabulary and its locks),
+[ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit.md) (what a tool makes is
+placed through it) and
 [ADR-0070](0070-what-is-edited-through-the-gateway-is-journaled.md) (the `file-changed`
 line) to files changed by nobody that calls them.
 
@@ -65,19 +67,26 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   (`reportWrite`, `reportMaking`, `@studio/contracts/src/write-ledger.mjs`): what it was just
   before, and what it is just after, by its size, time and inode, and by its bytes when it is a
   small text. The **ledger** is the request's, found by its asynchronous context, so a writer is
-  handed nothing and knows nothing of turns. It goes on after the answer, with a render the
-  request started. What the file was before, when the agent had changed it, is said as the
+  handed nothing and knows nothing of turns. It goes on after the answer, with a tool the request
+  started. What the file was before, when the agent had changed it, is said as the
   agent's; what it is after is noted in the turn, and what the agent does to it from then on is
   told from that, with what the route wrote as the earlier content, even when it came before the
   note. **A path that was not reported is never the person's**: there is no list of paths, and
   nothing new in a folder is taken for the route's. A request refused, or that failed early,
   claims what it wrote until then, and nothing when it wrote nothing. A file being made for long
-  (a render) is nobody's until it is made.
+  (a proxy of a clip) is nobody's until it is made.
+- **A tool, a render and a piece of music are the history's** (ADR-0088): they are made in the
+  unit's `.making/`, which a turn never looks at, and placed through the history function, which
+  journals each file once, with who asked and the run's id, and notes it in the turn. The turn's
+  end adds nothing. So a render that fails leaves nothing to say. The few tools that bring
+  material in write past it (`WRITES_UNJOURNALED`, `studio/agent/mcp/operator-tools.ts`): an
+  archive's file, footage, a contact sheet. They report to the ledger like any writer. What is
+  placed for a person's request by a writer that names nobody, as a stage's performers do, is the
+  person's: the ledger says who asked.
 - **A writer that cannot report claims nothing**, and what is last changed while it runs is
-  said with `origin: "unknown"`: it may be the writer's or the agent's. There are two:
+  said with `origin: "unknown"`: it may be the writer's or the agent's. There is one:
   `POST …/snapshot`, which is the runtime's CLI in a process of its own
-  (`studio/gateway/src/runtime/client.ts`), and a tool of the agent's that a person runs
-  (`studio/gateway/src/tools/tool-runs.ts`), for what it writes with code of its own.
+  (`studio/gateway/src/runtime/client.ts`).
 - **Every route asked to change something** is in one of four lists
   (`studio/gateway/src/journal/person-writes.ts`): its writers report, or cannot; it goes through
   the history function; or it writes nothing a turn is told from, and why. A test walks the
@@ -113,6 +122,10 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   removed after that, and when the line itself cannot be written they stay, for the next turn
   or the next start. Whatever became of one turn, the next has a fresh baseline. A person's
   change in such a turn is made, kept and said as ever.
+- **No record of a turn is reached through a link.** `.cache/turns`, `journal/turns` and the
+  library's `.locks/turns` are the engine's own folders, held to be real ones each time they are
+  used (`engine-folder.mjs`): with a link there nothing is written, read or removed through it,
+  and the turn says that it could not be recorded.
 - **A turn's record** stays in the unit, `journal/turns/<turn>.json`, when there is something its
   lines only count: the whole list of the files touched and not read, that of the changed files
   not recorded, and how many texts had no copy. It is an engine record (`turns`): read by anyone,
@@ -137,7 +150,7 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   through a link now, or is one, offers **no undo**: it would write the link's file.
 - **Stop.** A stop asked while the baseline is being taken keeps the words from the agent.
 
-**Not looked at**, so never said: the engine's own records, `.revisions`, `.locks`, a unit's
+**Not looked at**, so never said: the engine's own records, `.revisions`, `.locks`, `.making`, a unit's
 `journal/` folder; folders named `.cache`, `.cut`, `.git` and `node_modules`; the engine's own
 files being written (`isWriteTemporary`; another's `*.tmp` is a file like any); the kept takes
 in a unit's `attempts/`, which are copies `stage-completed` names with their hashes; and Pi's
@@ -193,13 +206,9 @@ network disk is slower, and was not measured.
 - **A turn the agent begins by itself** (Pi's extension on review activity; a message Claude
   takes up just after a turn ended) is noted when the gateway hears of it, not before. A file
   written before the baseline is whole is not recorded.
-- **While a tool a person runs is at work** (`tool-runs`, ADR-0085), or a snapshot is made, what
-  the agent changes is of unknown origin too: neither is said to have done it. For a tool this is
-  accepted only until tools and renders place their outputs through the history function, with
-  the origin of who asked; then `unknown` stays for the snapshot alone.
-- What a person's request leaves half made, because it failed as another program was writing it,
-  is said to be the agent's. Accepted only until the same change, after which a render that
-  fails leaves nothing in the unit.
+- **While a snapshot is made** what the agent changes is of unknown origin too.
+- What a person's request leaves half made in the unit, because it failed as another program was
+  writing it there (a proxy, a contact sheet), is said to be the agent's.
 - What the agent writes to a file in the instant between a report's look and the write, a few
   system calls of one process, is taken as the request's.
 - **An agent's shell that means to deceive** can rewrite a whole baseline so that it holds, as

@@ -42,7 +42,7 @@ import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
-import { ErrorCode, GatewayError, withRequestCorrelation } from "./errors/index.js";
+import { ErrorCode, GatewayError, refuseMisshapenCorrelation, withRequestCorrelation } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -183,6 +183,9 @@ export async function createGateway(
     });
     return reply.status(403).send(refusal.toJSON());
   });
+
+  // What a request calls itself is held to a shape before anything is asked of it (ADR-0088).
+  app.addHook("onRequest", refuseMisshapenCorrelation);
 
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],

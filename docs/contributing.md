@@ -46,10 +46,16 @@ declares) is one folder; the files that register it are generated
    contracts' `ENV_FILE_KEY_NAMES`, which the gateway reports on) and,
    in a unit, `money.paid(request, perform)` (reserved on the unit's
    ledger before the request leaves, settled after; amounts in the
-   provider's currency, never micros), `paths.inside(relative)` (a path
+   provider's currency, never micros), `money.fetch(address, signal)` (the
+   way to download a file the provider made: if the run fails after, it is
+   kept, never lost), `paths.inside(relative)` (a path
    guarded inside the unit on its real place: a symbolic link out of it is
-   refused) and `paths.read(relative)` (a file's bytes, read as checked: use
-   it for what you send to a provider). Throw on failure. A tool also says
+   refused), `paths.read(relative)` (a file's bytes, read as checked: use
+   it for what you send to a provider), `files.put([{ path, content }])`, the
+   one way a file gets in the unit (what it replaces is kept, and the history
+   says it: give a file and its record together), and `files.making(work)`, a
+   hidden folder for what a program writes itself, whose files are then `put`
+   as `temporary` ([ADR-0088](adr/0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)). Throw on failure. A tool also says
    its `price(params)`: the request it hands to `money.paid`, without the
    purpose, or null when it pays nothing. `execute` takes it from there, and
    `pva_estimate_cost` answers with it before a person spends; without one the
