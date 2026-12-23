@@ -67,6 +67,13 @@
           "what": "otherCaches",
           "why": "Not counted"
         }
+      ],
+      "strays": [
+        {
+          "what": "keptVersions",
+          "of": "lighthouse/_/_",
+          "path": ".revisions/score.wav/notes.txt"
+        }
       ]
     },
     {
@@ -127,7 +134,8 @@
           "what": "otherCaches",
           "why": "Not counted"
         }
-      ]
+      ],
+      "strays": []
     }
   ],
   "SpaceFreed": [
@@ -176,7 +184,14 @@
       "skipped": [],
       "previews": null,
       "mediaIndex": null,
-      "note": "No undo brings it back"
+      "note": "No undo brings it back",
+      "strays": [
+        {
+          "what": "keptVersions",
+          "of": "lighthouse/_/_",
+          "path": ".revisions/score.wav/notes.txt"
+        }
+      ]
     },
     {
       "unit": "lighthouse/_/_",
@@ -251,7 +266,8 @@
       "note": "No undo brings it back",
       "run": "space_01KCAW2Q000000000000000001",
       "stopped": false,
-      "journaled": true
+      "journaled": true,
+      "strays": []
     }
   ],
   "SpaceFreeRequest": [
@@ -278,6 +294,14 @@
       "message": "Space of this film is being freed already.",
       "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
       "retryable": true
+    },
+    {
+      "error": "RECORD_UNREADABLE",
+      "message": "artifacts is a link that leads out of the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "details": {
+        "record": "artifacts"
+      }
     }
   ]
 }

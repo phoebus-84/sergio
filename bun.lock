@@ -392,6 +392,9 @@
         "ajv": "^8.18.0",
         "ajv-formats": "^3.0.1",
       },
+      "devDependencies": {
+        "yaml": "^2.9.0",
+      },
     },
     "studio/episode": {
       "name": "@studio/episode",

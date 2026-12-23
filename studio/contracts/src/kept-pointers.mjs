@@ -20,7 +20,14 @@
 //   version there is (`previous`), and a `tool-run` line none: neither holds
 //   one, or nothing could ever be freed.
 // - a character's release, which says one hash for its whole folder: every
-//   version of a file in that folder stays.
+//   version of a file in that folder stays, and of what a link in it leads
+//   to, which that hash is of too (@studio/cast, hashTree).
+//
+// Links are followed, since every reader of a record follows them. A level's
+// folder (a series, an episode, a scene, a shot) can be anywhere, as it can
+// for the engine. Any other link is held by the engine's one guard of a path
+// (path-guard.mjs) to the library, or to the level it is in: where it leads
+// out, or to nothing, what it points at is not known, and nothing may go.
 //
 // The engine's own folders are not read: what is in `.revisions` is past,
 // and the caches are made again.
@@ -33,11 +40,26 @@ import { createInterface } from "node:readline";
 import { LOCKS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
 import { ATTEMPTS_DIR } from "./takes.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
+import { CONTAINERS, projectKind } from "./layout.mjs";
+import { isWithin, realPathOf } from "./path-guard.mjs";
 
 const NOT_READ = new Set([REVISIONS_DIR, LOCKS_DIR, STAGING_DIR, ".cache", ".cut", ".git", "node_modules"]);
 const RECORD = /\.(json|jsonl|ya?ml)$/i;
 const SHA256 = /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
 const CHARACTER = "character.yaml";
+/** A name that says a file of some kind: no folder is called so, and a link of such a name that is no record is none, wherever it leads. */
+const SOME_FILE = /\.(?=[a-z0-9]*[a-z])[a-z0-9]{2,5}$/i;
+
+/** A record is there, or may be, and cannot be read: what it points at is not known, so nothing may be dropped. */
+export class RecordUnreadable extends Error {
+  /** `record` is its path in the channel's or the film's folder. */
+  constructor(record, why, cause) {
+    super(`${record} ${why}: what it points at is not known, so nothing can be freed`, cause ? { cause } : undefined);
+    this.name = "RecordUnreadable";
+    this.code = "RECORD_UNREADABLE";
+    this.record = record;
+  }
+}
 
 /** A hash as a kept version's id says it. */
 const revisionIn = (sha) => sha.slice(0, 16).toLowerCase();
@@ -81,21 +103,40 @@ async function journalPointers(file, say, attempt) {
 }
 
 /** The folders a character's releases are, as its manifest says them. */
-async function releasesOf(file) {
-  const text = await fs.readFile(file, "utf-8");
-  return [...text.matchAll(/^\s*(?:-\s+)?["']?path["']?:\s*(["']?)(.+?)\1\s*(?:#.*)?$/gm)].map(([, , at]) => path.resolve(path.dirname(file), at));
+async function releasesOf(file, parseYaml) {
+  const doc = parseYaml(await fs.readFile(file, "utf-8"));
+  const list = (value) => (Array.isArray(value) ? value : []);
+  return list(doc?.forms).flatMap((form) => list(form?.releases)).flatMap((release) => (typeof release?.path === "string" ? [path.resolve(path.dirname(file), release.path)] : []));
+}
+
+/** The real folders a release's hash is of, and the real files a link in it leads to: what hashTree follows. */
+async function heldByRelease(folder, dirs, files) {
+  const real = await realPathOf(folder);
+  if (dirs.has(real)) return;
+  dirs.add(real);
+  for (const entry of await fs.readdir(real, { withFileTypes: true }).catch((error) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return []; // the release's folder is gone: its files' versions are held all the same
+    throw error;
+  })) {
+    const at = path.join(real, entry.name);
+    if (entry.isDirectory()) await heldByRelease(at, dirs, files);
+    if (!entry.isSymbolicLink()) continue;
+    if (await fs.stat(at).then((stat) => stat.isDirectory(), () => false)) await heldByRelease(at, dirs, files);
+    else files.add(await realPathOf(at));
+  }
 }
 
 /**
- * What points at kept versions, in the project whose folder is `projectDir`:
- * a function that says why the version of `revision` of the file at `real`
- * must stay (`approval`, `take`, `release` or `record`), or null. Throws when
- * a record is there and cannot be read: what it points at is not known.
+ * What points at kept versions, in the channel or the film `project` of the
+ * library at `root`: a function that says why the version of `revision` of
+ * the file at `real` must stay (`approval`, `take`, `release` or `record`), or
+ * null. Throws RecordUnreadable when a record is there, or may be, and cannot
+ * be read. `parseYaml` is the engine's YAML parser, which this package has none of.
  */
-export async function keptPointers(projectDir, signal) {
+export async function keptPointers(root, project, { parseYaml, signal }) {
   const why = new Map();
   const attempts = new Set();
-  const releases = [];
+  const releases = { dirs: new Set(), files: new Set() };
   // The most telling reason is the one said.
   const RANK = { approval: 0, take: 1, record: 2 };
   const say = (sha, reason) => {
@@ -103,28 +144,69 @@ export async function keptPointers(projectDir, signal) {
     const now = why.get(revision);
     if (now === undefined || RANK[reason] < RANK[now]) why.set(revision, reason);
   };
-  const gone = (error) => {
-    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error; // gone since it was listed: it says nothing
-  };
-  const walk = async (dir) => {
-    signal?.throwIfAborted();
-    for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch((error) => gone(error) ?? [])) {
-      const at = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (!NOT_READ.has(entry.name)) await walk(at);
-      } else if (entry.isFile() && at.endsWith(path.sep + JOURNAL_RELATIVE_PATH)) {
-        await journalPointers(at, say, (sha) => attempts.add(revisionIn(sha))).catch(gone);
-      } else if (entry.isFile() && RECORD.test(entry.name)) {
-        await hashesIn(at, (sha) => say(sha, "record")).catch(gone);
-        if (entry.name.toLowerCase() === CHARACTER) releases.push(...(await releasesOf(at).catch((error) => gone(error) ?? [])));
-      }
+
+  const top = path.join(root, project);
+  const library = await realPathOf(path.resolve(root));
+  const [outer, inner] = CONTAINERS[projectKind(root, project)];
+  /** Whether a path of the project is a level's folder, or the one that holds a level's. */
+  const isLevel = (names) => names[0] === outer && (names.length < 3 || names[2] === inner) && names.length <= 4;
+  const read = async (names, work) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error.name === "AbortError" || error instanceof RecordUnreadable) throw error;
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined; // gone since it was listed: it says nothing
+      throw new RecordUnreadable(names.join("/"), "cannot be read", error);
     }
   };
-  await walk(projectDir);
-  return (revision, real) => {
-    if (releases.some((folder) => real.startsWith(folder + path.sep))) return "release";
+
+  const seen = new Set();
+  /** `names`: where it is, as the engine's readers name it; `real`: where that is; `bounds`: the folders a link in it may lead into. */
+  const walk = async (names, real, bounds) => {
+    if (seen.has(real)) return; // by another link, or round in a loop
+    seen.add(real);
+    for (const entry of await read(names, () => fs.readdir(real, { withFileTypes: true })) ?? []) {
+      signal?.throwIfAborted();
+      if (NOT_READ.has(entry.name)) continue;
+      const named = [...names, entry.name];
+      const at = path.join(real, entry.name);
+      if (!entry.isSymbolicLink()) {
+        if (entry.isDirectory()) await walk(named, at, bounds);
+        else if (entry.isFile()) await file(named, at);
+        continue;
+      }
+      if (SOME_FILE.test(entry.name) && !RECORD.test(entry.name)) continue;
+      const to = await realPathOf(at);
+      const level = isLevel(named);
+      if (!level && !bounds.some((folder) => isWithin(folder, to))) throw new RecordUnreadable(named.join("/"), "is a link that leads out of the library");
+      const stat = await fs.stat(to).catch((error) => {
+        throw new RecordUnreadable(named.join("/"), "is a link to what is not there", error);
+      });
+      if (stat.isFile()) await file(named, to);
+      else if (stat.isDirectory() && !NOT_READ.has(path.basename(to))) await walk(named, to, level ? [...bounds, to] : bounds);
+    }
+  };
+  const file = async (names, at) => {
+    if (names.slice(-2).join(path.sep) === JOURNAL_RELATIVE_PATH) {
+      await read(names, () => journalPointers(at, say, (sha) => attempts.add(revisionIn(sha))));
+    } else if (RECORD.test(names.at(-1))) {
+      await read(names, () => hashesIn(at, (sha) => say(sha, "record")));
+      if (names.at(-1).toLowerCase() !== CHARACTER) return;
+      await read(names, async () => {
+        for (const folder of await releasesOf(at, parseYaml)) await heldByRelease(folder, releases.dirs, releases.files);
+      });
+    }
+  };
+  const real = await realPathOf(top);
+  await walk([], real, [library, real]);
+  return (revision, at) => {
+    if (releases.files.has(at)) return "release";
+    for (let dir = path.dirname(at); ; dir = path.dirname(dir)) {
+      if (releases.dirs.has(dir)) return "release";
+      if (path.dirname(dir) === dir) break;
+    }
     const reason = why.get(revision);
     if (reason) return reason;
-    return attempts.has(revision) && real.split(path.sep).includes(ATTEMPTS_DIR) ? "take" : null;
+    return attempts.has(revision) && at.split(path.sep).includes(ATTEMPTS_DIR) ? "take" : null;
   };
 }

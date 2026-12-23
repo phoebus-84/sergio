@@ -100,6 +100,36 @@
         }
       }
     },
+    "Stray": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "of",
+        "path"
+      ],
+      "description": "A file in one of the engine's folders that the engine did not name: someone put it there. It is counted in nothing, and left.",
+      "properties": {
+        "what": {
+          "enum": [
+            "keptVersions",
+            "previews",
+            "mediaIndex"
+          ],
+          "description": "Whose folder it is in."
+        },
+        "of": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file, from there."
+        }
+      }
+    },
     "UnitSpace": {
       "type": "object",
       "additionalProperties": false,
@@ -112,7 +142,8 @@
         "mediaIndex",
         "turnRecords",
         "recovered",
-        "notMeasured"
+        "notMeasured",
+        "strays"
       ],
       "description": "`GET {unit}/space`: what the unit and every unit below it take, beside their files.",
       "properties": {
@@ -299,6 +330,13 @@
             "$ref": "#/$defs/NotMeasured"
           },
           "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any."
+        },
+        "strays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stray"
+          },
+          "description": "What is in the folders measured and is not the engine's."
         }
       }
     },
@@ -429,7 +467,8 @@
         "skipped",
         "previews",
         "mediaIndex",
-        "note"
+        "note",
+        "strays"
       ],
       "description": "`POST {unit}/space/free`: what went; with `dryRun`, what the same request would drop now.",
       "properties": {
@@ -602,6 +641,13 @@
         "journaled": {
           "type": "boolean",
           "description": "Whether the journal has the line. False when nothing went, or when it could not be written: it is then written later. Not of a dry run."
+        },
+        "strays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stray"
+          },
+          "description": "What is in the folders gone through and is not the engine's: left where it is."
         }
       },
       "if": {
@@ -645,9 +691,10 @@
         "OPERATOR_REQUIRED",
         "UNIT_NOT_FOUND",
         "FILE_BUSY",
-        "ENGINE_FOLDER"
+        "ENGINE_FOLDER",
+        "RECORD_UNREADABLE"
       ],
-      "description": "Why it refused: what was sent is not a request (400); the drop asked with the agent's credential (403); no such unit (404); space of the same channel or film is being freed (409, retryable); one of the engine's own folders is a link (409)."
+      "description": "Why it refused: what was sent is not a request (400); the drop asked with the agent's credential (403); no such unit (404); space of the same channel or film is being freed (409, retryable); one of the engine's own folders is a link (409); a record that may point at a kept version cannot be read, `details.record` by its path in the channel or the film: nothing went (409)."
     },
     "SpaceRefusal": {
       "type": "object",

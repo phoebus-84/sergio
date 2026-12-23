@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { withLibraryLocks } from "../src/file-locks.mjs";
 import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
@@ -57,7 +58,7 @@ async function library(t) {
   };
   const lines = async (unit, type = "space-freed") => parseJournal(await readFile(path.join(dirOf(unit), "journal/events.jsonl"), "utf-8").catch(() => ""), { type });
   /** Freed by a person forty days from now, so that all there is is old. */
-  const free = (unit, request, by = {}) => freeSpace(root, unit, { dryRun: false, keepLast: 1, ...request }, { origin: "human", correlationId: "step_1", now: () => Date.now() + 40 * DAY, ...by });
+  const free = (unit, request, by = {}) => freeSpace(root, unit, { dryRun: false, keepLast: 1, ...request }, { origin: "human", correlationId: "step_1", now: () => Date.now() + 40 * DAY, parseYaml, ...by });
   const plan = (unit, request = {}, by = {}) => free(unit, { ...request, dryRun: true }, { origin: "agent", ...by });
   return { root, dirOf, history, write, put, places, kept, lines, free, plan };
 }
@@ -92,7 +93,7 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   await at.put(SHOT, ".cache/previews/frame-000001-r1.jpg", "xxxx");
   await at.put(FILM, ".cache/previews/frame-000001-r1.jpg", "xx");
   await at.put(FILM, ".cache/media-index/vectors.1.f32", "x".repeat(10));
-  await at.put(FILM, ".cache/media-index/stills/a.jpg", "x");
+  await at.put(FILM, `.cache/media-index/stills/${sha("a")}.jpg`, "x");
   await at.put(SHOT, "journal/turns/turn_1.json", "{}");
   await at.put(SHOT, ".cache/recovered/step_1/1.png", "xxxxx");
   const all = await unitSpace(at.root, FILM);
@@ -248,7 +249,7 @@ test("a record that is there and cannot be read stops the drop before anything g
   const { Readable } = await import("node:stream");
   fs.createReadStream = (file, ...rest) => (String(file).endsWith("review.json") ? new Readable({ read() { this.destroy(Object.assign(new Error("EIO"), { code: "EIO" })); } }) : real(file, ...rest));
   syncBuiltinESMExports();
-  try { await assert.rejects(at.free(EPISODE), { code: "EIO" }); } finally { fs.createReadStream = real; syncBuiltinESMExports(); }
+  try { await assert.rejects(at.free(EPISODE), { code: "RECORD_UNREADABLE", record: "series/physics/episodes/tides/review.json" }); } finally { fs.createReadStream = real; syncBuiltinESMExports(); }
   assert.equal((await at.kept(EPISODE, "script.md")).length, 2);
   assert.deepEqual(await at.lines(EPISODE), []);
   assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
@@ -258,7 +259,7 @@ test("previews and the media index go whole when asked, and not otherwise; the t
   const at = await library(t);
   await at.put(SHOT, ".cache/previews/frame-000001-r1.jpg", "xxxx");
   await at.put(FILM, ".cache/media-index/index.json", "xx");
-  await at.put(FILM, ".cache/media-index/stills/a.jpg", "x");
+  await at.put(FILM, `.cache/media-index/stills/${sha("a")}.jpg`, "x");
   await at.put(SHOT, "journal/turns/turn_1.json", "{}");
   await at.put(SHOT, ".cache/recovered/step_1/1.png", "xxxxx");
   assert.partialDeepStrictEqual(await at.free(FILM), { bytes: 0, previews: null, mediaIndex: null, journaled: false });
@@ -425,3 +426,245 @@ for (const [when, step] of [["between a version's record and its bytes", "before
     assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
   });
 }
+
+// ── Links, releases and what is not the engine's ────────────────────────────
+
+/** Move a folder or a file elsewhere, and leave a link to it: in the library, or on another disk. */
+async function linked(at, from, to) {
+  await mkdir(path.dirname(to), { recursive: true });
+  await fsp.rename(from, to);
+  await symlink(to, from);
+}
+async function elsewhere(t) {
+  const disk = await mkdtemp(path.join(tmpdir(), "unit-space-disk-"));
+  t.after(() => rm(disk, { recursive: true, force: true }));
+  return disk;
+}
+const approve = (at, text) => appendJournalEvent(at.dirOf(EPISODE), { type: "approval-granted", actor: "human", episode: EPISODE, data: { stageId: "script", decision: "approved", origin: "human", binding: { inputs: [], outputs: [{ path: "a.md", sha256: sha(text) }] } } });
+
+const LINKED = {
+  "the episode's folder, to another disk": async (at, disk) => { await approve(at, "approved"); await linked(at, at.dirOf(EPISODE), path.join(disk, "tides")); return "approval"; },
+  "its series' folder, to another disk": async (at, disk) => { await approve(at, "approved"); await linked(at, path.join(at.root, "lessons/series/physics"), path.join(disk, "physics")); return "approval"; },
+  "its artifacts/ folder": async (at) => { await at.put(EPISODE, "artifacts/cut-record.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "artifacts"), path.join(at.root, "store/artifacts")); return "record"; },
+  "a JSON of it": async (at) => { await at.put(EPISODE, "artifacts/cut-record.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "artifacts/cut-record.json"), path.join(at.root, "store/kept.json")); return "record"; },
+  "its channel's folder, to another disk": async (at, disk) => { await approve(at, "approved"); await linked(at, path.join(at.root, "lessons"), path.join(disk, "lessons")); return "approval"; },
+};
+for (const [what, link] of Object.entries(LINKED)) {
+  test(`a link at ${what}: the version its record names stays`, async (t) => {
+    const at = await library(t);
+    await at.write(EPISODE, "a.md", "approved", "2", "3");
+    const reason = await link(at, await elsewhere(t));
+    const freed = await at.free(EPISODE);
+    held("SpaceFreed", freed);
+    assert.deepEqual([freed.keptVersions.count, why(freed)], [0, { last: 1, [reason]: 1 }]);
+    assert.deepEqual(await at.kept(EPISODE, "a.md"), ["2", "approved"]);
+  });
+}
+
+for (const [what, make] of Object.entries({
+  "a folder of the unit that leads out of the library": async (at, disk) => { await writeFile(path.join(disk, "r.json"), "{}"); await symlink(disk, path.join(at.dirOf(EPISODE), "artifacts")); return "series/physics/episodes/tides/artifacts"; },
+  "a JSON that leads out of the library": async (at, disk) => { await writeFile(path.join(disk, "r.json"), "{}"); await symlink(path.join(disk, "r.json"), path.join(at.dirOf(EPISODE), "r.json")); return "series/physics/episodes/tides/r.json"; },
+  "an episode's folder on a disk that is not there": async (at, disk) => { await symlink(path.join(disk, "gone"), path.join(at.root, "lessons/series/physics/episodes/moons")); return "series/physics/episodes/moons"; },
+  "a character's manifest that does not parse": async (at) => { await at.put(EPISODE, "character.yaml", "forms: [}"); return "series/physics/episodes/tides/character.yaml"; },
+})) {
+  test(`${what} stops the drop, and the plan, with nothing gone, and is named`, async (t) => {
+    const at = await library(t);
+    await at.write(EPISODE, "a.md", "1", "2", "3");
+    const record = await make(at, await elsewhere(t));
+    await assert.rejects(at.plan(EPISODE), { code: "RECORD_UNREADABLE", record });
+    await assert.rejects(at.free(EPISODE), { code: "RECORD_UNREADABLE", record });
+    assert.equal((await at.kept(EPISODE, "a.md")).length, 2);
+  });
+}
+
+test("a link to a medium, in the library or out of it, there or not, is no record and stops nothing; nor does a loop", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  await at.write(EPISODE, "a.md", "1", "2", "3");
+  await writeFile(path.join(disk, "take.mp4"), "x");
+  await symlink(path.join(disk, "take.mp4"), path.join(at.dirOf(EPISODE), "take.mp4"));
+  await symlink(path.join(disk, "gone.mov"), path.join(at.dirOf(EPISODE), "gone.mov"));
+  await symlink(path.join(at.root, "lessons"), path.join(at.dirOf(EPISODE), "round"));
+  assert.equal((await at.free(EPISODE)).keptVersions.count, 1);
+});
+
+test("a film's space has its shots and scenes that are links, as its lists do, and one reached twice once", async (t) => {
+  const at = await library(t);
+  await at.write(SHOT, "a.md", "1", "2", "3");
+  await linked(at, at.dirOf(SHOT), path.join(await elsewhere(t), "close"));
+  await symlink(at.dirOf(SHOT), path.join(at.dirOf(SCENE), "shots/030-again"));
+  assert.deepEqual([(await unitSpace(at.root, SHOT)).keptVersions.count, (await unitSpace(at.root, SCENE)).keptVersions.count, (await unitSpace(at.root, FILM)).keptVersions.count], [2, 2, 2]);
+  await linked(at, at.dirOf(SCENE), path.join(await elsewhere(t), "shore"));
+  assert.equal((await unitSpace(at.root, FILM)).keptVersions.count, 2);
+  assert.equal((await at.free(FILM)).keptVersions.count, 1);
+});
+
+const RELEASE = {
+  flow: 'forms: [{ id: doll, releases: [{ id: "1", path: forms/doll/1 }] }]\n',
+  JSON: JSON.stringify({ forms: [{ id: "doll", releases: [{ id: "1", path: "forms/doll/1" }] }] }),
+  block: "forms:\n  - id: doll\n    releases:\n      - path: 'forms/doll/1'\n        id: '1'\n",
+};
+for (const [style, text] of Object.entries(RELEASE)) {
+  test(`a release said in ${style} style holds its files, those a link in it leads to too`, async (t) => {
+    const at = await library(t);
+    const ada = "characters/ada/forms/doll";
+    for (const file of [`${ada}/1/ada.glb`, "shared/skin.png", "shared/all/hair.png", `${ada}/draft/ada.glb`]) await at.write(FILM, file, "released", "2", "3");
+    await symlink(path.join(at.dirOf(FILM), "shared/skin.png"), path.join(at.dirOf(FILM), ada, "1/skin.png"));
+    await symlink(path.join(at.dirOf(FILM), "shared/all"), path.join(at.dirOf(FILM), ada, "1/all"));
+    await at.put(FILM, "characters/ada/character.yaml", text);
+    const freed = await at.free(FILM);
+    assert.deepEqual([freed.keptVersions.files.map((file) => file.path), why(freed).release], [[`${ada}/draft/ada.glb`], 3]);
+  });
+}
+
+test("a lock lost between two versions stops the drop there: what is another's to change is left", async (t) => {
+  const at = await library(t);
+  await at.write(EPISODE, "a.md", "1", "22", "333", "4444");
+  const real = fsp.rename;
+  let dropped = 0;
+  fsp.rename = async (from, to) => {
+    await real(from, to);
+    if (!String(to).endsWith(".meta.json") || (dropped += 1) !== 1) return;
+    // Another takes the lock, as when this process was frozen past its lease.
+    const locks = path.join(at.root, ".locks");
+    for (const name of await readdir(locks)) if (name.endsWith(".lock")) await rm(path.join(locks, name));
+  };
+  syncBuiltinESMExports();
+  let freed;
+  try { freed = await at.free(EPISODE); } finally { fsp.rename = real; syncBuiltinESMExports(); }
+  assert.deepEqual([freed.keptVersions.count, freed.skipped.map((one) => one.why)], [1, ["busy"]]);
+  assert.equal((await at.kept(EPISODE, "a.md")).length, 2);
+});
+
+test("what goes is chosen under the lock, not before it: a content put back meanwhile is what the file holds, and stays", async (t) => {
+  const at = await library(t);
+  await at.write(EPISODE, "a.md", "1", "22", "333");
+  const real = fsp.writeFile;
+  let once = true;
+  fsp.writeFile = async (file, ...rest) => {
+    if (once && String(file).endsWith(".lock")) { once = false; await real(path.join(at.dirOf(EPISODE), "a.md"), "1"); }
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  let freed;
+  try { freed = await at.free(EPISODE); } finally { fsp.writeFile = real; syncBuiltinESMExports(); }
+  assert.equal(once, false);
+  assert.deepEqual([freed.keptVersions.count, why(freed)], [0, { last: 1, held: 1 }]);
+  assert.deepEqual(await at.kept(EPISODE, "a.md"), ["1", "22"]);
+});
+
+test("a file that is not the engine's, in any of its folders, is no version, no preview and no part of the index: left, and named", async (t) => {
+  const at = await library(t);
+  await at.write(SHOT, "a.md", "1", "2", "3");
+  const mine = [[SHOT, ".revisions/a.md/notes-of-mine.txt"], [SHOT, ".revisions/a.md/mine.meta.json"], [SHOT, ".revisions/loose.txt"], [SHOT, ".cache/previews/poster.jpg"], [FILM, ".cache/media-index/notes.md"], [FILM, ".cache/media-index/stills/mine.jpg"]];
+  for (const [unit, name] of mine) await at.put(unit, name, "mine");
+  const strays = [
+    ...["a.md/mine.meta.json", "a.md/notes-of-mine.txt", "loose.txt"].map((name) => ({ what: "keptVersions", of: "tide/010-shore/020-close", path: `.revisions/${name}` })),
+    { what: "previews", of: "tide/010-shore/020-close", path: ".cache/previews/poster.jpg" },
+    ...["notes.md", "stills/mine.jpg"].map((name) => ({ what: "mediaIndex", of: "tide", path: `.cache/media-index/${name}` })),
+  ];
+  const space = await unitSpace(at.root, FILM);
+  held("UnitSpace", space);
+  assert.deepEqual([space.keptVersions.count, space.previews.files, space.mediaIndex.files, space.strays], [2, 0, 0, strays]);
+  const all = { previews: true, mediaIndex: true };
+  assert.deepEqual((await at.plan(FILM, all)).strays, strays);
+  const freed = await at.free(FILM, all, { removeMediaIndex: async () => undefined });
+  held("SpaceFreed", freed);
+  assert.deepEqual([freed.keptVersions.count, freed.strays], [1, strays]);
+  for (const [unit, name] of mine) assert.equal(await readFile(path.join(at.dirOf(unit), name), "utf-8"), "mine");
+});
+
+/** Numbers that are the same each time for a seed (mulberry32). */
+function dice(seed) {
+  let a = seed;
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let x = Math.imul(a ^ (a >>> 15), 1 | a);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  return { below: (n) => Math.floor(next() * n), odds: (p) => next() < p, of: (all) => all[Math.floor(next() * all.length)] };
+}
+
+for (let seed = 1; seed <= 12; seed++) {
+  test(`a random film with links and strays (${seed}): the plan is the drop to the byte, and no version goes that a record anywhere in reach names`, async (t) => {
+    const at = await library(t);
+    const disk = await elsewhere(t);
+    const { below, odds, of } = dice(seed);
+    const film = at.dirOf(FILM);
+    const units = [{ dir: film, level: 0 }];
+    for (let s = 0; s < 1 + below(3); s++) {
+      const scene = path.join(film, `scenes/s${s}`);
+      units.push({ dir: scene, level: 1 });
+      for (let k = 0; k < below(3); k++) units.push({ dir: path.join(scene, `shots/k${k}`), level: 2 });
+    }
+    const put = async (file, text) => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, text); };
+    const named = new Set();
+    let made = 0;
+    for (const { dir } of units) {
+      await mkdir(dir, { recursive: true });
+      for (let f = 0; f < 1 + below(3); f++) {
+        const texts = Array.from({ length: 2 + below(4) }, () => `text ${made += 1} ${"x".repeat(below(40))}`);
+        const name = of(["a.md", "deep/b.md", "c.png"]);
+        const result = [];
+        for (const content of texts) result.push(await writeFiles({ root: at.root, levelDir: await fsp.realpath(dir), unit: null, origin: "human" }, [{ path: name, content: Buffer.from(content) }]));
+        assert.ok(result.every(({ outcome }) => outcome === "written"));
+        if (odds(0.6)) {
+          const text = of(texts.slice(0, -1));
+          named.add(text);
+          await (of([
+            () => put(path.join(dir, `artifacts/r${made}.json`), JSON.stringify({ hash: `sha256:${sha(text)}` })),
+            () => put(path.join(of(units).dir, `notes/r${made}.yaml`), `hash: ${sha(text)}\n`),
+            () => appendJournalEvent(dir, { type: "approval-granted", actor: "human", episode: FILM, data: { stageId: `s${made}`, binding: { inputs: [], outputs: [{ path: name, sha256: sha(text) }] } } }),
+          ])());
+        }
+      }
+      if (odds(0.5)) await put(path.join(dir, `.cache/previews/frame-00000${below(9)}-r1.jpg`), "x".repeat(below(30)));
+      if (odds(0.4)) await put(path.join(dir, of([".cache/previews/mine.jpg", ".revisions/a.md/mine.txt", ".cache/previews/sub/mine.jpg"])), "mine");
+    }
+    for (const name of ["index.json", "rows.1.jsonl", "vectors.1.f32", `stills/${sha("s")}.jpg`]) if (odds(0.8)) await put(path.join(film, ".cache/media-index", name), "x".repeat(below(50)));
+    if (odds(0.6)) await put(path.join(film, ".cache/media-index", of(["mine.md", "stills/mine.jpg", "sub/index.json"])), "mine");
+    // Deepest first, so that what is moved has its own links already.
+    for (const [i, { dir, level }] of [...units.entries()].reverse()) {
+      for (const inner of ["artifacts", "journal", "notes"]) if (odds(0.3) && (await stat(path.join(dir, inner)).catch(() => null))) await linked(at, path.join(dir, inner), path.join(at.root, `store/${i}-${inner}`));
+      if (level > 0 && odds(0.4)) await linked(at, dir, path.join(of([disk, path.join(at.root, "store")]), `unit-${i}`));
+    }
+    const request = { previews: true, mediaIndex: true };
+    const planned = await at.plan(FILM, request);
+    // As the index's package does: its own files at the top of its folder, and no other.
+    const removeMediaIndex = async (dir) => { for (const name of await readdir(dir).catch(() => [])) if (/^(index\.json|rows\.1\.jsonl|vectors\.1\.f32)$/.test(name)) await rm(path.join(dir, name)); };
+    const space = await unitSpace(at.root, FILM);
+    const freed = await at.free(FILM, request, { removeMediaIndex });
+    held("SpaceFreed", planned);
+    held("SpaceFreed", freed);
+    const { dryRun: _d, ...would } = planned;
+    const { dryRun: _r, run: _run, stopped: _s, journaled: _j, ...did } = freed;
+    assert.deepEqual(did, would);
+    const after = await unitSpace(at.root, FILM);
+    assert.equal(space.bytes - after.bytes, freed.bytes);
+    assert.deepEqual([after.previews.files, after.mediaIndex.files, after.strays], [0, 0, space.strays]);
+    // Every version that went, by its bytes' hash: none is one a record names.
+    const left = new Set();
+    for (const top of [at.root, disk]) for (const [file, text] of Object.entries(await everything(top))) if (/__[0-9a-f]{16}$/.test(file)) left.add(text);
+    for (const text of named) assert.ok(left.has(text), `${text} is named by a record, and went`);
+  });
+}
+
+test("a folder of a release that cannot be read stops the drop: what its links lead to is not known", async (t) => {
+  const at = await library(t);
+  await at.write(FILM, "shared/skin.png", "released", "2", "3");
+  await at.put(FILM, "characters/ada/character.yaml", RELEASE.JSON);
+  const folder = path.join(at.dirOf(FILM), "characters/ada/forms/doll/1/skins");
+  await mkdir(folder, { recursive: true });
+  await symlink(path.join(at.dirOf(FILM), "shared/skin.png"), path.join(folder, "skin.png"));
+  const real = fsp.readdir;
+  let reads = 0;
+  // Readable as the records are looked for, and not when the release is.
+  fsp.readdir = async (dir, ...rest) => {
+    if (String(dir).endsWith("doll/1/skins") && (reads += 1) === 1) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    return real(dir, ...rest);
+  };
+  syncBuiltinESMExports();
+  try { await assert.rejects(at.free(FILM), { code: "RECORD_UNREADABLE", record: "characters/ada/character.yaml" }); } finally { fsp.readdir = real; syncBuiltinESMExports(); }
+  assert.equal((await at.kept(FILM, "shared/skin.png")).length, 2);
+});

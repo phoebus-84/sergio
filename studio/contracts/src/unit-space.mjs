@@ -25,7 +25,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { LOCKS_DIR } from "./engine-records.mjs";
+import { LOCKS_DIR, REVISIONS_DIR } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { journalChange } from "./file-history.mjs";
 import { placeAt, realPathOf } from "./file-place.mjs";
@@ -45,7 +45,6 @@ export const FREED_FOR_GOOD = "What was freed is gone: no undo brings it back, a
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PREVIEWS = [".cache", "previews"];
 const MEANING = [".cache", "media-index"];
-const TURNS = ["journal", "turns"];
 const MARKS = [LOCKS_DIR, "space"];
 /** How long a file held by another change is waited for: a moment, then it is left. */
 const WAIT_MS = 250;
@@ -72,16 +71,23 @@ const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(
 
 // ── The units asked about ───────────────────────────────────────────────────
 
-const foldersIn = async (dir) => (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
-  .filter((entry) => entry.isDirectory() && !/^[._]/.test(entry.name)).map((entry) => entry.name).sort();
+/** The units in a container, as @studio/film lists them: a folder, or a link to one. */
+async function foldersIn(dir) {
+  const names = (await fs.readdir(dir).catch(() => [])).filter((name) => !/^[._]/.test(name)).sort();
+  const are = await Promise.all(names.map((name) => fs.stat(path.join(dir, name)).then((stat) => stat.isDirectory(), () => false)));
+  return names.filter((_, i) => are[i]);
+}
 
-/** The unit and every one below it, itself first, each by its key and its real folder; null when it is not in the library. */
+/** The unit and every one below it, itself first, each by its key and its real folder, one reached by two names once; null when it is not in the library. */
 async function scopeOf(root, ref) {
   const dir = episodePath(root, ref.channel, ref.series, ref.episode);
   if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
   const level = unitLevel(root, ref);
   const units = [{ key: `${ref.channel}/${ref.series}/${ref.episode}`, dir: await realPathOf(dir) }];
-  const add = async (series, episode) => units.push({ key: `${ref.channel}/${series}/${episode}`, dir: await realPathOf(episodePath(root, ref.channel, series, episode)) });
+  const add = async (series, episode) => {
+    const at = await realPathOf(episodePath(root, ref.channel, series, episode));
+    if (!units.some((unit) => unit.dir === at)) units.push({ key: `${ref.channel}/${series}/${episode}`, dir: at });
+  };
   if (level === "film" || level === "scene") {
     for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER))) {
       if (level === "film") await add(scene, SELF);
@@ -108,11 +114,15 @@ async function storesOf(root, scope) {
   return stores;
 }
 
-/** The files of the scope with a kept version, each once, by its one key: `{ unit, path, place }`. */
+/** The files of the scope with a kept version, each once, by its one key: `{ unit, path, place }`; and what is in their stores that is not the engine's. */
 async function filesOf(root, scope) {
   const files = new Map();
+  const strays = [];
   for (const { dir, under } of await storesOf(root, scope)) {
-    for (const key of await storedFiles(dir, under)) {
+    const stored = await storedFiles(dir, under);
+    const holder = scope.units.find((one) => one.dir === dir)?.key ?? path.relative(await realPathOf(path.resolve(root)), dir).split(path.sep).join("/");
+    for (const at of stored.strays) strays.push({ what: "keptVersions", of: holder, path: `${REVISIONS_DIR}/${at}` });
+    for (const key of stored.files) {
       // Not followed: what a file that is a link now held before is the link's own path's.
       const place = await placeAt(root, dir, path.join(dir, ...key.split("/")));
       if (!place || files.has(place.lock)) continue;
@@ -121,7 +131,7 @@ async function filesOf(root, scope) {
       files.set(place.lock, { unit: (unit ?? scope).key, path: own.key, place });
     }
   }
-  return [...files.values()].sort((a, b) => a.unit.localeCompare(b.unit) || a.path.localeCompare(b.path));
+  return { files: [...files.values()].sort((a, b) => a.unit.localeCompare(b.unit) || a.path.localeCompare(b.path)), strays };
 }
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -155,21 +165,55 @@ async function filesUnder(dir, ...names) {
 }
 const measured = (files) => ({ files: files.length, bytes: sum(files, (one) => one.bytes) });
 
-const ofUnits = async (units, names) => {
+/** The units' records of turns. `journal/` may be a link, as the journal's writer follows one; `turns/` in it is the engine's own folder. */
+async function turnsOf({ units }) {
   const all = [];
-  for (const { dir } of units) all.push(...await filesUnder(dir, ...names));
+  for (const { dir } of units) all.push(...await filesUnder(await realPathOf(path.join(dir, "journal")), "turns"));
   return all;
+}
+
+/** What the engine calls a file there, by its path in the folder (@studio/film's renderUnitFrame; @av/media-index and the agent's media-meaning.ts). */
+const OURS = {
+  previews: /^frame-\d{6,}-r\d+\.jpg$/,
+  mediaIndex: /^(?:index\.json(?:\.\d+\.part)?|rows\.\d+\.jsonl|vectors\.\d+\.f32|stills\/[0-9a-f]{64}\.jpg)$/,
 };
+/** What a writer at work has there for a moment: neither counted, nor dropped, nor anyone else's. */
+const AT_WORK = { previews: /^$/, mediaIndex: /^(?:writer\.lock.*|stills\/[0-9a-f-]{36}\.part\.jpg)$/ };
+
+/** The engine's files in one of its folders, and the rest, which are left. `of` says whose folder it is. */
+async function split(what, of, dir, names) {
+  const folder = path.join(dir, ...names);
+  const files = [], strays = [];
+  for (const one of await filesUnder(dir, ...names)) {
+    const at = path.relative(folder, one.file).split(path.sep).join("/");
+    if (OURS[what].test(at)) files.push(one);
+    else if (!AT_WORK[what].test(at) && !isWriteTemporary(one.file)) strays.push({ what, of, path: [...names, at].join("/") });
+  }
+  return { files, strays: strays.sort((a, b) => a.path.localeCompare(b.path)) };
+}
+async function previewsOf({ units }) {
+  const all = { files: [], strays: [] };
+  for (const { key, dir } of units) {
+    const { files, strays } = await split("previews", key, dir, PREVIEWS);
+    all.files.push(...files);
+    all.strays.push(...strays);
+  }
+  return all;
+}
+const indexOf = ({ key, project }) => split("mediaIndex", key.split("/")[0], project, MEANING);
 
 // ── What there is ───────────────────────────────────────────────────────────
 
 async function measure(root, scope) {
   const kept = [];
-  for (const file of await filesOf(root, scope)) {
+  const stored = await filesOf(root, scope);
+  const previews = await previewsOf(scope);
+  const index = await indexOf(scope);
+  for (const file of stored.files) {
     const versions = await keptOf(file.place.store);
     if (versions.length > 0) kept.push(asFile(file, versions));
   }
-  const turns = await ofUnits(scope.units, TURNS);
+  const turns = await turnsOf(scope);
   const recovered = { files: 0, bytes: 0, oldest: null };
   for (const { dir } of scope.units) {
     const one = await recoveredFiles(dir);
@@ -180,12 +224,12 @@ async function measure(root, scope) {
   const answer = {
     unit: scope.key, level: scope.level,
     keptVersions: { ...asVersions(kept), oldest: oldestOf(kept.map((file) => file.oldest)), again: AGAIN.keptVersions },
-    previews: { ...measured(await ofUnits(scope.units, PREVIEWS)), again: AGAIN.previews },
-    mediaIndex: { of: path.basename(scope.project), ...measured(await filesUnder(scope.project, ...MEANING)), again: AGAIN.mediaIndex },
+    previews: { ...measured(previews.files), again: AGAIN.previews },
+    mediaIndex: { of: scope.key.split("/")[0], ...measured(index.files), again: AGAIN.mediaIndex },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.turnRecords, answer.recovered], (one) => one.bytes), notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays], notMeasured: notMeasured(scope.level) };
 }
 
 /**
@@ -226,7 +270,7 @@ async function choose({ place }, { cutoff, keepLast, pointers }) {
     const why = await (async () => {
       if (i < keepLast) return "last";
       if (version.keptAt > cutoff) return "recent";
-      const revision = version.revision ?? await revisionOfFile(version.files[0]);
+      const revision = version.revision;
       const now = await fs.lstat(place.real).catch(() => null);
       if (now?.isFile() && now.size === version.size && (held ??= await revisionOfFile(place.real)) === revision) return "held";
       return (await pointers())(revision, place.real);
@@ -263,38 +307,42 @@ export class FreeingUnderWay extends FilesBusyError {
  *
  * Only a person drops: a run whose `origin` is not `human` throws. `signal`
  * stops it after the file it is at; what was dropped until then is said.
+ * `parseYaml` reads the records written in YAML, as the engine does.
  * `removeMediaIndex` removes the index in a folder under the index's own lock
  * (@av/media-index, which this package does not know).
  */
 export async function freeSpace(root, ref, {
   dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
   keptVersions = true, previews = false, mediaIndex = false,
-}, { origin, correlationId, removeMediaIndex, signal, warn, now = Date.now } = {}) {
+}, { origin, correlationId, parseYaml, removeMediaIndex, signal, warn, now = Date.now } = {}) {
   if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
   if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
   if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
+  if (keptVersions && !parseYaml) throw new TypeError("no way to read the YAML records was given");
   if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
   const scope = await scopeOf(root, ref);
   if (!scope) return null;
   const rule = { olderThanDays, keepLast, keptVersions, previews, mediaIndex };
   const at = now();
-  const run = { root, ref, scope, rule, at, origin, correlationId, removeMediaIndex, signal, warn, cutoff: at - olderThanDays * DAY_MS };
+  const run = { root, ref, scope, rule, at, origin, correlationId, parseYaml, removeMediaIndex, signal, warn, cutoff: at - olderThanDays * DAY_MS };
   if (dryRun) return answerOf(run, await drop(run, null));
   await sayLeftFreeing(root, { warn });
   return withNameHeld(root, nameOf(scope.project), () => dropAndSay(run), () => new FreeingUnderWay());
 }
 
 /** Drop what the rule says, or, with no `id`, say what it would. */
-async function drop({ root, scope, rule, at, cutoff, removeMediaIndex, signal, warn }, id) {
-  const pointers = once(() => keptPointers(scope.project, id ? signal : undefined));
-  const result = { files: [], stays: [], skipped: [], previews: null, mediaIndex: null, stopped: false };
+async function drop({ root, ref, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, warn }, id) {
+  const pointers = once(() => keptPointers(root, ref.channel, { parseYaml, ...(id ? { signal } : {}) }));
+  const result = { files: [], stays: [], skipped: [], strays: [], previews: null, mediaIndex: null, stopped: false };
   const stopped = () => id !== null && signal?.aborted === true && (result.stopped = true);
   const leave = (what, why, error) => {
     result.skipped.push({ ...what, why });
     if (error) warn?.(`${what.path ?? what.what} was left as it is, its space not freed: ${error.message}`);
   };
 
-  for (const file of rule.keptVersions ? await filesOf(root, scope) : []) {
+  const stored = rule.keptVersions ? await filesOf(root, scope) : { files: [], strays: [] };
+  result.strays.push(...stored.strays);
+  for (const file of stored.files) {
     if (stopped()) break;
     const by = { cutoff, keepLast: rule.keepLast, pointers };
     let chosen;
@@ -332,8 +380,9 @@ async function drop({ root, scope, rule, at, cutoff, removeMediaIndex, signal, w
 
   if (rule.previews && !stopped()) {
     result.previews = { files: 0, bytes: 0 };
-    for (const one of await ofUnits(scope.units, PREVIEWS)) {
-      if (isWriteTemporary(one.file)) continue;
+    const previews = await previewsOf(scope);
+    result.strays.push(...previews.strays);
+    for (const one of previews.files) {
       if (id) await fs.rm(one.file, { force: true });
       result.previews.files += 1;
       result.previews.bytes += one.bytes;
@@ -341,17 +390,19 @@ async function drop({ root, scope, rule, at, cutoff, removeMediaIndex, signal, w
   }
 
   if (rule.mediaIndex && !stopped()) {
-    const before = measured(await filesUnder(scope.project, ...MEANING));
+    const index = await indexOf(scope);
+    const before = measured(index.files);
+    result.strays.push(...index.strays);
     if (id && before.files > 0) {
       try {
         await removeMediaIndex(path.join(scope.project, ...MEANING));
-        for (const { file } of await filesUnder(scope.project, ...MEANING, "stills")) await fs.rm(file, { force: true });
+        for (const { file } of (await indexOf(scope)).files) if (path.basename(path.dirname(file)) === "stills") await fs.rm(file, { force: true });
       } catch (error) {
         const busy = error?.code === "busy";
         leave({ what: "mediaIndex" }, busy ? "busy" : "failed", busy ? null : error);
       }
     }
-    result.mediaIndex = id ? lessNow(before, measured(await filesUnder(scope.project, ...MEANING))) : before;
+    result.mediaIndex = id ? lessNow(before, measured((await indexOf(scope)).files)) : before;
   }
   return result;
 }
@@ -364,7 +415,7 @@ function answerOf({ scope, rule }, result, said) {
   return {
     unit: scope.key, level: scope.level, dryRun: said === undefined, rule,
     bytes: kept.bytes + (result.previews?.bytes ?? 0) + (result.mediaIndex?.bytes ?? 0),
-    keptVersions: { ...kept, again: AGAIN.keptVersions }, spared: spared(result.stays), skipped: result.skipped,
+    keptVersions: { ...kept, again: AGAIN.keptVersions }, spared: spared(result.stays), skipped: result.skipped, strays: result.strays,
     previews: again(result.previews, "previews"), mediaIndex: again(result.mediaIndex, "mediaIndex"),
     note: FREED_FOR_GOOD,
     ...(said === undefined ? {} : { run: said.run, stopped: result.stopped, journaled: said.journaled }),
@@ -398,8 +449,8 @@ async function dropAndSay(work) {
   const noted = {
     run, unit: { channel: ref.channel, series: ref.series, episode: ref.episode }, at: iso(at), origin, rule, ...(correlationId ? { correlationId } : {}),
     // What the two that no record names took before, to tell what went of them.
-    ...(rule.previews ? { previews: measured(await ofUnits(scope.units, PREVIEWS)) } : {}),
-    ...(rule.mediaIndex ? { mediaIndex: measured(await filesUnder(scope.project, ...MEANING)) } : {}),
+    ...(rule.previews ? { previews: measured((await previewsOf(scope)).files) } : {}),
+    ...(rule.mediaIndex ? { mediaIndex: measured((await indexOf(scope)).files) } : {}),
   };
   await fs.writeFile(temporary, JSON.stringify(noted));
   await fs.rename(temporary, mark);
@@ -464,8 +515,8 @@ async function sayLeft(root, { run, unit, origin, rule, correlationId, previews,
   const { said } = await sayFreed(root, unit, {
     run, origin, correlationId, rule, partial: "interrupted",
     kept: { count: new Set(all.map((one) => one.key)).size, files: dropped.size, bytes: sum(all, (one) => one.bytes) },
-    previews: previews && lessNow(previews, measured(await ofUnits(scope.units, PREVIEWS))),
-    mediaIndex: mediaIndex && lessNow(mediaIndex, measured(await filesUnder(scope.project, ...MEANING))),
+    previews: previews && lessNow(previews, measured((await previewsOf(scope)).files)),
+    mediaIndex: mediaIndex && lessNow(mediaIndex, measured((await indexOf(scope)).files)),
   }, warn);
   return said;
 }

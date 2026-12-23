@@ -83,9 +83,22 @@ they say so. A `tool-run` line names files by path and no version.
 the channel or the film is read, and any SHA-256 in one counts; so a record the engine gains is
 heard without a line there. Told apart are only the journal, most of whose lines are past (the
 last approval of each stage, its last review unless a rejection, the last selection), and the
-character's release. A record that is there and cannot be read stops the run with nothing gone.
+character's release. A record that is there and cannot be read stops the run with nothing gone
+(`409 RECORD_UNREADABLE`, which names it).
 This spares some that nobody needs (an old render's report names its timeline), never one that
 somebody does. The answer says how many stay, and why.
+
+**Links are followed, as every reader of a record follows them.** A level's folder (a series, an
+episode, a scene, a shot) can be a link to anywhere, another disk among it, for the engine; so
+it is for what is freed and for what is read of it. Any other link is held by the engine's one
+guard of a path (`path-guard.mjs`) to the library or to the level it is in: one that leads out,
+or to nothing (a disk that is not there), stops the run, and is named, unless its name says a
+file that is no record (a clip, a picture). A character's release holds what a link in it leads
+to, as its hash does. Tests hold the two walks to each other on random films with links.
+
+**Only what the engine named is the engine's.** A version, a preview or a part of the index is
+told by its name; any other file in those folders is counted in nothing, left, and named
+(`strays`). So the dry run and the run agree to the byte.
 
 ### Beside other work, and stopped in the middle
 
@@ -121,6 +134,13 @@ somebody does. The answer says how many stay, and why.
 - A dropped version's record, some 300 bytes, is never removed.
 - Every JSON and YAML file of a channel is read when a drop is planned that would take any
   version. What was found is not looked for again while the run goes.
+- A folder of a unit that is a link out of the library (a disk of media at `assets/`) stops the
+  freeing of kept versions of its whole channel or film until it is in the library, since records
+  can be behind it. Previews and the index can go all the same.
+- What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
+  the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
+  8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a
+  panel that opens, not to be polled.
 - A library copied to another disk has new ctimes: its versions count as kept on that day, and go
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free

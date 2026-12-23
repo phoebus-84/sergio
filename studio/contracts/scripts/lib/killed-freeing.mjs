@@ -21,5 +21,5 @@ syncBuiltinESMExports();
 
 const { freeSpace } = await import("../../src/unit-space.mjs");
 await freeSpace(root, { channel: "tide", series: "_", episode: "_" }, { dryRun: false, keepLast: 1, previews: true }, {
-  origin: "human", correlationId: "step_1", now: () => Date.now() + 40 * 24 * 60 * 60 * 1000,
+  origin: "human", parseYaml: JSON.parse, correlationId: "step_1", now: () => Date.now() + 40 * 24 * 60 * 60 * 1000,
 });

@@ -25,14 +25,16 @@ export declare function sourceSpace(root: string, channel: string, source: strin
  * Drop the kept versions past a rule and, when asked, what can be made again;
  * with `dryRun`, only say what would go. Null when the unit is not in the
  * library. Throws, with nothing dropped, for a drop whose `origin` is not
- * `human`, FreeingUnderWay, and when a record that may point at a version
- * cannot be read.
+ * `human`, FreeingUnderWay, and RecordUnreadable (kept-pointers.mjs) when a
+ * record that may point at a version cannot be read.
  */
 export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFreeRequest, by?: {
   /** Who asks: only `human` drops. */
   origin?: Origin;
   /** The step the line is part of. */
   correlationId?: string;
+  /** The engine's YAML parser, for the records that are YAML: needed unless `keptVersions` is false. */
+  parseYaml?: (text: string) => unknown;
   /** Remove the media index in a folder, under its own lock: needed for a drop that asks it. An error whose `code` is `busy` is said as such. */
   removeMediaIndex?: (dir: string) => Promise<void>;
   /** Stops it after the file it is at; what went until then is said. */

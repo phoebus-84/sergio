@@ -35,6 +35,15 @@ export interface NotMeasured {
   why: string;
 }
 
+export interface Stray {
+  /** Whose folder it is in. */
+  what: "keptVersions" | "previews" | "mediaIndex";
+  /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
+  of: string;
+  /** The file, from there. */
+  path: string;
+}
+
 export interface UnitSpace {
   unit: SpaceKey;
   level: SpaceLevel;
@@ -79,6 +88,8 @@ export interface UnitSpace {
   };
   /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any. */
   notMeasured: NotMeasured[];
+  /** What is in the folders measured and is not the engine's. */
+  strays: Stray[];
 }
 
 export interface SpaceFreeRequest {
@@ -157,9 +168,11 @@ export interface SpaceFreed {
   stopped?: boolean;
   /** Whether the journal has the line. False when nothing went, or when it could not be written: it is then written later. Not of a dry run. */
   journaled?: boolean;
+  /** What is in the folders gone through and is not the engine's: left where it is. */
+  strays: Stray[];
 }
 
-export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER";
+export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE";
 
 export type SpaceRefusal = GatewayError & {
   error?: SpaceErrorCode;

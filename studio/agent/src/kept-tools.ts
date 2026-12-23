@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { load as parseYaml } from "js-yaml";
 import { Type } from "typebox";
 import { join } from "node:path";
 import type { KeptFile, SpaceFreed, UnitSpace } from "@studio/contracts/bindings/ts/unit-space.js";
@@ -37,6 +38,13 @@ function named(asked: string, files: readonly KeptFile[]): string[] {
   ];
 }
 
+/** What someone put in the engine's folders. */
+function describeStrays(strays: UnitSpace["strays"]): string[] {
+  if (strays.length === 0) return [];
+  const shown = strays.slice(0, NAMED).map(({ of, path }) => `${of}: ${path}`);
+  return [`${some(strays.length, "file")} in the engine's folders that it did not make, left where they are: ${shown.join("; ")}${strays.length > NAMED ? "; and more" : ""}`];
+}
+
 export function describeSpace(space: UnitSpace): string {
   const { unit, keptVersions: kept, previews, mediaIndex, turnRecords, recovered } = space;
   return [
@@ -47,6 +55,7 @@ export function describeSpace(space: UnitSpace): string {
     ...(mediaIndex.files > 0 ? [`The index of what the media of ${mediaIndex.of} show, one for all its units (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
+    ...describeStrays(space.strays),
     "Not counted here:", ...space.notMeasured.map(({ why }) => `- ${why}`),
   ].join("\n");
 }
@@ -64,6 +73,7 @@ export function describePlan(plan: SpaceFreed): string {
     ...plan.spared.map(({ why, count, bytes }) => `- ${count} ${count === 1 ? "stays" : "stay"} (${size(bytes)}): ${WHY[why]}`),
     ...(previews ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
     ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
+    ...describeStrays(plan.strays),
     "Only a person frees space, from the application",
   ].join("\n");
 }
@@ -110,7 +120,7 @@ export function registerKeptTools(pi: ExtensionAPI): void {
     async execute(_id, { channel, series, episode, ...asked }) {
       const root = libraryRoot();
       const { label } = workspaceOf(root, { channel, series, episode });
-      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }), label);
+      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml: (text) => parseYaml(text) }), label);
       return { content: [{ type: "text" as const, text: describePlan(plan) }], details: plan };
     },
   });

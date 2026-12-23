@@ -1388,7 +1388,12 @@ is false when nothing went, or when the line could not be written, and it is the
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with
 `details.problems`; `403 OPERATOR_REQUIRED` for a drop with the gateway's token;
 `404 UNIT_NOT_FOUND`; `409 FILE_BUSY` (retryable) while space of the same channel or film is
-being freed; `409 ENGINE_FOLDER`.
+being freed; `409 ENGINE_FOLDER`; `409 RECORD_UNREADABLE` when a record that may point at a
+kept version cannot be read, with `details.record`, its path in the channel or the film: a
+folder or a record that is a link out of the library, or to a disk that is not there.
+A file in the engine's folders that the engine did not name is counted in nothing and
+left: both answers name it, in `strays`. The read is fit for a panel that opens, not to be
+polled.
 
 ### A tool the operator runs (authenticated)
 

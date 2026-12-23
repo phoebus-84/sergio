@@ -38,13 +38,13 @@ export declare function revisionFile(places: FileStore, id: string): Promise<{
 export declare function damagedRevision(file: string, id: string): Promise<string | null>;
 /** What there is of a snapshot whose bytes are not kept any more: when a person freed its space (null when nothing says so); null when its bytes are there, or it has no record. */
 export declare function noLongerKept(places: FileStore, id: string): Promise<{ droppedAt: string | null } | null>;
-/** The files a level's store holds an earlier content of, by their paths in the level; with `under`, those in that folder. Follows no link; throws EngineFolderRefused when the store is one. */
-export declare function storedFiles(levelDir: string, under?: string): Promise<string[]>;
+/** The files a level's store holds an earlier content of, by their paths in the level, with `under` those in that folder; and what is there that the engine did not name. Follows no link; throws EngineFolderRefused when the store is one. */
+export declare function storedFiles(levelDir: string, under?: string): Promise<{ files: string[]; strays: string[] }>;
 /** An earlier content whose bytes are kept. */
 export interface KeptVersion {
   id: string;
-  /** The first 16 hex digits of its bytes' SHA-256, as its id says; null for an id that says none. */
-  revision: string | null;
+  /** The first 16 hex digits of its bytes' SHA-256, as its id says. */
+  revision: string;
   /** When it was kept: when the file stopped holding it, in milliseconds. */
   keptAt: number;
   /** The content's size, and what its copies take: one kept in two places is two copies. */

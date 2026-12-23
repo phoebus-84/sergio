@@ -1,4 +1,11 @@
 // What still points at a kept version (ADR-0094), beside kept-pointers.mjs.
 
-/** Read every record of a project (a channel's folder, or a film's): answers why the version of `revision` of the file at `real` must stay, or null. Throws when a record cannot be read. */
-export declare function keptPointers(projectDir: string, signal?: AbortSignal): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;
+/** A record is there, or may be, and cannot be read: nothing may be dropped. `record` is its path in the channel's or the film's folder. */
+export declare class RecordUnreadable extends Error {
+  constructor(record: string, why: string, cause?: unknown);
+  readonly code: "RECORD_UNREADABLE";
+  readonly record: string;
+}
+
+/** Read every record of a channel or a film, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */
+export declare function keptPointers(root: string, project: string, options: { parseYaml: (text: string) => unknown; signal?: AbortSignal }): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;

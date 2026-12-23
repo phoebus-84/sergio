@@ -250,29 +250,36 @@ async function readRecord(file) {
 
 // ── The versions of a store, to say what they take and to drop them ─────────
 
-/** The id of a snapshot (`makeId`): the time of the content, and its revision. */
+/** The id of a snapshot (`makeId`): the time of the content, and its revision. What is called otherwise in a store is no version. */
 const ID = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z__([0-9a-f]{16})$/;
 
+/** A snapshot's record: of one whose bytes are kept, were, or never were (`size-`, before ADR-0084). */
+const RECORD = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z__(?:[0-9a-f]{16}|size-\d+)\.meta\.json$/;
+
 /**
- * The files a level's store holds something of, by their paths in the level;
- * with `under`, only those in that folder of it. Only read. No link in the
- * store is followed, and a store that is one is refused (EngineFolderRefused):
- * what it leads to is not the level's.
+ * The files a level's store holds a version of, by their paths in the level;
+ * with `under`, only those in that folder of it; and in `strays` whatever is
+ * there that the engine did not name, by its path in the store. Only read. No
+ * link in the store is followed, and a store that is one is refused
+ * (EngineFolderRefused): what it leads to is not the level's.
  */
 export async function storedFiles(levelDir, under = "") {
   const start = under.split("/").filter(Boolean);
   const store = await engineFolder(levelDir, REVISIONS_DIR, ...start);
-  const files = [];
+  const files = [], strays = [];
   const walk = async (dir, names) => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
       throw error;
     });
-    if (names.length > 0 && entries.some((entry) => entry.isFile() && !entry.name.endsWith(META) && !isWriteTemporary(entry.name))) files.push(names.join("/"));
-    for (const entry of entries) if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
+    if (names.length > 0 && entries.some((entry) => entry.isFile() && ID.test(entry.name))) files.push(names.join("/"));
+    for (const entry of entries) {
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
+      else if (!entry.isFile() || !(names.length > 0 && (ID.test(entry.name) || RECORD.test(entry.name)) || isWriteTemporary(entry.name))) strays.push([...names, entry.name].join("/"));
+    }
   };
   if (store) await walk(store, start);
-  return files;
+  return { files, strays: strays.sort() };
 }
 
 /**
@@ -290,12 +297,12 @@ export async function keptOf(places) {
     const store = await storeFor(levelDir, key);
     if (!store) continue;
     for (const entry of await fs.readdir(store, { withFileTypes: true })) {
-      if (!entry.isFile() || entry.name.endsWith(META) || isWriteTemporary(entry.name)) continue;
+      const [, hour, minute, second, milli, revision] = ID.exec(entry.name) ?? [];
+      if (!entry.isFile() || revision === undefined) continue;
       const file = path.join(store, entry.name);
       const stat = await fs.lstat(file).catch(() => null);
       if (!stat?.isFile()) continue;
-      const [, hour, minute, second, milli, revision = null] = ID.exec(entry.name) ?? [];
-      const written = hour === undefined ? NaN : Date.parse(`${hour}:${minute}:${second}.${milli}Z`);
+      const written = Date.parse(`${hour}:${minute}:${second}.${milli}Z`);
       const one = all.get(entry.name) ?? { id: entry.name, revision, keptAt: 0, bytes: 0, size: stat.size, files: [] };
       one.keptAt = Math.max(one.keptAt, stat.mtimeMs, stat.ctimeMs, Number.isNaN(written) ? 0 : written);
       one.bytes += stat.size;
@@ -316,7 +323,7 @@ export async function dropVersion(version, { at, run }) {
   for (const file of version.files) {
     const record = `${file}${META}`;
     const meta = await readRecord(record) ?? {
-      id: version.id, createdAt: new Date(version.keptAt).toISOString(), size: version.size, revision: version.revision ?? version.id, reason: "edit",
+      id: version.id, createdAt: new Date(version.keptAt).toISOString(), size: version.size, revision: version.revision, reason: "edit",
     };
     const temporary = temporaryFor(path.join(path.dirname(file), "dropping"));
     try {

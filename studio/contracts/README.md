@@ -198,6 +198,13 @@ longer kept wherever a history is read:
   closed, so a client pinned to an earlier version refuses the answers;
 - `space-freed` is a new kind of line;
 - a `RevisionMeta` whose space was freed has `contentAvailable: false` and `droppedAt`;
+- a restore, or a read, of a version whose bytes are gone is refused `410 REVISION_NOT_KEPT`,
+  with `path`, `id` and `droppedAt`: it was `404 NOT_FOUND`, as for an id that never was, which
+  still is;
+- the `details` of `pva_kept_versions` **changed shape**: they are a `UnitSpace`, for a film with
+  its scenes and shots. What was `{ count, bytes, files, recovered }` is in `keptVersions` and
+  `recovered` (whose `count` is now `files`), and `oldest` and `newest` are when a version was
+  kept, not when it was written;
 - `keptVersions` of `src/file-revisions.mjs` is gone: `unitSpace` of `src/unit-space.mjs`
   measures a unit and every unit below it.
 

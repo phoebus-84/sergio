@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify from "fastify";
@@ -13,6 +13,7 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { UNIT_SPACE_ROUTES, validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -177,12 +178,35 @@ describe("the route that frees space", () => {
     const embedder = { model: "fake", dimension: 2, text: async () => [], images: async () => [] };
     const index = MediaIndex.open(dir, embedder as never);
     await index.write({ put: [{ id: "a", stamp: "1", moments: [{ at: null, vector: new Float32Array([1, 0]) }] }] });
-    put(FILM, ".cache/media-index/stills/a.jpg", "x");
+    put(FILM, `.cache/media-index/stills/${"a".repeat(64)}.jpg`, "x");
+    put(FILM, ".cache/media-index/notes.md", "a person's");
+    const planned = await ask("POST", `${FILM}/space/free`, { dryRun: true, mediaIndex: true, keptVersions: false });
     const { mediaIndex } = await ask("GET", `${FILM}/space`);
     expect(mediaIndex).toMatchObject({ of: "tide", files: 4, again: { possible: true, how: expect.stringMatching(/no money/) } });
     const freed = await ask("POST", `${FILM}/space/free`, { dryRun: false, mediaIndex: true, keptVersions: false });
-    expect(freed).toMatchObject({ bytes: mediaIndex.bytes, mediaIndex: { files: 4 }, skipped: [], journaled: true });
+    expect(freed).toMatchObject({ bytes: mediaIndex.bytes, mediaIndex: { files: 4 }, skipped: [], strays: [{ what: "mediaIndex", of: "tide", path: ".cache/media-index/notes.md" }], journaled: true });
+    // To the byte what was planned, with a file in there that is not the index's.
+    expect([planned.bytes, planned.mediaIndex, planned.strays]).toEqual([freed.bytes, freed.mediaIndex, freed.strays]);
+    expect(readFileSync(join(dir, "notes.md"), "utf-8")).toBe("a person's");
     expect(MediaIndex.open(dir, embedder as never).size).toBe(0);
+  });
+
+  it("an episode on another disk, by a link: the version its approval stands on stays; and a record out of reach stops the drop", async () => {
+    const { ask, write, dirs } = await ahead();
+    await write(EPISODE, "a.md", "approved", "2", "3");
+    const sha256 = createHash("sha256").update("approved").digest("hex");
+    await appendJournalEvent(dirs[EPISODE]!, { type: "approval-granted", actor: "human", episode: { channel: "lessons", series: "physics", episode: "tides" }, data: { stageId: "script", binding: { inputs: [], outputs: [{ path: "a.md", sha256 }] } } });
+    const disk = scratch();
+    renameSync(dirs[EPISODE]!, join(disk, "tides"));
+    symlinkSync(join(disk, "tides"), dirs[EPISODE]!);
+    const freed = await ask("POST", `${EPISODE}/space/free`, { dryRun: false, keepLast: 1 });
+    expect([freed.bytes, freed.spared.map(({ why }: { why: string }) => why)]).toEqual([0, ["last", "approval"]]);
+    expect((await ask("GET", `${EPISODE}/revisions?path=a.md`)).revisions.map((one: { contentAvailable: boolean }) => one.contentAvailable)).toEqual([true, true]);
+
+    symlinkSync(scratch(), join(disk, "tides", "artifacts"));
+    const refused = await ask("POST", `${EPISODE}/space/free`, { dryRun: false, keepLast: 1 }, 409);
+    expect(validateUnitSpace("SpaceRefusal", refused)).toEqual([]);
+    expect(refused).toMatchObject({ error: "RECORD_UNREADABLE", details: { record: "series/physics/episodes/tides/artifacts" }, message: expect.stringMatching(/leads out of the library/) });
   });
 
   it("a gateway that stops ends a drop under way after its file, and the line says what went", async () => {
