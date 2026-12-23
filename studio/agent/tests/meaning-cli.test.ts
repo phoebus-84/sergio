@@ -1,6 +1,6 @@
 // `sergio meaning`: what it says without the model, and a measure of a folder with a fake one.
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -59,6 +59,23 @@ it("installs the runtime and the model, and prints the revision and the hashes t
   expect((await sergio(["install", "--again"], { ...with_, pins: { ...with_.pins, model: printed } })).code).toBe(0);
   expect(JSON.parse((await sergio(["status", "--json"], with_)).out)).toMatchObject({ installed: true, model: { revision } });
   expect((await sergio(["install"], { ...with_, fetch: () => { throw new Error("asked again"); } })).out).toContain("installed already");
+});
+
+it("fetches again a runtime that was damaged, and everything when asked to", async () => {
+  const { fetch, pins } = hosts();
+  const asked: string[] = [];
+  const with_ = { pins, fetch: ((url: string) => { asked.push(new URL(url).host); return fetch(url); }) as typeof fetch };
+  await sergio(["install"], with_);
+  const [runtime] = readdirSync(scratch).filter((name) => name.startsWith("onnxruntime-"));
+  rmSync(join(scratch, runtime!, "node_modules", "onnxruntime-node", "dist"), { recursive: true });
+  asked.length = 0;
+  expect(await sergio(["install"], with_)).toMatchObject({ code: 0 });
+  expect(new Set(asked)).toEqual(new Set(["registry.npmjs.org"]));
+  asked.length = 0;
+  expect((await sergio(["install"], with_)).out).toContain("installed already");
+  expect(asked).toEqual([]);
+  expect((await sergio(["install", "--again"], with_)).code).toBe(0);
+  expect(new Set(asked)).toEqual(new Set(["registry.npmjs.org", "huggingface.co"]));
 });
 
 it("says why an install failed, and leaves no model", async () => {

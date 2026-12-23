@@ -19,7 +19,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
-  MODEL_NAME, MODEL_REPOSITORY, installModel, installRuntime, installedModel, loadRuntime, measureFinder, modelDir, modelPins, runtimeDir, runtimeInstalled, siglipEmbedder,
+  MODEL_NAME, MODEL_REPOSITORY, installModel, installRuntime, installedModel, loadRuntime, measureFinder, modelDir, modelPins, runtimeDir, runtimeInstalled, runtimeWhole, siglipEmbedder,
   type Embedder, type InstallOptions, type InstalledModel, type ModelPins, type RuntimePins,
 } from "@av/media-index";
 
@@ -28,7 +28,8 @@ export const USAGE = `Usage:
   sergio meaning install [--small] [--revision=<commit>] [--again]
                                                download it (about 700 MB; about 400 with --small, less exact)
                                                and what runs it (about 100 MB), check them and put them in
-                                               place; --again replaces the model there
+                                               place; what is there and whole is kept, what is
+                                               damaged is fetched again, and with --again both are
   sergio meaning measure <folder> --queries=<file> [--query=<text>]... [--top=<n>]
                                                the best pictures of a folder for each description (a line of
                                                the file each; # starts a comment), with the times taken
@@ -90,7 +91,8 @@ export async function meaningCommand(args: string[], given: Partial<MeaningIo> =
     }
     if (command === "install" && rest.length === 0) {
       const known = installedModel(io.dir);
-      if (known && !values.again && runtimeInstalled(runtime)) {
+      const whole = runtimeWhole(runtime);
+      if (known && !values.again && whole) {
         if (values.json) io.out(`${JSON.stringify(known, null, 2)}\n`);
         else io.out(`${known.id} is installed already in ${io.dir} (--again replaces it)\n`);
         return 0;
@@ -106,9 +108,9 @@ export async function meaningCommand(args: string[], given: Partial<MeaningIo> =
       };
       const from = { signal: stop.signal, ...(io.fetch ? { fetch: io.fetch } : {}) };
       try {
-        if (!runtimeInstalled(runtime)) {
+        if (!whole || values.again) {
           io.err("Downloading ONNX Runtime from the npm registry…\n");
-          await installRuntime(runtime, { ...from, onProgress: say, ...(io.pins ? { pins: io.pins.runtime } : {}) });
+          await installRuntime(runtime, { ...from, again: true, onProgress: say, ...(io.pins ? { pins: io.pins.runtime } : {}) });
         }
         // Before the hundreds of megabytes: a system it does not run on is said now.
         loadRuntime(runtime);

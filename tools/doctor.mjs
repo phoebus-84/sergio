@@ -72,8 +72,8 @@ async function musicChrome() {
 /** The model that finds media by what they show (@av/media-index): installed only on request. */
 async function meaningModel() {
   try {
-    const { installedModel, modelsDir, runtimeDir, runtimeInstalled } = await import("@av/media-index");
-    return runtimeInstalled(runtimeDir(modelsDir())) ? installedModel()?.id ?? null : null;
+    const { installedModel, modelsDir, runtimeDir, runtimeWhole } = await import("@av/media-index");
+    return runtimeWhole(runtimeDir(modelsDir())) ? installedModel()?.id ?? null : null;
   } catch {
     return null;
   }

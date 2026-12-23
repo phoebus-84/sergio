@@ -10,9 +10,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
@@ -43,8 +43,28 @@ export function runtimeDir(models: string, pins: RuntimePins = runtimePins()): s
   return join(models, `onnxruntime-${pins.packages[0]!.version}-${process.platform}-${process.arch}`);
 }
 
-/** Whether the runtime is whole in `dir`: it is put there in one rename. */
+/** Whether a runtime was put in `dir`, which is done in one rename. Whether it is still as it was: `runtimeWhole`. */
 export const runtimeInstalled = (dir: string): boolean => existsSync(join(dir, SAYS));
+
+/** The SHA-256 of each file under `node_modules`, by its place. */
+function filesOf(dir: string): Record<string, string> {
+  const modules = join(dir, "node_modules");
+  return Object.fromEntries((readdirSync(modules, { recursive: true, encoding: "utf-8" }) as string[])
+    .map((path) => join(modules, path)).filter((file) => statSync(file).isFile()).sort()
+    .map((file) => [relative(dir, file).replaceAll("\\", "/"), createHash("sha256").update(readFileSync(file)).digest("hex")]));
+}
+
+/** Whether every file of the runtime in `dir` is as it was when it was put there. It reads them all: some 30 MB. */
+export function runtimeWhole(dir: string): boolean {
+  try {
+    const { files } = JSON.parse(readFileSync(join(dir, SAYS), "utf-8")) as { files?: Record<string, string> };
+    if (!files) return false;
+    const now = filesOf(dir);
+    return Object.entries(files).every(([path, sha256]) => now[path] === sha256);
+  } catch {
+    return false;
+  }
+}
 
 export function loadRuntime(dir: string): Ort {
   try {
@@ -125,11 +145,13 @@ export interface RuntimeInstallOptions {
   onProgress?: (done: number, total: number | null, file: string) => void;
   fetch?: typeof fetch;
   pins?: RuntimePins;
+  /** Fetch it even when it is there and whole. */
+  again?: boolean;
 }
 
-/** Fetch the pinned runtime into `dir`, only this system's build of it, whole or not at all. */
+/** Fetch the pinned runtime into `dir`, only this system's build of it, whole or not at all. One there already is kept when it is whole. */
 export async function installRuntime(dir: string, options: RuntimeInstallOptions = {}): Promise<void> {
-  if (runtimeInstalled(dir)) return;
+  if (!options.again && runtimeWhole(dir)) return;
   const { packages } = options.pins ?? runtimePins();
   mkdirSync(dirname(dir), { recursive: true });
   const partial = mkdtempSync(`${dir}.part-`);
@@ -178,7 +200,7 @@ export async function installRuntime(dir: string, options: RuntimeInstallOptions
       if (`sha512-${hash.digest("base64")}` !== integrity) throw failed(`${name} ${version} is not the package the repository names: nothing was installed`);
     }
     if (builds === 0) throw failed(`ONNX Runtime has no build for this system (${process.platform} ${process.arch})`);
-    writeFileSync(join(partial, SAYS), `${JSON.stringify({ packages, installedAt: new Date().toISOString() }, null, 2)}\n`);
+    writeFileSync(join(partial, SAYS), `${JSON.stringify({ packages, files: filesOf(partial), installedAt: new Date().toISOString() }, null, 2)}\n`);
     rmSync(dir, { recursive: true, force: true });
     renameSync(partial, dir);
   } finally {

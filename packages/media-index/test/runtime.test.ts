@@ -1,10 +1,10 @@
 // Fetching the runtime: a registry in memory, whose package is a few bytes.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { installRuntime, loadRuntime, runtimeDir, runtimeInstalled, runtimePins, type RuntimePins } from "../src/runtime.js";
+import { installRuntime, loadRuntime, runtimeDir, runtimeInstalled, runtimePins, runtimeWhole, type RuntimePins } from "../src/runtime.js";
 import { scratch } from "./fake.js";
 
 function tar(files: Record<string, string>): Buffer {
@@ -61,6 +61,36 @@ describe("the runtime", () => {
     expect(files.some((path) => path.endsWith("deep/end.js"))).toBe(true);
     expect((loadRuntime(dir) as unknown as { from: string }).from).toBe("common 200000");
     await installRuntime(dir, { pins, fetch: (() => { throw new Error("asked again"); }) as never });
+  });
+
+  it("is fetched again when what is there is not what was put there, or when asked", async () => {
+    const node = NODE();
+    const pins = pinsOf(node);
+    const dir = join(scratch(), "runtime");
+    const from = registry(node);
+    await installRuntime(dir, { pins, fetch: from });
+    const works = () => expect((loadRuntime(dir) as unknown as { from: string }).from).toBe("common 200000");
+    const own = join(dir, "node_modules", "onnxruntime-node");
+    for (const harm of [
+      () => rmSync(join(own, "dist"), { recursive: true }),
+      () => writeFileSync(join(own, "bin", "napi-v6", ...here.split("/"), "build"), "y".repeat(200_000)),
+      () => writeFileSync(join(dir, "runtime.json"), "{"),
+    ]) {
+      expect(runtimeWhole(dir)).toBe(true);
+      harm();
+      expect(runtimeWhole(dir)).toBe(false);
+      from.asked.length = 0;
+      await installRuntime(dir, { pins, fetch: from });
+      expect(from.asked).toHaveLength(2);
+      works();
+    }
+    from.asked.length = 0;
+    await installRuntime(dir, { pins, fetch: from, again: true });
+    expect(from.asked).toHaveLength(2);
+    works();
+    // One that cannot be fetched leaves what was there.
+    await expect(installRuntime(dir, { pins, again: true, fetch: (async () => new Response("", { status: 503 })) as unknown as typeof fetch })).rejects.toMatchObject({ code: "install-failed" });
+    works();
   });
 
   it("is not installed when it is another package, cut short, or has no build for this system", async () => {
