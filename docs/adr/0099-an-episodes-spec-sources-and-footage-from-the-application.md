@@ -37,6 +37,11 @@ routes. For an episode of a series three things had no way.
 - **Signed on what was read.** The record is the one of every gate, signed, on the hash of
   the spec, in the journal. `reviewOf` names it, with attempt 0, as no claim made it; a
   spec changed since is `409 CONFLICT` and nothing is recorded.
+- **A person's decision says what it is about.** The routes require `reviewOf` of the
+  operator's approval and rejection, of every stage: one that names nothing was taken on
+  whatever was there. A request for a review, and what the agent asks, name nothing, as
+  before. `vpr` is as it was: it takes `--review-of`, and without it decides on the files
+  as they are, and the record says so. A note of nothing but spaces is none.
 - **The status says where it stands**, in the stage's `review`. The bytes are compared at
   each reading, so a decision on a spec that changed holds no longer with nothing written:
   `state: "changed"`, and `review.invalidated` on the event stream, since the watcher has
@@ -61,14 +66,24 @@ routes. For an episode of a series three things had no way.
 - **What was shown is said.** `expectedSource` is the source's state, `expectedHash` the
   pin file's. The source's is asked before its files are hashed and again after, so what is
   pinned or accepted is what the person saw, or nothing. The pin's is asked under its
-  file's lock: one renewed while a removal was at work is not removed. The stages that
-  removal had already marked stay marked, which asks for work again and hides nothing.
+  file's lock: one renewed while a removal was at work is not removed. A pin another process
+  holds is waited for 3 s, then `pin-busy`: the history's own wait, 35 s, is for a file a
+  run made and must not lose.
 - **Whoever asks, the history says it.** Asked for through a route, a pin is written and
   removed through the unit's file history (ADR-0084): a `file-changed` line with whose it
   is, and an undo. A renewal undone puts the older inventory back, and the source reads as
   moved again.
+- **A source is a folder of its channel's own.** One that is a link, or is in a
+  `sources/` that is one, is listed with that said, and is neither pinned, with paths or
+  without, nor renewed, nor read by the compiler; so is a pinned episode that is a link.
+  Its state here would not move with what it holds. A pin made before says so, and its
+  readers are stale. Whether links out of the library are followed is a decision of its
+  own. A style's folder is not touched by this.
+- **A README is a file, of a README's size.** A link, a folder, a pipe or one over 1 MiB is
+  not read: the source's own row says so, and the others are listed.
 - **A pin removed marks its readers.** The stages that read it are stale until they run
-  again, as at a renewal, in a line written before the pin goes. A pin on a source that
+  again, as at a renewal. They are marked once the pin is renewed or gone, never for a
+  change that was refused; if the mark cannot be written, the pin gets its file back. A pin on a source that
   moved is what tells that the episode is behind; taking it away must not say that all is
   well. A pin that cannot be read names no reader, so every stage is one.
 - **The style's pin is the style's** (ADR-0054): it is listed and renewed as any, and
@@ -95,7 +110,21 @@ takes the disk's time instead.
 | The same, one file of 1 GiB touched and not changed | 1.0 s, at each reading | 3 ms |
 | Renewing it, that file touched and a small one added | 5.8 s | 5 ms |
 
-The pin is 1.1 kB on disk, some 200 bytes a file. Files are hashed as streams: before,
+The same of a source of 100,000 small files in 100 folders, whose pin is 17 MB:
+
+| | Time | The longest the process was held |
+|---|---|---|
+| Listing the source, or its state | 2.1 s | 41 ms |
+| Pinning it | 12.9 s | 148 ms |
+| Listing or checking the pin | 2.7 s | 145 ms |
+| The status | 2.6 s | 110 ms |
+| Renewing it, one file added | 15.1 s | 163 ms |
+
+What is computed of many files is computed 10 ms at a time; what is left is the pin's one
+file, read, hashed, parsed and written each in one go (parsing takes 60 ms). A test holds
+the ratio of the longest hold to that parse under 2.5; it was 3.9 before.
+
+The pin of the first source is 1.1 kB on disk, some 200 bytes a file. Files are hashed as streams: before,
 each was read whole, and a source with a file over 2 GiB could not be pinned at all.
 
 ### Footage
@@ -114,8 +143,21 @@ theirs is the film's.
 from its pins. The log of an episode is a record: what was shot for it, by whom, on what
 terms.
 
-An episode's bodies are held to `footage-answers.schema.json`, which is closed. A film's
-are taken as before.
+What is said of a clip is its tags, notes, licence, origin, and the scene and shot it is
+for. What the ingest found (its file, hash, sizes, proxy…) is not said by a request:
+`annotateFootage` refuses it, for either log, the route and the agent's `pva_footage`
+alike. The body that brings files into an episode is held to
+`footage-answers.schema.json`; a film's is taken as before.
+
+## What changes for a client
+
+- `PATCH /api/films/:film/footage/:clip` takes `tags`, `notes`, `licence`, `origin`, `scene`
+  and `shot`. Another field, or a value of another kind, is `400 bad-input`, and nothing of
+  the request is written; it was stored as given.
+- `POST …/stages/:stage/approve` and `…/reject`, asked with the operator's key, need
+  `reviewOf`: `400 VALIDATION` without it. The status gives it (`reviewOf`, or
+  `review.reviewOf` on a stage that follows its files), and `GET …/takes`.
+- `…/reject` with a note of spaces alone is `400`.
 
 ## Consequences
 
@@ -124,13 +166,16 @@ are taken as before.
   until a person answers.
 - A reader without the operator's key (`vpr status` as the agent) reads a person's decision
   on a spec as `unverifiable` and the stage as waiting, as it does for every other gate.
-- The review gates what the status says, not what a tool does: the tools that build a
-  series' timeline and render it ask for the sheet's approval, as before, not the spec's.
 - A pin of large files makes its request wait while they are hashed. The gateway goes on
   serving the others.
 
 ## Left open
 
+- **What the approval of a spec gates.** The status alone. The tools that build the
+  timeline, make the sheet and render ran with the spec sent back; the render asks for the
+  sheet's approval, and with `sheet.approval: auto` no person is asked at all. The status
+  says so in its words: the later stages are not held. Whether they should be is the
+  library's owner's to decide.
 - The other stages of `series-production` that declare a person's review (`pictures`,
   `takes`, `check`, `render`) still answer that they have not completed. Each needs its
   files named, as the spec's are.
@@ -143,4 +188,5 @@ are taken as before.
 - A file touched and not changed is hashed again at each reading of the status, and a
   renewal does not end that: it finds nothing to accept and leaves the pin as it is.
 - What the series' compiler takes from a pin is still read whole and in one go
-  (`series-compile.ts`): pinning a file over 2 GiB works, compiling from one does not.
+  (`series-compile.ts`): pinning a file over 2 GiB works, compiling from one does not. The
+  status names the pin and the file, and the spec can be decided on meanwhile.

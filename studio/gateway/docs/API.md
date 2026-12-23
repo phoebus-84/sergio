@@ -1064,8 +1064,10 @@ CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
 stage's lock, with every file hashed, so a change `…/status` did not see is
 still caught. A `reviewOf` not of the form `<attempt>:<64 hex digits>` is a
 request got wrong: `400 VALIDATION`, and nothing is written (it was a 409).
-Without `reviewOf` the decision is made as before, and its
-record says so (`reviewOf: null`); a request to approve names nothing. A stage
+Asked with the operator's key, a decision without `reviewOf` is refused `400 VALIDATION`
+and nothing is written (ADR-0099): it is about what the person was shown. A request to
+approve names nothing. `vpr` takes `--review-of`; without it the decision is made on the
+files as they are, and its record says so (`reviewOf: null`). A stage
 whose completion predates recorded digests has no `reviewOf` in `…/status`
 (its files would have to be hashed on every read); `…/takes` gives one.
 
@@ -1086,6 +1088,12 @@ A spec changed after a decision writes no line in the journal: it is said as
 `review.invalidated` (`unit`, `stageId`, `code`, `changed` or `invalid`,
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
 that does not load, is `blocked` with the reason.
+
+**What that approval gates is the status, and nothing else.** A spec sent back, or changed
+since it was approved, does not stop the tools that build the timeline, make the layout
+sheet or render: a later stage reads `completed` when its files are there, and is not
+held. `dependenciesMet: false` says that the spec under it is not accepted. The render asks
+for the layout sheet's approval alone, and with `sheet.approval: auto` for no one's.
 
 A decision recorded by this gateway cannot be read by an older one
 ([ADR-0069](../../../docs/adr/0069-a-decision-names-what-it-is-about.md)):
@@ -1170,7 +1178,9 @@ Answers and bodies are `source-answers.schema.json`'s; `{unit}` is
 `sourceHash`), `expectedHash` the pin's: `409 source-changed` and `409 pin-changed`
 when it is no longer that. Also refused: `404 unknown-source`, `unknown-pin`; `400
 unknown-stage`, `self-pin`, `invalid-pin`, `bad-input`; `409 style-pin` for the pin
-the unit's style keeps; `409 pin-busy` (`retryable`). A pin made or renewed is
+the unit's style keeps; `409 linked-source` for a source, or an episode, that is a link:
+it is listed with that said, and not used; `409 pin-busy` (`retryable`), after 3 s, when
+another process holds the pin. A pin made or renewed is
 answered when every file pinned has been read: about a second a GiB. Each writes
 a `file-changed` line the history can undo, and a renewal and a removal a
 `staleness-marked` one of the same step; each is said as `pin.changed` (`unit`,
@@ -1182,7 +1192,8 @@ a `file-changed` line the history can undo, and a renewal and a removal a
 film's log, by the same functions, on an episode
 (`footage-answers.schema.json`, ADR-0099). Nothing of an episode's pipeline reads
 it: it is a record. The bodies are closed: a field they do not have is `400
-bad-input`. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
+bad-input`. A note (`PATCH`), an episode's or a film's, takes `tags`, `notes`, `licence`,
+`origin`, `scene` and `shot`, never what the ingest found. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
 is `400 bad-unit`.
 
 ### A unit's review threads (authenticated)
