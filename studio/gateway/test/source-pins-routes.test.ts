@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
+import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { placeIn } from "@studio/contracts/src/file-place.mjs";
 import { SOURCE_ROUTES, validateSourceAnswer } from "@studio/contracts/src/source-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { loadConfig } from "../src/config/index.js";
@@ -252,6 +254,24 @@ describe("DELETE a pin", () => {
     expect((await s.undoLast()).status).toBe(200);
     expect(await s.pins()).toEqual([pin]);
     expect(await s.ask("DELETE", `${UNIT}/pins/nowhere`)).toMatchObject({ status: 404, body: { error: "unknown-pin" } });
+  });
+
+  it("does not remove one renewed while the removal was at work: what was shown is asked under the file's lock", async () => {
+    const s = await studio();
+    await s.ask("PUT", `${UNIT}/pins/flour`, FLOUR);
+    const [pin] = await s.pins();
+    const file = join(s.episode, "source/pins/flour.json");
+    const { lock } = (await placeIn(s.root, s.episode, file))!;
+    let removal: ReturnType<typeof s.ask>;
+    // Another writer has the pin's file: the removal has read the pin, said its stages, and waits.
+    await withLibraryLocks(s.root, [lock], async () => {
+      removal = s.ask("DELETE", `${UNIT}/pins/flour?expectedHash=${pin!.hash}`);
+      while (!s.lines().some(({ type }) => type === "staleness-marked")) await new Promise((resolve) => setTimeout(resolve, 10));
+      writeFileSync(file, readFileSync(file, "utf-8").replace('"pinnedAt": "2', '"pinnedAt": "3'));
+    });
+    expect(await removal!).toMatchObject({ status: 409, body: { error: "pin-changed" } });
+    expect(await s.pins()).toMatchObject([{ id: "flour", pinnedAt: expect.stringMatching(/^3/) }]);
+    expect(s.changes().filter(({ change }) => change === "removed")).toEqual([]);
   });
 
   it("removes one that cannot be read, whose readers are every stage; never the style's", async () => {

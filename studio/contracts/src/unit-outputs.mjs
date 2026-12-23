@@ -148,8 +148,14 @@ async function refusedTogether(history, files, remove) {
  *
  * With `rescue`, for what was paid or slow to make, the files that could not
  * be put in place are kept in its `.cache/recovered/`, and the error says where.
+ *
+ * One of `remove` is its path, or `{ path, expected }`: taken away only while it
+ * is at that revision, asked under the file's lock. One changed since, or gone,
+ * is refused (`stale`).
  */
-export async function placeOutputs(dir, files, by, { remove = [], rescue = false } = {}) {
+export async function placeOutputs(dir, files, by, { remove: asked = [], rescue = false } = {}) {
+  const removing = asked.map((one) => (typeof one === "string" ? { path: one } : one));
+  const remove = removing.map((one) => one.path);
   const history = historyFor(dir, by);
   const given = files.map(({ content, ...file }) => ({ ...file, ...(content === undefined ? {} : { content: Buffer.isBuffer(content) ? content : Buffer.from(content) }) }));
   const written = [];
@@ -182,11 +188,11 @@ export async function placeOutputs(dir, files, by, { remove = [], rescue = false
   for (const file of result.files ?? result.written ?? []) { placed.push(file.path); written.push(file.key); }
   if (result.outcome !== "written") return stop(result);
   placed.push(...given.map((file) => file.path)); // those that were the same already too
-  for (const gone of remove) {
+  for (const { path: gone, expected } of removing) {
     at = gone;
     let taken;
     try {
-      taken = await deleteFile(history, { path: gone });
+      taken = await deleteFile(history, { path: gone, ...(expected === undefined ? {} : { expected }) });
     } catch (cause) {
       return stop({ outcome: "failed", path: at }, { cause, removing: true });
     }

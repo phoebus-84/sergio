@@ -419,7 +419,8 @@ export async function removePin(
     }
   }
   try {
-    await placeOutputs(episodeDir, [], input.by, { remove: [path] });
+    // Only the pin that was read: one renewed since, whoever waited for the file, is another.
+    await placeOutputs(episodeDir, [], input.by, { remove: [{ path, expected: hashOf(read).slice(0, 16) }] });
     return { ok: true, affected };
   } catch (e) {
     if (!(e instanceof OutputRefused) || e.refusal.outcome === "failed") throw e;

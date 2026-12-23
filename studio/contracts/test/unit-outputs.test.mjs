@@ -696,3 +696,15 @@ test("no change of a unit's file touches what a tool is making there, whatever t
     assert.equal(await readFile(path.join(staging, "clip.mp4"), "utf-8"), "half");
   });
 });
+
+test("a file is taken away only at the revision it was read at, when one is given", async (t) => {
+  const { dir } = await library(t);
+  const [{ revision }] = await placeOutputs(dir, [{ path: "pin.json", content: "read" }]);
+  await placeOutputs(dir, [{ path: "pin.json", content: "another's" }]);
+  const remove = (expected) => placeOutputs(dir, [], undefined, { remove: [{ path: "pin.json", expected }] });
+  await assert.rejects(remove(revision), (error) => error.code === "OUTPUT_STALE");
+  assert.equal(await readFile(path.join(dir, "pin.json"), "utf-8"), "another's");
+  await remove(revisionOf("another's"));
+  assert.equal(existsSync(path.join(dir, "pin.json")), false);
+  await assert.rejects(remove(revisionOf("another's")), (error) => error.code === "OUTPUT_STALE");
+});

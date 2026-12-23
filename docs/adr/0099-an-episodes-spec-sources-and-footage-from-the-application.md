@@ -60,7 +60,9 @@ routes. For an episode of a series three things had no way.
   nothing of what the files hold; the inventory of a pin says that.
 - **What was shown is said.** `expectedSource` is the source's state, `expectedHash` the
   pin file's. The source's is asked before its files are hashed and again after, so what is
-  pinned or accepted is what the person saw, or nothing.
+  pinned or accepted is what the person saw, or nothing. The pin's is asked under its
+  file's lock: one renewed while a removal was at work is not removed. The stages that
+  removal had already marked stay marked, which asks for work again and hides nothing.
 - **Whoever asks, the history says it.** Asked for through a route, a pin is written and
   removed through the unit's file history (ADR-0084): a `file-changed` line with whose it
   is, and an undo. A renewal undone puts the older inventory back, and the source reads as
