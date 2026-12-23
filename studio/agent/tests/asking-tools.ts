@@ -34,8 +34,16 @@ const ASKS_NOTHING = new Set([
   "media-index.momentsOf",
 ]);
 
+/** The doors by which a unit's budget is reserved, by their names in the studio's code; an integration's are `money.paid` and `rented.run`. */
+const MONEY = new Set(["paidCall", "withSpend", "reserveSpend", "runRented"]);
+
 /** The tools of the program that starts at `entries` (the studio's extension when none), each with the calls that ask a model. */
-export function askingTools(entries: readonly string[] = [join(ROOT, "studio/agent/extensions/index.ts")]): Map<string, string[]> {
+export const askingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("ask", entries);
+
+/** The same tools, each with the calls that reserve money, a machine rented among them, and the POSTs by hand, which the calls that ask a model do not say. */
+export const payingTools = (entries?: readonly string[]): Map<string, string[]> => toolsThat("pay", entries);
+
+function toolsThat(what: "ask" | "pay", entries: readonly string[] = [join(ROOT, "studio/agent/extensions/index.ts")]): Map<string, string[]> {
   const configured = ts.getParsedCommandLineOfConfigFile(join(ROOT, "studio/agent/tsconfig.json"), {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined })!;
   // The studio's own packages by their sources: their built types have no bodies to follow.
   const paths = Object.fromEntries(["episode", "film", "cast", "style"].map((name) => [`@studio/${name}`, [join(ROOT, `studio/${name}/src/index.ts`)]]));
@@ -47,12 +55,21 @@ export function askingTools(entries: readonly string[] = [join(ROOT, "studio/age
   const asksOf = (call: ts.CallExpression): string | null => {
     const { expression } = call;
     const name = ts.isPropertyAccessExpression(expression) ? expression.name.text : ts.isIdentifier(expression) ? expression.text : "";
-    if (name === "paidCall" || name === "includedCall") return name;
-    if (name === "paid" && place(call).startsWith("integrations/")) return "money.paid";
+    if (what === "pay") {
+      if (MONEY.has(name)) return name;
+      // An integration's doors, by whose method it is and not by how it was come to: taken out of the service, held under another name, or maybe there.
+      const method = checker.getResolvedSignature(call)?.declaration;
+      const of = method && ts.isMethodSignature(method) && ts.isInterfaceDeclaration(method.parent) ? `${method.parent.name.text}.${method.name.getText()}` : "";
+      if (of === "MoneyService.paid") return "money.paid";
+      if (of === "RentedService.run") return "rented.run";
+    }
+    if (what === "ask" && (name === "paidCall" || name === "includedCall")) return name;
+    if (what === "ask" && name === "paid" && place(call).startsWith("integrations/")) return "money.paid";
     if (name === "fetch" && call.arguments[1] && /method:\s*["']POST["']/.test(call.arguments[1].getText())) {
       const address = call.arguments[0]!.getText();
       return /gatewayUrl|^[`"']\/api\//.test(address) ? null : `POST ${address}`;
     }
+    if (what === "pay") return null;
     const signature = checker.getResolvedSignature(call);
     const from = signature?.declaration && MODEL_PACKAGES.exec(place(signature.declaration));
     if (!from || !checker.typeToString(signature.getReturnType()).startsWith("Promise<")) return null;

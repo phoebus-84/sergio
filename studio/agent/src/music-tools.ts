@@ -13,6 +13,7 @@ import type { AudioAnalysis, Inspection } from "@av/strudel";
 import { checkMusic, listMusic, renderMusic, MUSIC_LOUDNESS, MUSIC_OUTPUT_DIRS, MUSIC_PEAK, MusicError, type MusicRequest } from "@studio/episode";
 import type { MusicRenderRecord } from "@studio/contracts/src/music-renders.mjs";
 import { WORKSPACE_PARAMS, guardWorkspacePath, workspaceOf } from "./workspace-target.js";
+import { runsApart } from "./apart.js";
 import { runBy } from "./run-context.js";
 import { listGeneratedMusic } from "./comfyui-workflows.js";
 
@@ -138,7 +139,10 @@ export function registerMusicTools(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerTool({
+  pi.registerTool(runsApart({
+    why: "the piece is levelled, measured and encoded in one go once Chrome has played it: 14 s for the fifteen minutes a render may last, and each stem again",
+    env: ["STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"],
+  }, {
     name: "pva_music_render",
     label: "Render Music",
     description:
@@ -216,7 +220,7 @@ export function registerMusicTools(pi: ExtensionAPI): void {
         return fail(error);
       }
     },
-  });
+  }));
 
   pi.registerTool({
     name: "pva_music",
