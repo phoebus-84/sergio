@@ -381,6 +381,28 @@ describe("a route whose writer cannot report", () => {
   }
 });
 
+describe("what the engine derives as an episode is read", () => {
+  it("is no one's work, whoever reads it, and what the agent makes of it after is the agent's", async () => {
+    for (const credential of ["person", "agent"] as const) {
+      const s = await studio();
+      s.put(s.episode, "artifacts/timing.json", JSON.stringify({ segments: [{ id: "s1", startSec: 0, endSec: 1, durationSec: 1 }] }));
+      const file = join(s.episode, "artifacts/episode.json");
+      // The gateway reads each unit once as it starts, and derives it then: that is past before the turn.
+      await pause(300);
+      await s.ask(credential, "GET", CHANNELS);
+      rmSync(file);
+      const read = await during(s, EPISODE, () => s.ask(credential, "GET", CHANNELS));
+      expect(read).toEqual({ changed: ["artifacts/episode.json"], agents: [], unknown: [] });
+      rmSync(file);
+      const { agents } = await during(s, EPISODE, async () => {
+        await s.ask(credential, "GET", CHANNELS);
+        writeFileSync(file, "{}");
+      });
+      expect(agents).toEqual(["artifacts/episode.json"]);
+    }
+  });
+});
+
 describe("a tool a person runs", () => {
   it("has its files said once, as the person's, or not at all; and the agent's meanwhile are the agent's", { timeout: 60_000 }, async () => {
     const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS });
