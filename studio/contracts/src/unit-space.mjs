@@ -1,0 +1,460 @@
+// ---------------------------------------------------------------------------
+// What a unit takes on disk beside its files, and freeing it (ADR-0094)
+// ---------------------------------------------------------------------------
+// The engine keeps every content a change replaces, the frames an editor was
+// shown, an index of what the media show and the records of the agent's
+// turns, and removes none by itself. `unitSpace` says what each takes, for a
+// unit and every unit below it. `freeSpace` drops, for a person and never by
+// itself, the kept versions past a rule, and the two that can be made again.
+// The dry run is the same code with nothing dropped.
+//
+// Nothing here is undone, so:
+//
+// - whether a version is kept is told by its bytes being there, never by a
+//   record: stopped anywhere, what is read is true (file-revisions.mjs);
+// - a file's versions are looked at, chosen and dropped under the file's own
+//   lock: a change of it, or a restore, comes before or after, whole. One
+//   held by another is left as it is, and said;
+// - the run is noted in the library's `.locks/space/<run>.json` before the
+//   first is dropped, and that goes only once the journal has its line. So a
+//   run that was killed is said all the same, by the gateway's next start or
+//   by the next run (`sayLeftFreeing`), from what the dropped versions'
+//   records say: each names the run that dropped it.
+// ---------------------------------------------------------------------------
+
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
+import { LOCKS_DIR } from "./engine-records.mjs";
+import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
+import { journalChange } from "./file-history.mjs";
+import { placeAt, realPathOf } from "./file-place.mjs";
+import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
+import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { keptPointers } from "./kept-pointers.mjs";
+import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePath, sourcePath, unitLevel } from "./layout.mjs";
+import { recoveredFiles } from "./recovered.mjs";
+import { isWriteTemporary } from "./write-temporary.mjs";
+
+/** What a person who names no rule asks: versions replaced over this many days ago, but the last few of each file. */
+export const FREE_SPACE_DEFAULTS = Object.freeze({ olderThanDays: 30, keepLast: 5 });
+
+/** Said on the line and the answer of what was freed. */
+export const FREED_FOR_GOOD = "What was freed is gone: no undo brings it back, and one that leads to a dropped version answers that it is no longer kept";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const PREVIEWS = [".cache", "previews"];
+const MEANING = [".cache", "media-index"];
+const TURNS = ["journal", "turns"];
+const MARKS = [LOCKS_DIR, "space"];
+/** How long a file held by another change is waited for: a moment, then it is left. */
+const WAIT_MS = 250;
+
+/** Whether each can be made again from what stays, how, and what that costs. */
+const AGAIN = Object.freeze({
+  keptVersions: { possible: false, how: "Nothing makes an earlier version again: once dropped it cannot be put back" },
+  previews: { possible: true, how: "The editor draws a frame again when it is looked at: no money, and about a second a frame on this machine" },
+  mediaIndex: { possible: true, how: "pva_index_media_meaning reads every picture and clip of the channel or the film again: no money, minutes of this machine's processor for some hundreds of clips and hours for thousands. Until then nothing is found by what it shows; the search by words works" },
+  turnRecords: { possible: false, how: "Each is the only whole list of the files a turn of the agent touched and could not record, and a line of the journal points at it: they are small, and never freed" },
+  recovered: { possible: false, how: "Tools made these and could not put them in place, some of them paid for: put back what is wanted from .cache/recovered/ and clear the rest by hand" },
+});
+
+// ── The units asked about ───────────────────────────────────────────────────
+
+const foldersIn = async (dir) => (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
+  .filter((entry) => entry.isDirectory() && !/^[._]/.test(entry.name)).map((entry) => entry.name).sort();
+
+/** The unit and every one below it, itself first, each by its key and its real folder; null when it is not in the library. */
+async function scopeOf(root, ref) {
+  const dir = episodePath(root, ref.channel, ref.series, ref.episode);
+  if (!(await fs.stat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
+  const level = unitLevel(root, ref);
+  const units = [{ key: `${ref.channel}/${ref.series}/${ref.episode}`, dir: await realPathOf(dir) }];
+  const add = async (series, episode) => units.push({ key: `${ref.channel}/${series}/${episode}`, dir: await realPathOf(episodePath(root, ref.channel, series, episode)) });
+  if (level === "film" || level === "scene") {
+    for (const scene of level === "scene" ? [ref.series] : await foldersIn(path.join(dir, SCENES_CONTAINER))) {
+      if (level === "film") await add(scene, SELF);
+      for (const shot of await foldersIn(path.join(episodePath(root, ref.channel, scene, SELF), SHOTS_CONTAINER))) await add(scene, shot);
+    }
+  }
+  return { key: units[0].key, level, dir: units[0].dir, project: await realPathOf(path.join(root, ref.channel)), units };
+}
+
+// ── The kept versions of a scope ────────────────────────────────────────────
+
+/**
+ * The stores that hold versions of the scope's files: its units' own, and the
+ * part about them of those of the levels around it, where what was changed
+ * through those levels' routes was kept before a file had one store (ADR-0077).
+ */
+async function storesOf(root, scope) {
+  const stores = scope.units.map(({ dir }) => ({ dir, under: "" }));
+  const library = await realPathOf(path.resolve(root));
+  const names = path.relative(library, scope.dir).split(path.sep);
+  if (names[0] !== "..") {
+    for (let depth = names.length - 2; depth > 0; depth -= 2) stores.push({ dir: path.join(library, ...names.slice(0, depth)), under: names.slice(depth).join("/") });
+  }
+  return stores;
+}
+
+/** The files of the scope with a kept version, each once, by its one key: `{ unit, path, place }`. */
+async function filesOf(root, scope) {
+  const files = new Map();
+  for (const { dir, under } of await storesOf(root, scope)) {
+    for (const key of await storedFiles(dir, under)) {
+      // Not followed: what a file that is a link now held before is the link's own path's.
+      const place = await placeAt(root, dir, path.join(dir, ...key.split("/")));
+      if (!place || files.has(place.lock)) continue;
+      const [own] = place.store;
+      const unit = scope.units.find((one) => one.dir === own.levelDir);
+      files.set(place.lock, { unit: (unit ?? scope).key, path: own.key, place });
+    }
+  }
+  return [...files.values()].sort((a, b) => a.unit.localeCompare(b.unit) || a.path.localeCompare(b.path));
+}
+
+const iso = (ms) => new Date(ms).toISOString();
+const sum = (items, of) => items.reduce((total, item) => total + of(item), 0);
+const oldestOf = (dates) => dates.reduce((least, one) => (least === null || one < least ? one : least), null);
+
+/** Some versions of one file, as an answer says them. */
+const asFile = ({ unit, path: name }, versions) => ({
+  unit, path: name, count: versions.length, bytes: sum(versions, (one) => one.bytes),
+  oldest: iso(Math.min(...versions.map((one) => one.keptAt))), newest: iso(Math.max(...versions.map((one) => one.keptAt))),
+});
+const bySize = (a, b) => b.bytes - a.bytes || a.unit.localeCompare(b.unit) || a.path.localeCompare(b.path);
+const asVersions = (files) => ({ count: sum(files, (file) => file.count), bytes: sum(files, (file) => file.bytes), files: files.sort(bySize) });
+
+// ── The folders the engine made ─────────────────────────────────────────────
+
+/** The regular files in one of the engine's folders, at any depth; none followed through a link. */
+async function filesUnder(dir, ...names) {
+  const folder = await engineFolder(dir, ...names);
+  const found = [];
+  const walk = async (at) => {
+    for (const entry of await fs.readdir(at, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(at, entry.name);
+      if (entry.isDirectory()) await walk(file);
+      const stat = entry.isFile() ? await fs.lstat(file).catch(() => null) : null;
+      if (stat) found.push({ file, bytes: stat.size, at: stat.mtimeMs });
+    }
+  };
+  if (folder) await walk(folder);
+  return found;
+}
+const measured = (files) => ({ files: files.length, bytes: sum(files, (one) => one.bytes) });
+
+const ofUnits = async (units, names) => {
+  const all = [];
+  for (const { dir } of units) all.push(...await filesUnder(dir, ...names));
+  return all;
+};
+
+// ── What there is ───────────────────────────────────────────────────────────
+
+async function measure(root, scope) {
+  const kept = [];
+  for (const file of await filesOf(root, scope)) {
+    const versions = await keptOf(file.place.store);
+    if (versions.length > 0) kept.push(asFile(file, versions));
+  }
+  const turns = await ofUnits(scope.units, TURNS);
+  const recovered = { files: 0, bytes: 0, oldest: null };
+  for (const { dir } of scope.units) {
+    const one = await recoveredFiles(dir);
+    recovered.files += one.count;
+    recovered.bytes += one.bytes;
+    recovered.oldest = oldestOf([recovered.oldest, one.oldest].filter((date) => date !== null));
+  }
+  const answer = {
+    unit: scope.key, level: scope.level,
+    keptVersions: { ...asVersions(kept), oldest: oldestOf(kept.map((file) => file.oldest)), again: AGAIN.keptVersions },
+    previews: { ...measured(await ofUnits(scope.units, PREVIEWS)), again: AGAIN.previews },
+    mediaIndex: { of: path.basename(scope.project), ...measured(await filesUnder(scope.project, ...MEANING)), again: AGAIN.mediaIndex },
+    turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
+    recovered: { ...recovered, again: AGAIN.recovered },
+  };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.turnRecords, answer.recovered], (one) => one.bytes) };
+}
+
+/**
+ * What a unit and every unit below it take on disk beside their files, and
+ * whether each can be made again: UnitSpace of unit-space.schema.json. Null
+ * when the unit is not in the library. Reads only.
+ */
+export async function unitSpace(root, ref) {
+  const scope = await scopeOf(root, ref);
+  return scope && measure(root, scope);
+}
+
+/** The same of a channel's source, which is worked in by the same tools and is no unit. */
+export async function sourceSpace(root, channel, source) {
+  const dir = await realPathOf(sourcePath(root, channel, source));
+  const key = `${channel}/sources/${source}`;
+  return measure(root, { key, level: "source", dir, project: await realPathOf(path.join(root, channel)), units: [{ key, dir }] });
+}
+
+// ── Which versions go ───────────────────────────────────────────────────────
+
+/** `pointers` once they are needed: reading every record of a project for nothing to drop is waste. */
+const once = (work) => {
+  let made;
+  return () => (made ??= work());
+};
+
+/**
+ * Which versions of a file go by the rule, and why each of the others stays:
+ * among the last of the file (`last`), replaced since (`recent`), the bytes
+ * the file holds now (`held`), or pointed at (kept-pointers.mjs).
+ */
+async function choose({ place }, { cutoff, keepLast, pointers }) {
+  const goes = [];
+  const stays = [];
+  let held;
+  for (const [i, version] of (await keptOf(place.store)).entries()) {
+    const why = await (async () => {
+      if (i < keepLast) return "last";
+      if (version.keptAt > cutoff) return "recent";
+      const revision = version.revision ?? await revisionOfFile(version.files[0]);
+      const now = await fs.lstat(place.real).catch(() => null);
+      if (now?.isFile() && now.size === version.size && (held ??= await revisionOfFile(place.real)) === revision) return "held";
+      return (await pointers())(revision, place.real);
+    })();
+    if (why === null) goes.push(version);
+    else stays.push({ why, bytes: version.bytes });
+  }
+  return { goes, stays };
+}
+
+const WHYS = ["last", "recent", "held", "approval", "take", "release", "record"];
+const spared = (stays) => WHYS.flatMap((why) => {
+  const some = stays.filter((one) => one.why === why);
+  return some.length === 0 ? [] : [{ why, count: some.length, bytes: sum(some, (one) => one.bytes) }];
+});
+
+// ── The run ─────────────────────────────────────────────────────────────────
+
+const isWhole = (value, least) => Number.isSafeInteger(value) && value >= least;
+const nameOf = (project) => `free space of ${path.basename(project)}`;
+
+/** Another run is freeing space of the same channel or film. */
+export class FreeingUnderWay extends FilesBusyError {
+  constructor() {
+    super("Space of this channel or film is being freed already: nothing was dropped, try again when it has ended");
+    this.name = "FreeingUnderWay";
+  }
+}
+
+/**
+ * Free space of a unit and every unit below it: SpaceFreed of
+ * unit-space.schema.json. With `dryRun`, what the same request would drop,
+ * and nothing changes. Null when the unit is not in the library.
+ *
+ * Only a person drops: a run whose `origin` is not `human` throws. `signal`
+ * stops it after the file it is at; what was dropped until then is said.
+ * `removeMediaIndex` removes the index in a folder under the index's own lock
+ * (@av/media-index, which this package does not know).
+ */
+export async function freeSpace(root, ref, {
+  dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
+  keptVersions = true, previews = false, mediaIndex = false,
+}, { origin, correlationId, removeMediaIndex, signal, warn, now = Date.now } = {}) {
+  if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
+  if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
+  if (!dryRun && origin !== "human") throw new Error("Only a person frees space: nothing was dropped");
+  if (!dryRun && mediaIndex && !removeMediaIndex) throw new TypeError("no way to remove the media index was given");
+  const scope = await scopeOf(root, ref);
+  if (!scope) return null;
+  const rule = { olderThanDays, keepLast, keptVersions, previews, mediaIndex };
+  const at = now();
+  const run = { root, ref, scope, rule, at, origin, correlationId, removeMediaIndex, signal, warn, cutoff: at - olderThanDays * DAY_MS };
+  if (dryRun) return answerOf(run, await drop(run, null));
+  await sayLeftFreeing(root, { warn });
+  return withNameHeld(root, nameOf(scope.project), () => dropAndSay(run), () => new FreeingUnderWay());
+}
+
+/** Drop what the rule says, or, with no `id`, say what it would. */
+async function drop({ root, scope, rule, at, cutoff, removeMediaIndex, signal, warn }, id) {
+  const pointers = once(() => keptPointers(scope.project, id ? signal : undefined));
+  const result = { files: [], stays: [], skipped: [], previews: null, mediaIndex: null, stopped: false };
+  const stopped = () => id !== null && signal?.aborted === true && (result.stopped = true);
+  const leave = (what, why, error) => {
+    result.skipped.push({ ...what, why });
+    if (error) warn?.(`${what.path ?? what.what} was left as it is, its space not freed: ${error.message}`);
+  };
+
+  for (const file of rule.keptVersions ? await filesOf(root, scope) : []) {
+    if (stopped()) break;
+    const by = { cutoff, keepLast: rule.keepLast, pointers };
+    let chosen;
+    try {
+      chosen = await choose(file, by);
+      if (id && chosen.goes.length > 0) {
+        const gone = [];
+        try {
+          chosen = await withLibraryLocks(root, [file.place.lock], async (held) => {
+            const again = await choose(file, by);
+            for (const version of again.goes) {
+              await held.check();
+              await dropVersion(version, { at: iso(at), run: id });
+              gone.push(version);
+            }
+            return again;
+          }, { waitMs: WAIT_MS });
+        } finally {
+          chosen = { ...chosen, goes: gone };
+        }
+      }
+    } catch (error) {
+      if (error.name === "AbortError") {
+        stopped();
+        break;
+      }
+      // Records that cannot be read, or a store that is a link: nothing may be chosen. A file's own trouble is that file's.
+      if (!id || !chosen) throw error;
+      const busy = error instanceof FilesBusyError;
+      leave({ what: "keptVersions", unit: file.unit, path: file.path }, busy ? "busy" : "failed", busy ? null : error);
+    }
+    if (chosen.goes.length > 0) result.files.push(asFile(file, chosen.goes));
+    result.stays.push(...chosen.stays);
+  }
+
+  if (rule.previews && !stopped()) {
+    result.previews = { files: 0, bytes: 0 };
+    for (const one of await ofUnits(scope.units, PREVIEWS)) {
+      if (isWriteTemporary(one.file)) continue;
+      if (id) await fs.rm(one.file, { force: true });
+      result.previews.files += 1;
+      result.previews.bytes += one.bytes;
+    }
+  }
+
+  if (rule.mediaIndex && !stopped()) {
+    const before = measured(await filesUnder(scope.project, ...MEANING));
+    if (id && before.files > 0) {
+      try {
+        await removeMediaIndex(path.join(scope.project, ...MEANING));
+        for (const { file } of await filesUnder(scope.project, ...MEANING, "stills")) await fs.rm(file, { force: true });
+      } catch (error) {
+        const busy = error?.code === "busy";
+        leave({ what: "mediaIndex" }, busy ? "busy" : "failed", busy ? null : error);
+      }
+    }
+    result.mediaIndex = id ? lessNow(before, measured(await filesUnder(scope.project, ...MEANING))) : before;
+  }
+  return result;
+}
+
+const lessNow = (before, now) => ({ files: Math.max(0, before.files - now.files), bytes: Math.max(0, before.bytes - now.bytes) });
+
+function answerOf({ scope, rule }, result, said) {
+  const kept = asVersions(result.files);
+  const again = (what, key) => what && { ...what, again: AGAIN[key] };
+  return {
+    unit: scope.key, level: scope.level, dryRun: said === undefined, rule,
+    bytes: kept.bytes + (result.previews?.bytes ?? 0) + (result.mediaIndex?.bytes ?? 0),
+    keptVersions: { ...kept, again: AGAIN.keptVersions }, spared: spared(result.stays), skipped: result.skipped,
+    previews: again(result.previews, "previews"), mediaIndex: again(result.mediaIndex, "mediaIndex"),
+    note: FREED_FOR_GOOD,
+    ...(said === undefined ? {} : { run: said.run, stopped: result.stopped, journaled: said.journaled }),
+  };
+}
+
+// ── The line, whatever becomes of the run ───────────────────────────────────
+
+const markOf = async (root, run) => path.join(await makeEngineFolder(await fs.realpath(root), ...MARKS), `${run}.json`);
+
+/** Write the line of what a run dropped, unless it dropped nothing. Whether nothing is left to say. */
+async function sayFreed(root, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex }, warn) {
+  const bytes = kept.bytes + (previews?.bytes ?? 0) + (mediaIndex?.bytes ?? 0);
+  if (kept.count === 0 && !previews?.files && !mediaIndex?.files) return { said: true, journaled: false };
+  const written = await journalChange(root, ref, {
+    type: "space-freed",
+    data: {
+      origin, run, bytes, note: FREED_FOR_GOOD,
+      ...(rule.keptVersions ? { rule: { olderThanDays: rule.olderThanDays, keepLast: rule.keepLast }, keptVersions: kept } : {}),
+      ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(partial ? { partial } : {}),
+    },
+  }, { warn, correlationId });
+  return { said: written, journaled: written };
+}
+
+async function dropAndSay(work) {
+  const { root, ref, scope, rule, origin, correlationId, at, warn } = work;
+  const run = `space_${ulid()}`;
+  const mark = await markOf(root, run);
+  const temporary = path.join(path.dirname(mark), `.${run}.part`);
+  const noted = {
+    run, unit: { channel: ref.channel, series: ref.series, episode: ref.episode }, at: iso(at), origin, rule, ...(correlationId ? { correlationId } : {}),
+    // What the two that no record names took before, to tell what went of them.
+    ...(rule.previews ? { previews: measured(await ofUnits(scope.units, PREVIEWS)) } : {}),
+    ...(rule.mediaIndex ? { mediaIndex: measured(await filesUnder(scope.project, ...MEANING)) } : {}),
+  };
+  await fs.writeFile(temporary, JSON.stringify(noted));
+  await fs.rename(temporary, mark);
+  let result;
+  try {
+    result = await drop(work, run);
+  } catch (error) {
+    // What went before it broke is said, now or by the next to look.
+    if (await sayLeft(root, noted, warn).catch(() => false)) await fs.rm(mark, { force: true });
+    throw error;
+  }
+  const { count, bytes } = asVersions(result.files);
+  const { said, journaled } = await sayFreed(root, ref, {
+    run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex,
+    ...(result.stopped ? { partial: "stopped" } : {}),
+  }, warn);
+  if (said) await fs.rm(mark, { force: true });
+  return answerOf(work, result, { run, journaled });
+}
+
+/**
+ * Say in their journals what runs that were killed had dropped, or whose line
+ * could not be written: from the records of the versions they dropped. One
+ * still at work is left. Answers how many are left.
+ */
+export async function sayLeftFreeing(root, { warn } = {}) {
+  const folder = await engineFolder(await fs.realpath(root), ...MARKS);
+  if (!folder) return 0;
+  let left = 0;
+  for (const name of await fs.readdir(folder)) {
+    if (!/^space_[0-9A-Z]{26}\.json$/.test(name)) continue;
+    const mark = path.join(folder, name);
+    try {
+      const said = await fs.readFile(mark, "utf-8").then(JSON.parse);
+      await withNameHeld(root, nameOf(path.join(root, said.unit.channel)), async () => {
+        if (await fs.lstat(mark).then(() => false, () => true)) return; // said meanwhile by its own run
+        if (await sayLeft(root, said, warn)) await fs.rm(mark, { force: true });
+        else left += 1;
+      }, () => new FreeingUnderWay());
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      left += 1;
+      if (!(error instanceof FreeingUnderWay)) warn?.(`what a run that freed space dropped could not be said (${name}): ${error.message}`);
+    }
+  }
+  return left;
+}
+
+async function sayLeft(root, { run, unit, origin, rule, correlationId, previews, mediaIndex }, warn) {
+  const scope = await scopeOf(root, unit).catch(() => null);
+  if (!scope) return true; // the unit went, and its journal with it
+  const journal = await fs.readFile(path.join(scope.dir, JOURNAL_RELATIVE_PATH), "utf-8").catch(() => "");
+  if (journal.includes(`"${run}"`)) return true;
+  const dropped = new Map();
+  for (const { dir, under } of await storesOf(root, scope)) {
+    for (const one of await droppedBy(dir, run, under)) {
+      const file = path.join(dir, one.path);
+      dropped.set(file, [...(dropped.get(file) ?? []), one]);
+    }
+  }
+  const all = [...dropped].flatMap(([file, versions]) => versions.map((one) => ({ key: `${file}\0${one.id}`, bytes: one.bytes })));
+  const { said } = await sayFreed(root, unit, {
+    run, origin, correlationId, rule, partial: "interrupted",
+    kept: { count: new Set(all.map((one) => one.key)).size, files: dropped.size, bytes: sum(all, (one) => one.bytes) },
+    previews: previews && lessNow(previews, measured(await ofUnits(scope.units, PREVIEWS))),
+    mediaIndex: mediaIndex && lessNow(mediaIndex, measured(await filesUnder(scope.project, ...MEANING))),
+  }, warn);
+  return said;
+}

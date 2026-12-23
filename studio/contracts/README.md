@@ -57,6 +57,7 @@ ADR-0090).
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; and the list of them, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
+| `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 
 ## How the gateway refuses
@@ -181,6 +182,18 @@ move with the engine:
 **0.20.0** (ADR-0091) adds what a model is, whoever runs it
 (`model-profile.schema.json`; [below](#what-a-model-is)). It only adds: no journal
 line and no event changes.
+
+**0.21.0** (ADR-0094) lets a person free the space of what is kept
+(`unit-space.schema.json`; [below](#the-space-a-unit-takes)), and says what is no
+longer kept wherever a history is read:
+
+- `UnitJournal` and `FilmJournalEntry` **require** `noLongerKept`: the earlier content an
+  entry's undo would have put back, when that is gone, and its `undo` is then null. Both are
+  closed, so a client pinned to an earlier version refuses the answers;
+- `space-freed` is a new kind of line;
+- a `RevisionMeta` whose space was freed has `contentAvailable: false` and `droppedAt`;
+- `keptVersions` of `src/file-revisions.mjs` is gone: `unitSpace` of `src/unit-space.mjs`
+  measures a unit and every unit below it.
 
 ## A signed address of a library file
 
@@ -365,6 +378,16 @@ reports no cost; `notFound`, the day the provider answered that there is no such
 model. A declaration in `unusable` that is a file of the library's is named by
 its path there (`file`). The providers' packages declare the models
 and know nothing of this; `studio/agent/src/model-profiles.ts` gathers them.
+
+## The space a unit takes
+
+`src/unit-space.mjs` (ADR-0094) measures what the engine keeps of a unit and of every
+unit below it (`unitSpace`), and frees it for a person (`freeSpace`: with `dryRun`, what the
+same request would drop; a drop whose `origin` is not `human` throws). `sayLeftFreeing`
+writes the line of a run that was killed. `src/kept-pointers.mjs` reads what still points at
+a kept version, from every record of the channel or the film. What the routes and the
+agent's two tools answer is held by `validateUnitSpace(definition, doc)` of
+`src/unit-space-answers.mjs`.
 
 ## A tool the operator runs
 

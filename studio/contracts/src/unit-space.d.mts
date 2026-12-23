@@ -1,0 +1,46 @@
+// What a unit takes on disk beside its files, and freeing it (ADR-0094).
+// Kept alongside unit-space.mjs so TypeScript consumers get the same contract.
+
+import type { SpaceFreeRequest, SpaceFreed, UnitSpace } from "../bindings/ts/unit-space.ts";
+import type { Origin } from "../bindings/ts/journal-event.ts";
+import type { UnitRef } from "./file-history.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
+
+/** What a person who names no rule asks. */
+export declare const FREE_SPACE_DEFAULTS: Readonly<{ olderThanDays: number; keepLast: number }>;
+/** Said on the line and the answer of what was freed. */
+export declare const FREED_FOR_GOOD: string;
+
+/** Another run is freeing space of the same channel or film: nothing was dropped. */
+export declare class FreeingUnderWay extends FilesBusyError {
+  constructor();
+}
+
+/** What a unit and every unit below it take, and whether each can be made again; null when the unit is not in the library. Reads only. */
+export declare function unitSpace(root: string, ref: UnitRef): Promise<UnitSpace | null>;
+/** The same of a channel's source, which is no unit. */
+export declare function sourceSpace(root: string, channel: string, source: string): Promise<UnitSpace>;
+
+/**
+ * Drop the kept versions past a rule and, when asked, what can be made again;
+ * with `dryRun`, only say what would go. Null when the unit is not in the
+ * library. Throws, with nothing dropped, for a drop whose `origin` is not
+ * `human`, FreeingUnderWay, and when a record that may point at a version
+ * cannot be read.
+ */
+export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFreeRequest, by?: {
+  /** Who asks: only `human` drops. */
+  origin?: Origin;
+  /** The step the line is part of. */
+  correlationId?: string;
+  /** Remove the media index in a folder, under its own lock: needed for a drop that asks it. An error whose `code` is `busy` is said as such. */
+  removeMediaIndex?: (dir: string) => Promise<void>;
+  /** Stops it after the file it is at; what went until then is said. */
+  signal?: AbortSignal;
+  warn?: (message: string) => void;
+  /** The time, for a test. */
+  now?: () => number;
+}): Promise<SpaceFreed | null>;
+
+/** Say in their journals what runs that were killed had dropped; how many are left, being still at work or impossible to say now. */
+export declare function sayLeftFreeing(root: string, options?: { warn?: (message: string) => void }): Promise<number>;

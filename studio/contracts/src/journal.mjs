@@ -115,6 +115,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "tool-run",
   // What an agent wrote by itself in a turn that could not be recorded (ADR-0090).
   "turn-unrecorded",
+  // What a person freed of what the engine kept (ADR-0094).
+  "space-freed",
 ]);
 
 /**
@@ -165,6 +167,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "manifest-changed": ["document", "keys", "origin"],
   "tool-run": ["tool", "origin", "outcome", "correlationId", "params"],
   "turn-unrecorded": ["scope", "reason", "origin"],
+  "space-freed": ["origin", "run", "bytes", "note"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */

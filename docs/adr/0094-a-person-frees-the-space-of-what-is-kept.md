@@ -1,0 +1,132 @@
+# ADR-0094: A person frees the space of what is kept, and what went is said
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Settles what
+[ADR-0084](0084-what-replaces-a-file-keeps-what-it-replaced.md),
+[ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit.md) and
+[ADR-0090](0090-what-the-agent-writes-by-itself-is-in-the-history.md) left open (what to
+prune, when, and who decides), and builds on
+[ADR-0078](0078-the-studio-chooses-the-agents-model-and-effort.md) (what only the operator
+does).
+
+## Context
+
+Whatever a change replaces is kept, whatever its size, so that a person can undo. Nothing
+ever dropped any of it, and pictures and clips are large. `pva_kept_versions` said what one
+unit's store took: not a film's with its scenes and shots, and not what else the engine keeps.
+
+The owner's rule: keep everything; say, for each film, what the kept versions take; prune
+only by a person's hand, versions older than some days, never the last few of a file; and an
+undo that leads to a dropped version says that it is no longer kept.
+
+## Decision
+
+**A person frees space of a unit, and of every unit below it, by a rule they see the effect
+of first. What went leaves its record, and one line in the journal. Nothing goes by itself.**
+
+- **One read.** `unitSpace` (`@studio/contracts/src/unit-space.mjs`), answered by
+  `pva_kept_versions` and `GET {unit}/space`: the kept versions, file by file; the previews;
+  the media index, which is the channel's or the film's and is said so; the records of the
+  agent's turns; and what tools could not put in place. Each says whether it can be made
+  again, how, and what that costs. A film is with its scenes and shots, a scene with its shots.
+- **One action, with a dry run that is the same code.** `POST {unit}/space/free` with
+  `dryRun` says file by file what would go; without, it goes. `pva_plan_free_space` is the
+  dry run for the agent.
+- **The rule.** Versions replaced more than `olderThanDays` ago (30 unless said, 1 at least),
+  never the last `keepLast` of a file (5 unless said, 1 at least). A month covers the time in
+  which a film's scene is still argued over, and five the steps a person walks back by hand.
+- **Age is since the file stopped holding a content**, not since it was written, which is what
+  a version's id says. A picture made a year ago and replaced today is today's to undo. The
+  copy's ctime says it: given its name when it is kept, never changed after. Its mtime does
+  not, where a copy is a clone that has its source's times (macOS).
+- **Only the operator drops** (`403 OPERATOR_REQUIRED`), as for the agent's model. No tool
+  drops, with any parameter, so there is none for an agent to be talked into; and `freeSpace`
+  itself throws for an origin that is not `human`. Either credential measures and plans.
+- **What went cannot be brought back, and every read says so.** A dropped version's bytes go
+  and its record stays, with when and by which run. The list of a file's versions says
+  `contentAvailable: false` and `droppedAt`. A journal's entry whose undo led there has
+  `undo: null` and says `noLongerKept`. A restore asked all the same is `410
+  REVISION_NOT_KEPT` with the path, the id and the date. A version whose bytes were removed by
+  hand is said the same way, with no date.
+- **One line a run**, `space-freed`, in the journal of the unit asked: who, when, the rule, how
+  many versions of how many files, the bytes, and that no undo brings it back. A run that
+  dropped nothing says nothing.
+- **Previews and the media index go whole, when asked.** Both are made again on demand, at no
+  money: a preview takes about a second, the index minutes to hours of the machine. The index
+  goes by its own package, under its own lock, and is everyone's of the channel or the film.
+- **The records of the agent's turns never go.** Each is the only whole list of what a turn
+  touched and could not record, and a journal's line names it. They are small: 7 MB for a turn
+  that touched 200,000 files, and none for most.
+
+### What points at a kept version
+
+Putting back the bytes a record names by their hash makes the record hold again. These do:
+
+| Record | What it names |
+|---|---|
+| A stage's review in the journal (`approval-granted`, `approval-requested`) | `binding.outputs[]`, `binding.inputs[]`: with the approved bytes back, the approval holds again |
+| The take a person selected (`take-selected`), and a completed take's `digests[]` | the files as the stage made them; a take is copied in `attempts/`, so a completed one points only at versions of files there |
+| A cut's record (`artifacts/cut-record.json`) | the cut last stored (ADR-0073) |
+| The edit timeline, a layout sheet and its review, a render's report | their assets, frames, timeline and film |
+| Narration takes, word timings, a face's timeline, syntheses, an audio edit's record | the sound each was made from |
+| A fetched medium's and a picture's provenance, footage's catalog, a location's set | the file, its evidence, its references |
+| A source's pin, a series' reference or proposal, a template's, theme's or kit's release, a channel's media lock | the files pinned or released |
+| Consent records, rig and face sheets | the picture, sound or rig they are about |
+| A character's release (`character.yaml`) | its whole folder, by one hash |
+
+`file-changed` lines name kept versions too, by id (`previous`, `restored`): every one there
+is. They hold none, or nothing could ever go: those are the undos the person gives up, and
+they say so. A `tool-run` line names files by path and no version.
+
+**No list of these is in the code.** Before the first version goes, every JSON and YAML file of
+the channel or the film is read, and any SHA-256 in one counts; so a record the engine gains is
+heard without a line there. Told apart are only the journal, most of whose lines are past (the
+last approval of each stage, its last review unless a rejection, the last selection), and the
+character's release. A record that is there and cannot be read stops the run with nothing gone.
+This spares some that nobody needs (an old render's report names its timeline), never one that
+somebody does. The answer says how many stay, and why.
+
+### Beside other work, and stopped in the middle
+
+- A file's versions are looked at again, chosen and dropped under the file's own lock, so a
+  write, a tool's or a person's, or a restore comes whole before or after. A file held by another
+  is waited for a quarter of a second, then left and said (`skipped`).
+- **Whether a version is kept is told by its bytes being there**, by every reader, never by its
+  record. A run killed between writing that a version is dropped and removing it leaves one that
+  is kept, and reads so.
+- The run is noted in the library's `.locks/space/<run>.json` before anything goes, and that is
+  removed once the journal has its line. A run that was killed, or whose line could not be
+  written, is said by the gateway's next start or the next run, from the records that name it:
+  `partial: "interrupted"`, with what did go. A gateway that stops ends a run after the file it
+  is at, and the line says `stopped`.
+- One run at a time in a channel or a film; a second is refused at once (`409 FILE_BUSY`).
+
+## Alternatives considered
+
+- **Removing a version whole, record and all.** Simpler, and a restore would answer "no such
+  revision", as for an id that never was: the history could not say what became of it.
+- **A list of the records that point at versions, each read by its own shape.** Fewer spared
+  for nothing; but a record nobody added to the list loses its bytes in silence.
+- **The agent's tool dropping when a parameter says a person agreed.** The agent would say so.
+- **A version whose id a line still offers to undo stays.** All of them would.
+
+## Consequences
+
+- `@studio/contracts` is 0.21.0. `UnitJournal` and `FilmJournalEntry` require `noLongerKept`, and
+  `space-freed` is a new kind of line: both schemas are closed, so a client pinned to an earlier
+  version moves with the engine.
+- `pva_kept_versions` answers for a film with its scenes and shots, where it was asked level by
+  level, and its `details` are a `UnitSpace`: `keptVersions` holds what was at the top.
+- A dropped version's record, some 300 bytes, is never removed.
+- Every JSON and YAML file of a channel is read when a drop is planned that would take any
+  version. What was found is not looked for again while the run goes.
+- A library copied to another disk has new ctimes: its versions count as kept on that day, and go
+  a rule's time later than they would have.
+- Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free
+  less than is said.
+- Not measured and not freed: the pieces a cut was rendered from (`.cut/`), a channel's or a
+  series' own files' versions, which are in no unit, and what `.cache/recovered/` holds, some of
+  it paid for, which a person clears by hand.
+- A run killed just before a gateway starts is said once its hold on the film lapses, some 35 s
+  later.

@@ -38,21 +38,23 @@ export declare function revisionFile(places: FileStore, id: string): Promise<{
 export declare function damagedRevision(file: string, id: string): Promise<string | null>;
 /** What there is of a snapshot whose bytes are not kept any more: when a person freed its space (null when nothing says so); null when its bytes are there, or it has no record. */
 export declare function noLongerKept(places: FileStore, id: string): Promise<{ droppedAt: string | null } | null>;
-/** What one file's earlier contents take. */
-export interface KeptOfFile {
-  /** The file, in its level. */
-  path: string;
-  count: number;
+/** The files a level's store holds an earlier content of, by their paths in the level; with `under`, those in that folder. Follows no link; throws EngineFolderRefused when the store is one. */
+export declare function storedFiles(levelDir: string, under?: string): Promise<string[]>;
+/** An earlier content whose bytes are kept. */
+export interface KeptVersion {
+  id: string;
+  /** The first 16 hex digits of its bytes' SHA-256, as its id says; null for an id that says none. */
+  revision: string | null;
+  /** When it was kept: when the file stopped holding it, in milliseconds. */
+  keptAt: number;
+  /** The content's size, and what its copies take: one kept in two places is two copies. */
+  size: number;
   bytes: number;
-  /** When the oldest and the newest content were written, as ISO dates. */
-  oldest: string;
-  newest: string;
+  files: string[];
 }
-/** What a level's earlier contents take: all, and each file's, the largest first. */
-export interface KeptVersions {
-  count: number;
-  bytes: number;
-  files: KeptOfFile[];
-}
-/** Measure what a level's store holds; removes nothing, and follows no link. Throws EngineFolderRefused, as every use of a store does, when the store is one. */
-export declare function keptVersions(levelDir: string): Promise<KeptVersions>;
+/** The earlier contents of a file whose bytes are kept, the last replaced first. */
+export declare function keptOf(places: FileStore): Promise<KeptVersion[]>;
+/** Drop an earlier content for good, under its file's lock: its record says when and by which run, then its bytes go (ADR-0094). */
+export declare function dropVersion(version: KeptVersion, by: { at: string; run: string }): Promise<void>;
+/** What `run` dropped of a level's store, for one cut short to be said. */
+export declare function droppedBy(levelDir: string, run: string, under?: string): Promise<{ path: string; id: string; bytes: number }[]>;

@@ -1,0 +1,15 @@
+[
+  {"name": "a unit with no index said", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/mediaIndex"}]},
+  {"name": "something that does not say whether it can be made again", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/previews/again"}]},
+  {"name": "a level there is not", "definition": "UnitSpace", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "series"}]},
+  {"name": "a dry run that says it was journaled", "definition": "SpaceFreed", "base": 0, "code": "false schema", "patch": [{"op": "add", "path": "/journaled", "value": true}]},
+  {"name": "a drop with no run", "definition": "SpaceFreed", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/run"}]},
+  {"name": "a version spared for no reason there is", "definition": "SpaceFreed", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/spared/0/why", "value": "luck"}]},
+  {"name": "a dry run that skipped a file", "definition": "SpaceFreed", "base": 0, "code": "maxItems", "patch": [{"op": "add", "path": "/skipped/0", "value": {"what": "mediaIndex", "why": "busy"}}]},
+  {"name": "a skipped file of no unit", "definition": "SpaceFreed", "base": 1, "code": "dependentRequired", "patch": [{"op": "remove", "path": "/skipped/0/unit"}]},
+  {"name": "a request that does not say whether it drops", "definition": "SpaceFreeRequest", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/dryRun"}]},
+  {"name": "a rule that keeps none of a file", "definition": "SpaceFreeRequest", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/keepLast", "value": 0}]},
+  {"name": "a rule that drops what was replaced today", "definition": "SpaceFreeRequest", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/olderThanDays", "value": 0}]},
+  {"name": "a request for the turns' records to go", "definition": "SpaceFreeRequest", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/turnRecords", "value": true}]},
+  {"name": "a refusal for a reason there is not", "definition": "SpaceRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NO"}]}
+]
