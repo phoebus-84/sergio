@@ -269,6 +269,7 @@ export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stil
         `${found.stills.length} still${found.stills.length === 1 ? "" : "s"}${found.asked.length > 0 ? ` from ${found.asked.map((one) => one.provider).join(", ")}` : ", and no provider was asked"}${found.stills.length > 0 ? " (references only: never material)" : ""}`,
         ...found.stills.map((still) => `- ${still.provider} ${JSON.stringify(still.id)}: ${describeStill(still)}\n  preview ${still.previewUrl ?? "none"} · page ${still.pageUrl}`),
         ...found.asked.filter((one) => one.ignored.length > 0).map((one) => `⚠️ ${one.provider} does not search by ${one.ignored.map((field) => (field === "film" ? "title" : field)).join(", ")}`),
+        ...found.said.map((one) => `⚠️ ${one.provider}: ${one.message}`),
         ...found.notAsked.map((one) => `⚠️ ${one.provider} was not asked: ${one.why}`), ...found.errors.map((one) => `⚠️ ${one.provider} failed: ${one.message}`),
       ].join("\n"), { ...found, providers: stills().providers() });
     },

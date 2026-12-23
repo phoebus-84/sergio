@@ -1,6 +1,6 @@
 # reference-stills
 
-> Stills of films to look at, found by words, film, director, cinematographer, year or genre in sites that show them, each with its page and the film's credits, and one saved with them. A still is somebody's film, for reference and never as material. No provider is ready yet: film-grab.com waits for how it may be asked to be verified.
+> Stills of films to look at, found by words, film, director, cinematographer, year or genre in sites that show them, each with its page and the film's credits, and one saved with them. A still is somebody's film, for reference and never as material. film-grab.com is asked, a request a second at most.
 
 |  |  |
 |---|---|
