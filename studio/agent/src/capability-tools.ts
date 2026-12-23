@@ -39,9 +39,10 @@ import {
 import { CodexImageClient } from "@av/codex-image";
 import {
   createFalClient,
-  getProfile,
   FalHttpError,
   FalValidationError,
+  minimaxH3ImageToVideo,
+  minimaxH3MaxTurboImageToVideo,
   type EndpointProfile,
 } from "@av/fal-media";
 import { falCall, includedCall, includedProfile, paidCall, providerCost, type PaidPrice, type PricedCall, type SpendCall } from "./spend.js";
@@ -55,6 +56,9 @@ import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
+import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
+import { falId } from "./model-runs.js";
+import { WORKER_PROVIDER, alignerFor, alignsHere, heldBy, speakerFor, speaksHere, spokenBy, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -79,6 +83,7 @@ import {
   registerTake,
   elevenLabsAlignmentUsd,
   ALIGN_PROVIDERS,
+  type AlignProvider,
   compareVersions,
   initEpisodeSpec,
   upgradeEpisodeSpec,
@@ -129,13 +134,14 @@ async function generateImageViaCodex(
   prompt: string,
   model: string,
   registry: { getApiKeyForProvider(provider: string): Promise<string | undefined> },
+  cannot: (why: string) => Error,
   referenceImages: CodexReferenceImage[] = [],
   signal?: AbortSignal,
 ): Promise<{ data: Buffer; model: string; provider: string; revisedPrompt?: string; requestId?: string; extension: string }> {
   const token = await registry.getApiKeyForProvider(CODEX_PROVIDER);
   if (!token) {
-    throw new Error(
-      `No ${CODEX_PROVIDER} credential. Run /login in Pi and pick ChatGPT Plus/Pro ` +
+    throw cannot(
+      `no ${CODEX_PROVIDER} credential. Run /login in Pi and pick ChatGPT Plus/Pro ` +
         `(outside Pi, \`codex login\` or AVG_CODEX_TOKEN also work), ` +
         `or set this series' image.provider back to a fal model.`,
     );
@@ -190,9 +196,10 @@ async function generateImage(
   spend: SpendCall,
   signal: AbortSignal | undefined,
   answered: (files: OwedFile[]) => void,
+  cannot: (why: string) => Error,
 ): Promise<{ data: Buffer; seed?: number }> {
   const apiKey = (await resolveConfig()).falKeyRef;
-  if (!apiKey) throw new Error("FAL_KEY env var not set");
+  if (!apiKey) throw cannot("FAL_KEY env var not set");
   if (signal?.aborted) throw new Error("cancelled before anything was sent to fal: nothing was made or spent");
 
   // From here a failure may have been billed (avg-91o): the ledger settles
@@ -253,7 +260,7 @@ const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).dig
 // ── TTS synthesis ──────────────────────────────────────────────────────────
 
 /** Who can speak for pva_synthesize_speech; the first is the default, and never replaced silently. */
-export const SPEECH_PROVIDERS = ["qwen-local", COMFYUI_PROVIDER, ELEVENLABS_PROVIDER, QWEN_RENTED_PROVIDER] as const;
+export const SPEECH_PROVIDERS = [WORKER_PROVIDER, COMFYUI_PROVIDER, ELEVENLABS_PROVIDER, QWEN_RENTED_PROVIDER] as const;
 /** The Qwen3-TTS CustomVoice speakers the worker's model knows, and its aliases (avg-vzb). */
 export const QWEN_SPEAKERS = ["aiden", "dylan", "eric", "ono_anna", "ryan", "serena", "sohee", "uncle_fu", "vivian"] as const;
 export const QWEN_SPEAKER_ALIASES = ["default", "narrator", "girl", "grandmother", "wolf", "woodcutter"] as const;
@@ -477,12 +484,14 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 
 // ── Tools ───────────────────────────────────────────────────────────────────
 
+const H3_TOOL = "pva_generate_minimax_h3_video";
 /** What the H3 clip tool asks a model for (ADR-0092). */
 export const H3_ROLES: ToolRoles = {
   asks: {
     "from the opening picture": { role: "clip-from-first-frame", files: { firstFramePath: "first-frame" } },
     "with a closing picture": { role: "clip-between-frames", files: { firstFramePath: "first-frame", lastFramePath: "last-frame" } },
   },
+  picks: { how: "own" },
 };
 
 /** What the speech tool asks a model for, whoever speaks. */
@@ -495,10 +504,11 @@ export const SPEECH_ROLES: ToolRoles = {
     "in a voice described": { role: "speech-in-a-described-voice" },
   },
   besides: { voiceConsentPath: "the record of the owner's consent", voiceSettings: "settings, sent as they are" },
+  picks: { how: "choice", by: "provider", runs: speaksHere },
 };
 
 /** What aligning a take asks a model for, a provider's or the worker's own, which is no model of the list. */
-export const ALIGN_ROLES: ToolRoles = { asks: { "of a take and its text": { role: "words-timed", held: "the take's own sound" } } };
+export const ALIGN_ROLES: ToolRoles = { asks: { "of a take and its text": { role: "words-timed", held: "the take's own sound" } }, picks: { how: "choice", by: "provider", runs: alignsHere } };
 
 /** A MiniMax H3 clip's call and price: the profile's, for the resolution and the seconds asked. Throws on what the tool refuses. */
 export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
@@ -506,8 +516,7 @@ export function h3Price(params: { shotId?: string; model?: string; resolution?: 
     throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
   }
   const turbo = params.model === "h3-max-turbo";
-  const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
-  if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
+  const profile = turbo ? minimaxH3MaxTurboImageToVideo : minimaxH3ImageToVideo;
   const resolution = params.resolution ?? (turbo ? "768P" : "2K");
   if (!profile.parameterSchema.find((f) => f.name === "resolution")?.enumValues?.includes(resolution)) {
     throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
@@ -529,6 +538,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   function episodeDir(channel: string, series: string, episode: string): string {
     return episodePath(LIBRARY_ROOT, channel, series, episode);
   }
+  /** What a timing says of its aligner, once it has said its model. */
+  const alignedWith = (binding: ModelBinding) => (model: string): ModelBinding => (binding.provider === "local" ? heldBy(LIBRARY_ROOT, binding, { path: model }) : binding);
   /** The episode or channel source a tool works in (avg-dcf.2). */
   const where = (params: WorkspaceParams) => workspaceOf(LIBRARY_ROOT, params);
 
@@ -719,7 +730,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     prompt: Type.String({ description: "What the picture shows, sent to the model as written" }),
     provider: Type.Optional(StringEnum([...IMAGE_PROVIDERS], {
       description: "Who draws this picture: \"fal\", any image model in the cloud through fal.ai, paid per picture; or \"openai-codex\", through the operator's ChatGPT plan, nothing per picture. " +
-        "Omitted: what the series' or channel's pipeline.yaml says (image.provider), else fal",
+        "Omitted: whom the unit's pipeline.yaml says (models, by kind of work, or image.provider), else fal",
     })),
     model: Type.Optional(Type.String({
       description: "The model that draws. With fal, a fal model id such as fal-ai/flux/dev; with openai-codex, the ChatGPT model that directs the drawing. " +
@@ -787,7 +798,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     // from the result rather than being assumed — the previous code wrote
     // every image as .jpg whatever the bytes actually were.
     const purpose = `image ${params.sceneId}`;
-    const { provider, model } = plan;
+    const { provider, model, binding } = plan;
+    const cannot = (why: string) => notHere(LIBRARY_ROOT, { binding, profile: null }, why, unitOf(params));
     const result: { data: Buffer; extension: string; provider: string; model: string; seed?: number; revisedPrompt?: string; requestId?: string } =
       plan.provider === "fal"
         // Through the episode's spend ledger (avg-91o): reserved
@@ -796,12 +808,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...await paidCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
               { ...plan.call, purpose },
-              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal, (files) => owe({ dir: workspace.dir, what: purpose, files })) }),
+              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
             ),
             model, provider, extension: "jpg",
           }
         : await (async () => {
-            const draw = () => generateImageViaCodex(params.prompt, model, ctx.modelRegistry, referenceImages, signal);
+            const draw = () => generateImageViaCodex(params.prompt, model, ctx.modelRegistry, cannot, referenceImages, signal);
             // The operator's plan covers it: on the episode's ledger at no
             // cost, held to no budget (spend.ts). A source has no ledger.
             if (workspace.kind !== "episode") return madeFor(workspace.dir, purpose, draw);
@@ -856,6 +868,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       tool,
       provider,
       model: result.model,
+      binding,
       prompt: params.prompt,
       ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
       ...(plan.provider === "fal" ? { aspectRatio: plan.aspectRatio } : {}),
@@ -895,6 +908,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     const summary = [
       `✅ ${fileName} — ${(outputSize / 1024).toFixed(0)}KB`,
       `(${result.provider}/${result.model}${seed !== undefined ? `, seed: ${seed}` : ""})`,
+      ...undeclaredLine(binding),
       ...(recordProblem ? [`⚠️ ${recordProblem} The picture itself was made and is on the ledger: do not generate it again for this`] : []),
       ...(twins.length > 0 ? [`⚠️ also in assets/images: ${twins.join(", ")}, of the same scene. Remove the one not wanted, or the compiler will find the scene's picture ambiguous`] : []),
     ].join(" ");
@@ -911,6 +925,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           ? { dimensions: `${params.outputWidth}x${params.outputHeight}` }
           : {}),
         model: result.model,
+        binding,
         ...(seed !== undefined ? { seed } : {}),
         ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
       },
@@ -946,8 +961,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     name: "pva_generate_image",
     label: "Generate Image",
     description:
-      "Generate an image with the provider this series configured — a fal.ai model, or gpt-image through an " +
-      "OpenAI ChatGPT/Codex plan when pipeline.yaml sets image.provider to openai-codex — or with the provider, model, shape " +
+      "Generate an image with the model chosen for the unit, by its pipeline.yaml or the studio's default — a fal.ai model, or an " +
+      "OpenAI ChatGPT/Codex plan — or with the provider, model, shape " +
       "and seed this call names. Saves directly to episode assets/images/, with <sceneId>.provenance.json beside it: the prompt as sent, " +
       "the model, the settings, the references and the cost. To correct a picture, read that record, change the prompt and call again " +
       "with the same sceneId. Ask what it would cost first with pva_estimate_cost. For several images, call pva_generate_images once: it draws them all at the same time.",
@@ -1025,7 +1040,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   // --- Tool: pva_generate_minimax_h3_video (via fal.ai) -------------------
 
   pi.registerTool({
-    name: "pva_generate_minimax_h3_video",
+    name: H3_TOOL,
     label: "Generate MiniMax H3 Video",
     description:
       "Animate one opening keyframe, optionally toward an exact closing keyframe, with MiniMax H3 through fal.ai. " +
@@ -1050,6 +1065,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate) {
       try {
         const { call, profile, resolution, priceUsd } = h3Price(params);
+        const chosen = modelFor(LIBRARY_ROOT, {
+          role: params.lastFramePath ? "clip-between-frames" : "clip-from-first-frame", unit: unitOf(params), own: { tool: H3_TOOL, model: falId(profile) },
+        });
         const dir = episodeDir(params.channel, params.series, params.episode);
         const framePaths: string[] = [params.firstFramePath];
         if (params.lastFramePath) framePaths.push(params.lastFramePath);
@@ -1145,6 +1163,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           version: 1,
           provider: "fal.ai",
           profileId: result.profileId,
+          binding: chosen.binding,
           schemaFingerprint: result.schemaFingerprint,
           providerRequestId: result.providerRequestId,
           idempotencyKey: result.idempotencyKey,
@@ -1271,7 +1290,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "pva_synthesize_speech",
     label: "Synthesize Speech",
-    description: "Synthesize speech audio via the local Qwen3-TTS worker by default (MLX or Torch). " +
+    description: "Synthesize speech audio, by whom the unit chose for this kind of speech, else the local Qwen3-TTS worker (MLX or Torch). " +
       `Only with provider "${COMFYUI_PROVIDER}", use the operator's ComfyUI server instead (${comfyUiSpeechTerms()}); clone only a voice whose owner consented. ` +
       `Only with provider "${ELEVENLABS_PROVIDER}" and a voiceId, ElevenLabs (paid, through the episode's spend ledger: ${elevenLabsSpeechTerms()}). ` +
       "The provider is never switched automatically. Saves artifacts/narration/<sceneId>.wav and <sceneId>.synthesis.json. " +
@@ -1287,7 +1306,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...WORKSPACE_PARAMS,
       sceneId: Type.Optional(Type.String({ description: "Scene ID (e.g. n1, n2); not with lines" })),
       text: Type.Optional(Type.String({ description: "Text to synthesize as speech; not with lines" })),
-      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server (or machine's), needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY. qwen: Qwen3-TTS batched on a rented GPU (machine or executors.speech), else the local worker" })),
+      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { description: "Leave it out unless the person names one: who speaks is then what the unit chose for this kind of speech (pva_list_models with role and unit says who), else the worker. qwen-local: the worker. comfyui-qwen: the operator's ComfyUI server (or machine's), needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY. qwen: Qwen3-TTS batched on a rented GPU (machine or executors.speech), else the local worker" })),
       machine: Type.Optional(Type.String({ description: "qwen: a rented machine of the machines file (heavy-gpu or comfyui role), started for this batch and deleted after, only when the operator asks, with approvedUsd. comfyui-qwen: a fixed workstation with the comfyui role" })),
       approvedUsd: APPROVED_USD_PARAM,
       lines: Type.Optional(Type.Array(Type.Object({
@@ -1332,7 +1351,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
-        let provider = params.provider ?? SPEECH_PROVIDERS[0];
+        const unit = unitOf(params);
+        const speaker = speakerFor(LIBRARY_ROOT, unit, params);
+        let { provider } = speaker;
         checkSpeechPlace(params, provider);
         if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
           const ws = where(params);
@@ -1362,6 +1383,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               // the rented door an integration is handed, bound to this unit (an episode's ledger, else the library's) and this call's signal
               rented: rentedService(LIBRARY_ROOT, () => ws, signal ? { signal } : {}),
               ...(params.modelSize ? { size: params.modelSize } : {}),
+              binding: (line, repository) => spokenBy(LIBRARY_ROOT, unit, line as unknown as VoiceAsk, speaker, repository),
               ...(params.replace ? { replace: true } : {}),
               ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
               onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),
@@ -1376,13 +1398,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
           }
           if (provider === QWEN_RENTED_PROVIDER) {
-            provider = "qwen-local";
+            provider = WORKER_PROVIDER;
           }
         }
         checkSpeech(params, provider);
         if (params.sceneId === undefined || params.text === undefined) throw new Error("sceneId and text are required");
         // Where it goes first: a wrong episode or source fails before the synthesis, not after.
         const dir = where(params).dir;
+        const binding = spokenBy(LIBRARY_ROOT, unit, params, speaker);
         if (provider === COMFYUI_PROVIDER) {
           const sampling = samplingOf(params);
           let reference: { absolutePath: string; relativePath: string } | undefined;
@@ -1401,6 +1424,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           }
           const made = await synthesizeWithComfyUi({
             dir,
+            binding,
             libraryRoot: LIBRARY_ROOT,
             sceneId: params.sceneId,
             text: params.text,
@@ -1430,9 +1454,10 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         }
         if (provider === ELEVENLABS_PROVIDER) {
           const apiKey = process.env[ELEVENLABS_KEY_NAME];
-          if (!apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
+          if (!apiKey) throw notHere(LIBRARY_ROOT, { binding, profile: null }, "ELEVENLABS_API_KEY is not set", unit);
           const made = await synthesizeWithElevenLabs({
             dir,
+            binding,
             target: { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "speech with ElevenLabs") },
             sceneId: params.sceneId,
             text: params.text,
@@ -1464,8 +1489,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const wavSha256 = createHash("sha256").update(wav).digest("hex");
           if (wavSha256 !== c.wav_sha256) throw new Error("the clone's WAV changed between the worker and the workspace");
           const receipt = {
-            provider: "qwen-local",
+            provider: WORKER_PROVIDER,
             method: "voice-clone",
+            binding: heldBy(LIBRARY_ROOT, binding, { revision: c.model_revision }),
             synthesisId: c.synthesis_id,
             voice: { id: c.voice_id, revisionSha256: c.voice_revision_sha256, referenceAudioSha256: c.reference_audio_sha256, referenceTextSha256: c.reference_text_sha256 },
             model: { profile: c.model_profile, size: c.model_size, revision: c.model_revision ?? null, identitySha256: c.model_identity_sha256 ?? null },
@@ -1495,7 +1521,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         // The receipt: which job, model and speaker made this WAV, beside it (avg-vzb).
         const r = result.result;
         const receipt = {
-          provider: "qwen-local",
+          provider: WORKER_PROVIDER,
+          binding: heldBy(LIBRARY_ROOT, binding, { path: r.model_path }),
           jobId: r.job_id,
           model: r.model_path ? r.model_path.split("/").pop() : null,
           modelIdentitySha256: r.model_identity_sha256 ?? null,
@@ -2222,17 +2249,21 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
       take: Type.String({ description: "The take's id in takes.json" }),
-      provider: Type.Optional(StringEnum(ALIGN_PROVIDERS as unknown as ["qwen-local", "elevenlabs", "derived", "synthesis"], { description: "Default qwen-local; derived: a take made by pva_edit_audio, its words carried from the takes it was cut from (no aligner); synthesis: a take whose <name>.synthesis.json holds the words its speech provider timed (ElevenLabs through pva_synthesize_speech; no aligner, $0)" })),
+      provider: Type.Optional(StringEnum(ALIGN_PROVIDERS as unknown as ["qwen-local", "elevenlabs", "derived", "synthesis"], { description: "Leave it out unless the person names one: it is then whom the unit chose for words-timed, else qwen-local; derived: a take made by pva_edit_audio, its words carried from the takes it was cut from (no aligner); synthesis: a take whose <name>.synthesis.json holds the words its speech provider timed (ElevenLabs through pva_synthesize_speech; no aligner, $0)" })),
       language: Type.Optional(Type.String({ description: "ISO 639-1 code (it, en…) when the take does not give one" })),
     }),
     async execute(_toolCallId, params) {
-      const provider = params.provider ?? "qwen-local";
+      let provider = params.provider as string | undefined;
+      let binding: ModelBinding | null = null;
+      const unit = unitOf(params);
       try {
         const dir = where(params).dir;
+        ({ provider, binding } = alignerFor(LIBRARY_ROOT, unit, provider));
         const apiKey = process.env[ELEVENLABS_KEY_NAME];
         const result = await alignTake(dir, {
           take: params.take,
-          provider,
+          provider: provider as AlignProvider,
+          ...(binding ? { binding: alignedWith(binding) } : {}),
           ...(params.language ? { language: params.language } : {}),
           workerUrl: process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL,
           ...(provider === "elevenlabs" && apiKey ? {
@@ -2271,8 +2302,10 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ];
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown> };
       } catch (err) {
-        const e = err as { message?: string; code?: string; name?: string };
+        let e = err as { message?: string; code?: string; name?: string };
         const code = e instanceof SpendRefused ? "budget" : e.code;
+        // Nobody aligns in its place unasked: who else could is said.
+        if (code === "no-key" && binding) e = { message: `${e.message}. ${notHere(LIBRARY_ROOT, { binding, profile: null }, `${ELEVENLABS_KEY_NAME} is not set`, unit).message}` };
         return {
           content: [{ type: "text" as const, text: `❌ ${code ? `${code}: ` : ""}${e.message ?? String(err)}` }],
           details: { code: code ?? null } as Record<string, unknown>,

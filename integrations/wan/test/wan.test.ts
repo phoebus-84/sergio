@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUnitCall, type FakeUnitCallOptions } from "@av/integration/testing";
-import wan, { wanClipPriceUsd, wanRequestBody } from "../src/index.ts";
+import wan, { WAN_PROFILE_ID, wanClipPriceUsd, wanRequestBody } from "../src/index.ts";
 
 const ENDPOINT = "fal-ai/wan/v2.2-a14b/image-to-video/turbo";
 const QUEUE = `https://queue.fal.run/${ENDPOINT}`;
@@ -141,6 +141,7 @@ describe("pva_generate_wan_video", () => {
     assert.equal(readFileSync(join(dir, "assets", "video", "wan", "fuoco.mp4"), "utf-8"), "mp4 bytes");
     const provenance = JSON.parse(readFileSync(join(dir, "assets", "video", "wan", "fuoco.provenance.json"), "utf-8"));
     assert.partialDeepStrictEqual(provenance, {
+      binding: { when: "as a loop", model: `fal:${WAN_PROFILE_ID}` },
       provider: "fal.ai",
       endpointId: ENDPOINT,
       profileId: "wan/v2.2-a14b/image-to-video/turbo@v1",

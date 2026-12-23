@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import {
   checkIntegration,
-  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService, type FileService, type PriceRequest,
+  type Integration, type IntegrationTool, type KeyService, type ModelService, type MoneyService, type ObjectSchema, type PathService, type FileService, type PriceRequest,
   type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
 } from "@av/integration";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
@@ -43,6 +43,7 @@ import { INTEGRATIONS } from "./integrations.generated.js";
 import { fetchOwed } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { keptElsewhere, putInUnit, withStaging } from "./unit-writes.js";
+import { modelFor, unitOf } from "./model-choice.js";
 
 /** The parameters the studio adds for each kind of unit, and which of them are required. */
 const UNIT_PARAMS = new Map<UnitKind, { params: Record<string, unknown>; keys: string[]; required: string[] }>(
@@ -136,6 +137,17 @@ export function fileService(libraryRoot: string, workspace: () => Workspace): Fi
   };
 }
 
+/** How a tool's model was chosen, for its record: the tool is that model's (ADR-0096). */
+export function modelService(libraryRoot: string, workspace: () => Workspace, tool: Pick<IntegrationTool, "name" | "modelRoles">): ModelService {
+  return {
+    own(when, model) {
+      const ask = tool.modelRoles?.asks[when];
+      if (!ask) throw new Error(`${tool.name} does not say that it asks a model "${when}": its modelRoles say ${Object.keys(tool.modelRoles?.asks ?? {}).join(", ") || "nothing"}`);
+      return { ...modelFor(libraryRoot, { role: ask.role, unit: unitOf(workspace()), own: { tool: tool.name, model } }).binding };
+    },
+  };
+}
+
 /** A tool's schema as the harness sees it: for a unit tool, the unit's parameters first, then its own. */
 export function publishedSchema(tool: IntegrationTool): ObjectSchema {
   if (!tool.unit) return tool.parameters;
@@ -171,6 +183,7 @@ export function callFor(
   const unitServices: UnitServices = {
     ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace), files: fileService(libraryRoot, workspace),
     rented: rentedService(libraryRoot, workspace, call.signal ? { signal: call.signal } : {}),
+    models: modelService(libraryRoot, workspace, tool),
   };
   base.services = unitServices;
   const withUnit = Object.defineProperty(base, "unit", {

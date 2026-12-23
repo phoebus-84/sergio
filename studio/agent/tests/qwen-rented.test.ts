@@ -196,6 +196,9 @@ describe("many lines of Qwen speech on one rented machine", () => {
     for (const l of LINES) {
       const wav = readFileSync(narration(`${l.sceneId}.wav`));
       const receipt = JSON.parse(readFileSync(narration(`${l.sceneId}.synthesis.json`), "utf-8"));
+      expect(receipt.binding).toEqual({
+        role: "speech-from-text", rule: "call", from: "provider", provider: "local", model: `local:${receipt.model.repository}`, declared: true, where: ["rented"],
+      });
       expect(receipt).toMatchObject({
         provider: "qwen", method: "custom-voice", text: l.text, wav: `artifacts/narration/${l.sceneId}.wav`, wavSha256: sha(wav), durationSeconds: 2.5,
         model: { repository: "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", revision: "0c0e3051f131929182e2c023b9537f8b1c68adfe", size: "1.7B" },
@@ -231,6 +234,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
     expect(scripts[0]).toContain("1.7B-CustomVoice@");
     expect(requests[0]!.jobs[0]).toMatchObject({ mode: "clone", ref_text: "Ciao, sono la nonna.", ref_audio_b64: ref.toString("base64") });
     const receipt = JSON.parse(readFileSync(narration("c1.synthesis.json"), "utf-8"));
+    expect(receipt.binding).toMatchObject({ role: "speech-like-a-transcribed-sample", model: `local:${receipt.model.repository}`, declared: true, where: ["rented"] });
     expect(receipt).toMatchObject({ method: "voice-clone", reference: { path: "assets/audio/nonna.wav", sha256: sha(ref) }, consent: { source: "self_recorded", referenceAudioSha256: sha(ref) } });
   });
 

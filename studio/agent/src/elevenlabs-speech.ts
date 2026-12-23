@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, speechSynthesisUsd, synthesizeSpeech } from "@av/elevenlabs";
 import { paidCall, pricedInUsd, type PaidCallTarget, type PaidPrice } from "./spend.js";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
 
@@ -55,6 +56,8 @@ export interface ElevenLabsSpeechRequest {
   voiceSettings?: Record<string, number | boolean>;
   baseUrl?: string;
   signal?: AbortSignal;
+  /** Which model was chosen for it, for its record. */
+  binding?: ModelBinding;
 }
 
 export interface ElevenLabsSpeechResult {
@@ -103,6 +106,7 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
   const durationSeconds = Math.round(speech.durationSeconds * 1000) / 1000;
   const receipt = {
     provider: ELEVENLABS_PROVIDER,
+    ...(r.binding ? { binding: r.binding } : {}),
     endpoint: "POST /v1/text-to-speech/{voice_id}/with-timestamps",
     ...(speech.requestId ? { requestId: speech.requestId } : {}),
     voiceId: r.voiceId,

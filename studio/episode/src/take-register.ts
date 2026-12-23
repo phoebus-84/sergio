@@ -14,7 +14,15 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { measureSilences } from "./speech-align.js";
-import { TAKES_PATH } from "./take-align.js";
+import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
+import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
+
+/** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
+function spokenBy(episodeDir: string, hash: string): { binding?: ModelBinding } {
+  const binding = synthesisRecordFor(episodeDir, hash)?.record.binding;
+  return binding !== undefined && validateModelProfile("ModelBinding", binding).length === 0 ? { binding: binding as ModelBinding } : {};
+}
 
 /** Where a take's audio is kept: named by its content too, so no other take's file is ever overwritten. */
 export const takeAudioPathFor = (takeId: string, hash: string, ext: string) => `assets/takes/${takeId}.${hash.replace(/^sha256:/, "").slice(0, 8)}${ext}`;
@@ -122,7 +130,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
     ...(spokenText !== undefined && spokenText !== options.text ? { spokenText } : {}),
     ...(role !== undefined ? { role } : {}),
     ...(language !== undefined ? { language } : {}),
-    voice: options.voice,
+    voice: { ...options.voice, ...spokenBy(episodeDir, hash) },
     ...(previous?.timing && !timingDropped ? { timing: previous.timing } : {}),
     ...(previous?.source ? { source: previous.source } : {}),
   };

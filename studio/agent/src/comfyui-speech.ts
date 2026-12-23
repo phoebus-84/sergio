@@ -55,6 +55,7 @@ import {
 import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 
 export const COMFYUI_PROVIDER = "comfyui-qwen";
 export const COMFYUI_URL_ENV = "AVG_COMFYUI_URL";
@@ -86,6 +87,11 @@ export async function comfyUiAnswers(url: string): Promise<boolean> {
   const res = await fetch(`${url}/system_stats`, { signal: AbortSignal.timeout(3_000) });
   await res.body?.cancel();
   return res.ok;
+}
+
+/** Whether anything names a ComfyUI server here, without asking one. Throws on a file that names it badly. */
+export function comfyUiEndpointSet(libraryRoot: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env[COMFYUI_URL_ENV]) || machinesWith(studioMachines(libraryRoot, env), "comfyui").length > 0 || Boolean(comfyUiConfig(libraryRoot, env).url);
 }
 
 /**
@@ -297,6 +303,8 @@ export interface ComfyUiSpeechRequest {
   /** A fixed workstation of the machines file with the comfyui role: its server, rather than the first that answers. */
   machine?: string;
   signal?: AbortSignal;
+  /** Which model was chosen for it, for its record. */
+  binding?: ModelBinding;
 }
 
 export interface ComfyUiSpeechResult {
@@ -450,6 +458,7 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
   const receipt = {
     provider: COMFYUI_PROVIDER,
     method,
+    ...(r.binding ? { binding: { ...r.binding, where: ["own-server"] } } : {}),
     workflow: speech.workflow,
     promptId: speech.promptId,
     workflowSha256: sha256(JSON.stringify(speech.prompt)),
@@ -524,7 +533,12 @@ export interface ComfyUiCleanRequest {
   start?: number;
   duration?: number;
   signal?: AbortSignal;
+  /** Which model was chosen for it, for its record. */
+  binding?: ModelBinding;
 }
+
+/** The name a workflow of the speech package has in the list of models. */
+export const speechModelId = (workflow: string): string => `comfyui:speech/${workflow}`;
 
 export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ recordPath: string; durationSeconds: number; elapsedSeconds: number; record: Record<string, unknown> }> {
   const endpoint = await comfyUiEndpoint(r.libraryRoot);
@@ -549,6 +563,7 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
   const record = {
     provider: COMFYUI_PROVIDER,
     operation: "clean-voice",
+    ...(r.binding ? { binding: { ...r.binding, where: ["own-server"] } } : {}),
     workflow: cleaned.workflow,
     promptId: cleaned.promptId,
     separation: "AudioSeparation (Hybrid Demucs), Vocals",

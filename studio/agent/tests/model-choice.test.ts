@@ -1,0 +1,311 @@
+// How a model is chosen for a kind of work (ADR-0096), through the tools that
+// ask for it: what is made says which and why, a unit's choice is what is
+// sent, and one that cannot be taken is refused before anything is.
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { load } from "js-yaml";
+import { chooseModel, modelsIn } from "@studio/contracts/src/model-choice.mjs";
+import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
+import { validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
+import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
+import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
+import { MODEL_DEFAULTS, modelFor } from "../src/model-choice.js";
+import { gatherModels } from "../src/model-list.js";
+import { describeModels } from "../src/model-profile-tools.js";
+import { readModels } from "../src/model-profiles.js";
+import { heldBy } from "../src/speech-model.js";
+import { TOOL_ROLES } from "../src/tool-roles.js";
+import { ASKS, bindingsIn, canAsk, closeStudio, make, openStudio, type Ask } from "./fixtures/every-ask.js";
+
+const H3 = "pva_generate_minimax_h3_video", FLUX = "pva_generate_flux3_max_video", WAN = "pva_generate_wan_video";
+const [flux, plan, worker] = ["fal:fal-ai/flux/dev@v1", "codex:gpt-6.1-sol", undefined];
+const IMAGE_CLIP = "fal:blackforestlabs/flux-3-max/image-to-video@v1", LOOP = "fal:wan/v2.2-a14b/image-to-video/turbo@v1";
+
+/** What the last record of each ask says: the kind of work, the rule, where it is said, and the model; undefined where it is not declared. */
+const SAID: Record<string, [role: string, rule: string, from: string | undefined, model: string | undefined]> = {
+  "a picture": ["still-from-prompt", "default", undefined, flux],
+  "a picture, its shape and seed": ["still-from-prompt", "default", undefined, flux],
+  "a picture of another declared model": ["still-from-prompt", "call", "model", "fal:fal-ai/nano-banana-pro@v1"],
+  "a picture of a model that is not declared": ["still-from-prompt", "call", "model", undefined],
+  "a picture of a model nothing is known of": ["still-from-prompt", "call", "model", undefined],
+  "a picture by the plan": ["still-from-prompt", "call", "provider", plan],
+  "a picture by the plan, another routing model": ["still-from-prompt", "call", "model", undefined],
+  "a picture by the plan, from others": ["still-from-references", "call", "provider", plan],
+  "a picture as the series says": ["still-from-prompt", "unit", "a-picture-as-the-series-says/series/basics/pipeline.yaml (image.provider)", plan],
+  "a picture from others as the series says": ["still-from-references", "unit", "a-picture-from-others-as-the-series-says/series/basics/pipeline.yaml (image.provider)", undefined],
+  "a picture as the channel says": ["still-from-prompt", "unit", "a-picture-as-the-channel-says/pipeline.yaml (providers.imageGeneration)", undefined],
+  "two pictures": ["still-from-prompt", "default", undefined, flux],
+  "a clip, H3": ["clip-from-first-frame", "tool", H3, "fal:minimax/h3/image-to-video@v1"],
+  "a clip to a last frame, H3": ["clip-between-frames", "tool", H3, "fal:minimax/h3/image-to-video@v1"],
+  "a clip, H3 turbo": ["clip-from-first-frame", "tool", H3, "fal:minimax/h3-max-turbo/image-to-video@v1"],
+  "a clip from words, FLUX 3": ["clip-from-prompt", "tool", FLUX, "fal:blackforestlabs/flux-3-max/text-to-video@v1"],
+  "a clip, FLUX 3": ["clip-from-first-frame", "tool", FLUX, IMAGE_CLIP],
+  "a clip to a last frame, FLUX 3": ["clip-between-frames", "tool", FLUX, IMAGE_CLIP],
+  "a clip, Wan": ["clip-from-first-frame", "tool", WAN, LOOP],
+  "a loop, Wan": ["clip-between-frames", "tool", WAN, LOOP],
+  "a picture that speaks": ["picture-that-speaks", "default", undefined, "fal:minimax/h3-max/lip-sync/image-to-video@v1"],
+  "a model": ["model-from-picture", "default", undefined, "fal:tripo3d/h3.1/image-to-3d@v1"],
+  "a model, detailed": ["model-from-picture", "default", undefined, "fal:tripo3d/h3.1/image-to-3d@v1"],
+  "a rig": ["rig-for-a-model", "default", undefined, "fal:hyper3d/rigging@v1"],
+  "a rig, the other engine": ["rig-for-a-model", "call", "engine", "fal:meshy/rigging@v1"],
+  "a motion": ["motion-from-words", "default", undefined, "fal:fal-ai/hunyuan-motion@v1"],
+  "a place, posed": ["place-posed", "default", undefined, "atlas:images2PosedRGBD"],
+  "a place, seen": ["place-seen", "default", undefined, "atlas:atlasGenerate.perView"],
+  "a place, a draft splat": ["place-as-splat", "default", undefined, "atlas:posedImages2Splats.draft"],
+  "a place, a refined splat": ["place-as-splat", "call", "quality", "atlas:posedImages2Splats.refined"],
+  "a place, its mesh": ["place-as-mesh", "default", undefined, "atlas:splats2Mesh"],
+  "a workflow, a picture": ["still-from-prompt", "call", "workflow", "comfyui:z-image-turbo"],
+  "a workflow, a picture edited": ["picture-edited", "call", "workflow", "comfyui:flux2-klein-edit"],
+  "a workflow, a clip": ["clip-from-prompt", "call", "workflow", "comfyui:wan22-ti2v-5b"],
+  "a workflow, music": ["music-from-words", "call", "workflow", "comfyui:ace-step-v1-music"],
+  "a line": ["speech-from-text", "default", undefined, worker],
+  "a line, its speaker and manner": ["speech-from-text", "default", undefined, worker],
+  "a line, a voice enrolled": ["speech-like-a-transcribed-sample", "default", undefined, worker],
+  "a line, the worker by another name": ["speech-from-text", "call", "provider", worker],
+  "a line by ComfyUI": ["speech-from-text", "call", "provider", "comfyui:speech/speaker"],
+  "a line by ComfyUI, a saved voice": ["speech-from-text", "call", "provider", "comfyui:speech/saved-voice"],
+  "a line by ComfyUI, like a recording": ["speech-like-a-sample", "call", "provider", "comfyui:speech/clone"],
+  "a line by ComfyUI, like a recording cleaned, its words known": ["speech-like-a-transcribed-sample", "call", "provider", "comfyui:speech/clean-clone"],
+  "a line by ComfyUI, a voice described": ["speech-in-a-described-voice", "call", "provider", "comfyui:speech/design"],
+  "a line by ElevenLabs": ["speech-from-text", "call", "provider", "elevenlabs:text-to-speech"],
+  "a line by ElevenLabs, another model": ["speech-from-text", "call", "provider", "elevenlabs:text-to-speech"],
+  "words timed": ["words-timed", "default", undefined, worker],
+  "words timed by ElevenLabs": ["words-timed", "call", "provider", "elevenlabs:forced-alignment"],
+  "a voice cleaned": ["voice-isolated", "default", undefined, "comfyui:speech/clean"],
+};
+const REFUSED = ["a line like a recording, with nobody named to speak it", "a line in a voice described, with nobody named to speak it", "a picture from others, with nobody named to draw it"];
+
+const says = (models: Record<string, string>) => `models:\n${Object.entries(models).map(([role, id]) => `  ${role}: ${id}\n`).join("")}`;
+/** An ask with some of its parameters taken away or changed. */
+const but = (name: string, more: Record<string, unknown>): Ask => {
+  const params = { ...ASKS[name]!.params, ...more };
+  return { ...ASKS[name]!, params: Object.fromEntries(Object.entries(params).filter(([, value]) => value !== undefined)) };
+};
+const CHANNEL = "pipeline.yaml", SERIES = "series/basics/pipeline.yaml";
+
+describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
+  beforeAll(openStudio, 60_000);
+  afterAll(closeStudio);
+
+  it("and the record of what is made is tried here for every way a tool asks", () => {
+    expect([...Object.keys(SAID), ...REFUSED].sort()).toEqual(Object.keys(ASKS).sort());
+    // Every time a tool says it asks is among them, but speech on a rented machine's, which its own test has.
+    const asked = new Set(Object.entries(SAID).map(([name, [role]]) => `${ASKS[name]!.tool} ${role}`));
+    const missing = Object.entries(TOOL_ROLES).flatMap(([tool, { asks }]) => Object.values(asks).map(({ role }) => `${tool} ${role}`)).filter((one) => !asked.has(one) && !one.startsWith("pva_generate_images "));
+    expect([...new Set(missing)]).toEqual(["pva_comfyui_run clip-from-first-frame"]);
+  });
+
+  it.each(Object.keys(SAID))("%s: what is made says what was asked, the model, and by which rule", async (name) => {
+    const { dir, failed, said } = await make(name, ASKS[name]!);
+    expect(failed, said).toBe(false);
+    const { file, binding } = bindingsIn(dir).at(-1)!;
+    const [role, rule, from, model] = SAID[name]!;
+    expect(binding).toMatchObject({ role, rule, declared: model !== undefined, ...(from ? { from } : {}), ...(model ? { model } : {}) });
+    expect(from === undefined ? "from" in binding : false).toBe(false);
+    expect(validateModelProfile("ModelBinding", binding), JSON.stringify(binding)).toEqual([]);
+    const record = JSON.parse(readFileSync(join(dir, file), "utf-8"));
+    if (record.kind === "ImageProvenance") expect(validateImageProvenance(record)).toEqual([]);
+    if (record.kind === "WordTiming") expect(validateWordTiming(record)).toEqual([]);
+  }, 60_000);
+
+  it("a picture's model that nobody declares is said in the answer; one that is declared is not", async () => {
+    expect((await make("undeclared, said", ASKS["a picture of a model nothing is known of"]!)).said).toMatch(/⚠️ fal:someone\/new-one: the studio has no declaration of this model: its price and its limits are not known/);
+    expect((await make("declared, not said", ASKS["a picture"]!)).said).not.toContain("declaration");
+  });
+
+  it.each<[string, Ask, Record<string, string>, { to: RegExp; binding: Record<string, unknown> }]>([
+    ["a channel's picture by the plan", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": plan! }) }, { to: /chatgpt\.com/, binding: { rule: "unit", from: "a-channel-s-picture-by-the-plan/pipeline.yaml", model: plan } }],
+    ["a series' picture over its channel's", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": plan! }), [SERIES]: says({ "still-from-prompt": "fal:fal-ai/nano-banana-pro@v1" }) }, { to: /fal\.run\/fal-ai\/nano-banana-pro/, binding: { rule: "unit", from: "a-series-picture-over-its-channel-s/series/basics/pipeline.yaml" } }],
+    ["a model over the older key beside it", ASKS["a picture"]!, { [CHANNEL]: `image:\n  provider: openai-codex\n${says({ "still-from-prompt": flux })}` }, { to: /fal\.run\/fal-ai\/flux\/dev/, binding: { rule: "unit", model: flux } }],
+    ["the older key nearer over a model farther", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": flux }), [SERIES]: "image:\n  provider: openai-codex\n" }, { to: /chatgpt\.com/, binding: { rule: "unit", model: plan } }],
+    ["a picture from others where the channel says who", but("a picture by the plan, from others", { provider: undefined }), { [CHANNEL]: says({ "still-from-references": plan! }) }, { to: /chatgpt\.com/, binding: { role: "still-from-references", rule: "unit" } }],
+    ["a line by who the series says", but("a line by ElevenLabs", { provider: undefined }), { [SERIES]: says({ "speech-from-text": "elevenlabs:text-to-speech" }) }, { to: /api\.elevenlabs\.io/, binding: { rule: "unit", model: "elevenlabs:text-to-speech" } }],
+    ["a cloned line by who the channel says", but("a line by ComfyUI, like a recording", { provider: undefined }), { [CHANNEL]: says({ "speech-like-a-sample": "comfyui:speech/clone" }) }, { to: /comfy\.test/, binding: { rule: "unit", model: "comfyui:speech/clone" } }],
+    ["words timed by who the channel says", ASKS["words timed"]!, { [CHANNEL]: says({ "words-timed": "elevenlabs:forced-alignment" }) }, { to: /api\.elevenlabs\.io/, binding: { rule: "unit", model: "elevenlabs:forced-alignment" } }],
+    ["a rig by who the series says", ASKS["a rig"]!, { [SERIES]: says({ "rig-for-a-model": "fal:meshy/rigging@v1" }) }, { to: /queue\.fal\.run\/meshy/, binding: { rule: "unit", model: "fal:meshy/rigging@v1" } }],
+    ["a picture as the pipeline says", ASKS["a picture"]!, { [CHANNEL]: "pipeline: ours\n", "pipelines/ours.yaml": `pipeline:\n  id: ours\n  version: "1.0.0"\n  extends: { pipeline: narrated-illustrated-video }\n  models: { still-from-prompt: "${plan}" }\n  stages: []\n` }, { to: /chatgpt\.com/, binding: { rule: "pipeline", from: "ours", model: plan } }],
+    ["the call over the unit", but("a rig", { engine: "hyper3d" }), { [SERIES]: says({ "rig-for-a-model": "fal:meshy/rigging@v1" }) }, { to: /queue\.fal\.run\/hyper3d/, binding: { rule: "call", from: "engine" } }],
+    ["a tool of one model, whatever the unit says", ASKS["a clip, H3"]!, { [CHANNEL]: says({ "clip-from-first-frame": LOOP }) }, { to: /queue\.fal\.run\/minimax\/h3\//, binding: { rule: "tool", model: "fal:minimax/h3/image-to-video@v1" } }],
+  ])("%s", async (name, ask, files, { to, binding }) => {
+    const made = await make(name, ask, files);
+    expect(made.failed, made.said).toBe(false);
+    expect(made.sent.some((one) => to.test(one.to)), made.sent.map((one) => one.to).join("\n")).toBe(true);
+    expect(bindingsIn(made.dir).at(-1)!.binding).toMatchObject(binding);
+    expect(made.price).not.toContain("refused");
+  }, 60_000);
+
+  it("what a unit chose is what is priced", async () => {
+    expect((await make("a line priced", but("a line by ElevenLabs", { provider: undefined }), { [SERIES]: says({ "speech-from-text": "elevenlabs:text-to-speech" }) })).price).toMatch(/pva_synthesize_speech: \$0\.0039/);
+    expect((await make("a picture priced", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": plan! }) })).price).toContain("subscription covers it");
+  });
+
+  it.each<[string, Ask, Record<string, string>, RegExp]>([
+    ["a model that is not there", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": "fal:someone/gone@v1" }) }, /pipeline\.yaml says fal:someone\/gone@v1 for still-from-prompt, and there is no such model\. These would do: .*fal:fal-ai\/flux\/dev@v1/],
+    ["a model of other work", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": LOOP }) }, /it does other work: .*it does not make a picture/],
+    ["a model the tool cannot use", ASKS["a picture"]!, { [CHANNEL]: says({ "still-from-prompt": "comfyui:z-image-turbo" }) }, /draws with fal or the ChatGPT plan alone.*pva_comfyui_run/],
+    ["a worker's own checkpoint", ASKS["a line"]!, { [CHANNEL]: says({ "speech-from-text": "local:Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice" }) }, /speaks with the model it holds: choose local:worker/],
+    ["a workflow for another voice", but("a line by ComfyUI, a saved voice", { provider: undefined }), { [CHANNEL]: says({ "speech-from-text": "comfyui:speech/speaker" }) }, /this line's voice is spoken by comfyui:speech\/saved-voice/],
+    ["an older key that names no drawer from pictures", but("a picture by the plan, from others", { provider: undefined }), { [CHANNEL]: "image:\n  provider: fal-ai/flux/dev\n" }, /referenceImagePaths requires provider "openai-codex"/],
+    ["a kind of work misspelt", ASKS["a picture"]!, { [SERIES]: says({ "still-from-promt": plan! }), [CHANNEL]: says({ "still-from-prompt": flux }) }, /series\/basics\/pipeline\.yaml cannot be read for the model of still-from-prompt: .*no kind of work "still-from-promt"/],
+    ["a file that does not parse", ASKS["a line"]!, { [CHANNEL]: "models: [unclosed\n" }, /pipeline\.yaml does not parse/],
+    ["a refined splat nobody approved", { ...ASKS["a place, a refined splat"]!, params: { location: "yard", set: "a" } }, {}, /already exists: a draft splat is made once/],
+  ])("%s is refused, and nothing is sent or reserved", async (name, ask, files, why) => {
+    const made = await make(name, ask, files);
+    expect([made.failed, made.sent, made.reserved]).toEqual([true, [], []]);
+    expect(made.said).toMatch(why);
+    if (!ask.film) expect(made.price).toContain("would be refused");
+  }, 60_000);
+
+  it("a film that chose a refined splat still waits for the operator", async () => {
+    const made = await make("a refined film", { ...ASKS["a place, a refined splat"]!, params: { location: "yard", set: "a" } }, {});
+    expect(made.failed).toBe(true);
+    const chosen = await make("a film of refined splats", { ...ASKS["a place, a refined splat"]!, first: [...ASKS["a place, a refined splat"]!.first!.slice(0, 1), { ...ASKS["a place, a refined splat"]!.first![1]!, params: { location: "yard", set: "a", quality: "draft" } }], params: { location: "yard", set: "a" } }, { [CHANNEL]: says({ "place-as-splat": "atlas:posedImages2Splats.refined" }) });
+    expect([chosen.failed, chosen.sent]).toEqual([true, []]);
+    expect(chosen.said).toContain("needs the operator's go-ahead");
+  }, 60_000);
+
+  it("a key that is not set refuses, saying who else would do the work, and asks none of them", async () => {
+    for (const [key, name, other] of [["FAL_KEY", "a picture", plan!], ["FAL_KEY", "a motion", null], ["ELEVENLABS_API_KEY", "a line by ElevenLabs", "local:worker"], ["ELEVENLABS_API_KEY", "words timed by ElevenLabs", "local:worker"]] as const) {
+      const saved = process.env[key];
+      delete process.env[key];
+      try {
+        const made = await make(`${name} with no ${key}`, ASKS[name]!);
+        expect([made.failed, made.sent], name).toEqual([true, []]);
+        expect(made.said).toContain(key);
+        if (other) expect(made.said).toMatch(new RegExp(`these would do the work: .*${other.replaceAll(".", "\\.")}`));
+      } finally {
+        process.env[key] = saved;
+      }
+    }
+  }, 60_000);
+});
+
+describe("what a voice worker's answer says of its model", () => {
+  const binding = { role: "speech-from-text", rule: "default", provider: "local", declared: false, note: "not said yet", where: ["this-machine"] } as const;
+  const held = (said: Parameters<typeof heldBy>[2]) => { const { model, declared, note } = heldBy("/nowhere", binding as never, said); return [model, declared, note]; };
+  const local = gatherModels("/nowhere", { provider: "local" }).models;
+
+  it("is the checkpoint, by its revision or by the folder it is read from", () => {
+    for (const { id, runs } of local) {
+      expect(held({ revision: runs.version })).toEqual([id, true, undefined]);
+      expect(held({ path: `/cache/models/snapshots/${runs.version}` })).toEqual([id, true, undefined]);
+      expect(held({ path: `/models/${runs.name.split("/")[1]}` })).toEqual([id, true, undefined]);
+    }
+    expect(held({ path: "/models/qwen3-tts-1.7b-customvoice-8bit" })).toEqual(["local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit", true, undefined]);
+  });
+  it("or that it is not known, and why", () => {
+    expect(held({})).toEqual([undefined, false, "not said yet"]);
+    expect(held({ path: "/models/mine" })).toEqual([undefined, false, "the voice worker says it used mine, which no profile declares"]);
+  });
+});
+
+describe("the modules that import each other", () => {
+  it("load whichever is first, so that a host may start from any", async () => {
+    const src = join(dirname(createRequire(import.meta.url).resolve("../package.json")), "src");
+    const near = readdirSync(src).filter((file) => file.endsWith(".ts") && /from "\.\/(?:model-choice|model-list|model-runs|speech-model|image-provider)\.js"/.test(readFileSync(join(src, file), "utf-8")));
+    expect(near.length).toBeGreaterThan(12);
+    // A function in the circle is there early for some loaders and not for others (the gateway's tests load these with one that is not): so by the source.
+    expect(readFileSync(join(src, "model-runs.ts"), "utf-8")).not.toMatch(/from "\.\.?\//);
+    for (const file of near) expect(readFileSync(join(src, file), "utf-8"), file).not.toMatch(/export (?:const|function) (?:falId|runsOnly|drawsHere)\b|\b(?:falId|runsOnly|drawsHere)\b[^;]*from "\.\/(?!model-runs)/);
+    for (const file of near) {
+      vi.resetModules();
+      await expect(import(`../src/${file.replace(/\.ts$/, ".js")}`), file).resolves.toBeDefined();
+    }
+  }, 120_000);
+});
+
+describe("what is chosen by default", () => {
+  const { models } = gatherModels("/nowhere");
+
+  it("is said for every kind of work, and does it, by the tools that follow it", () => {
+    expect(Object.keys(MODEL_DEFAULTS)).toEqual(MODEL_ROLES.map((role) => role.id));
+    for (const [role, model] of Object.entries(MODEL_DEFAULTS)) {
+      const following = Object.entries(TOOL_ROLES).filter(([, { asks, picks }]) => picks?.how === "choice" && Object.values(asks).some((ask) => ask.role === role));
+      if (model === null) {
+        expect(() => modelFor("/nowhere", { role })).toThrow(/no model is chosen/);
+        continue;
+      }
+      expect(following.length, `${role} has a default that no tool follows`).toBeGreaterThan(0);
+      for (const [tool, { picks }] of following) expect(chooseModel({ role, choices: [{ rule: "default", model }], models, runs: (picks as unknown as { runs: never }).runs }).refused, `${tool}, ${role}`).toBeUndefined();
+    }
+  });
+
+  it("and what a built-in pipeline says in its place does its work too", () => {
+    const folder = join(dirname(createRequire(import.meta.url).resolve("@studio/pipelines/package.json")), "pipelines");
+    for (const file of readdirSync(folder).filter((name) => name.endsWith(".yaml"))) {
+      const { models: said, problems } = modelsIn((load(readFileSync(join(folder, file), "utf-8")) as { pipeline: unknown }).pipeline);
+      expect(problems, file).toEqual([]);
+      for (const [role, model] of Object.entries(said)) expect(chooseModel({ role, choices: [{ rule: "pipeline", model }], models }).refused, `${file} ${role}`).toBeUndefined();
+    }
+  });
+});
+
+describe("a window's read of a unit's choice", () => {
+  let root: string;
+  const saved = { ...process.env };
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "pva-window-"));
+    for (const [path, body] of Object.entries({
+      "tides/pipeline.yaml": says({ "still-from-prompt": plan!, "clip-from-first-frame": LOOP, "speech-from-text": "fal:gone@v1" }),
+      "tides/series/basics/episodes/one/pipeline.yaml": says({ "still-from-prompt": "comfyui:z-image-turbo" }),
+      "a-film/film.yaml": "title: A film\n", "a-film/scenes/010/pipeline.yaml": says({ "still-from-prompt": flux }), "a-film/scenes/010/shots/020/shot.yaml": "title: A shot\n",
+    })) { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), body); }
+    Object.assign(process.env, { FAL_KEY: "a-key-for-tests" });
+    for (const name of ["ELEVENLABS_API_KEY", "AVG_COMFYUI_URL", "AVG_COMFYUI_CONFIG"]) delete process.env[name];
+  });
+  afterAll(() => {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    rmSync(root, { recursive: true, force: true });
+  });
+  const read = async (role: string, unit: { channel: string; series?: string; episode?: string }) => {
+    const list: ModelList = await readModels(root, { role, ...unit });
+    expect(validateModelProfile("ModelList", list)).toEqual([]);
+    expect(validateModelProfile("ModelChoice", list.choice)).toEqual([]);
+    return list.choice!;
+  };
+  const EPISODE = { channel: "tides", series: "basics", episode: "one" };
+
+  it("says the model, by whose choice, whether it can be used, and what else would do", async () => {
+    const channel = await read("still-from-prompt", { channel: "tides" });
+    expect(channel.binding).toMatchObject({ rule: "unit", from: "tides/pipeline.yaml", model: plan });
+    expect([channel.usable, channel.refused]).toEqual([null, null]);
+    expect(channel.wouldDo).toContainEqual({ model: flux, usable: true });
+    expect(channel.wouldDo.find((one) => one.model === "comfyui:z-image-turbo")).toMatchObject({ usable: false, why: expect.stringContaining("AVG_COMFYUI_URL") });
+    expect(channel.wouldDo.map((one) => one.model)).not.toContain(plan);
+    expect(channel.tools.every((tool) => tool.uses === (tool.tool !== "pva_comfyui_run"))).toBe(true);
+  });
+
+  it("for a series' episode as for a film's shot, each by what is nearest to it", async () => {
+    expect((await read("still-from-prompt", EPISODE)).binding).toMatchObject({ from: "tides/series/basics/episodes/one/pipeline.yaml", model: "comfyui:z-image-turbo" });
+    expect((await read("still-from-prompt", { channel: "a-film", series: "010", episode: "020" })).binding).toMatchObject({ from: "a-film/scenes/010/pipeline.yaml", model: flux });
+    expect((await read("still-from-prompt", { channel: "a-film", series: "_", episode: "_" })).binding).toMatchObject({ rule: "default", model: flux });
+  });
+
+  it("never shows a choice as if a tool that does not follow it did", async () => {
+    const pictures = await read("still-from-prompt", EPISODE);
+    expect(pictures.tools.find((tool) => tool.tool === "pva_generate_image")).toMatchObject({ uses: false, said: expect.stringContaining("refuses the one chosen") });
+    const clips = await read("clip-from-first-frame", EPISODE);
+    expect(clips.binding).toMatchObject({ model: LOOP });
+    expect(clips.tools.map((tool) => [tool.tool, tool.uses])).toEqual(expect.arrayContaining([[H3, false], [FLUX, false], [WAN, false], ["pva_comfyui_run", false]]));
+    expect(clips.tools.find((tool) => tool.tool === H3)!.said).toContain("one model's own tool and always uses that one, whatever is chosen");
+  });
+
+  it("says why nothing is chosen, or why what is cannot be", async () => {
+    expect(await read("speech-from-text", { channel: "tides" })).toMatchObject({ binding: null, refused: { code: "not-found", model: "fal:gone@v1", from: "tides/pipeline.yaml" } });
+    const none = await read("music-from-words", EPISODE);
+    expect([none.binding, none.refused!.code]).toEqual([null, "none"]);
+    expect(none.wouldDo.map((one) => one.model)).toContain("comfyui:ace-step-v1-music");
+  });
+
+  it("is in the tool's words too, before the list, and refuses a unit that is not there", async () => {
+    const text = describeModels(await readModels(root, { role: "still-from-prompt", channel: "tides" }));
+    expect(text.split("\n")[0]).toBe("In tides, still-from-prompt is done by codex:gpt-6.1-sol: the unit says so (tides/pipeline.yaml).");
+    await expect(readModels(root, { role: "still-from-prompt", channel: "tides", series: "bassics" })).rejects.toThrow(/there is no tides\/bassics/);
+    expect((await readModels(root, { channel: "tides" })).choice).toBeUndefined();
+  });
+});

@@ -50,6 +50,8 @@ import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
 import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
+import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
+import { falId, type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 
 export const RIG_TOOL = "pva_rig_model";
@@ -57,6 +59,7 @@ export const RIG_TOOL = "pva_rig_model";
 export const RIG_ROLES: ToolRoles = {
   asks: { "of a model": { role: "rig-for-a-model", files: { modelPath: "source", imagePath: "reference" } } },
   besides: { clips: "the ids of stock clips" },
+  picks: { how: "choice", by: "engine", runs: rigsHere },
 };
 
 export type RigEngine = "hyper3d" | "meshy";
@@ -87,13 +90,27 @@ export const RIG_ENGINE_TERMS: Readonly<Record<RigEngine, EngineTerms>> = {
 
 const usd = (amount: number) => `$${Number(amount.toFixed(4))}`;
 
+/** The engine a model of the list is, when it is one of this tool's. */
+const engineOf = (id: string | undefined): RigEngine | undefined => RIG_ENGINES.find((engine) => falId(RIG_ENGINE_TERMS[engine].profile) === id);
+function rigsHere(model: Parameters<Runs>[0]): string | null {
+  return engineOf(model.id) ? null : `this tool rigs with ${RIG_ENGINES.join(" or ")} alone`;
+}
+
+/** The engine that rigs: the call's, else the one chosen for the unit; with why it. */
+export function rigEngine(libraryRoot: string, p: RigAsk & { channel?: string; series?: string; episode?: string }): { engine: RigEngine; chosen: Chosen } {
+  // An engine there is not is refused in the tool's own words.
+  if (p.engine !== undefined && !RIG_ENGINE_TERMS[p.engine]) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
+  const chosen = modelFor(libraryRoot, { role: "rig-for-a-model", unit: unitOf(p), ...(p.engine ? { call: { from: "engine", model: falId(RIG_ENGINE_TERMS[p.engine].profile) } } : {}), runs: rigsHere });
+  return { engine: engineOf(chosen.binding.model)!, chosen };
+}
+
 /** The engines and their prices, for the description and the status report. */
 export function rigTerms(): string {
   return RIG_ENGINES.map((engine) => `${engine} ${usd(RIG_ENGINE_TERMS[engine].priceUsd)} a rig (${RIG_ENGINE_TERMS[engine].what})`).join("; ");
 }
 
 /** The call and its price: an engine has one, whatever this tool asks of it (Meshy's preset clip, which costs more, it cannot ask for). */
-export function rigPrice(engine: RigEngine = "hyper3d"): PaidPrice {
+export function rigPrice(engine: RigEngine): PaidPrice {
   return falCall("rig.create", RIG_ENGINE_TERMS[engine].profile, rigRequestBody({ engine, modelUrl: "" }));
 }
 
@@ -116,12 +133,10 @@ export interface RigAsk {
   imagePath?: string; fingers?: boolean; heightMeters?: number; clips?: string[]; inPlace?: boolean;
 }
 
-/** Refuses it: read by the tool and by pva_estimate_cost. */
-export function checkRig(p: RigAsk): void {
+/** Refuses it, for the engine that rigs: read by the tool and by pva_estimate_cost. */
+export function checkRig(p: RigAsk, engine: RigEngine): void {
   if (p.rigId !== undefined && !SAFE_NAME.test(p.rigId)) throw new Error("rigId must contain only letters, numbers, underscores and hyphens (max 64)");
-  const engine: RigEngine = p.engine ?? "hyper3d";
   const terms = RIG_ENGINE_TERMS[engine];
-  if (!terms) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
   // What each engine does not take is refused here, not after a paid 422.
   if (p.skeleton !== undefined && !terms.skeletons.includes(p.skeleton)) {
     throw new Error(`${terms.label} has no skeleton "${p.skeleton}": it has ${terms.skeletons.join(", ")}`);
@@ -210,7 +225,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       episode: Type.String({ description: "Episode slug" }),
       rigId: Type.String({ description: "Safe name (letters, digits, _ and -) for the rigged model; not the name of the model it is made from" }),
       modelPath: Type.String({ description: "The model with no skeleton, episode-relative: assets/models/<modelId>.glb" }),
-      engine: Type.Optional(StringEnum(RIG_ENGINES, { default: "hyper3d", description: "hyper3d: any of six kinds of body, or one described. meshy: humanoids, on a standard skeleton, with a walk and a run" })),
+      engine: Type.Optional(StringEnum(RIG_ENGINES, { description: "Omitted: the one chosen for the unit, else hyper3d. hyper3d: any of six kinds of body, or one described. meshy: humanoids, on a standard skeleton, with a walk and a run" })),
       skeleton: Type.Optional(StringEnum(skeletons as [string, ...string[]], {
         description: `The kind of skeleton. hyper3d: ${HYPER3D_RIG.templates.join(", ")} (default auto). meshy: ${MESHY_RIG.templates.join(", ")} (default meshyrig)`,
       })),
@@ -225,8 +240,8 @@ export function registerRigTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing rig of this rigId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      checkRig(params);
-      const engine: RigEngine = params.engine ?? "hyper3d";
+      const { engine, chosen } = rigEngine(LIBRARY_ROOT, params);
+      checkRig(params, engine);
       const terms = RIG_ENGINE_TERMS[engine];
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
@@ -285,7 +300,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       }
 
       const config = await resolveConfig();
-      if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
+      if (!config.falKeyRef) throw notHere(LIBRARY_ROOT, chosen, "FAL_KEY env var not set", unitOf(params));
 
       const modelSha256 = createHash("sha256").update(sourceBytes).digest("hex");
       const settings = {
@@ -410,6 +425,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
         model: terms.label,
         endpointId: terms.profile.endpointId,
         profileId: result.profileId,
+        binding: chosen.binding,
         schemaFingerprint: result.schemaFingerprint,
         providerRequestId: result.providerRequestId,
         ...(taskId ? { providerTaskId: taskId } : {}),

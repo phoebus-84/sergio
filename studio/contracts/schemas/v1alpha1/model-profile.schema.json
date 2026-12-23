@@ -1010,12 +1010,12 @@
         },
         "series": {
           "type": "string",
-          "minLength": 1,
+          "pattern": "^(_|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*)$",
           "description": "With channel and role: the series, or the film's scene, whose choice is asked. _ for the film itself."
         },
         "episode": {
           "type": "string",
-          "minLength": 1,
+          "pattern": "^(_|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*)$",
           "description": "With series: the episode, or the film's shot. _ for the scene, or the film, itself."
         }
       },

@@ -1,0 +1,107 @@
+// ---------------------------------------------------------------------------
+// Who speaks a line, and who times one (ADR-0096)
+// ---------------------------------------------------------------------------
+// Speech is asked for in five ways (a voice of the model's, a recording, one
+// whose words are known, a voice enrolled, one described), and four providers
+// answer. `provider` names one in the call, and works as it did; with none,
+// the model chosen for that kind of work in the unit says who speaks: it is a
+// person's choice, written down, and never a provider tried after another.
+// ---------------------------------------------------------------------------
+
+import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
+import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
+import { gatherModels } from "./model-list.js";
+import { ModelRefused, modelFor, ranOn, saidFor, type Chosen, type ModelBinding, type ModelUnit } from "./model-choice.js";
+import { type Runs } from "./model-runs.js";
+import { COMFYUI_PROVIDER, speechModelId } from "./comfyui-speech.js";
+import { ELEVENLABS_PROVIDER } from "./elevenlabs-speech.js";
+
+/** The voice worker, by the name a call has always given it. */
+export const WORKER_PROVIDER = "qwen-local";
+const WORKER = "local:worker";
+
+/** What a speech call says of the voice: as much as the kind of work turns on. */
+export interface VoiceAsk { voice?: string | undefined; referenceAudioPath?: string | undefined; referenceText?: string | undefined; cleanReference?: boolean | undefined; voiceDesign?: string | undefined; [input: string]: unknown }
+
+/** The kind of work a line is, by its voice. */
+export function speechWork(p: VoiceAsk): string {
+  if (p.voiceDesign !== undefined) return "speech-in-a-described-voice";
+  if (p.referenceAudioPath !== undefined) return p.referenceText ? "speech-like-a-transcribed-sample" : "speech-like-a-sample";
+  // Enrolled, the recording and its words are the worker's already.
+  return p.voice?.startsWith("clone:") ? "speech-like-a-transcribed-sample" : "speech-from-text";
+}
+
+/** The ComfyUI workflow a line's voice needs. */
+function speechWorkflow(p: VoiceAsk): string {
+  if (p.voiceDesign !== undefined) return "design";
+  if (p.referenceAudioPath !== undefined) return p.cleanReference ? "clean-clone" : "clone";
+  return p.voice?.startsWith("saved:") ? "saved-voice" : "speaker";
+}
+
+export function speaksHere(model: Parameters<Runs>[0]): string | null {
+  if (model.id === WORKER || model.provider === "elevenlabs" || model.id.startsWith(speechModelId(""))) return null;
+  if (model.provider === "local") return `the voice worker speaks with the model it holds: choose ${WORKER} for it, or have the call name a rented machine and its modelSize`;
+  return "this tool speaks with the voice worker, the ComfyUI server's speech workflows or ElevenLabs alone";
+}
+
+/** The model of ElevenLabs that does a kind of work. */
+const elevenLabs = (role: string): string => elevenLabsModels().find((model) => rolesOf(model).includes(role))!.id;
+
+const NAMES = { local: WORKER_PROVIDER, comfyui: COMFYUI_PROVIDER, elevenlabs: ELEVENLABS_PROVIDER } as Record<string, string>;
+const providerOf = ({ binding }: Chosen) => NAMES[binding.provider]!;
+
+export interface Speaker {
+  /** As the tool's `provider` names it. */
+  provider: string;
+  /** Null when the call names who speaks, and when nobody is chosen: the tool then says what its worker lacks. */
+  chosen: Chosen | null;
+}
+
+/** Who speaks a line: whom the call names, else who is chosen for it in the unit. */
+export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk & { provider?: string | undefined }): Speaker {
+  if (p.provider !== undefined) return { provider: p.provider, chosen: null };
+  const role = speechWork(p);
+  if (saidFor(role, unit ? { libraryRoot, ...unit } : undefined).length === 0) return { provider: WORKER_PROVIDER, chosen: null };
+  const chosen = modelFor(libraryRoot, { role, unit, runs: speaksHere });
+  const needed = speechModelId(speechWorkflow(p));
+  if (chosen.binding.provider === "comfyui" && chosen.binding.model !== needed) {
+    const { rule, from, model } = chosen.binding;
+    throw new ModelRefused({ code: "not-this-tool", rule, ...(from ? { from } : {}), ...(model ? { model } : {}), reason: `${from ?? rule} says ${model} for ${role}, and this line's voice is spoken by ${needed}: name the provider in the call ("${COMFYUI_PROVIDER}"), or choose that one` });
+  }
+  return { provider: providerOf(chosen), chosen };
+}
+
+/** What a line's record says of its model, for the provider that speaks it. `checkpoint`: of a rented machine, what it was given. */
+export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk, { provider, chosen }: Speaker, checkpoint?: string): ModelBinding {
+  if (chosen) return chosen.binding;
+  const model = checkpoint ? `local:${checkpoint}` : provider === COMFYUI_PROVIDER ? speechModelId(speechWorkflow(p)) : provider === ELEVENLABS_PROVIDER ? elevenLabs("speech-from-text") : WORKER;
+  const { binding } = modelFor(libraryRoot, { role: speechWork(p), unit, call: { from: "provider", model, asItIs: true, undeclared: "the machine was given a model the studio does not declare" } });
+  return checkpoint ? ranOn(binding, "rented") : binding;
+}
+
+const bare = (name: string) => name.toLowerCase().replace("-12hz", "");
+
+/** The voice worker's choice, now that it has said which model it holds: by the revision, or by the folder it reads it from. */
+export function heldBy(libraryRoot: string, binding: ModelBinding, { revision, path }: { revision?: string | null | undefined; path?: string | null | undefined }): ModelBinding {
+  const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
+  const held = gatherModels(libraryRoot, { provider: "local" }).models.find(({ runs }) =>
+    (revision ? runs.version === revision : parts.includes(runs.version ?? "") || (parts.length > 0 && bare(runs.name.split("/").at(-1)!) === bare(parts.at(-1)!))));
+  const { note, ...known } = binding;
+  if (held) return { ...known, model: held.id, declared: true };
+  const said = revision ?? parts.at(-1);
+  return { ...known, declared: false, note: said ? `the voice worker says it used ${said}, which no profile declares` : note ?? "the voice worker did not say which model it used" };
+}
+
+// ── The words' timing ──────────────────────────────────────────────────────
+
+export function alignsHere(model: Parameters<Runs>[0]): string | null {
+  return model.id === WORKER || model.provider === "elevenlabs" ? null : "this tool aligns with the voice worker or ElevenLabs alone";
+}
+
+/** Who times a take's words, and why; no binding when nobody is asked: the words come with an edit or with the speech. */
+export function alignerFor(libraryRoot: string, unit: ModelUnit | undefined, provider?: string): { provider: string; binding: ModelBinding | null } {
+  if (provider === "derived" || provider === "synthesis") return { provider, binding: null };
+  const call = provider === undefined ? undefined : { from: "provider", model: provider === ELEVENLABS_PROVIDER ? elevenLabs("words-timed") : WORKER };
+  const chosen = modelFor(libraryRoot, { role: "words-timed", unit, ...(call ? { call } : {}), runs: alignsHere });
+  return { provider: providerOf(chosen), binding: chosen.binding };
+}

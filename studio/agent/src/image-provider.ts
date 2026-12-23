@@ -1,27 +1,30 @@
-// ── Image provider selection ────────────────────────────────────────────────
+// ── Who draws a picture ────────────────────────────────────────────────────
 //
 // `image.generate` has two providers: fal.ai, metered per image, and an OpenAI
 // ChatGPT/Codex plan, billed as a subscription. Which one a series uses is an
 // editorial and budget decision, so it lives in that series' pipeline.yaml
-// rather than in code:
+// rather than in code. It is said as every model is (`models`, by kind of
+// work: ADR-0096), or under the older key, which still holds for the two
+// kinds of still, in a series' and a channel's file:
 //
 //   image:
-//     provider: openai-codex          # or openai-codex/gpt-6.1-sol
-//     provider: fal-ai/flux/dev       # anything else is a fal model id
+//     provider: openai-codex          # or openai-codex/<routing model>
+//     provider: <owner>/<model>       # anything else is a fal model id
 //
-// This module owns the mapping from that string to a provider, and the studio
+// This module owns the mapping from that string to a model, and the studio
 // side of getting a credential. @av/codex-image deliberately knows none of it.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { load } from "js-yaml";
-import { seriesPath, channelPath } from "@studio/contracts/src/layout.mjs";
+import { DEFAULT_ROUTING_MODEL } from "@av/codex-image";
+import { listProfiles } from "@av/fal-media";
+import type { SaidModel } from "@studio/contracts/src/model-choice.mjs";
+import DEFAULTS from "@studio/pipelines/model-defaults.json" with { type: "json" };
+import { modelFor, nameOf, type CallModel } from "./model-choice.js";
+import { drawsHere } from "./model-runs.js";
 
-/** fal model used when a series expresses no preference. */
-export const DEFAULT_FAL_MODEL = "fal-ai/flux/dev";
-/** Routing model used when a series asks for Codex without naming one. */
-export const DEFAULT_CODEX_MODEL = "gpt-6.1-sol";
+/** The kinds of work the older key speaks for. */
+export const STILL_FROM_PROMPT = "still-from-prompt";
+export const STILL_FROM_REFERENCES = "still-from-references";
 
 /** The OpenAI subscription provider, as Pi's model registry names it. */
 export const CODEX_PROVIDER = "openai-codex";
@@ -29,6 +32,11 @@ export const CODEX_PROVIDER = "openai-codex";
 export type ImageProvider =
   | { kind: "fal"; model: string }
   | { kind: "codex"; model: string };
+
+/** The fal model a picture is drawn with when only fal is named: the studio's default for a still, by the name fal has for it. */
+export const DEFAULT_FAL_MODEL = DEFAULTS[STILL_FROM_PROMPT].replace(/^fal:/, "").replace(/@[^@/]*$/, "");
+/** The routing model of the plan, when only the plan is named. */
+export const DEFAULT_CODEX_MODEL = DEFAULT_ROUTING_MODEL;
 
 /**
  * Parse a configured provider string.
@@ -49,35 +57,28 @@ export function parseProvider(configured: string | undefined): ImageProvider {
   return { kind: "fal", model: value };
 }
 
-/**
- * Read the provider a series (or its channel) configured.
- *
- * Series wins over channel, which is how a channel sets a house default and
- * one series overrides it.
- */
-export function resolveImageProvider(
-  libraryRoot: string,
-  channel: string,
-  series?: string,
-): ImageProvider {
-  for (const dir of [...(series ? [seriesPath(libraryRoot, channel, series)] : []), channelPath(libraryRoot, channel)]) {
-    const configured = readConfiguredProvider(join(dir, "pipeline.yaml"));
-    if (configured) return parseProvider(configured);
-  }
-  return { kind: "fal", model: DEFAULT_FAL_MODEL };
+/** A provider's model as a choice: the profile that declares it or, as a picture could always be asked of any, the name alone. */
+export function pictureModel({ kind, model }: ImageProvider): Pick<CallModel, "model" | "undeclared"> {
+  if (kind === "codex") return { model: `codex:${model}`, undeclared: "the studio declares no such routing model of the plan: whether the plan has it is not known" };
+  const profile = listProfiles().find((p) => p.endpointId === model);
+  return { model: `fal:${profile?.profileId ?? model}`, undeclared: "the studio has no declaration of this model: its price and its limits are not known" };
 }
 
-function readConfiguredProvider(yamlPath: string): string | undefined {
-  if (!existsSync(yamlPath)) return undefined;
-  try {
-    const config = load(readFileSync(yamlPath, "utf-8")) as
-      | { image?: { provider?: unknown }; providers?: { imageGeneration?: unknown } }
-      | undefined;
-    const value = config?.image?.provider ?? config?.providers?.imageGeneration;
-    return typeof value === "string" && value.trim() ? value : undefined;
-  } catch {
-    // A malformed pipeline.yaml must not decide which account gets billed;
-    // fall through to the next level and ultimately to the fal default.
-    return undefined;
-  }
+/** What a series' or a channel's file says under the older key, for the stills it speaks for. */
+export function olderPictureChoice(role: string, doc: Record<string, unknown>, file: string): SaidModel | null {
+  if (role !== STILL_FROM_PROMPT && role !== STILL_FROM_REFERENCES) return null;
+  const { image, providers } = doc as { image?: { provider?: unknown }; providers?: { imageGeneration?: unknown } };
+  const value = image?.provider ?? providers?.imageGeneration;
+  if (typeof value !== "string" || !value.trim()) return null;
+  return { rule: "unit", from: `${file} (${image?.provider !== undefined && image.provider !== null ? "image.provider" : "providers.imageGeneration"})`, ...pictureModel(parseProvider(value)) };
+}
+
+/** Which of the two draws, of a model chosen for a picture. */
+export function pictureProvider(chosen: Parameters<typeof nameOf>[0]): ImageProvider {
+  return { kind: chosen.binding.provider === "codex" ? "codex" : "fal", model: nameOf(chosen) };
+}
+
+/** Who draws from a prompt for a series, or its channel, when a call names nobody. Throws, saying why, when what is chosen cannot. */
+export function resolveImageProvider(libraryRoot: string, channel: string, series?: string): ImageProvider {
+  return pictureProvider(modelFor(libraryRoot, { role: STILL_FROM_PROMPT, unit: { channel, ...(series ? { series } : {}) }, runs: drawsHere }));
 }

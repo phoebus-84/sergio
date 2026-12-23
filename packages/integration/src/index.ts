@@ -290,12 +290,27 @@ export interface StudioServices {
   keys: KeyService;
 }
 
-/** What it does, besides, for a call in a unit: money on its ledger, paths inside it, files put in it, and rented machines paid from it. */
+/**
+ * What a tool's own record says of the model it used, in the studio's terms:
+ * which kind of work was asked for, the model, and that the tool is that
+ * model's. Kept beside what was made, as it is given.
+ */
+export interface ModelService {
+  /**
+   * `when` is one of the tool's `modelRoles`. `model` is the provider and the
+   * name its declaration has, `<provider>:<name>`. Throws on a time the tool
+   * does not say it asks, and on a model nobody declares or that does other work.
+   */
+  own(when: string, model: string): Readonly<Record<string, unknown>>;
+}
+
+/** What it does, besides, for a call in a unit: money on its ledger, paths inside it, files put in it, rented machines paid from it, and the record of a model. */
 export interface UnitServices extends StudioServices {
   money: MoneyService;
   paths: PathService;
   files: FileService;
   rented: RentedService;
+  models: ModelService;
 }
 
 /** One call of a tool, built for that call: never kept from one call to the next. */
@@ -373,7 +388,7 @@ interface ToolBase {
    * would refuse. Omitted, the studio answers that the cost is not known.
    */
   price?(params: any): PriceRequest | null;
-  /** For a tool that asks a model: which kinds of work it asks for. It says it, and nothing is chosen by it. */
+  /** For a tool that asks a model: which kinds of work it asks for. The tool is that model's: what is chosen elsewhere for that work does not change it, and the studio says so. */
   modelRoles?: ModelRoles;
 }
 

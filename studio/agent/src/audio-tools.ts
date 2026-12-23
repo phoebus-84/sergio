@@ -10,9 +10,11 @@ import { join } from "node:path";
 import { analyzeAudio, sourcePath } from "@av/audio-edit";
 import { editAudio, type EditRecipe } from "@studio/episode";
 import { WORKSPACE_PARAMS, guardWorkspacePath, workspaceOf } from "./workspace-target.js";
-import { COMFYUI_PROVIDER, cleanVoiceWithComfyUi } from "./comfyui-speech.js";
+import { COMFYUI_PROVIDER, cleanVoiceWithComfyUi, speechModelId } from "./comfyui-speech.js";
 import { existsSync } from "node:fs";
 import { runBy } from "./run-context.js";
+import { modelFor, unitOf } from "./model-choice.js";
+import { runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 
 const fail = (error: unknown) => ({
@@ -27,7 +29,11 @@ const db = (n: number | null | undefined, unit: string) => (n === null || n === 
 export const CLEAN_VOICE_ROLES: ToolRoles = {
   asks: { "of a recording": { role: "voice-isolated", files: { inputPath: "source" } } },
   besides: { outputPath: "where the voice goes" },
+  picks: { how: "choice", runs: cleansHere },
 };
+function cleansHere(model: Parameters<ReturnType<typeof runsOnly>>[0]): string | null {
+  return runsOnly(speechModelId("clean"))(model);
+}
 
 export function registerAudioTools(pi: ExtensionAPI): void {
   const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
@@ -82,6 +88,7 @@ export function registerAudioTools(pi: ExtensionAPI): void {
       try {
         const root = libraryRoot();
         const ws = workspaceOf(root, params);
+        const { binding } = modelFor(root, { role: "voice-isolated", unit: unitOf(params), runs: cleansHere });
         const out = params.outputPath.replace(/\\/g, "/");
         if (!out.startsWith("assets/") || !out.toLowerCase().endsWith(".wav")) throw new Error("outputPath must be a .wav under assets/");
         const placed: string[] = [];
@@ -95,6 +102,7 @@ export function registerAudioTools(pi: ExtensionAPI): void {
         if (existsSync(output)) throw new Error(`${out} already exists: name a new file`);
         const made = await cleanVoiceWithComfyUi({
           libraryRoot: root,
+          binding,
           dir: ws.dir,
           input: { absolutePath: input, relativePath: params.inputPath },
           output: { absolutePath: output, relativePath: out },

@@ -32,6 +32,7 @@ import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
 import { writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
@@ -206,6 +207,8 @@ export interface QwenBatchOptions {
   replace?: boolean;
   /** The cap the operator approved: without it, or under the estimate, nothing starts (the door throws RENTED_APPROVAL_NEEDED). */
   approvedUsd?: number;
+  /** For a line's record: which model was chosen for it, now that the machine has said the one it used. */
+  binding?: (line: QwenLine, repository: string) => ModelBinding;
 }
 
 export interface QwenTake {
@@ -329,6 +332,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
           provider: QWEN_RENTED_PROVIDER,
           method: c.mode === "voice" ? "custom-voice" : "voice-clone",
           model: { repository: model.repo, revision: model.revision, size },
+          ...(o.binding ? { binding: o.binding(c.line, model.repo) } : {}),
           qwenTts: pins.qwenTts,
           ...(c.mode === "voice" ? { speaker: c.line.voice, ...(c.line.instruct ? { instruct: c.line.instruct } : {}) }
             : { reference: { path: c.line.referenceAudioPath, sha256: c.reference!.sha256, textSha256: sha256(c.line.referenceText!) }, consent: c.consent }),

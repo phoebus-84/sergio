@@ -40,12 +40,17 @@ import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
 import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
+import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
+import { falId, runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 
 export const MODEL_TOOL = "pva_generate_model";
 export const MODEL_PROFILE = tripoH31ImageTo3d;
 /** What the tool asks a model for (ADR-0092). */
-export const MODEL_TOOL_ROLES: ToolRoles = { asks: { "from a picture": { role: "model-from-picture", files: { imagePath: "source" } } } };
+export const MODEL_TOOL_ROLES: ToolRoles = { asks: { "from a picture": { role: "model-from-picture", files: { imagePath: "source" } } }, picks: { how: "choice", runs: runsOnly(falId(MODEL_PROFILE)) } };
+/** The model for a unit's 3D models: what is chosen there, refused when it is not the one this tool can ask. */
+export const modelMaker = (libraryRoot: string, unit: { channel?: string; series?: string; episode?: string }): Chosen =>
+  modelFor(libraryRoot, { role: "model-from-picture", unit: unitOf(unit), runs: runsOnly(falId(MODEL_PROFILE)) });
 export const MODEL_TEXTURES = Object.keys(TRIPO_H31.pricesUsd) as [TripoTexture, ...TripoTexture[]];
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -254,6 +259,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       checkModel(params);
+      const chosen = modelMaker(LIBRARY_ROOT, params);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       // The picture: in the episode, or in a channel source.
@@ -288,7 +294,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const texture: TripoTexture = params.texture ?? TRIPO_H31.defaultTexture;
 
       const config = await resolveConfig();
-      if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
+      if (!config.falKeyRef) throw notHere(LIBRARY_ROOT, chosen, "FAL_KEY env var not set", unitOf(params));
 
       // Sent to the provider: read as checked (#280).
       const imageBytes = await readCheckedFile(imageUnit, imageFull);
@@ -386,6 +392,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
         model: "Tripo H3.1 image to 3D",
         endpointId: profile.endpointId,
         profileId: result.profileId,
+        binding: chosen.binding,
         schemaFingerprint: result.schemaFingerprint,
         providerRequestId: result.providerRequestId,
         // Tripo's own id of the model. Nothing on fal takes it yet; it is kept because it costs nothing to keep.

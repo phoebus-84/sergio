@@ -1,11 +1,11 @@
 // ---------------------------------------------------------------------------
 // What a picture is asked with (ADR-0086)
 // ---------------------------------------------------------------------------
-// The series' pipeline.yaml says which provider draws (image-provider.ts). A
-// call may choose another provider or model, a shape and a seed, for that
-// picture only. This module turns the two into one plan: the provider, the
-// model, what is sent besides the prompt, and the call as the ledger is told
-// of it. pva_generate_image draws from the plan and pva_estimate_cost reads
+// The model that draws is chosen by the kind of work (model-choice.ts): what
+// the call names, else what the unit or its pipeline says, else the default. A
+// call may also choose a shape and a seed, for that picture only. This module
+// turns them into one plan: the provider, the model and why it, what is sent
+// besides the prompt, and the call as the ledger is told of it. pva_generate_image draws from the plan and pva_estimate_cost reads
 // its price, so what is refused, sent and reserved is decided once.
 //
 // An input the provider cannot honour is refused with a sentence, never
@@ -19,7 +19,11 @@
 
 import { listProfiles } from "@av/fal-media";
 import { workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
-import { CODEX_PROVIDER, DEFAULT_CODEX_MODEL, DEFAULT_FAL_MODEL, resolveImageProvider, type ImageProvider } from "./image-provider.js";
+import {
+  CODEX_PROVIDER, DEFAULT_CODEX_MODEL, DEFAULT_FAL_MODEL, STILL_FROM_PROMPT, STILL_FROM_REFERENCES, pictureModel, pictureProvider, type ImageProvider,
+} from "./image-provider.js";
+import { drawsHere } from "./model-runs.js";
+import { ModelRefused, modelFor, unitOf, type CallModel, type ModelBinding } from "./model-choice.js";
 import { falEstimate, type PaidPrice, type PricedCall } from "./spend.js";
 import type { ToolRoles } from "./tool-roles.js";
 
@@ -57,6 +61,8 @@ export interface ImageChoice {
 
 export type ImagePlan = {
   model: string;
+  /** What was asked for, the model chosen for it, and by which rule (ADR-0096). */
+  binding: ModelBinding;
   /** What is sent besides the prompt and the references, under the provider's own names. */
   request: Record<string, unknown>;
   /** Which of its choices this provider and model take: what a record may ask again with. */
@@ -70,9 +76,10 @@ export type ImagePlan = {
 /** What the picture tools ask a model for (ADR-0092). */
 export const IMAGE_ROLES: ToolRoles = {
   asks: {
-    "from the prompt": { role: "still-from-prompt" },
-    "with reference pictures": { role: "still-from-references", files: { referenceImagePaths: "reference" } },
+    "from the prompt": { role: STILL_FROM_PROMPT },
+    "with reference pictures": { role: STILL_FROM_REFERENCES, files: { referenceImagePaths: "reference" } },
   },
+  picks: { how: "choice", by: "provider and model", runs: drawsHere },
 };
 
 /** owner/name, with more segments allowed; nothing that could change the address it is put in. */
@@ -121,9 +128,7 @@ function falTakes(model: string): { shape?: "image_size" | "aspect_ratio"; seed?
 
 const isNanoBanana = (model: string) => model.includes("nano-banana");
 
-function planFal(model: string, choice: ImageChoice): ImagePlan {
-  drawsPictures(model);
-  if (choice.referenceImagePaths?.length) throw new Error(`referenceImagePaths requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`);
+function planFal(model: string, binding: ModelBinding, choice: ImageChoice): ImagePlan {
   const takes = falTakes(model);
   if (choice.aspectRatio !== undefined) {
     if (!(IMAGE_ASPECTS as string[]).includes(choice.aspectRatio)) throw new Error(`aspectRatio "${choice.aspectRatio}" is not offered: it is one of ${IMAGE_ASPECTS.join(", ")}`);
@@ -142,30 +147,68 @@ function planFal(model: string, choice: ImageChoice): ImagePlan {
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
   };
   return {
-    provider: "fal", model, request, aspectRatio, takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
+    provider: "fal", model, binding, request, aspectRatio, takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
     call: { capability: "image.generate", provider: "fal", model, estimate: falEstimate(model, request) },
   };
 }
 
-function planCodex(model: string, choice: ImageChoice): ImagePlan {
+function planCodex(model: string, binding: ModelBinding, choice: ImageChoice): ImagePlan {
   if (choice.aspectRatio !== undefined) {
     throw new Error(`${CODEX_PROVIDER} takes no aspectRatio: it chooses the picture's shape itself. Say the shape in the prompt, or give outputWidth and outputHeight to have the picture scaled and cropped`);
   }
   if (choice.seed !== undefined) throw new Error(`${CODEX_PROVIDER} takes no seed: the same prompt draws another picture each time`);
-  return { provider: CODEX_PROVIDER, model, request: { output_format: "png" }, takes: { aspectRatio: false, seed: false }, call: { capability: "image.generate", provider: CODEX_PROVIDER, model, estimate: "included" } };
+  return { provider: CODEX_PROVIDER, model, binding, request: { output_format: "png" }, takes: { aspectRatio: false, seed: false }, call: { capability: "image.generate", provider: CODEX_PROVIDER, model, estimate: "included" } };
 }
 
+/**
+ * The model a call names, if it names any. A provider alone is that
+ * provider's: the model chosen for the unit when it is one of its own, else
+ * the provider's default.
+ */
+function namedByCall(choice: ImageChoice, configured: () => ImageProvider): CallModel | undefined {
+  if (choice.provider === undefined && choice.model === undefined) return undefined;
+  const named = chooseImageProvider(configured(), choice);
+  if (named.kind === "fal") drawsPictures(named.model);
+  return { ...pictureModel(named), from: choice.model !== undefined ? "model" : "provider" };
+}
+
+const NO_REFERENCES = `referenceImagePaths requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`;
+
 /** The plan of one picture for the unit the parameters name; throws, saying why, when it cannot be drawn as asked. */
-function planImage(libraryRoot: string, unit: WorkspaceParams, choice: ImageChoice): ImagePlan {
-  if (typeof unit.channel !== "string" || !unit.channel) throw new Error("channel is needed: its pipeline.yaml says who draws");
-  const { kind, model } = chooseImageProvider(resolveImageProvider(libraryRoot, unit.channel, unit.series), choice);
-  if (kind === "codex") return planCodex(model, choice);
+function planImage(libraryRoot: string, params: WorkspaceParams, choice: ImageChoice): ImagePlan {
+  if (typeof params.channel !== "string" || !params.channel) throw new Error("channel is needed: its pipeline.yaml says who draws");
+  const role = choice.referenceImagePaths?.length ? STILL_FROM_REFERENCES : STILL_FROM_PROMPT;
+  const unit = unitOf(params);
+  const ask = { role, unit, runs: drawsHere };
+  /** What the unit is drawn with when its call names nobody; with nothing chosen for it, fal's default. */
+  const configured = (): ImageProvider => {
+    try {
+      return pictureProvider(modelFor(libraryRoot, ask));
+    } catch (e) {
+      // The call names its own: only the unit's provider was looked for. But a file that cannot be read may say this provider's model.
+      if (e instanceof ModelRefused && (e.refusal.code !== "unreadable" || choice.model !== undefined)) return { kind: "fal", model: DEFAULT_FAL_MODEL };
+      throw e;
+    }
+  };
+  const call = namedByCall(choice, configured);
+  let chosen;
+  try {
+    chosen = modelFor(libraryRoot, { ...ask, ...(call ? { call } : {}) });
+  } catch (e) {
+    if (role !== STILL_FROM_REFERENCES || !(e instanceof ModelRefused)) throw e;
+    throw new ModelRefused({ ...e.refusal, reason: `${NO_REFERENCES}. ${e.refusal.reason}` });
+  }
+  const { kind, model } = pictureProvider(chosen);
+  // A model nobody declares is not known to take any: it is asked with a prompt alone.
+  if (kind === "fal" && role === STILL_FROM_REFERENCES) throw new Error(NO_REFERENCES);
+  if (kind === "codex") return planCodex(model, chosen.binding, choice);
+  drawsPictures(model);
   // A source has no budget: a paid provider is refused before anything is written.
-  if (unit.source !== undefined) {
+  if (params.source !== undefined) {
     throw new Error(`image generation with fal is paid, and a source has no budget: pass provider "${CODEX_PROVIDER}" (or set image.provider: openai-codex in the channel's pipeline.yaml), fetch an archive picture (pva_fetch_media), or generate it in an episode`);
   }
-  return planFal(model, choice);
+  return planFal(model, chosen.binding, choice);
 }
 
 /**

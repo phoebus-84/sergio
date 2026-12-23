@@ -54,6 +54,7 @@ import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
 import type { ToolRoles } from "./tool-roles.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
@@ -78,6 +79,7 @@ export const COMFYUI_RUN_ROLES: ToolRoles = {
     "with a workflow of kind music": { role: "music-from-words" },
   },
   besides: { inputs: "the workflow's inputs, files among them, by the names it gives them", folder: "where the outputs go" },
+  picks: { how: "call", by: "workflow" },
 };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -416,6 +418,22 @@ export function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: Ran
   });
 }
 
+/**
+ * The kind of work a run is, by its workflow's kind and what it was given,
+ * and the workflow as the model the call named for it. One whose inputs are
+ * not that work's runs all the same, as it always did, and the record says
+ * what does not agree. Null for a kind of workflow that no kind of work is.
+ */
+function workflowBinding(r: RunRequest, workflow: DeclaredWorkflow, files: PreparedRun["files"], where: "own-server" | "rented"): ModelBinding | null {
+  const model = `comfyui:${r.workflow}`;
+  const { asks } = COMFYUI_RUN_ROLES;
+  const framed = workflow.kind === "video" && Object.keys(files).some((input) => workflow.inputs[input]?.type === "image");
+  const role = asks[`with a workflow of kind ${workflow.kind}${framed ? ", and a first frame" : ""}`]?.role;
+  if (!role) return null;
+  const { binding } = modelFor(r.libraryRoot, { role, unit: { channel: r.ws.channel }, call: { from: "workflow", model, asItIs: true } });
+  return ranOn(binding, where);
+}
+
 async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
   const { request: r, entry, workflow, files, folders } = prepared;
   const written: RunResult["files"] = [];
@@ -425,8 +443,10 @@ async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn):
     return { output, path };
   });
   const createdAt = new Date().toISOString();
+  const binding = workflowBinding(r, workflow, files, on.rented ? "rented" : "own-server");
   const common = {
     provider: COMFYUI_WORKFLOW_PROVIDER,
+    ...(binding ? { binding } : {}),
     workflow: {
       name: entry.name, kind: workflow.kind, origin: entry.origin, file: whereFrom(r.libraryRoot, entry), sha256: entry.sha256,
       graphSha256: sha256(JSON.stringify(run.prompt)), verifiedOn: workflow.verifiedOn ?? null,

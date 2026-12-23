@@ -84,6 +84,8 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@studio/cast": "workspace:*",
     "@studio/film": "workspace:*",
+    "@studio/pipelines": "workspace:*",
+    "@studio/runtime": "workspace:*",
     "@studio/style": "workspace:*",
     "@integration/graphics": "workspace:*",
     "@integration/wan": "workspace:*"

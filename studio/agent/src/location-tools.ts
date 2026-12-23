@@ -54,7 +54,7 @@ import { basename, extname, join } from "node:path";
 import {
   API_KEY_ENV, ATLAS_TARGET_SIZES, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
   MESH_TEXTURES, POSED_PICTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
-  placed, posedFrame, posedImages2SplatsBody, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
+  placed, posedFrame, posedImages2SplatsBody, modelProfiles as atlasModels, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
   type MeshTexture, type OperatorCredits, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
@@ -69,6 +69,8 @@ import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { modelFor, type Chosen } from "./model-choice.js";
+import { type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
@@ -79,11 +81,25 @@ export const LOCATION_MESH_TOOL = "pva_location_mesh";
 export const LOCATION_SETS_TOOL = "pva_location_sets";
 /** What each tool that makes something of a place asks a model for (ADR-0092). */
 export const LOCATION_ROLES: Readonly<Record<string, ToolRoles>> = {
-  [LOCATION_SET_TOOL]: { asks: { "from pictures": { role: "place-posed", files: { pictures: "source" } } } },
-  [LOCATION_VIEWS_TOOL]: { asks: { "from a set's frames": { role: "place-seen", held: "the set's posed frames" } } },
-  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } } },
-  [LOCATION_MESH_TOOL]: { asks: { "from a set's splat": { role: "place-as-mesh", held: "the set's splat" } } },
+  [LOCATION_SET_TOOL]: { asks: { "from pictures": { role: "place-posed", files: { pictures: "source" } } }, picks: { how: "choice", runs: atlasHere } },
+  [LOCATION_VIEWS_TOOL]: { asks: { "from a set's frames": { role: "place-seen", held: "the set's posed frames" } }, picks: { how: "choice", runs: atlasHere } },
+  [LOCATION_SPLAT_TOOL]: { asks: { "from a set's frames, a draft or refined": { role: "place-as-splat", held: "the set's posed frames" } }, picks: { how: "choice", by: "quality", runs: atlasHere } },
+  [LOCATION_MESH_TOOL]: { asks: { "from a set's splat": { role: "place-as-mesh", held: "the set's splat" } }, picks: { how: "choice", runs: atlasHere } },
 };
+
+/** What these tools send their requests to. */
+function atlasHere(model: Parameters<Runs>[0]): string | null {
+  return model.provider === "atlas" ? null : "this tool works with World Labs Atlas alone";
+}
+
+/** Each quality of a splat is a model of its own, at its own price. */
+const splatModel = (quality: string): string => atlasModels().find(({ id }) => id.endsWith(`.${quality}`))!.id;
+
+/** The model for a step of a film's set: what is chosen there, or what the call names. */
+function placeModel(libraryRoot: string, tool: string, film: string, call?: { from: string; model: string }): Chosen {
+  const [ask] = Object.values(LOCATION_ROLES[tool]!.asks);
+  return modelFor(libraryRoot, { role: ask!.role, unit: { channel: film, series: SELF, episode: SELF }, ...(call ? { call } : {}), runs: atlasHere });
+}
 
 /** The operator's account, as far as it is not a secret: beside the other providers' files. */
 export const ATLAS_SETTINGS_RELATIVE = join(".render", "worldlabs-atlas.json");
@@ -315,6 +331,8 @@ export interface LocationToolDeps {
 
 interface StepContext {
   libraryRoot: string;
+  /** The model this step asks, and why it. */
+  chosen: Chosen;
   film: string;
   place: SetPlace;
   settings: AtlasSettings;
@@ -472,7 +490,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
 /** How a step was made, to be kept beside what it made. */
 function provenanceFile(ctx: StepContext, step: Step, done: StepDone, tool: string): { record: StepRecord; file: Output } {
   const file = { path: inFilm(ctx.place, join(ctx.place.dir, "provenance", `${done.run.operation.id}.json`)), content: json({
-    tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability,
+    tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability, binding: ctx.chosen.binding,
     ...provenanceOf(done.run, done.request, step.price),
     ...(done.resumed ? { resumed: true } : {}),
     licence: licenceOf(ctx.settings),
@@ -574,7 +592,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   type Update = ((update: { content: { type: "text"; text: string }[]; details: Record<string, unknown> }) => void) | undefined;
 
-  async function context(params: { film: string; location: string; set: string }, signal: AbortSignal | undefined, onUpdate: Update): Promise<StepContext> {
+  async function context(params: { film: string; location: string; set: string }, signal: AbortSignal | undefined, onUpdate: Update, tool: string, call?: { from: string; model: string }): Promise<StepContext> {
     const place = setPlace(LIBRARY_ROOT, params.film, params.location, params.set);
     const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { set: place.shown } });
     let lastBeat = 0;
@@ -586,8 +604,9 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     };
     let client: AtlasClient | undefined;
     const env = deps.client ? {} : await atlasEnv();
+    const chosen = placeModel(LIBRARY_ROOT, tool, params.film, call);
     return {
-      libraryRoot: LIBRARY_ROOT, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
+      libraryRoot: LIBRARY_ROOT, chosen, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
       client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent, env })),
     };
   }
@@ -628,7 +647,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       refinePoses: Type.Optional(Type.Boolean({ default: false, description: "Bundle-adjust the estimated cameras (two or more pictures). A refinement that does not hold is discarded, never an error" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = await context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate, LOCATION_SET_TOOL);
       const existing = readRecord(ctx.place);
       if (existing?.posed) throw new Error(`${ctx.place.shown} already has its posed frames: go on with ${LOCATION_VIEWS_TOOL} or ${LOCATION_SPLAT_TOOL}. Other pictures are another set`);
       if (new Set(params.pictures).size !== params.pictures.length) throw new Error("a picture is named twice");
@@ -755,7 +774,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       fps: Type.Optional(Type.Integer({ minimum: 1, maximum: 60, description: "For a plate. Default 24: use the film's" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = await context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate, LOCATION_VIEWS_TOOL);
       if (!NAME.test(params.viewsId)) throw new Error("viewsId is lower-case letters, digits, underscores and hyphens (max 64)");
       const record = requireRecord(ctx.place);
       if (record.views[params.viewsId]) throw new Error(`${ctx.place.shown}/views/${params.viewsId} already exists: views are made once, pick another viewsId`);
@@ -902,14 +921,15 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       "A splat of each quality is made once. If the wait runs out or the call is interrupted, the job goes on at Atlas: call again with the same arguments, and it waits for the same job and pays nothing more.",
     parameters: Type.Object({
       ...SET_PARAMS,
-      quality: Type.Optional(StringEnum(SPLAT_QUALITIES as unknown as [string, ...string[]], { default: "draft", description: "draft first. refined: only with the operator's go-ahead" })),
+      quality: Type.Optional(StringEnum(SPLAT_QUALITIES as unknown as [string, ...string[]], { description: "draft first, and what is made when it is left out, unless the film chose otherwise. refined: only with the operator's go-ahead" })),
       approvedBy: Type.Optional(Type.String({ description: "For refined: who approved it and how, in a few words (\"the operator, in chat, after the draft's views\"). Kept in the set" })),
       withViews: Type.Optional(Type.Array(Type.String(), { description: "viewsIds whose frames join the posed ones: views made with depth, at the set's size, that agree with each other" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = await context(params, signal, onUpdate);
-      const quality = (params.quality ?? "draft") as SplatQuality;
-      if (!SPLAT_QUALITIES.includes(quality)) throw new Error(`quality is one of ${SPLAT_QUALITIES.join(", ")}`);
+      if (params.quality !== undefined && !SPLAT_QUALITIES.includes(params.quality as SplatQuality)) throw new Error(`quality is one of ${SPLAT_QUALITIES.join(", ")}`);
+      const ctx = await context(params, signal, onUpdate, LOCATION_SPLAT_TOOL, params.quality === undefined ? undefined : { from: "quality", model: splatModel(params.quality) });
+      // Each quality is a model of the list; a refined one still waits for the operator, whoever chose it.
+      const quality = SPLAT_QUALITIES.find((one) => splatModel(one) === ctx.chosen.binding.model)!;
       const record = requireRecord(ctx.place);
       if (record.splats[quality]) throw new Error(`${ctx.place.shown}/${record.splats[quality]!.file} already exists: a ${quality} splat is made once. For other pictures, start another set`);
       if (quality === "refined") {
@@ -989,7 +1009,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       cameras: Type.Optional(StringEnum(MESH_CAMERAS as unknown as [string, ...string[]], { description: "auto_anchors (a place, from inside) or exterior_sphere (an object, from outside). Omitted: auto_anchors" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = await context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate, LOCATION_MESH_TOOL);
       const record = requireRecord(ctx.place);
       const from = (params.from ?? (record.splats.refined ? "refined" : "draft")) as SplatQuality;
       const splat = record.splats[from];

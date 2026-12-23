@@ -100,7 +100,7 @@ describe("a new integration", () => {
     expect(params).toEqual({ text: "hi" });
     expect(call.toolCallId).toBe("call-1");
     expect(call.signal).toBe(signal);
-    expect(Object.keys(call.services as object).sort()).toEqual(["files", "keys", "money", "paths", "rented"]);
+    expect(Object.keys(call.services as object).sort()).toEqual(["files", "keys", "models", "money", "paths", "rented"]);
     expect(updates).toEqual([{ message: "half" }]);
     // What a call receives is made for that call.
     const again = await tool.execute("call-2", { channel: "c", series: "s", episode: "e", text: "hi" });

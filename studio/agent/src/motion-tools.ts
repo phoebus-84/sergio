@@ -41,6 +41,8 @@ import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
+import { modelFor, notHere, unitOf, type Chosen } from "./model-choice.js";
+import { falId, runsOnly } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
@@ -50,7 +52,11 @@ export const MOTION_TOOL = "pva_generate_motion";
 export const MOTION_ROLES: ToolRoles = {
   asks: { "from a sentence": { role: "motion-from-words" } },
   besides: { rigPath: "the rig the motion is carried to, here, once it is made" },
+  picks: { how: "choice", runs: runsOnly(falId(hunyuanMotion)) },
 };
+/** The model for a unit's motions: what is chosen there, refused when it is not the one this tool can ask. */
+export const motionModel = (libraryRoot: string, unit: { channel?: string; series?: string; episode?: string }): Chosen =>
+  modelFor(libraryRoot, { role: "motion-from-words", unit: unitOf(unit), runs: runsOnly(falId(hunyuanMotion)) });
 export const STOCK_CLIPS_TOOL = "pva_stock_clips";
 
 /** The catalogue as lines: an id, what the clip is, how long, whether it comes round. */
@@ -295,6 +301,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace the motion and the rig's clip of this name" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
+      const chosen = motionModel(LIBRARY_ROOT, params);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
       const rigFull = await inEpisode(params, params.rigPath, "Rig", /\.glb$/i);
       freshClip(rigFull, params.name, params.overwrite);
@@ -305,7 +312,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       clipPlaces(LIBRARY_ROOT, dir, rigFull, params.name);
       if (existsSync(motionFull) && !params.overwrite) throw new Error(`assets/motion/${params.name}.fbx already exists: pick another name, or pass overwrite: true`);
       const config = await resolveConfig();
-      if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
+      if (!config.falKeyRef) throw notHere(LIBRARY_ROOT, chosen, "FAL_KEY env var not set", unitOf(params));
 
       const parameters = {
         prompt: params.prompt,
@@ -359,7 +366,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       const by = runBy();
       const seed = result.details?.["seed"] !== undefined ? Number(result.details["seed"]) : params.seed;
       const generation = {
-        provider: "fal.ai", model: "Hunyuan Motion", endpointId: hunyuanMotion.endpointId, profileId: result.profileId,
+        provider: "fal.ai", model: "Hunyuan Motion", endpointId: hunyuanMotion.endpointId, profileId: result.profileId, binding: chosen.binding,
         providerRequestId: result.providerRequestId, prompt: params.prompt,
         ...(params.seconds !== undefined ? { seconds: params.seconds } : {}), ...(seed !== undefined ? { seed } : {}),
         ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),

@@ -79,6 +79,10 @@ export default defineIntegration({
     happens, and its real cost settled. The estimate a run is held to is
     the studio's, made again from the request. The work gets
     `exec(command)`, its lease, its signal and `ready()`.
+  - `models.own(when, model)` (unit tools): for a tool that asks a model,
+    what its record keeps of it: the kind of work (`when` is one of its
+    `modelRoles`), the model by the id its declaration has, and that the
+    tool is that model's. Put it beside what was made, as it is given.
 - **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget, rented })`
   and `fakeCall()` from `@av/integration/testing` keep the contract in
   memory and record what money did in `call.ledger` and what rented
