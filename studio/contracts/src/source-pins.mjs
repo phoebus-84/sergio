@@ -16,7 +16,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -62,7 +63,10 @@ export function sourceDir(root, channel, source) {
 
 /** sha256 of a file, as a ContentHash. */
 export async function hashFile(file) {
-  return `sha256:${createHash("sha256").update(await readFile(file)).digest("hex")}`;
+  // As a stream: a source holds camera originals, and no single read takes a file over 2 GiB (ADR-0099).
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 })) hash.update(chunk);
+  return `sha256:${hash.digest("hex")}`;
 }
 
 const toPosix = (p) => p.split(sep).join("/");
