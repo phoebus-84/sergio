@@ -5,7 +5,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { paidCall } from "@studio/agent/src/spend.ts";
-import { runContext } from "@studio/agent/src/run-context.ts";
+import { runBy, runContext } from "@studio/agent/src/run-context.ts";
+import { placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 
 type Update = (update: unknown) => void;
 interface Api { registerTool(tool: unknown): void; on(event: string, handler: () => void): void }
@@ -40,8 +41,14 @@ export default function (pi: Api): void {
   // Fails, by throwing or by answering that it did.
   pi.registerTool({
     name: "pva_edit_audio", label: "Fake edit", description: "Fails.",
-    parameters: unitTool({ answers: { type: "boolean" } }),
-    async execute(_id: string, params: { answers?: boolean }) {
+    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" } }),
+    async execute(_id: string, params: { answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+      if (params.puts) {
+        const by = runBy();
+        await placeOutputs(join(library, params.channel, "series", params.series, "episodes", params.episode), Array.from({ length: params.puts }, (_, i) => ({ path: `${by.correlationId}/${i}.txt`, content: `${i}` })), by);
+        if (params.breaks) throw new Error("it broke after");
+        return { content: text("put") };
+      }
       if (params.answers) return { content: text("refused"), details: { code: "no" }, isError: true };
       throw new Error(`no recipe in ${join(library, "kitchen")}`);
     },

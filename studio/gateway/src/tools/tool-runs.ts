@@ -31,6 +31,8 @@ export const MAX_ENDED = 200;
 export const MAX_ENDED_READS = 20;
 /** What one run keeps, in characters: an update's words, its details, all its updates, and each half of its result. */
 export const MAX_SIZE = { updateText: 4 * 1024, updateDetails: 16 * 1024, updates: 512 * 1024, content: 1024 * 1024, details: 1024 * 1024, error: 4 * 1024 } as const;
+/** The most files a run that did not complete names in its line (`partial`); `files` says how many. */
+const MAX_PARTIAL = 20;
 /** At most four progress events a second for one run: each subscriber redraws on every one. */
 const PROGRESS_EVERY_MS = 250;
 /** How long a stop waits for runs asked to stop. */
@@ -202,13 +204,15 @@ export class ToolRuns {
     const { ref, run, controller } = held;
     const said = <T>(value: T): T => withoutLibraryPlace(value, root);
     let lastSaid = 0;
+    // The files it changes, in the unit and in the others it goes through, as it changes them.
+    const changed = new Set<string>();
     let result: ToolRunResult;
     let failed: boolean;
     let stopped = false;
     try {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
-        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id },
+        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); } },
         onUpdate: (update) => {
           // A tool that goes on talking after it ended says nothing of the run any more.
           if (run.state !== "running") return;
@@ -261,7 +265,8 @@ export class ToolRuns {
 
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(run.error !== null ? { error: run.error } : {}) },
+      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(run.error !== null ? { error: run.error } : {}),
+        files: changed.size, ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
     }, log, run.id);
     const end = { origin: run.origin, startedAt: run.startedAt, endedAt: run.endedAt };

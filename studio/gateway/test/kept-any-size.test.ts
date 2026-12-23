@@ -94,6 +94,17 @@ async function gateway() {
   return { app, root, film, episode, large, revisionOf, entries, newest, ask, upload };
 }
 
+it("an upload whose names are one file is refused before any is written", async () => {
+  const { app, film, entries } = await gateway();
+  const twice = await app.inject({
+    method: "POST", url: `${FILM}/upload`, headers: { "content-type": "multipart/form-data; boundary=x" },
+    payload: `${["a.txt", "a.txt"].map((name, i) => `--x\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n${i}\r\n`).join("")}--x--\r\n`,
+  });
+  expect([twice.statusCode, twice.json().details], twice.body).toEqual([400, { path: "a.txt", other: "a.txt" }]);
+  expect(existsSync(join(film, "a.txt"))).toBe(false);
+  expect((await entries()).filter((entry) => entry.event.type === "file-changed")).toEqual([]);
+});
+
 describe("a file of any size keeps its earlier content (ADR-0084)", () => {
   it("a large file replaced: the entry offers its undo, and the undo puts it back", async () => {
     const { app, large, revisionOf, newest, ask } = await gateway();

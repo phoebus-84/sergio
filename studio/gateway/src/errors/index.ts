@@ -36,6 +36,8 @@ export const ErrorCode = {
   /** A write over a state the caller did not read: a file that moved on since, or is gone. */
   CONFLICT: "CONFLICT",
   FILE_BUSY: "FILE_BUSY",
+  /** A kept version whose bytes are no longer those its id says: never put back (ADR-0088). */
+  REVISION_DAMAGED: "REVISION_DAMAGED",
 
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */
   ENGINE_RECORD: "ENGINE_RECORD",
@@ -263,6 +265,7 @@ function statusForCode(code: ErrorCodeType): number {
       return 404;
     case ErrorCode.CONFLICT:
     case ErrorCode.FILE_BUSY:
+    case ErrorCode.REVISION_DAMAGED:
       return 409;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;

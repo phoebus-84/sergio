@@ -284,12 +284,24 @@ describe("what is kept", () => {
       // The event's own id, where the lines of the files it made carry it (ADR-0088).
       correlationId: done.id,
       actor: "human", episodeRef: { channel: "kitchen", series: "basics", episode: "ep-one" },
-      data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params },
+      data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params, files: 0 },
     })]);
     const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio")).body.id);
     expect(lineOf(failed.id, ...EP).map((line) => line.data)).toEqual([
-      { tool: "pva_edit_audio", origin: "human", outcome: "failed", correlationId: failed.id, params: {}, error: "no recipe in kitchen" },
+      { tool: "pva_edit_audio", origin: "human", outcome: "failed", correlationId: failed.id, params: {}, error: "no recipe in kitchen", files: 0 },
     ]);
+  });
+
+  it("the line says how many files the run changed, and names those a run that failed leaves", async () => {
+    const made = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 3 })).body.id);
+    expect(lineOf(made.id, ...EP)[0]!.data).toMatchObject({ outcome: "completed", files: 3 });
+    expect(lineOf(made.id, ...EP)[0]!.data).not.toHaveProperty("partial");
+    const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 30, breaks: true })).body.id);
+    const { data } = lineOf(failed.id, ...EP)[0]! as { data: { files: number; partial: string[]; error: string } };
+    expect(data).toMatchObject({ outcome: "failed", files: 30 });
+    expect(data.partial).toEqual(Array.from({ length: 20 }, (_, i) => `${failed.id}/${i}.txt`));
+    const step = await gateway.app.inject({ method: "GET", url: `${EPISODE}/journal?correlationId=${failed.id}&limit=200`, headers: operator });
+    expect(step.json().events).toHaveLength(31);
   });
 
   it("a film's history shows it, and offers nothing to put back", async () => {
