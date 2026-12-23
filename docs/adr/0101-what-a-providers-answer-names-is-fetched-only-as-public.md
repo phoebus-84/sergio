@@ -36,15 +36,17 @@ names must not decide what is asked there, nor who is given a key.
 2. **fal's key goes to fal alone.** The addresses a job is followed at
    (`status_url`, `response_url`, `result_url`) are asked only at the origin of
    the queue or of the API the client was made for; any other is refused before
-   the key is sent, naming the host and the job. No redirect is followed.
+   the key is sent, naming the host, the job, and how to have its result. The
+   agent's own requests with it, a picture's (`fal.run`) and a price's
+   (`api.fal.ai`), are asked of that host alone. No redirect takes it elsewhere.
 3. **Atlas's key goes to its API root alone.** It did already: every address that
    carries it is made from the root, and no redirect is followed. A test holds it.
 4. **A person's file is sent only to a public address over `https`**, without the
    key, and is not sent on by a redirect. The storage host is the provider's to
    choose, so it is not listed.
-5. **RunPod's key goes to `api.runpod.io` alone**, whatever a machines file or a
-   lease says, and follows no redirect. A file's `api` can name another version
-   of the API on that host, no longer another host.
+5. **The other keys follow no redirect**: RunPod's, ElevenLabs's, OpenAI's and
+   ChatGPT's, and fal's when the gateway checks it. Each goes to the host its
+   client was made for. A redirect of RunPod's API is refused with both hosts.
 6. **A job's download** is asked over `https` at every hop, five at most, up to
    100 GiB: a model's weights come in files of tens of GB.
 7. **What the scene composer gives ffmpeg is a file**: each input is opened with
@@ -60,6 +62,9 @@ are not to be brought under this rule:
 - `AVG_GATEWAY_URL`, the gateway;
 - `AVG_TTS_WORKER_URL`, the speech worker;
 - the S3 endpoint of the media store (`studio/runtime/src/media-remote.ts`);
+- `api` of a RunPod machine in a machines file. What is held of it: `https`, the
+  key to that host alone, no redirect; a pod is stopped at the host its lease
+  recorded;
 - `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes.
 
 ## Consequences
@@ -69,16 +74,13 @@ are not to be brought under this rule:
   and paid for by then: what is said of it names the request, or the address, to
   have it again with (ADR-0088).
 - **No proxy is used.** An engine that reaches the internet only through one
-  cannot fetch a provider's file. The person sees the tool's own words and why:
-  "Failed to download …: fetch failed: getaddrinfo ENOTFOUND" and the host, at
-  once, or "Connect Timeout Error" after ten seconds, with how to have the file
-  again. Node's own `fetch` uses no proxy either unless `NODE_USE_ENV_PROXY` is
+  cannot fetch a provider's file, nor ask fal for a picture or a price. The person
+  sees the tool's own words and why: the host, "its name did not resolve here, and
+  no proxy is used to reach it", at once, or "Connect Timeout Error" after ten
+  seconds, with how to have the file again. Node's own `fetch` uses no proxy either unless `NODE_USE_ENV_PROXY` is
   set, so this is new only there.
 - Where names resolve to addresses that are not public (some VPNs), a provider's
   file is not reached, as an archive is not.
-- A machines file that names RunPod's API on another host is refused when it is
-  read. A lease recorded there cannot be stopped from here: it is stopped in
-  RunPod.
 - A sample that could not be asked is a problem of the piece, `refused-request`,
   with its reason; before, the piece waited for it until its time was up.
 - For a series' episode nothing differs: the same tools fetch for an episode and
