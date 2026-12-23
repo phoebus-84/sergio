@@ -14,7 +14,7 @@ export {
 } from "./errors.js";
 
 export { API_KEY_ENV, BASE_URL_ENV, DEFAULT_BASE_URL, KEY_SCOPES, redactKey, requireConfig, resolveConfig } from "./config.js";
-export { FetchTransport, fetchBytes } from "./transport.js";
+export { FetchTransport, fetchBytes, MAX_DOWNLOAD_BYTES, PublicTransport } from "./transport.js";
 export { ManualClock, NoopSleeper, SystemClock, SystemSleeper } from "./time.js";
 
 export { AtlasClient, createAtlasClient, DEFAULT_MAX_WAIT_MS } from "./client.js";

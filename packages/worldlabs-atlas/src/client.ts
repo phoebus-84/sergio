@@ -23,7 +23,7 @@ import {
   AtlasCancelledError, AtlasContractError, AtlasError, AtlasHttpError, AtlasNetworkError, AtlasOperationError, AtlasTimeoutError, AtlasUnavailableError,
 } from "./errors.js";
 import { SystemClock, SystemSleeper } from "./time.js";
-import { FetchTransport, fetchBytes as defaultFetchBytes } from "./transport.js";
+import { FetchTransport, fetchBytes as defaultFetchBytes, PublicTransport } from "./transport.js";
 import type {
   AtlasAsset, AtlasConfig, AtlasOperation, AtlasTask, AtlasUpload, Clock, FetchBytes, HttpResponse, OutputFile, Sleeper, TaskRun, Transport,
 } from "./types.js";
@@ -48,6 +48,7 @@ export interface AtlasEvent {
 
 export interface AtlasClientOptions {
   readonly config: AtlasConfig | AtlasUnavailableError;
+  /** What every request goes by. One given here takes the uploads too, and has to hold where a file is sent itself. */
   readonly transport?: Transport;
   readonly fetchBytes?: FetchBytes;
   readonly clock?: Clock;
@@ -109,6 +110,8 @@ export function createAtlasClient(options: Omit<AtlasClientOptions, "config"> & 
 export class AtlasClient {
   private readonly config: AtlasConfig;
   private readonly transport: Transport;
+  /** For the upload URL an answer names: any public host, and no key. */
+  private readonly fileTransport: Transport;
   private readonly bytesOf: FetchBytes;
   private readonly clock: Clock;
   private readonly sleeper: Sleeper;
@@ -124,6 +127,7 @@ export class AtlasClient {
     if (options.config instanceof AtlasUnavailableError) throw options.config;
     this.config = options.config;
     this.transport = options.transport ?? new FetchTransport();
+    this.fileTransport = options.transport ?? new PublicTransport();
     this.bytesOf = options.fetchBytes ?? defaultFetchBytes;
     this.clock = options.clock ?? new SystemClock();
     this.sleeper = options.sleeper ?? new SystemSleeper();
@@ -144,7 +148,8 @@ export class AtlasClient {
   /**
    * Hand a local file to the project: make its record, ask where to put it,
    * put it there, say it is there. Four requests; the third carries no key,
-   * because the upload URL is its own authorization. Up to 1 GiB. An upload
+   * because the upload URL is its own authorization, and goes only over https
+   * to a public address. Up to 1 GiB. An upload
    * left unfinished is deleted there after two hours.
    */
   async uploadFile(file: AtlasUpload, signal?: AbortSignal): Promise<AtlasAsset> {
@@ -153,7 +158,7 @@ export class AtlasClient {
     const ticket = readUploadTicket(await this.call("POST", paths.createUploadUrl(created.id), createUploadUrlBody({ contentType: file.contentType, bytes: file.bytes.byteLength }), "a request for an upload URL", { signal, retry: true }));
     let put: HttpResponse;
     try {
-      put = await this.transport.request({ method: ticket.method, url: ticket.uploadUrl, headers: { "content-type": file.contentType, ...ticket.headers }, body: file.bytes }, signal);
+      put = await this.fileTransport.request({ method: ticket.method, url: ticket.uploadUrl, headers: { "content-type": file.contentType, ...ticket.headers }, body: file.bytes }, signal);
     } catch (err) {
       if (signal?.aborted) throw new AtlasCancelledError("cancelled during an upload");
       throw err;
