@@ -195,6 +195,10 @@ alike. The body that brings files into an episode is held to
 
 ## Consequences
 
+- A spec that waits is among what waits in its series
+  ([ADR-0098](0098-a-series-and-its-episodes-from-the-application.md)), with its request or the
+  rejection that stands, and since when. One changed since it was decided on says no time: no
+  record has it.
 - An episode whose agent claimed and completed the `spec` stage in the journal has a
   request for review there that its status never showed. It now reads `awaiting_review`
   until a person answers.
@@ -215,6 +219,10 @@ alike. The body that brings files into an episode is held to
   files named, as the spec's are.
 - `vpr pin add` and `renew`, and a style's renewal, still write a pin in place, with no line
   of the history; `vpr` has no way to remove one, and the agent has no tool for pins.
+- **A pin on a whole episode takes its `pipeline.yaml` too**, as any file of it: saying the
+  `models` of the pinned episode there
+  ([ADR-0096](0096-a-model-is-resolved-by-its-role-and-the-choice-is-recorded.md)) marks the
+  pin as moved, though nothing its readers use did. A pin with `paths` is not touched by it.
 - An old completion that names no attempt can be decided on, but the status' `take` and the
   takes' listing leave its `attemptNumber` out, which `production-answers.schema.json`
   requires: a client that validates what it reads refuses the answer. It was so before.
