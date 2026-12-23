@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -48,6 +48,16 @@ describe("the models of a run, in its record", () => {
     for (const { binding } of providerBindings) if (binding) expect(validateModelProfile("ModelBinding", binding)).toEqual([]);
     const kept = JSON.parse(await readFile(path.join(episode, ".snapshots", `v${version}.json`), "utf-8")) as { providerBindings: unknown };
     expect(kept.providerBindings).toEqual(providerBindings);
+  }, 60_000);
+
+  it("say of a file that cannot be read its place in the library, never the machine's", async () => {
+    const { root } = await library("");
+    await rm(path.join(root, "tides", "pipeline.yaml"));
+    await symlink(path.join(root, "nowhere.yaml"), path.join(root, "tides", "pipeline.yaml"));
+    const { providerBindings } = resolve(root);
+    expect(providerBindings.map((b) => b.refused?.code)).toEqual(["unreadable", "unreadable", "unreadable", "unreadable"]);
+    expect(providerBindings[0]!.refused!.reason).toContain("tides/pipeline.yaml is there and cannot be read: it is a link to nothing");
+    expect(JSON.stringify(providerBindings)).not.toMatch(/ENOENT|(?:^|[\s"'(:])\/[\w.-]+\//);
   }, 60_000);
 
   it("and a record made before there were any is still read: the next one follows it", async () => {

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { modelsDeclaredIn, modelsSaidFor } from "../../../src/pipeline/models.js";
+import { modelsDeclaredIn, modelsSaidFor, whyUnread } from "../../../src/pipeline/models.js";
 
 /** The models a library says for a unit, by kind of work (ADR-0096). */
 
@@ -123,6 +123,7 @@ describe("what a library says of a unit's models", () => {
     expect(nearest()).toEqual(["unit", "tides/pipeline.yaml", "fal:far@v1"]);
     expect(nearest(SPEECH)).toEqual(["unit", series, expect.stringMatching(/"someone" is not a model's id/)]);
   });
+
 });
 
 describe("a file that cannot be read", () => {
@@ -131,12 +132,29 @@ describe("a file that cannot be read", () => {
   const base = () => put("ours.yaml", `pipeline:\n  id: ours\n  models: { ${PICTURE}: "fal:far@v1" }\n  stages: []\n`, builtin);
 
   it.each([
-    ["a folder of that name", () => mkdirSync(join(root, series), { recursive: true })],
-    ["a link to nothing", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("nowhere.yaml", join(root, series)); }],
-  ])("%s is said, and nothing past it is taken", (_name, make) => {
+    ["a folder of that name", "it is a folder", () => mkdirSync(join(root, series), { recursive: true })],
+    ["a link to nothing", "it is a link to nothing", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("nowhere.yaml", join(root, series)); }],
+    ["a link to itself", "it is a link that leads back to itself", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("pipeline.yaml", join(root, series)); }],
+    ["no file nor folder", "it is not a file", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("/dev/null", join(root, series)); }],
+    ["one too large", "it is larger than 4 MiB", () => { put(series, "models: {}\n"); truncateSync(join(root, series), 5 * 1024 * 1024); }],
+  ])("%s is said in the studio's own words, and nothing past it is taken", (_name, why, make) => {
     put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1" }));
     make();
-    expect(said(EPISODE)[0]).toEqual(["unit", series, expect.stringMatching(/pipeline\.yaml is there and cannot be read/)]);
+    expect(said(EPISODE)[0]).toEqual(["unit", series, `${series} is there and cannot be read: ${why}`]);
+  });
+
+  it("is never said in the system's words, which name the library's place on the machine", () => {
+    for (const code of ["EACCES", "EPERM", "ENOENT", "ENOTDIR", "ELOOP", "EISDIR", "ERR_FS_FILE_TOO_LARGE", "ERR_STRING_TOO_LONG", "EIO", undefined]) {
+      expect(whyUnread(Object.assign(new Error(`${code}: open '/a/place/pipeline.yaml'`), { code }))).not.toMatch(/\/|E[A-Z]{3,}|open/);
+    }
+    // What does not parse is said by what is wrong and the line, without the text round it.
+    put("tides/pipeline.yaml", "root: /a/place/of/mine\nmodels: [unclosed\nother: /a/place/of/mine\n");
+    expect(said(EPISODE)[0]![2]).toMatch(/^tides\/pipeline\.yaml does not parse: .+ \(line \d+\)$/);
+    expect(said(EPISODE)[0]![2]).not.toContain("/a/place");
+    // Nor a folder of pipelines that cannot be opened.
+    put("tides/pipeline.yaml", "pipeline: ours\n");
+    symlinkSync("pipelines", join(root, "tides", "pipelines"));
+    expect(said(EPISODE)).toEqual([["pipeline", "ours", "tides/pipelines cannot be read: it is a link that leads back to itself"]]);
   });
 
   it("a pipeline's manifest that does not parse is said for the pipeline it is, and stops no other", () => {

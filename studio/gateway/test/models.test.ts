@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
@@ -91,6 +91,40 @@ describe("GET /api/models", () => {
     const nowhere = await get("?channel=a-channel&series=gone&role=still-from-prompt");
     expect([nowhere.statusCode, nowhere.json().error]).toEqual([404, "UNIT_NOT_FOUND"]);
   });
+
+  it("says what it cannot read by its place in the library, in no word of the system's: no absolute path is in any answer", async () => {
+    const channel = join(root, "a-channel");
+    const breaks: Record<string, () => void> = {
+      "a link to nothing": () => symlinkSync(join(root, "link", "pipeline.yaml"), join(channel, "pipeline.yaml")),
+      "a link to itself": () => symlinkSync("pipeline.yaml", join(channel, "pipeline.yaml")),
+      "a folder": () => mkdirSync(join(channel, "pipeline.yaml")),
+      "too large": () => { writeFileSync(join(channel, "pipeline.yaml"), "a: 1\n"); truncateSync(join(channel, "pipeline.yaml"), 5 * 1024 * 1024); },
+      "no YAML": () => writeFileSync(join(channel, "pipeline.yaml"), `here: ${root}\nmodels: [unclosed\nthere: ${root}\n`),
+      "a manifest that is no YAML": () => { mkdirSync(join(channel, "pipelines")); writeFileSync(join(channel, "pipelines", "p.yaml"), `[${root}\n`); },
+      "pipelines that lead to themselves": () => symlinkSync("pipelines", join(channel, "pipelines")),
+      "machines that are no JSON": () => { mkdirSync(join(root, ".render")); writeFileSync(join(root, ".render", "machines.json"), "{"); },
+      "machines that are a folder": () => mkdirSync(join(root, ".render", "machines.json"), { recursive: true }),
+      "a server's settings that are no JSON": () => { mkdirSync(join(root, ".render")); writeFileSync(join(root, ".render", "comfyui.json"), "{"); },
+      "a server's settings that are a folder": () => mkdirSync(join(root, ".render", "comfyui.json"), { recursive: true }),
+    };
+    mkdirSync(join(channel, "series", "s", "episodes", "e"), { recursive: true });
+    for (const [name, make] of Object.entries(breaks)) {
+      make();
+      for (const role of ["still-from-prompt", "speech-from-text"]) {
+        const answer = await list(`?channel=a-channel&series=s&episode=e&role=${role}`);
+        expect(JSON.stringify(answer), name).not.toContain(root);
+        const { choice, unusable } = answer;
+        expect(JSON.stringify({ choice, unusable }), name).not.toMatch(/(?:^|[\s"'(:])\/[\w.-]+\/|\bE[A-Z]{4,}\b|\bERR_/);
+        if (!/machines|server/.test(name)) expect(choice!.refused?.code, name).toBe("unreadable");
+      }
+      for (const made of ["pipeline.yaml", "pipelines"]) rmSync(join(channel, made), { recursive: true, force: true });
+      rmSync(join(root, ".render"), { recursive: true, force: true });
+    }
+    // A unit whose folder leads to itself is none.
+    symlinkSync("loop", join(channel, "series", "loop"));
+    const looped = await get("?channel=a-channel&series=loop&role=still-from-prompt");
+    expect([looped.statusCode, looped.body.includes(root)]).toEqual([404, false]);
+  }, 60_000);
 
   it("refuses a question it does not take, and a channel that is not there", async () => {
     for (const query of ["?provider=someone", "?output=hologram", "?role=nothing", "?episode=e", "?channel=a-channel&series=s", "?channel=a-channel&role=still-from-prompt&series=..%2Fa", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {

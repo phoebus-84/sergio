@@ -20,12 +20,12 @@
 // agent's tools read it at each call (`@studio/runtime/models`).
 // ---------------------------------------------------------------------------
 
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, episodePath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
 import { modelsIn, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
-import { pipelineOf } from "./declared.js";
+import { PipelineDeclarationError, pipelineOf } from "./declared.js";
 import { libraryPipelineFolders } from "./fs-loader.js";
 
 /** The unit a model is asked for: what is not given is the level above it. */
@@ -35,20 +35,37 @@ type Declared = ReturnType<typeof modelsIn>;
 
 const PIPELINE_FILE = "pipeline.yaml";
 
-const plainly = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** More than any such file holds: past it, it is none, and reading it would stop who asks. */
+const MOST_BYTES = 4 * 1024 * 1024;
+const TOO_LARGE = "it is larger than 4 MiB";
+
+/** Why a file or a folder cannot be read, in the studio's words: the system's name its place on the machine, which no answer may. */
+export function whyUnread(e: unknown): string {
+  switch ((e as { code?: string } | null)?.code) {
+    case "ENOENT": case "ENOTDIR": return "it is a link to nothing";
+    case "ELOOP": return "it is a link that leads back to itself";
+    case "EISDIR": return "it is a folder";
+    case "EACCES": case "EPERM": return "the studio has no permission to read it";
+    case "ERR_FS_FILE_TOO_LARGE": case "ERR_STRING_TOO_LONG": return TOO_LARGE;
+    default: return "the machine could not read it";
+  }
+}
 const isMissing = (e: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((e as { code?: string } | null)?.code ?? "");
 
 /** A file's text; null where there is nothing of that name; or why what is there cannot be read (a folder, a link to nothing). */
 function textAt(absolute: string, file: string): string | null | { problem: string } {
+  const cannot = (why: string) => ({ problem: `${file} is there and cannot be read: ${why}` });
   try {
-    return readFileSync(absolute, "utf-8");
+    const there = statSync(absolute);
+    if (!there.isFile()) return cannot(there.isDirectory() ? "it is a folder" : "it is not a file");
+    return there.size > MOST_BYTES ? cannot(TOO_LARGE) : readFileSync(absolute, "utf-8");
   } catch (e) {
     try {
       lstatSync(absolute);
     } catch (none) {
       if (isMissing(none)) return null;
     }
-    return { problem: `${file} is there and cannot be read: ${plainly(e)}` };
+    return cannot(whyUnread(e));
   }
 }
 
@@ -59,7 +76,9 @@ function parsed(raw: string, file: string): { doc?: Record<string, unknown>; pro
   try {
     doc = loadYaml(raw);
   } catch (e) {
-    return { problem: `${file} does not parse: ${plainly(e)}` };
+    // What is wrong and where, without the text round it, which the reader's own message quotes.
+    const { reason, mark } = e as { reason?: string; mark?: { line?: number } };
+    return { problem: `${file} does not parse: ${reason ?? "it is not YAML"}${typeof mark?.line === "number" ? ` (line ${mark.line + 1})` : ""}` };
   }
   if (doc === null || doc === undefined) return {};
   return typeof doc !== "object" || Array.isArray(doc) ? { problem: `${file} is not a mapping`, list: true } : { doc: doc as Record<string, unknown> };
@@ -117,7 +136,7 @@ function manifests(folders: readonly string[], named: (file: string) => string):
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch (e) {
-      if (!isMissing(e)) cannot(null, `${named(dir)} cannot be read: ${plainly(e)}`);
+      if (!isMissing(e)) cannot(null, `${named(dir)} cannot be read: ${whyUnread(e)}`);
       return;
     }
     for (const entry of entries) {
@@ -171,7 +190,8 @@ export function modelsSaidFor(
   try {
     name ??= unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
   } catch (e) {
-    note = plainly(e);
+    // Its own sentence, which names the file by its place in the library.
+    note = e instanceof PipelineDeclarationError ? e.message : "the unit's pipeline cannot be told";
   }
   if (name !== undefined) {
     const named = (file: string) => { const inside = path.relative(path.resolve(libraryRoot), file); return inside.startsWith("..") ? path.basename(file) : inside.split(path.sep).join("/"); };

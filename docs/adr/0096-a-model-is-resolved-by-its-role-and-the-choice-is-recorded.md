@@ -57,6 +57,9 @@ and may pay, a model nobody chose:
   misspelt, which the refusal names. One like none of them may be any, and the kinds
   of work that file does not say are refused. What is said well beside it counts.
 
+A refusal says which file by its place in the library, and why in the studio's words:
+never the system's, nor a place on the machine, which a window has no use for.
+
 **A pipeline that is not there refuses nothing.** A unit that names a pipeline there
 is none of, or what is no pipeline's name, gets the default, as before: its stages
 cannot run, and a picture asked by hand is not stopped for it. The binding's `note`,

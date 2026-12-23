@@ -1534,7 +1534,9 @@ async function modelsOfRun(libraryRoot: string, unit: { channel: string; series:
     const models = (await import(door)) as ModelDoor;
     chosen = models.chooseModels(libraryRoot, unit, roles, pipeline.name);
   } catch (e) {
-    const reason = `the studio's models could not be read: ${e instanceof Error ? e.message : String(e)}`;
+    // The record is read elsewhere, and what was thrown may name places on this machine: it goes to who ran the command.
+    process.stderr.write(`warning: the studio's models could not be read: ${e instanceof Error ? e.message : String(e)}\n`);
+    const reason = "the studio's models could not be read: the command that resolved the run says why";
     chosen = roles.map((role) => ({ role, refused: { role, code: "unreadable" as const, reason } }));
   }
   return chosen.map(({ role, binding, refused }) => ({

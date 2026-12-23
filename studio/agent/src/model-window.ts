@@ -11,6 +11,8 @@
 import { WORKERS, chooseModel, wouldDo, type ModelChoice, type ModelWorker } from "@studio/contracts/src/model-choice.mjs";
 import type { ModelProfile, ModelProvider } from "@studio/contracts/src/model-profile.mjs";
 import { COMFYUI_NOT_CONFIGURED, comfyUiEndpointSet } from "./comfyui-speech.js";
+import { COMFYUI_CONFIG_RELATIVE, posix } from "./comfyui-library.js";
+import { MACHINES_RELATIVE } from "./machines.js";
 import { atlasEnv } from "./location-tools.js";
 import { resolveConfig } from "./config.js";
 import { gatherModels } from "./model-list.js";
@@ -21,7 +23,6 @@ type Here = { usable: true } | { usable: false | null; why: string };
 type Model = ModelProfile | ModelWorker;
 
 const ASK_STATUS = "pva_capability_status asks";
-const plainly = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Whether each provider's models can be used on this machine: a key is looked for, and nobody is asked. */
 async function hereNow(libraryRoot: string): Promise<(model: Model) => Here> {
@@ -30,8 +31,9 @@ async function hereNow(libraryRoot: string): Promise<(model: Model) => Here> {
   let server: Here;
   try {
     server = comfyUiEndpointSet(libraryRoot) ? { usable: null, why: `whether the ComfyUI server answers was not asked: ${ASK_STATUS}` } : { usable: false, why: COMFYUI_NOT_CONFIGURED };
-  } catch (error) {
-    server = { usable: false, why: plainly(error) };
+  } catch {
+    // In these words: what they throw names the file by its place on the machine.
+    server = { usable: false, why: `the settings that say where the ComfyUI server is do not read: ${posix(MACHINES_RELATIVE)} or ${posix(COMFYUI_CONFIG_RELATIVE)} in the library, or the file the environment names` };
   }
   const by: Record<ModelProvider, Here> = {
     fal: set(Boolean(config.falKeyRef), "FAL_KEY"),

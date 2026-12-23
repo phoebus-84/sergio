@@ -3,7 +3,7 @@
 // sent, and one that cannot be taken is refused before anything is.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -167,17 +167,20 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     const swept = new Set(FOLLOWING.map((name) => ASKS[name]!.tool));
     expect(Object.entries(TOOL_ROLES).filter(([tool, { picks }]) => picks?.how === "choice" && !swept.has(tool)).map(([tool]) => tool)).toEqual([]);
   });
-  it.each(FOLLOWING.flatMap((name) => [[name, "gone"], [name, "of other work"], [name, "in a file that does not parse"], [name, "in a folder of that name"]] as const))("%s, where the unit's choice is %s: refused, and nothing is sent or reserved", async (name, how) => {
+  it.each(FOLLOWING.flatMap((name) => [[name, "gone"], [name, "of other work"], [name, "in a file that does not parse"], [name, "in a folder of that name"], [name, "in a link to nothing"]] as const))("%s, where the unit's choice is %s: refused, and nothing is sent or reserved", async (name, how) => {
     const [role] = SAID[name]!;
     const id = `${name} ${how}`;
     const ask = ASKS[name]!;
     const text = how === "gone" ? says({ [role]: "fal:someone/gone@v1" }) : how === "of other work" ? says({ [role]: wrong(role) }) : "models: [unclosed\n";
     const made = await make(id, ask, {}, undefined, (channel) => {
       if (how === "in a folder of that name") mkdirSync(join(channel, CHANNEL), { recursive: true });
+      else if (how === "in a link to nothing") symlinkSync(join(channel, "nowhere.yaml"), join(channel, CHANNEL));
       else writeFileSync(join(channel, CHANNEL), text);
     });
     expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
     expect(made.said).toContain("pipeline.yaml");
+    // Neither the tool nor the price it is asked says where the library is on the machine.
+    for (const answer of [made.said, made.price]) expect(answer).not.toMatch(/(?:^|[\s"'(:])\/[\w.-]+\/|\bE[A-Z]{4,}\b/);
   }, 60_000);
 
   const still = "still-from-prompt";

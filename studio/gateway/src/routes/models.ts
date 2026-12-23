@@ -36,7 +36,13 @@ export function registerModelRoutes(app: FastifyInstance, { root }: { root: stri
       return refuse(reply, 400, "BAD_REQUEST", "The models are asked for by channel, provider, input, output and role, each once; a unit's choice by channel, role, series and episode.", { problems: found.map(({ path, message }) => ({ path, message })) });
     }
     const { channel, series, episode, role } = query as ModelQuery;
-    const folder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+    const folder = (path: string) => {
+      try {
+        return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+      } catch {
+        return false; // a link that leads back to itself, or a place that cannot be opened: no unit
+      }
+    };
     if (channel !== undefined && !folder(join(root, channel))) {
       const missing = channelNotFound(channel);
       return refuse(reply, missing.statusCode, missing.code, missing.message, missing.details);
