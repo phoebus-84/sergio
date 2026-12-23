@@ -9,9 +9,9 @@
 // only the engine writes (#264).
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CONTAINERS, EPISODES_CONTAINER, projectKind } from "./layout.mjs";
+import * as fs from "./disk.mjs";
+import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName } from "./engine-records.mjs";
 
@@ -59,11 +59,16 @@ const hasLetter = (name) => /[A-Za-z]/.test(name);
  * folder that folds it): an entry of the folder that has an ASCII letter is
  * looked up with its ASCII letters in the other case; failing one, the folder's own name; failing that, a
  * file made for it beside the others, named as a save's temporary file is so
- * the watcher does not say it, and removed. Null when nothing could tell.
+ * the watcher does not say it, and removed. Null when nothing could tell. A
+ * disk that did not answer a plan of freeing space, or a plan that was stopped,
+ * says neither: it throws (disk.mjs).
  */
 export async function probeCaseFolding(dir, look = fs) {
   const same = async (a, b) => {
-    const [x, y] = await Promise.all([look.lstat(a), look.lstat(b).catch(() => null)]);
+    const [x, y] = await Promise.all([look.lstat(a), look.lstat(b).catch((error) => {
+      if (error.code === "ENOENT") return null; // it is not there: nothing else says so
+      throw error;
+    })]);
     return y !== null && x.ino === y.ino && x.dev === y.dev;
   };
   try {
@@ -72,6 +77,7 @@ export async function probeCaseFolding(dir, look = fs) {
     const own = path.basename(dir);
     if (hasLetter(own) && path.dirname(dir) !== dir) return await same(dir, path.join(path.dirname(dir), swapCase(own)));
   } catch {
+    fs.goOn();
     return null;
   }
   const made = temporaryFor(path.join(dir, "case-probe"));
@@ -79,21 +85,24 @@ export async function probeCaseFolding(dir, look = fs) {
     await look.writeFile(made, "", { flag: "wx" });
     return await same(made, path.join(dir, swapCase(path.basename(made))));
   } catch {
+    fs.goOn();
     return null;
   } finally {
     await look.rm(made, { force: true }).catch(() => undefined);
   }
 }
 
+/** For the life of the process, and for every route: only what the disk answered is ever put here. */
 const folding = new Map();
 
-/** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */
-export async function foldsCaseAt(dir) {
+/** Whether the file system folds case in a level's folder, probed once per folder; `untold` for a folder that cannot tell. */
+export async function foldsCaseAt(dir, untold = false) {
   const known = folding.get(dir);
   if (known !== undefined) return known;
   const answer = await probeCaseFolding(dir);
+  fs.goOn();
   if (answer !== null) folding.set(dir, answer);
-  return answer ?? false;
+  return answer ?? untold;
 }
 
 /** A whole path as a file system compares it: case folded where it folds case. */
@@ -199,7 +208,9 @@ export async function recordTouched(
   named,
   options = {},
 ) {
-  const level = await realLevelOf(levelDir);
+  // Where the disk cannot tell, case is folded: a spelling too many is refused, and none gets around a record.
+  const dir = await realPathOf(path.resolve(levelDir));
+  const level = { dir, folds: await foldsCaseAt(dir, true) };
   // A link deleted or moved is the link, never what it leads to: judged by
   // its own place, and nothing under it is taken.
   const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
@@ -242,13 +253,9 @@ const posixOf = (parts) => parts.join("/");
  * scene's), its episode's (or shot's). By the layout (layout.mjs): a level is
  * a folder of the library, not a route.
  */
-function levelsHolding(root, names, folds) {
+function levelsHolding(kind, names, folds) {
   const [project, container, series, episodes] = names;
   if (!project) return [];
-  let kind = "channel";
-  try {
-    kind = projectKind(root, project);
-  } catch { /* a project that cannot be read is a channel, as the layout says */ }
   const [outer, inner] = CONTAINERS[kind];
   const depths = [1];
   if (names.length > 3 && series && container === foldName(outer, folds)) {
@@ -258,15 +265,18 @@ function levelsHolding(root, names, folds) {
   return depths;
 }
 
+/** `projectKind` of layout.mjs, for a caller that can wait for the disk. */
+export async function projectKindOf(root, project) {
+  return fs.access(path.join(root, project, FILM_MANIFEST)).then(() => "film", () => "channel");
+}
+
 /** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
 export function inUnitJournal(root, absolute) {
   const names = path.relative(root, absolute).split(path.sep);
   if (!names[0] || names[0] === "..") return false;
-  const depth = levelsHolding(root, names, false).at(-1);
-  let film = false;
-  try {
-    film = projectKind(root, names[0]) === "film";
-  } catch { /* a project that cannot be read holds no unit */ }
+  const kind = projectKind(root, names[0]);
+  const film = kind === "film";
+  const depth = levelsHolding(kind, names, false).at(-1);
   // A film's every level is a unit; a channel's and a series' own folder is none.
   return (film || depth === 5) && names[depth] === "journal";
 }
@@ -296,7 +306,7 @@ export async function placeAt(root, levelDir, real, options = {}) {
   const inLibrary = namesIn(library, real);
   if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, folds: level.folds, store: [own] };
   const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
-  const depths = levelsHolding(library.dir, inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
+  const depths = levelsHolding(await projectKindOf(library.dir, inLibrary[0]), inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
   const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
   // A level the layout does not place where the file is (a level's folder
   // reached through a link from elsewhere): its own store first, as before.

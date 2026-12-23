@@ -99,6 +99,8 @@ export type {
   ToolRunResult,
   ToolRuns,
 } from "@studio/contracts/bindings/ts/tool-runs.ts";
+// What a unit takes on disk, and freeing it (ADR-0094), generated from unit-space.schema.json.
+export type { SpaceErrorCode, SpaceFreed, SpaceFreeRequest, UnitSpace } from "@studio/contracts/bindings/ts/unit-space.ts";
 // The models the studio can reach (ADR-0091), generated from model-profile.schema.json.
 export type { ModelList, ModelProfile, ModelQuery } from "@studio/contracts/bindings/ts/model-profile.ts";
 // What a level's research holds (ADR-0095), generated from research.schema.json.

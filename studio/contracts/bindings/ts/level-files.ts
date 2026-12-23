@@ -79,8 +79,10 @@ export interface RevisionMeta {
   size: number;
   /** The state's content revision; `size-` and its size where only its record was kept. */
   revision: string;
-  /** False when only its record was kept: a file over 8 MiB, before ADR-0084. Every state kept since is whole, whatever its size. */
+  /** Whether its bytes are there now. False when they are no longer kept: a person freed the space (ADR-0094, `droppedAt`); or when only its record ever was: a file over 8 MiB, before ADR-0084. */
   contentAvailable: boolean;
+  /** When a person freed its space; only where `contentAvailable` is false. Nothing puts it back. */
+  droppedAt?: string;
   /** What it was kept before. */
   reason: "edit" | "restore" | "delete";
 }

@@ -96,6 +96,7 @@ const WRITES_NOTHING: Record<string, string> = {
   [`POST ${UNIT}/agent/messages`]: "writes the record of the unit's session",
   [`POST ${UNIT}/agent/stop`]: "stops the turn",
   [`DELETE ${UNIT}/tool-runs/:run`]: "stops a tool",
+  [`POST ${UNIT}/space/free`]: "drops what the engine kept in its own folders, and writes a line of the journal",
   [`POST ${FILM_UNIT}/cut/frame`]: "draws a preview, in the engine's own cache",
   [`POST ${CHANNEL}/music/check`]: "evaluates a piece",
   [`POST ${SERIES}/music/check`]: "evaluates a piece",

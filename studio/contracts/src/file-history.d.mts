@@ -117,6 +117,8 @@ export type FileRestored<R = never> =
   | { outcome: "restored"; path: string; key: string; previous: RevisionMeta | null }
   /** No such kept content of the file. */
   | { outcome: "unknown"; path: string }
+  /** It was kept and is no longer: when a person freed its space (ADR-0094), null when nothing says so. Nothing was changed. */
+  | { outcome: "not-kept"; path: string; id: string; droppedAt: string | null }
   /** The kept content's bytes are no longer those its id says: nothing was changed. */
   | { outcome: "damaged"; path: string; id: string }
   | { outcome: "refused"; path: string; refusal: R }

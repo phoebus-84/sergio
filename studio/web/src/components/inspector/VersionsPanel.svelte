@@ -8,6 +8,7 @@
    * as a new version rather than overwritten.
    */
   import { files } from "$lib/files-store.svelte.ts";
+  import { whyNotKept } from "$lib/kept-version.ts";
 
   function when(iso: string): string {
     const d = new Date(iso);
@@ -58,10 +59,9 @@
               </button>
             </div>
           {:else}
-            <!-- Some versions record only that a change happened; the content
-                 was too large to keep a copy of. Saying so beats a Compare
-                 button that cannot work. -->
-            <p class="v-unavailable">Too large to keep a copy — metadata only.</p>
+            <!-- Only its record is there. Saying why beats a Compare button
+                 that cannot work. -->
+            <p class="v-unavailable">{whyNotKept(rev)}</p>
           {/if}
         </li>
       {/each}

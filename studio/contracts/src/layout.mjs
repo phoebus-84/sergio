@@ -175,8 +175,13 @@ export function projectKind(root, project) {
  * In a channel that is always an episode. In a film it is the shot, the scene
  * (`episode: "_"`) or the film itself (`series: "_"`).
  */
-export function unitLevel(root, { channel, series, episode }) {
-  if (projectKind(root, channel) !== "film") return "episode";
+export function unitLevel(root, ref) {
+  return unitLevelAs(projectKind(root, ref.channel), ref);
+}
+
+/** The same in a project whose kind is told already: nothing is read. */
+export function unitLevelAs(kind, { series, episode }) {
+  if (kind !== "film") return "episode";
   if (series === SELF) return "film";
   if (episode === SELF) return "scene";
   return "shot";
@@ -239,14 +244,18 @@ export class UnitNameError extends RangeError {
  * scene, so `(film, "_", shot)` is refused rather than guessed at.
  */
 export function episodePath(root, channel, series, episode) {
-  if (projectKind(root, channel) === "film") {
-    if (series === SELF) {
-      if (episode !== SELF) throw new UnitNameError("SHOT_OUTSIDE_SCENE", `A film's shot is inside a scene: ${channel}/_/${episode} names none`);
-      return channelPath(root, channel);
-    }
-    if (episode === SELF) return seriesPath(root, channel, series);
+  return episodePathAs(projectKind(root, channel), root, channel, series, episode);
+}
+
+/** The same in a project whose kind is told already: nothing is read. */
+export function episodePathAs(kind, root, channel, series, episode) {
+  const [outer, inner] = CONTAINERS[kind];
+  if (kind === "film" && series === SELF) {
+    if (episode !== SELF) throw new UnitNameError("SHOT_OUTSIDE_SCENE", `A film's shot is inside a scene: ${channel}/_/${episode} names none`);
+    return channelPath(root, channel);
   }
-  return join(episodesContainerPath(root, channel, series), episode);
+  const at = join(channelPath(root, channel), outer, series);
+  return kind === "film" && episode === SELF ? at : join(at, inner, episode);
 }
 
 /** `<root>/<film>` */

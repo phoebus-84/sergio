@@ -1,0 +1,183 @@
+/**
+ * TypeScript bindings generated from unit-space.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/unit-space.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+import type { UnitKey } from "./agent-session";
+import type { GatewayError } from "./gateway-error";
+
+export type SpaceKey = UnitKey;
+
+export type SpaceLevel = "episode" | "film" | "scene" | "shot" | "source";
+
+export interface Again {
+  possible: boolean;
+  /** How, and what it costs in money and time; or why it cannot. A sentence a person reads. */
+  how: string;
+}
+
+export interface KeptFile {
+  /** The unit whose file it is. */
+  unit: SpaceKey;
+  /** The file, in its unit. It may not be there any more. */
+  path: string;
+  count: number;
+  bytes: number;
+  /** When the one kept longest was kept: when the file stopped holding it, not when it was written. */
+  oldest: string;
+  newest: string;
+  /** Where its unit really is, when the unit is a link: the folder's path in the library, which can be another channel's; null when it is out of the library, where it is measured and never freed. Absent when the unit is at its address. */
+  folder?: string | null;
+  /** Present on a record whose history another guarantee reads (ADR-0095): none of its versions is ever freed. Only in `UnitSpace`: they are never among what goes. */
+  why?: "history";
+}
+
+export interface NotMeasured {
+  what: "cutPieces" | "levelFiles" | "otherCaches";
+  /** What it is. A sentence a person reads. */
+  why: string;
+}
+
+export interface Stray {
+  /** Whose folder it is in. */
+  what: "keptVersions" | "previews" | "mediaIndex";
+  /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
+  of: string;
+  /** The file, from there. */
+  path: string;
+}
+
+export interface UnitSpace {
+  unit: SpaceKey;
+  level: SpaceLevel;
+  /** All that is measured here together, which is not all the unit takes beside its files: `notMeasured` says what is left out, and is to be shown with it. The channel's index is counted whole for each of its episodes. */
+  bytes: number;
+  /** The earlier contents of the files, which undo, redo and restore put back. Bytes are the contents' sizes: a file system that shares blocks between copies may have less on disk. */
+  keptVersions: {
+    count: number;
+    bytes: number;
+    oldest: string | null;
+    /** The largest first. */
+    files: KeptFile[];
+    again: Again;
+  };
+  /** The frames an editor was shown of the units' cuts (`.cache/previews/`). */
+  previews: {
+    files: number;
+    bytes: number;
+    again: Again;
+  };
+  /** The index by which media are found by what they show (`.cache/media-index/`). */
+  mediaIndex: {
+    /** The channel or the film whose index it is: one, for all its units. */
+    of: string;
+    files: number;
+    bytes: number;
+    again: Again;
+  };
+  /** The whole lists of what the agent's turns touched and could not record (`journal/turns/`). Never freed. */
+  turnRecords: {
+    files: number;
+    bytes: number;
+    oldest: string | null;
+    again: Again;
+  };
+  /** What tools made and could not put in place (`.cache/recovered/`). Cleared by hand, never freed here. */
+  recovered: {
+    files: number;
+    bytes: number;
+    oldest: string | null;
+    again: Again;
+  };
+  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any. */
+  notMeasured: NotMeasured[];
+  /** What is in the folders measured and is not the engine's. */
+  strays: Stray[];
+}
+
+export interface SpaceFreeRequest {
+  /** True: say what the same request would drop, and change nothing. False, the drop itself, is the operator's alone, and cannot be undone. */
+  dryRun: boolean;
+  /** Only versions replaced more than this many days ago go. */
+  olderThanDays?: number;
+  /** Of each file, this many of the last replaced always stay, however old. */
+  keepLast?: number;
+  /** False: no kept version goes. */
+  keptVersions?: boolean;
+  /** True: every preview goes. */
+  previews?: boolean;
+  /** True: the channel's or the film's whole index goes, for all its units. */
+  mediaIndex?: boolean;
+}
+
+export interface Spared {
+  /** `last`: among the last of its file; `recent`: not replaced long enough ago; `history`: of a record whose history another guarantee reads, a reference picture's or a research source's, none of which ever goes; `held`: the bytes the file holds now; `approval`: a stage's review stands on it; `take`: a take does; `release`: a character's release does; `record`: another record of the channel or the film names it by its hash. The first that holds, in this order, is the one said. */
+  why: "last" | "recent" | "history" | "held" | "approval" | "take" | "release" | "record";
+  count: number;
+  bytes: number;
+}
+
+export interface Skipped {
+  what: "unit" | "keptVersions" | "mediaIndex";
+  unit?: SpaceKey;
+  path?: string;
+  /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here. */
+  why: "busy" | "failed" | "elsewhere";
+}
+
+export interface SpaceFreed {
+  unit: SpaceKey;
+  level: SpaceLevel;
+  dryRun: boolean;
+  /** What was asked, the defaults filled in. */
+  rule: {
+    olderThanDays: number;
+    keepLast: number;
+    keptVersions: boolean;
+    previews: boolean;
+    mediaIndex: boolean;
+  };
+  /** All that went, or would. */
+  bytes: number;
+  /** The versions that went, or would, file by file. */
+  keptVersions: {
+    count: number;
+    bytes: number;
+    /** The largest first. */
+    files: KeptFile[];
+    again: Again;
+  };
+  /** The versions that stay, by why. */
+  spared: Spared[];
+  /** In a dry run, which waits for nothing, only what is `elsewhere`. */
+  skipped: Skipped[];
+  /** Null when they were not asked to go. */
+  previews: {
+    files: number;
+    bytes: number;
+    again: Again;
+  } | null;
+  /** Null when it was not asked to go. */
+  mediaIndex: {
+    files: number;
+    bytes: number;
+    again: Again;
+  } | null;
+  /** That it cannot be undone. */
+  note: string;
+  /** The run's id, as the journal's `space-freed` line has it. Not of a dry run. */
+  run?: string;
+  /** True when the gateway stopped before all was gone through. Not of a dry run. */
+  stopped?: boolean;
+  /** Whether the journal has the line. False when nothing went, or when it could not be written: it is then written later. Not of a dry run. */
+  journaled?: boolean;
+  /** What is in the folders gone through and is not the engine's: left where it is. */
+  strays: Stray[];
+}
+
+export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE" | "UNIT_ELSEWHERE" | "LINK_NOT_TOLD";
+
+export type SpaceRefusal = GatewayError & {
+  error?: SpaceErrorCode;
+};

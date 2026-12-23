@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "turn-unrecorded" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "turn-unrecorded" | "space-freed" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -84,6 +84,41 @@ export interface TurnUnrecordedData {
   /** The file of the unit that has them all, by its path from the unit's folder (`journal/turns/<turn>.json`); absent when it could not be written. */
   list?: string;
   origin: Origin;
+}
+
+export interface FreedFiles {
+  files: number;
+  bytes: number;
+}
+
+export interface SpaceFreedData {
+  /** Only a person frees space. */
+  origin: "human";
+  /** The run's id, which the record of each version it dropped has too. */
+  run: string;
+  /** Which kept versions went: those replaced more than `olderThanDays` days before, but never the last `keepLast` of a file. Absent when none were asked to go. */
+  rule?: {
+    olderThanDays: number;
+    keepLast: number;
+  };
+  /** How many versions went, of how many files, and their bytes. */
+  keptVersions?: {
+    count: number;
+    files: number;
+    bytes: number;
+  };
+  /** The frames an editor was shown that went; absent when they were not asked to. */
+  previews?: FreedFiles;
+  /** The channel's or the film's index of what its media show; absent when it was not asked to go. */
+  mediaIndex?: FreedFiles;
+  /** All that went. */
+  bytes: number;
+  /** The run did not go through all it was asked: it was `stopped` with the gateway, or was `interrupted` (killed, or it broke, as when a disk does not answer). The counts are of what did go. Absent when it went through. */
+  partial?: "stopped" | "interrupted";
+  /** What the run asked to be removed, by its path in the library, and could not confirm, since a disk did not answer or the gateway stopped: it may go all the same, and is in none of the counts. A kept version's own record says that it was dropped once it is gone. Absent when there is none. */
+  unconfirmed?: string;
+  /** That it cannot be undone, in a sentence a person reads. */
+  note: string;
 }
 
 export interface ToolRunData {

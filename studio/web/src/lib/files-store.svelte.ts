@@ -42,7 +42,10 @@ export interface RevisionMeta {
   createdAt: string;
   size: number;
   revision: string;
+  /** Whether its bytes are still kept. */
   contentAvailable: boolean;
+  /** When a person freed its space (ADR-0094). */
+  droppedAt?: string;
   reason: "edit" | "restore" | "delete";
 }
 

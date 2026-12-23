@@ -314,6 +314,10 @@ const strudel = (dir: (s: Studio) => string) => (s: Studio) => s.put(dir(s), "mu
 interface Quiet { unit?: Ref; first?: (s: Studio) => unknown; ask: (s: Studio) => Promise<unknown>; needs?: boolean }
 const QUIET: Record<string, Quiet> = {
   "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/space/free": {
+    first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", `${CHANNELS}/files`, { path: "script.md", content }); s.put(s.episode, ".cache/previews/frame-000001-r1.jpg", "x"); },
+    ask: (s) => s.ask("person", "POST", `${CHANNELS}/space/free`, { dryRun: false, previews: true }),
+  },
   "POST /api/channels": { ask: (s) => s.ask("person", "POST", "/api/channels", { slug: "another", title: "Another" }) },
   "POST /api/channels/:channel/series": { first: (s) => writeFileSync(join(s.root, "lessons", "channel.json"), "{}"), ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series", { slug: "biology", title: "Biology" }) },
   "POST /api/channels/:channel/series/:series/episodes": { ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/episodes", { title: "Waves" }) },

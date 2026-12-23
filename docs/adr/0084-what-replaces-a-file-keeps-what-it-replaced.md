@@ -9,7 +9,8 @@ is kept, and how a restore is written) and
 line says, and what it offers to undo). Builds on
 [ADR-0077](0077-one-file-one-key.md) (a file's one key and store). Extended by
 [ADR-0090](0090-what-the-agent-writes-by-itself-is-in-the-history.md): what the agent
-writes by itself in a turn is in the history too.
+writes by itself in a turn is in the history too. What to prune of what is kept is
+settled by [ADR-0094](0094-a-person-frees-the-space-of-what-is-kept.md).
 
 ## Context
 

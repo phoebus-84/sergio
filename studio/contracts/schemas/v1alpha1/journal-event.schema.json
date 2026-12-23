@@ -47,6 +47,7 @@
         "unit-created",
         "tool-run",
         "turn-unrecorded",
+        "space-freed",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -171,6 +172,53 @@
       "if": { "properties": { "scope": { "const": "touched" } }, "required": ["scope"] },
       "then": { "properties": { "count": true }, "required": ["count"] }
     },
+    "FreedFiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "bytes"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SpaceFreedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "run", "bytes", "note"],
+      "description": "`space-freed` (ADR-0094): a person freed space of the unit and of the units below it (`POST {unit}/space/free`): earlier contents the engine kept were dropped, and, when asked, what it can make again. One line a run, in the journal of the unit asked, whichever units the files are in. Nothing puts it back.",
+      "properties": {
+        "origin": { "const": "human", "description": "Only a person frees space." },
+        "run": { "type": "string", "pattern": "^space_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "The run's id, which the record of each version it dropped has too." },
+        "rule": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["olderThanDays", "keepLast"],
+          "description": "Which kept versions went: those replaced more than `olderThanDays` days before, but never the last `keepLast` of a file. Absent when none were asked to go.",
+          "properties": {
+            "olderThanDays": { "type": "integer", "minimum": 1 },
+            "keepLast": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "keptVersions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "files", "bytes"],
+          "description": "How many versions went, of how many files, and their bytes.",
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "files": { "type": "integer", "minimum": 0 },
+            "bytes": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "previews": { "$ref": "#/$defs/FreedFiles", "description": "The frames an editor was shown that went; absent when they were not asked to." },
+        "mediaIndex": { "$ref": "#/$defs/FreedFiles", "description": "The channel's or the film's index of what its media show; absent when it was not asked to go." },
+        "bytes": { "type": "integer", "minimum": 0, "description": "All that went." },
+        "partial": { "enum": ["stopped", "interrupted"], "description": "The run did not go through all it was asked: it was `stopped` with the gateway, or was `interrupted` (killed, or it broke, as when a disk does not answer). The counts are of what did go. Absent when it went through." },
+        "unconfirmed": { "type": "string", "minLength": 1, "description": "What the run asked to be removed, by its path in the library, and could not confirm, since a disk did not answer or the gateway stopped: it may go all the same, and is in none of the counts. A kept version's own record says that it was dropped once it is gone. Absent when there is none." },
+        "note": { "type": "string", "minLength": 1, "description": "That it cannot be undone, in a sentence a person reads." }
+      },
+      "dependentRequired": { "rule": ["keptVersions"], "keptVersions": ["rule"] }
+    },
     "ToolRunData": {
       "type": "object",
       "additionalProperties": false,
@@ -214,7 +262,8 @@
         { "if": { "properties": { "type": { "const": "unit-created" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/UnitCreatedData" } } } },
         { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
-        { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } }
+        { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
+        { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } }
       ],
       "properties": {
         "apiVersion": {

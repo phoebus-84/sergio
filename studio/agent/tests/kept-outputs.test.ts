@@ -22,6 +22,7 @@ import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
 import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
+import { UNIT_SPACE_TOOLS, validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
@@ -498,17 +499,44 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect([ids[0] === ids[1], ids[2] === ids[3], ids[0] === ids[2], Boolean(ids[0])]).toEqual([true, true, false, true]);
   });
 
-  it("pva_kept_versions says what a unit keeps, per file, and removes nothing", async () => {
+  it("pva_kept_versions says what a unit takes, per file, and pva_plan_free_space what a person would drop; neither removes any", async () => {
     const { ref, dir } = unitFor("episode");
     const none = await run("pva_kept_versions", { ...ref });
-    expect([none.said, none.result.details]).toEqual([expect.stringMatching(/keeps no earlier version/), { count: 0, bytes: 0, files: [], recovered: { count: 0, bytes: 0, oldest: null } }]);
+    expect(none.said).toMatch(/keeps no earlier version/);
+    expect(none.result.details).toMatchObject({ level: "episode", keptVersions: { count: 0, bytes: 0, files: [], oldest: null }, recovered: { files: 0, bytes: 0, oldest: null } });
     for (const prompt of ["one", "two", "three"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
     const kept = await run("pva_kept_versions", { ...ref });
-    expect(kept.result.details).toMatchObject({ count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) });
-    expect(kept.said).toMatch(/keeps 4 versions of 2 files/);
+    expect(kept.result.details).toMatchObject({ keptVersions: { count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) } });
+    expect(kept.said).toMatch(/keeps 4 versions of 2 files.*Not counted here:.*channel's and the series' own files/s);
     expect((await run("pva_kept_versions", { ...ref })).result.details).toEqual(kept.result.details);
+    const plan = await run("pva_plan_free_space", { ...ref, keepLast: 1, previews: true }, "agent");
+    expect(plan.said).toMatch(/Nothing was dropped.*2 stay .*among the last.*2 stay .*too recently.*Only a person frees space/s);
+    expect(plan.result.details).toMatchObject({ dryRun: true, bytes: 0, spared: [{ why: "last", count: 2 }, { why: "recent", count: 2 }], previews: { files: 0 } });
+    const held = { pva_kept_versions: kept, pva_plan_free_space: plan };
+    for (const [tool, definition] of Object.entries(UNIT_SPACE_TOOLS)) expect(validateUnitSpace(definition, held[tool as keyof typeof held].result.details)).toEqual([]);
     expect(readdirSync(join(dir, ".revisions/assets/images/s1.jpg"))).toHaveLength(4);
   });
+
+  it("a hostile manifest, whose aliases multiply, is refused, and holds the plan no longer than a plain one of its size", async () => {
+    const { ref, dir } = unitFor("episode");
+    for (const prompt of ["one", "two"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
+    // Old enough to be asked about: the records are read then.
+    const later = Date.now() + 40 * 24 * 60 * 60 * 1000;
+    const timed = async (text: string) => {
+      put(dir, "character.yaml", text);
+      const from = performance.now();
+      vi.spyOn(Date, "now").mockReturnValue(later);
+      try { return { ran: await run("pva_plan_free_space", { ...ref, keepLast: 1 }, "agent"), took: performance.now() - from }; } finally { vi.mocked(Date.now).mockRestore(); }
+    };
+    await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "three" });
+    const many = 700;
+    const plain = `forms:\n${Array.from({ length: many }, (_, i) => ` - { id: f${i} }\n`).join("")}`;
+    await timed(plain);
+    const quiet = Math.max(...[await timed(plain), await timed(plain), await timed(plain)].map(({ ran, took }) => { expect(ran.result.isError, ran.said).toBe(false); return took; }));
+    const hostile = await timed(`forms: [&f { releases: [&r { path: a/b }${", *r".repeat(many)}] }${", *f".repeat(many)}]`);
+    expect([hostile.ran.result.isError, hostile.ran.said]).toEqual([true, expect.stringMatching(/character\.yaml cannot be read/)]);
+    expect(hostile.took).toBeLessThan(10 * quiet);
+  }, 120_000);
 
   /** Hold what the network answers at an address until it is let go. */
   function holdAt(address: string) {
@@ -567,7 +595,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       expect(madeBy(dir, made.id)).toEqual([]);
       // It is told to a person who asks what the unit keeps, so that they can clear it.
       const told = await run("pva_kept_versions", { ...ref });
-      expect(told.result.details).toMatchObject({ count: 0, recovered: { count: 2, bytes: expect.any(Number), oldest: expect.any(String) } });
+      expect(told.result.details).toMatchObject({ keptVersions: { count: 0 }, recovered: { files: 2, bytes: expect.any(Number), oldest: expect.any(String) } });
       expect(told.said).toMatch(/2 files .* could not be put in place.*\.cache\/recovered/);
     } finally { held.back(); }
   }, 60_000);
