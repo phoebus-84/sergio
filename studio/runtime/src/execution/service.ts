@@ -350,7 +350,7 @@ export class ExecutionService {
       report.stateReason = `"${stage.definition.id}" ${
         review.state === "requested" ? "is awaiting review"
           : review.state === "rejected" ? `was sent back: ${review.note ?? "no note given"}`
-          : review.reason}`;
+          : review.reason}. What the files show of the later stages stands: the later stages are not held for it, nor are the tools that build and render`;
       waiting.add(stage.definition.id);
     }
     for (const report of reports) {
@@ -1995,6 +1995,8 @@ export class ExecutionService {
           `the status or the takes' listing gives for "${stageId}". Nothing was recorded`,
       });
     }
+    // A note of nothing but spaces says nothing: a rejection with one has none.
+    const note = input.note?.trim() || undefined;
     const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
@@ -2071,6 +2073,12 @@ export class ExecutionService {
     // rather than as held, and asked again under it.
     const first = await read();
     if ("answer" in first) return first.answer;
+    if (input.sayWhat && origin === "human" && decision !== "requested" && input.reviewOf === undefined) {
+      return err({
+        code: "INPUT_INVALID",
+        message: `reviewOf is required: send the one the status or the takes' listing gave for "${stageId}", so that the decision is about what was seen. Nothing was recorded`,
+      });
+    }
 
     // Under the stage's own lock, so a decision cannot interleave with a
     // re-run of the stage it is about. A live lease means the stage is
@@ -2153,7 +2161,7 @@ export class ExecutionService {
           // Signed with the decision (avg-qr4.3 final review), so the receipt
           // cannot be carried into a sibling episode that shares its plan.
           episode: episodeSlug(ref),
-          ...(input.note !== undefined ? { note: input.note } : {}),
+          ...(note !== undefined ? { note } : {}),
           // A decision says what it was about, or that its caller said
           // nothing (#215); signed with it. A request decides nothing.
           ...(decision !== "requested" ? { reviewOf: input.reviewOf ?? null } : {}),

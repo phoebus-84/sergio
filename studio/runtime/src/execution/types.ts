@@ -136,6 +136,12 @@ export type Principal = "operator" | "agent";
 
 export interface ReviewInput {
   /**
+   * A person's decision must name what it is about (`reviewOf`): asked by the
+   * gateway's routes, whose client was shown it (ADR-0099). Without it here,
+   * a decision with none is recorded as made without one (`vpr`).
+   */
+  sayWhat?: boolean;
+  /**
    * `requested` always writes a request, for any principal and any review
    * level (avg-qr4.3 final review, M1): `pva_request_approval` sent
    * `approved`, so on a `review: skill` stage an agent "asking" granted.

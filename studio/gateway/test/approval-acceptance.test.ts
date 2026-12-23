@@ -148,7 +148,9 @@ describe("the approval acceptance line", () => {
 
     // 4. The operator's Bearer header authenticates as `operator`, so this
     // decision is signed and actually granted.
-    const approved = await post("/stages/script/approve", operatorKey);
+    const seen = (await app.inject({ url: `${BASE}/status`, headers: { authorization: `Bearer ${operatorKey}` } })).json().data.stages
+      .find((stage: { stageId: string }) => stage.stageId === "script");
+    const approved = await post("/stages/script/approve", operatorKey, { reviewOf: seen.reviewOf });
     expect(approved.outcome.status).toBe("approved");
 
     // 5. `art-direction` is no longer blocked by `script`'s review — only by

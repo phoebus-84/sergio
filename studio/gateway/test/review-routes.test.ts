@@ -122,6 +122,12 @@ async function toAwaitingReview(app: ReturnType<typeof Fastify>, dir: string) {
   }
 }
 
+/** What the operator is shown to decide on (#215): the stage's reviewOf, from the status. */
+const shown = async (app: { inject: (ask: { url: string; headers: Record<string, string> }) => PromiseLike<{ json(): unknown }> }): Promise<string> => {
+  const { data } = (await app.inject({ url: `${BASE}/status`, headers: { "x-test-principal": "operator" } })).json() as { data: { stages: { stageId: string; reviewOf?: string }[] } };
+  return data.stages.find(({ stageId }) => stageId === STAGE)!.reviewOf!;
+};
+
 describe("POST /stages/:stage/approve", () => {
   it("approve with the operator credential writes a signed grant", async () => {
     const { app, dir } = await appWithEpisode();
@@ -129,7 +135,7 @@ describe("POST /stages/:stage/approve", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/approve`,
-      headers: { "x-test-principal": "operator" }, payload: {},
+      headers: { "x-test-principal": "operator" }, payload: { reviewOf: await shown(app) },
     });
     await app.close();
 
@@ -183,7 +189,7 @@ describe("POST /stages/:stage/approve body", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/approve`,
-      headers: { "x-test-principal": "operator" }, payload: { note: "the palette works" },
+      headers: { "x-test-principal": "operator" }, payload: { note: "the palette works", reviewOf: await shown(app) },
     });
     await app.close();
 
@@ -230,7 +236,7 @@ describe("POST /stages/:stage/reject", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/reject`,
-      headers: { "x-test-principal": "operator" }, payload: { note: "no" },
+      headers: { "x-test-principal": "operator" }, payload: { note: "no", reviewOf: await shown(app) },
     });
     await app.close();
 

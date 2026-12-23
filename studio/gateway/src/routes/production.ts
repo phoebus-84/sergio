@@ -150,7 +150,7 @@ const REVIEW_OF_BODY = {
   description:
     "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it, " +
     "of the form <attempt>:<64 hex digits>; another form is 400. " +
-    "Without it, the decision is made on the files as they are when it arrives, and its record says so.",
+    "Required of a person's decision (400 VALIDATION without it): it is about what they were shown.",
 } as const;
 
 /**
@@ -776,6 +776,7 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: asking ? "requested" : "approved",
+      sayWhat: true,
       principal: request.principal ?? "agent",
       ...(note !== undefined ? { note } : {}),
       ...(reviewOf !== undefined ? { reviewOf } : {}),
@@ -811,7 +812,7 @@ export function registerProductionRoutes(
         type: "object",
         required: ["note"],
         properties: {
-          note: { type: "string", minLength: 1 },
+          note: { type: "string", minLength: 1, pattern: "\\S", description: "What is to be put right; one of spaces alone is none." },
           reviewOf: REVIEW_OF_BODY,
         },
       },
@@ -822,7 +823,7 @@ export function registerProductionRoutes(
     const { note, reviewOf } = request.body as { note: string; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
-      decision: "rejected", principal: request.principal ?? "agent", note,
+      decision: "rejected", principal: request.principal ?? "agent", note, sayWhat: true,
       ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
     return decided(reply, stageId, reviewOf, outcome);

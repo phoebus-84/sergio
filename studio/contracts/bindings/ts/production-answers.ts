@@ -74,6 +74,7 @@ export interface StageStatusReport {
     /** The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's. */
     leaseId?: string;
   };
+  /** Whether what the stage is built on is done and accepted. On a stage that follows the unit's files, false beside `completed` does not hold it: its files are there, and the spec under it is not accepted (ADR-0099). */
   dependenciesMet: boolean;
   state: StageState;
   /** Why the stage is in its state, a sentence to show; absent when there is nothing to say. */

@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editSpec, specEpisode } from "@studio/episode/testing";
@@ -58,6 +58,8 @@ async function studio() {
     expect(validateProductionAnswer("StatusAnswer", body)).toEqual([]);
     return Object.fromEntries(body.data.stages.map((s: Stage) => [s.stageId, s]));
   };
+  /** What the status gives a person to decide on. */
+  const shown = async () => (await stages()).spec!.review!.reviewOf;
   const reviews = () => (parseJournal(readFileSync(join(episode, JOURNAL_RELATIVE_PATH), "utf-8")) as { type: string; data: Record<string, unknown> }[])
     .filter(({ type }) => type.startsWith("approval-"));
   const heard = async (type: string, holds: (data: Record<string, unknown>) => boolean = () => true) => {
@@ -68,7 +70,7 @@ async function studio() {
     }
     throw new Error(`no ${type} among ${said.map((event) => event.type).join(", ")}`);
   };
-  return { root, episode, ask, stages, reviews, heard, said };
+  return { root, episode, ask, stages, shown, reviews, heard, said };
 }
 
 describe("a person decides on an episode's spec", () => {
@@ -113,7 +115,7 @@ describe("a person decides on an episode's spec", () => {
   it("no longer holds once the spec changes: by a code, and on the event stream; and again when it is put back", async () => {
     const s = await studio();
     const text = readFileSync(join(s.episode, "episode-spec.json"), "utf-8");
-    await s.ask("person", "POST", "/stages/spec/approve", {});
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
     await s.heard("review.answered");
     editSpec(s.episode, (spec) => { spec.revision = 7; });
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", stateReasonCode: "review", review: { state: "changed", decision: "approved" } });
@@ -125,7 +127,7 @@ describe("a person decides on an episode's spec", () => {
 
   it("does not hold a spec sent back once it was changed: it waits to be read again", async () => {
     const s = await studio();
-    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter." });
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() });
     editSpec(s.episode, (spec) => { spec.revision = 7; });
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "changed", decision: "rejected", note: "Shorter." } });
   });
@@ -133,9 +135,49 @@ describe("a person decides on an episode's spec", () => {
   it("is not made on a spec that is not finished", async () => {
     const s = await studio();
     writeFileSync(join(s.episode, "episode-spec.json"), readFileSync(join(s.episode, "episode-spec.json"), "utf-8").replace(/"revision": \d+/, '"revision": 1, "title": "__FILL__"'));
-    const answer = await s.ask("person", "POST", "/stages/spec/approve", {});
+    const answer = await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
     expect(answer.body.outcome).toMatchObject({ status: "blocked", reason: expect.stringContaining("placeholder") });
     expect(s.reviews()).toEqual([]);
+  });
+});
+
+describe("what a person's decision says", () => {
+  it("names what they saw, and why it is sent back: one that does not is refused, and nothing recorded", async () => {
+    const s = await studio();
+    const { reviewOf } = (await s.stages()).spec!.review!;
+    expect(await s.ask("person", "POST", "/stages/spec/approve", {})).toMatchObject({ status: 400, body: { error: "VALIDATION", message: expect.stringContaining("reviewOf") } });
+    expect(await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter." })).toMatchObject({ status: 400, body: { error: "VALIDATION" } });
+    expect(await s.ask("person", "POST", "/stages/spec/reject", { note: " \n ", reviewOf })).toMatchObject({ status: 400 });
+    expect(s.reviews()).toEqual([]);
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "  Shorter. ", reviewOf });
+    expect(s.reviews()).toMatchObject([{ data: { note: "Shorter." } }]);
+  });
+
+  it("does not hold what comes after, and the status says so in its words", async () => {
+    const s = await studio();
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: (await s.stages()).spec!.review!.reviewOf });
+    const { spec, pictures } = await s.stages();
+    expect([spec!.state, pictures!.state]).toEqual(["awaiting_review", "completed"]);
+    expect(spec!.stateReason).toContain("the later stages are not held for it");
+  });
+
+  it("can be made while a picture its episode pins cannot be read: that pin is said, and the rest is read", async () => {
+    const s = await studio();
+    const source = join(s.root, "sample/sources/far");
+    mkdirSync(join(source, "assets/images"), { recursive: true });
+    const picture = join(source, "assets/images/big.png");
+    writeFileSync(picture, "");
+    truncateSync(picture, 2 ** 31 + 4096);
+    mkdirSync(join(s.episode, "source/pins"), { recursive: true });
+    writeFileSync(join(s.episode, "source/pins/far.json"), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "SourcePin", id: "far", source: { kind: "channel-source", name: "far" }, usedBy: ["pictures"], pinnedAt: "2026-12-10T10:00:00.000Z",
+      files: { "assets/images/big.png": { hash: `sha256:${"a".repeat(64)}`, size: 2 ** 31 + 4096, mtimeMs: statSync(picture).mtimeMs } },
+    }));
+    const { spec, pictures } = await s.stages();
+    expect(spec!.state).toBe("completed");
+    expect(pictures).toMatchObject({ state: "failed", stateReason: expect.stringMatching(/pin "far".*big\.png cannot be read/) });
+    expect(pictures!.stateReason).not.toContain(s.root);
+    expect((await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: spec!.review!.reviewOf })).body.outcome.status).toBe("approved");
   });
 });
 
@@ -164,7 +206,7 @@ describe("the agent, by the same route", () => {
     expect((await s.ask("agent", "POST", "/stages/spec/approve", { request: true })).body.outcome.status).toBe("requested");
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "requested", origin: "agent" } });
     expect((await s.ask("agent", "POST", "/stages/spec/reject", { note: "Mine." })).body.outcome).toMatchObject({ status: "blocked", reasonCode: "operator" });
-    await s.ask("person", "POST", "/stages/spec/approve", {});
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
     expect((await s.ask("agent", "POST", "/stages/spec/approve", {})).body.outcome.status).toBe("approved");
     expect(s.reviews().map(({ type }) => type)).toEqual(["approval-requested", "approval-granted"]);
     expect((await s.stages()).spec!.review!.state).toBe("approved");
