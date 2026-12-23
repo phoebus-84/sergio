@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
-import { createFalClient, getProfile } from "../packages/fal-media/dist/index.js";
+import { createFalClient, getProfile, HttpDownloader } from "../packages/fal-media/dist/index.js";
 
 const episodeDir = resolve(process.argv[2] ?? "");
 if (!process.argv[2] || !existsSync(episodeDir)) {
@@ -69,10 +69,9 @@ for (const shot of plan.shots) {
 
   const output = result.outputs.find((item) => item.contentType.startsWith("video/")) ?? result.outputs[0];
   if (!output) throw new Error(`${shot.id}: MiniMax completed without video output`);
-  const response = await fetch(output.url);
-  if (!response.ok) throw new Error(`${shot.id}: output download failed (${response.status})`);
-  const data = Buffer.from(await response.arrayBuffer());
-  writeFileSync(outputPath, data);
+  // Over https and at a public address alone, up to the package's limit.
+  await new HttpDownloader().download(output.url, outputPath);
+  const data = readFileSync(outputPath);
   writeFileSync(provenancePath, `${JSON.stringify({
     version: 1,
     provider: "fal.ai",
