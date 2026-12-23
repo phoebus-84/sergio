@@ -258,7 +258,9 @@ those of the levels above it; of two with one id, the nearest.
   itself (a frame to animate, a picture to edit) all refuse it, by its record or
   by its bytes anywhere in the project. A declared job is tried at the files it
   will read; while the project keeps such a picture, one that runs on this
-  machine must name all it reads in its `inputs`. It may guide a picture's style or
+  machine must name all it reads in its `inputs`. None of this holds a shell,
+  which Claude Code and Codex have by default and a job's command run here is:
+  a shell can read any file of the library. It may guide a picture's style or
   subject, and that picture's record says which it was and which level has it.
   Name it by its id in `referenceIds`: the unit's own, or its series' or
   channel's, in a film its scene's or the film's, with no copy made. (A rig
@@ -537,7 +539,8 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,
   and runs only when called again with `approvedLocalShell: true` after the
-  operator saw the declaration. The studio's declarations need no approval.
+  operator saw the declaration. That word is the agent's: nothing checks that it
+  asked. The studio's declarations need no approval.
 - **The choice.** `executor`, else `executors.<job name>`, then
   `executors.<role>` in the settings. With none the tool runs nothing and
   returns the plan: time and cost per executor from

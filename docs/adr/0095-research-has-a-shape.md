@@ -168,11 +168,14 @@ model, not a guard. A gateway that should have neither names its own list.
 - A door reads the project's records once for all it does. 500 clips brought in against 300
   records take 0.1 s, a fifth of the clips being the size of a record and so read; read per
   file they would take 6.7 s.
-- **This is a door, not a sandbox.** It stands around the studio's own tools. What a file a tool
+- **This is a door, not a sandbox.** It holds Sergio's tools and the gateway's routes. **It does
+  not hold a shell**: an agent that has one can read any file of the library, a reference still
+  included. Claude Code and Codex have one by default, and a kit job's command run on this machine
+  is one. What a file a tool
   reads names in its turn (a Blender script, a configuration a job is sent) is not looked into,
   but for a list of files. Nor is a path written inside a job's own command or its kit's script,
-  which here has the whole disk: the operator is shown a library's declaration, and approves it,
-  before any of it runs on this machine (ADR-0060).
+  which here has the whole disk. `approvedLocalShell`, without which a library's job does not run
+  here (ADR-0060), is the agent's word that it asked the operator: nothing checks it.
 - **The host's own tools do not pass the door.** Claude Code, Codex and Pi have a write, an edit
   and a shell of their own. With them an agent can copy a picture, forge a record or delete one.
   Where the host asks first, its write and its edit are refused research's records, sources' and
@@ -192,8 +195,17 @@ model, not a guard. A gateway that should have neither names its own list.
 - One broken record stops a project's pictures until it is mended. That is the price of the rule.
 - A voice given a text with a citation in it reads it: the skills keep them out of spoken words.
 
-**Not there yet:**
+**Left open:**
 
+- **A person's own approval of a library job's shell.** Today it is a word in the agent's call.
+  Holding it to a person, by the operator's signature on the declaration's hash, is a step of its
+  own.
+- **A job's files are tried by their path, and opened again later by the run.** An input replaced
+  in between is not tried again. It takes a write at that moment, by a shell or through the
+  gateway with its token.
+- **Another project's still, named by an absolute glob that a job's command expands**, passes when
+  the job's own channel or film keeps no reference: only its own project is asked whether what it
+  reads must be known.
 - **A record kept at a channel's or a series' own level is in no history.** Those folders are no
   unit and have no journal, so what a record replaced is kept in `.revisions/` and can be put back
   by its level's file routes, while the History of the application says nothing of it. An episode's

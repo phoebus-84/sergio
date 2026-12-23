@@ -201,7 +201,8 @@ There is one path per kind of work:
 - A param's value is never pasted into a command, and every param has a type checked before anything starts,
   because bash still evaluates the text of an array index in arithmetic. A job's name runs the studio's job when
   there is one; a library job of the same name runs only by its path. A library job's shell that would run on
-  this machine runs only with the operator's explicit approval (`approvedLocalShell`).
+  this machine runs only when the call says the operator approved it (`approvedLocalShell`): the agent's
+  word, which nothing checks.
 
 The studio runs on several PCs (a laptop, a desktop, a home server), each with its own hardware, machines
 file and keys. Nothing about "this PC" is assumed in code: `local` is whatever machine the studio runs on,

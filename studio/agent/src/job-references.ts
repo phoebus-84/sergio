@@ -16,8 +16,9 @@
 // is no list of jobs let through: a declaration says it by naming its inputs.
 //
 // A command that opens a path written in its own declaration, or in the
-// kit's script, is not seen: the operator reads a library's declaration
-// before any of it runs here (approvedLocalShell).
+// kit's script, is not seen: a command run here is a shell, and no shell is
+// held. approvedLocalShell is the agent's word that it asked the operator;
+// nothing checks it.
 // ---------------------------------------------------------------------------
 
 import { existsSync, realpathSync } from "node:fs";
@@ -89,7 +90,7 @@ export function jobReferences(root: string, { job, kit, units }: PreparedBatch, 
         const said = why(unit);
         if (said) {
           throw new Error(`${job.name}, unit ${unit.id}: it runs on this machine and ${said}, so what it reads ${UNRESOLVED}, and ${projects.join(", ")} keeps pictures as references only. ` +
-            `Name what it reads in the declaration's \`inputs\` (a text that is no file can be an enum or a number), or run it on another machine, which has only the files it is sent. ${AFTER}`);
+            `Name what it reads in the declaration's \`inputs\`; for a text that is no file, a title, put it in a file of the unit and name that file in the declaration's \`inputs\` (or make it an enum or a number). Or run it on another machine, which has only the files it is sent. ${AFTER}`);
         }
         // The final step reads the folder its results land in, when it says so.
         if (job.final && placeholdersIn(job.final.command).includes("output") && existsSync(unit.outputDir)) {

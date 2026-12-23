@@ -127,6 +127,7 @@ describe("a job's files, tried before it starts", () => {
       expect(started, name).toBe(0);
       expect(said).toMatch(why);
       expect(said).toContain(UNRESOLVED);
+      expect(said).toMatch(/put (it|a text) in a file of the unit and name that file in the declaration's `inputs`/);
     }
     // A text in an input that is only left out is no input; one that names a second place beside it is not only that input.
     job("skips", ["clean/**", "!{{still}}"]);
