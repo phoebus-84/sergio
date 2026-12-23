@@ -84,8 +84,11 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   placed for a person's request by a writer that names nobody, as a stage's performers do, is the
   person's: the ledger says who asked.
   Whose a placed file is: the origin its writer names, always; else who asked for the request it is
-  made in, by that request's own asynchronous context; else, outside any request (a job, a kit, the
-  command line), `agent`, never `human`.
+  made in, by that request's own asynchronous context; else `agent`, never `human`: with no request
+  it is the agent's own process, where that is true. Nothing on the command line performs a stage now
+  (`vpr run` only claims one, `vpr rerun` has no dispatcher). If it ever does, it names the origin,
+  from the credential it already resolves (`studio/runtime/src/cli.ts`), and `service.rerun` would
+  need a principal.
 - **A writer that cannot report claims nothing**, and what is last changed while it runs is
   said with `origin: "unknown"`: it may be the writer's or the agent's. When a file that is gone went
   is told by the folder it was in. There is one:
