@@ -53,7 +53,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
   API_KEY_ENV, ATLAS_TARGET_SIZES, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
-  MESH_TEXTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
+  MESH_TEXTURES, POSED_PICTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
   placed, posedFrame, posedImages2SplatsBody, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
@@ -81,7 +81,7 @@ export const LOCATION_SETS_TOOL = "pva_location_sets";
 export const ATLAS_SETTINGS_RELATIVE = join(".render", "worldlabs-atlas.json");
 export const ATLAS_PROVIDER = "worldlabs-atlas";
 /** Atlas's own limits: 1 to 64 pictures in a posing; about 1,500 target cameras in a render with eight context frames, refused there when too many. */
-export const LOCATION_LIMITS = { pictures: 64, views: 1500 } as const;
+export const LOCATION_LIMITS = { pictures: POSED_PICTURES.max, views: 1500 } as const;
 export const SPLAT_QUALITIES = ["draft", "refined"] as const;
 export type SplatQuality = (typeof SPLAT_QUALITIES)[number];
 export const VIEW_PATHS = ["orbit", "push", "cameras"] as const;
