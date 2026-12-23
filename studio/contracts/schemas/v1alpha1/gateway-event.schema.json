@@ -274,7 +274,14 @@
           "minLength": 1,
           "description": "What was made, as the library names it: `channel`, `channel/series`, or an episode's key, `channel/series/episode`."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "episode" } } },
+          "then": { "required": ["episode"], "properties": { "series": { "type": "string" }, "episode": { "type": "string" } } },
+          "else": { "not": { "required": ["episode"] } }
+        }
+      ]
     },
     "ArtifactWrittenData": {
       "type": "object",
