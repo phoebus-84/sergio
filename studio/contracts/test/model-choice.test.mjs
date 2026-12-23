@@ -100,11 +100,11 @@ test("a unit's file says a model by role; what in it is not one is said, each", 
   assert.match(modelsIn({ models: ["a"] }).problems[0].message, /models is a map/);
 });
 
-test("what is not known of the unit's pipeline is said where the default is taken, or nothing is", () => {
+test("what of the unit counted for nothing is said beside what is taken, or that nothing is", () => {
   const note = 'there is no pipeline "gone"';
   const asked = (choices) => chooseModel({ role: ROLE, choices, models: MODELS, note });
   assert.equal(asked([said("default", "fal:one@v1")]).binding.note, note);
   assert.deepEqual(validateModelProfile("ModelBinding", asked([said("default", "fal:one@v1")]).binding), []);
-  assert.equal(asked([said("unit", "fal:one@v1", { from: "f" })]).binding.note, undefined);
+  assert.equal(asked([said("unit", "fal:one@v1", { from: "f" })]).binding.note, note);
   assert.match(asked([]).refused.reason, /no model is chosen for [a-z-]+ \(there is no pipeline "gone"\)/);
 });

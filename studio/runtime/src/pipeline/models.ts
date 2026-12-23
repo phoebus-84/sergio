@@ -102,10 +102,13 @@ export function unitFolders(libraryRoot: string, { channel, series, episode }: M
 /** What a declaration says for one kind of work: a model, or why it cannot be told. */
 function saidIn({ models, problems }: Declared, role: string, rule: SaidModel["rule"], from: string): SaidModel[] {
   if (models[role] !== undefined) return [{ rule, from, model: models[role] }];
-  // A name that is no kind of work may be this one misspelt: when it is like it, or like none.
-  const problem = problems.find((p) => p.role === role) ?? problems.find((p) => p.role === null || (p.mayBe && (p.mayBe.length === 0 || p.mayBe.includes(role))));
+  // A name that is no kind of work may be this one misspelt, when it is like it.
+  const problem = problems.find((p) => p.role === role) ?? problems.find((p) => p.role === null || p.mayBe?.includes(role));
   return problem ? [{ rule, from, problem: problem.message }] : [];
 }
+
+/** The names a declaration gives that are like no kind of work: they stop none, and are said beside what is taken past them. */
+const strangers = ({ problems }: Declared, from: string): string[] => problems.filter((p) => p.mayBe?.length === 0).map((p) => `${from}: ${p.message}`);
 
 interface Manifest { models: Declared; parent?: string }
 
@@ -164,14 +167,18 @@ function manifests(folders: readonly string[], named: (file: string) => string):
  * one the library declares for it) and those it extends. `builtin` is the
  * folder of the studio's own pipelines. `older` reads what a series' or a
  * channel's file says under a key from before `models`, when it says no model
- * for this work there. `note`: that the unit's pipeline is not there, or is no
- * pipeline's name, and so says nothing: no work is stopped for it.
+ * for this work there. `note`: what was passed over before the first of them,
+ * and stops no work: a name that is like no kind of work, a pipeline that is
+ * not there or is no pipeline's name.
  */
 export function modelsSaidFor(
   libraryRoot: string, unit: ModelUnit, role: string,
   { builtin, older, pipeline }: { builtin?: string; pipeline?: string; older?: (doc: Record<string, unknown>, file: string) => SaidModel | null } = {},
 ): { said: SaidModel[]; note?: string } {
   const said: SaidModel[] = [];
+  const notes: string[] = [];
+  const unknown = (what: string) => `${what}: the models it may say are not known`;
+  const answer = () => ({ said, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) });
   const own = unit.series !== undefined && unit.episode !== undefined && unit.episode !== SELF ? episodePath(libraryRoot, unit.channel, unit.series, unit.episode) : null;
   for (const dir of unitFolders(libraryRoot, unit)) {
     const absolute = path.join(dir, PIPELINE_FILE);
@@ -179,19 +186,20 @@ export function modelsSaidFor(
     const raw = textAt(absolute, file);
     if (raw === null) continue;
     const read = typeof raw === "string" ? parsed(raw, file) : raw;
-    const here = saidIn(modelsOf(read), role, "unit", file);
+    const declared = modelsOf(read);
+    const here = saidIn(declared, role, "unit", file);
     const before = here.length === 0 && dir !== own && "doc" in read && read.doc ? older?.(read.doc, file) : null;
     said.push(...here, ...(before ? [before] : []));
+    if (said.length === 0) notes.push(...strangers(declared, file));
   }
   // The unit's own goes before its pipeline's: the manifests are read only when it says none.
-  if (said.length > 0) return { said };
-  let note: string | undefined;
+  if (said.length > 0) return answer();
   let name = pipeline;
   try {
     name ??= unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
   } catch (e) {
     // Its own sentence, which names the file by its place in the library.
-    note = e instanceof PipelineDeclarationError ? e.message : "the unit's pipeline cannot be told";
+    notes.push(unknown(e instanceof PipelineDeclarationError ? e.message : "the unit's pipeline cannot be told"));
   }
   if (name !== undefined) {
     const named = (file: string) => { const inside = path.relative(path.resolve(libraryRoot), file); return inside.startsWith("..") ? path.basename(file) : inside.split(path.sep).join("/"); };
@@ -204,8 +212,9 @@ export function modelsSaidFor(
       seen.add(at);
       const manifest = all.get(at);
       if (manifest) said.push(...saidIn(manifest.models, role, "pipeline", at));
-      else note = `there is no pipeline "${at}"${under ? `, which ${under} extends` : ""}`;
+      if (said.length > 0) continue;
+      notes.push(...(manifest ? strangers(manifest.models, at) : [unknown(`there is no pipeline "${at}"${under ? `, which ${under} extends` : ""}`)]));
     }
   }
-  return { said, ...(note !== undefined ? { note: `${note}: the models it may say are not known` } : {}) };
+  return answer();
 }

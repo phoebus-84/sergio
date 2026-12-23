@@ -54,8 +54,10 @@ and may pay, a model nobody chose:
   that pipeline. When its text does not say which pipeline it is, it may be any, and
   whatever the unit has not chosen itself is refused;
 - a name in `models` that is no kind of work: only the kind of work it may be
-  misspelt, which the refusal names. One like none of them may be any, and the kinds
-  of work that file does not say are refused. What is said well beside it counts.
+  misspelt, which the refusal names. What is said well beside it counts.
+
+A name in `models` that is like no kind of work refuses none: it is named, with those
+there are, when the file is written and in the `note` of what is taken past it.
 
 A refusal says which file by its place in the library, and why in the studio's words:
 never the system's, nor a place on the machine, which a window has no use for.

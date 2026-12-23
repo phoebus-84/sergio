@@ -245,6 +245,12 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect(made.said).toMatch(/still-from-promt.*still-from-prompt/);
   });
 
+  it("a name that is like no kind of work stops none, and what is taken in its place says it", async () => {
+    const { failed, dir, said } = await make("a picture beside a stranger", ASKS["a picture"]!, { [CHANNEL]: says({ "clip-from-still": LOOP }) });
+    expect(failed, said).toBe(false);
+    expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, note: expect.stringMatching(/no kind of work "clip-from-still": it is one of/) });
+  });
+
   it("another model asked of ElevenLabs is what the record says", async () => {
     const { dir } = await make("flash", ASKS["a line by ElevenLabs, another model"]!);
     expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "call", from: "model", provider: "elevenlabs", model: "elevenlabs:eleven_flash_v2_5", declared: false, note: expect.stringContaining("eleven_v3") });

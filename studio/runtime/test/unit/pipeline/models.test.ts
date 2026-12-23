@@ -114,16 +114,25 @@ describe("what a library says of a unit's models", () => {
     // One said well beside it is said.
     put(series, models({ "still-from-promt": "fal:near@v1", [PICTURE]: "fal:well@v1", [SPEECH]: "elevenlabs:x" }));
     expect([nearest(), nearest(SPEECH)]).toEqual([["unit", series, "fal:well@v1"], ["unit", series, "elevenlabs:x"]]);
-    // One that is like none may be any that is not said there.
-    put(series, models({ picture: "fal:near@v1", [SPEECH]: "elevenlabs:x" }));
-    expect(nearest()).toEqual(["unit", series, expect.stringMatching(/no kind of work "picture"/)]);
-    expect(nearest(SPEECH)).toEqual(["unit", series, "elevenlabs:x"]);
     // A bad id is of its own kind of work alone.
     put(series, models({ [SPEECH]: "someone" }));
     expect(nearest()).toEqual(["unit", "tides/pipeline.yaml", "fal:far@v1"]);
     expect(nearest(SPEECH)).toEqual(["unit", series, expect.stringMatching(/"someone" is not a model's id/)]);
   });
 
+  it("goes past a name that is like no kind of work, and says it beside what is taken in its place", () => {
+    const series = "tides/series/basics/pipeline.yaml";
+    const noted = (role = PICTURE) => { const { said, note } = modelsSaidFor(root, EPISODE, role, { builtin }); return [said.map((s) => s.model), note]; };
+    const unlike = expect.stringMatching(/^tides\/series\/basics\/pipeline\.yaml: models: there is no kind of work "clip-from-still": it is one of still-from-prompt, /);
+    put("narrated-illustrated-video.yaml", "pipeline:\n  id: narrated-illustrated-video\n  stages: []\n", builtin);
+    put(series, models({ "clip-from-still": "fal:near@v1", [SPEECH]: "elevenlabs:x" }));
+    expect(noted(SPEECH)).toEqual([["elevenlabs:x"], undefined]);
+    expect(noted()).toEqual([[], unlike]);
+    put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1" }));
+    expect(noted()).toEqual([["fal:far@v1"], unlike]);
+    put("tides/series/basics/episodes/one/pipeline.yaml", models({ [PICTURE]: "fal:own@v1" }));
+    expect(noted()).toEqual([["fal:own@v1", "fal:far@v1"], undefined]);
+  });
 });
 
 describe("a file that cannot be read", () => {

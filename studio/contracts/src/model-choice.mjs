@@ -57,8 +57,9 @@ export function wouldDo({ role, models, runs = () => null, here = () => null, bu
  *   same, and `asItIs` that one whose types do not fit may: both are for what
  *   a call could always do, and the binding says it.
  * - `models`: the profiles there are; `unusable`: declarations with an error.
- * - `note`: what of the unit could not be known, though it stops nothing (its
- *   pipeline is not there): said when the default is taken, or nothing is.
+ * - `note`: what of the unit was passed over and stops nothing (its pipeline
+ *   is not there, a name in `models` is like no kind of work): said beside
+ *   what is taken, or that nothing is.
  * - `runs(model)`: why the tool that asks cannot use it, or null.
  * - `here(model)`: why it cannot be used on this machine, or null.
  */
@@ -81,7 +82,7 @@ export function chooseModel({ role, choices, models, unusable = [], note, runs =
   if (choice.problem !== undefined) return refuse("unreadable", `${from ?? rule} cannot be read for the model of ${role}: ${choice.problem}`);
   const says = `${from ?? { call: "the call", tool: "the tool", unit: "the unit", pipeline: "the pipeline", default: "the studio's default" }[rule]} says ${id} for ${role}`;
   const bind = ({ note: of, ...more }) => {
-    const notes = [of, rule === "default" ? note : undefined].filter(Boolean).join("; ");
+    const notes = [of, note].filter(Boolean).join("; ");
     return { role, rule, ...(from ? { from } : {}), provider: providerOf(id), ...more, ...(notes ? { note: notes } : {}) };
   };
 
@@ -134,8 +135,8 @@ function mayBe(name) {
  * The models a unit's pipeline.yaml (or a pipeline) says, by role: its
  * `models` key, read once for whoever reads such a file. What in it is not a
  * kind of work, or not an id, is a problem of its role and not a choice; of a
- * name that is no kind of work, `mayBe` says which it may be misspelt (none:
- * it is like none of them, and may be any). That the model is there and fits
+ * name that is no kind of work, `mayBe` says which it may be misspelt; none,
+ * when it is like none of them. That the model is there and fits
  * is chooseModel's to say.
  */
 export function modelsIn(doc) {

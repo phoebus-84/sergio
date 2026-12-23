@@ -37,7 +37,7 @@ export interface ModelQuestion {
   choices: readonly SaidModel[];
   models: readonly ModelProfile[];
   unusable?: readonly UnusableModel[];
-  /** What of the unit could not be known, though it stops nothing: said when the default is taken, or nothing is. */
+  /** What of the unit was passed over and stops nothing: said beside what is taken, or that nothing is. */
   note?: string | undefined;
   /** Why the tool that asks cannot use a model, or null. */
   runs?: Why;
