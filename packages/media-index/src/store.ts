@@ -2,7 +2,7 @@
 // An index on disk: rows, vectors, and the one small file that says how much
 // of both counts
 // ---------------------------------------------------------------------------
-//   index.json           the model, the dimension, the generation, how many
+//   index.json           with its own CRC-32, the model, the dimension, the generation, how many
 //                        vectors and how many bytes of rows are committed
 //   rows.<gen>.jsonl     one line per change: an item put, or one dropped
 //   vectors.<gen>.f32    normalised float32, little-endian, one after another
@@ -24,12 +24,12 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
 
-const FORMAT = 2;
+const FORMAT = 3;
 const HEAD = "index.json";
 const LOCK = "writer.lock";
 const FLOAT = 4;
@@ -74,7 +74,21 @@ const vectorsFile = (dir: string, generation: number): string => join(dir, `vect
 const damaged = (): MediaIndexError => new MediaIndexError("the index on disk is not whole: build it again", "damaged");
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
+/**
+ * What is at a name of the index is the index's own: a link is neither read
+ * nor written through, and is a person's to remove, since making the index
+ * again would meet it again.
+ */
+function own(dir: string, name: string, kind: "file" | "folder" = "file"): void {
+  const there = lstatSync(join(dir, name), { throwIfNoEntry: false });
+  if (!there || (kind === "file" ? there.isFile() : there.isDirectory())) return;
+  const what = there.isSymbolicLink() ? "a link" : there.isDirectory() ? "a folder" : there.isFile() ? "a file" : "neither a file nor a folder";
+  const place = [basename(dirname(dir)), basename(dir), name].join("/");
+  throw new MediaIndexError(`${place} is ${what}, where the index keeps ${kind === "file" ? "a file" : "a folder"} of its own: remove it, then try again`, "in-the-way");
+}
+
 function readHead(dir: string): Head | null {
+  own(dir, HEAD);
   let text: string;
   try {
     text = readFileSync(join(dir, HEAD), "utf-8");
@@ -84,7 +98,8 @@ function readHead(dir: string): Head | null {
   }
   let head: Partial<Head> | null = null;
   try {
-    head = JSON.parse(text) as Partial<Head>;
+    const said = JSON.parse(text) as { head: Partial<Head>; sum: string };
+    if (said.sum === sumOf(JSON.stringify(said.head))) head = said.head;
   } catch { /* said below */ }
   const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   if (!head || head.format !== FORMAT || typeof head.model !== "string" || !count(head.dimension) || head.dimension === 0 ||
@@ -95,6 +110,7 @@ function readHead(dir: string): Head | null {
 }
 
 function readRows(dir: string, head: Head): Map<string, Row> {
+  for (const file of [rowsFile(dir, head.generation), vectorsFile(dir, head.generation)]) own(dir, basename(file));
   const bytes = readFileSync(rowsFile(dir, head.generation));
   if (bytes.length < head.rowsBytes || statSync(vectorsFile(dir, head.generation)).size < head.slots * head.dimension * FLOAT) throw damaged();
   const rows = new Map<string, Row>();
@@ -130,10 +146,8 @@ function syncFolder(dir: string): void {
 }
 
 function writeAt(file: string, offset: number, chunks: Iterable<Uint8Array>): number {
-  const there = lstatSync(file, { throwIfNoEntry: false });
-  // Not through a link: what it leads to is not the index's.
-  if (there && !there.isFile()) throw new MediaIndexError(`${basename(file)} of the index is not a file of its own: build it again`, "damaged");
-  const descriptor = openSync(file, there ? "r+" : "wx+");
+  own(dirname(file), basename(file));
+  const descriptor = openSync(file, lstatSync(file, { throwIfNoEntry: false }) ? "r+" : "wx+");
   try {
     let at = offset;
     for (const chunk of chunks) {
@@ -170,7 +184,11 @@ export class Store {
           `the index was built with the model ${head.model} (${head.dimension} numbers a picture), not ${model} (${dimension}): ` +
           "two models' vectors cannot be compared, so it has to be built again", "other-model");
       }
-      if (head.generation === 0) return new Store(dir, head, new Map());
+      if (head.generation === 0) {
+        // Where its first write goes.
+        for (const file of [rowsFile(dir, 1), vectorsFile(dir, 1)]) own(dir, basename(file));
+        return new Store(dir, head, new Map());
+      }
       try {
         return new Store(dir, head, readRows(dir, head));
       } catch (error) {
@@ -245,7 +263,7 @@ export class Store {
 
   private publish(head: Head, rows: Map<string, Row>): void {
     const partial = join(this.dir, `${HEAD}.${process.pid}.part`);
-    writeAt(partial, 0, [Buffer.from(`${JSON.stringify(head)}\n`, "utf-8")]);
+    writeAt(partial, 0, [Buffer.from(`${JSON.stringify({ head, sum: sumOf(JSON.stringify(head)) })}\n`, "utf-8")]);
     renameSync(partial, join(this.dir, HEAD));
     syncFolder(this.dir);
     this.head = head;
@@ -408,6 +426,7 @@ function abandoned(lock: string, token: string): boolean {
 
 async function locked<T>(dir: string, work: (stillHeld: () => void) => Promise<T>): Promise<T> {
   const lock = join(dir, LOCK);
+  own(dir, LOCK, "folder");
   const token = randomUUID();
   const until = Date.now() + WAIT_MS;
   const beside = `${lock}.${token}`;

@@ -142,6 +142,28 @@ describe("an index that cannot be trusted", () => {
     await damaged((dir) => writeFileSync(join(dir, "index.json"), "{"));
   });
 
+  it("knows a changed index.json, whichever bit of what it says it is", async () => {
+    const dir = scratch();
+    await indexOf([still("a", v(1, 0, 0)), still("b", v(1, 1, 0))], dir);
+    const file = join(dir, "index.json");
+    const whole = readFileSync(file);
+    const said = JSON.stringify(JSON.parse(whole.toString("utf-8")));
+    let changed = 0;
+    for (let bit = 0; bit < whole.length * 8; bit++) {
+      const bytes = Buffer.from(whole);
+      bytes[bit >> 3]! ^= 1 << (bit & 7);
+      let same = false;
+      try { same = JSON.stringify(JSON.parse(bytes.toString("utf-8"))) === said; } catch { /* no JSON: damage */ }
+      if (same) continue;
+      changed++;
+      writeFileSync(file, bytes);
+      let found: unknown = "opened";
+      try { open(dir); } catch (error) { found = (error as { code?: string }).code; }
+      expect(found, `bit ${bit}`).toBe("damaged");
+    }
+    expect(changed).toBeGreaterThan(500);
+  });
+
   it("never answers from bytes that changed under it", async () => {
     const three = async (): Promise<string> => {
       const dir = scratch();

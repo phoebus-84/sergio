@@ -112,7 +112,7 @@ describe("the lock", () => {
       leave(dir, "other", { pid: process.pid, host: hostname() });
     };
     await index.write({ remove: Array.from({ length: 1090 }, (_, k) => `x${k}`) });
-    expect(JSON.parse(readFileSync(join(dir, "index.json"), "utf-8")).generation).toBe(1);
+    expect(JSON.parse(readFileSync(join(dir, "index.json"), "utf-8")).head.generation).toBe(1);
     expect(open(dir).size).toBe(10);
   });
 
@@ -127,17 +127,35 @@ describe("the lock", () => {
 });
 
 describe("a link where a file of the index should be", () => {
-  it("is not written through", async () => {
-    for (const name of ["rows.1.jsonl", "vectors.1.f32"]) {
-      const dir = scratch();
-      const outside = join(scratch(), "outside");
-      writeFileSync(outside, "");
-      symlinkSync(outside, join(dir, name));
-      await expect(open(dir).write({ put: [still("a", v(1, 0, 0))] })).rejects.toMatchObject({ code: "damaged" });
-      expect(readFileSync(outside, "utf-8")).toBe("");
-      await MediaIndex.remove(dir);
-      await open(dir).write({ put: [still("a", v(1, 0, 0))] });
-      expect(open(dir).size).toBe(1);
+  it("is refused in a sentence that says what to remove, neither read nor written through", async () => {
+    for (const name of ["index.json", "rows.1.jsonl", "vectors.1.f32", "writer.lock"]) {
+      for (const made of [true, false]) {
+        const dir = join(scratch(), "media-index");
+        mkdirSync(dir);
+        if (made) await indexOf([still("a", v(1, 0, 0))], dir);
+        const outside = join(scratch(), "outside");
+        writeFileSync(outside, "");
+        rmSync(join(dir, name), { force: true });
+        symlinkSync(outside, join(dir, name));
+        const says = { code: "in-the-way", message: expect.stringMatching(new RegExp(`/media-index/${name.replaceAll(".", "\\.")} is a link.*: remove it, then try again$`)) };
+        if (name !== "writer.lock") expect(() => open(dir)).toThrow(expect.objectContaining(says));
+        else await expect(open(dir).write({ put: [still("b", v(1, 0, 0))] })).rejects.toMatchObject(says);
+        expect(readFileSync(outside, "utf-8")).toBe("");
+        rmSync(join(dir, name));
+        await MediaIndex.remove(dir);
+        await open(dir).write({ put: [still("a", v(1, 0, 0))] });
+        expect(open(dir).size).toBe(1);
+      }
     }
+  });
+
+  it("or a file where the lock's folder should be", async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, LOCK), "");
+    const start = performance.now();
+    await expect(open(dir).write({ put: [still("a", v(1, 0, 0))] })).rejects.toMatchObject({ code: "in-the-way", message: expect.stringContaining("writer.lock is a file") });
+    await expect(MediaIndex.remove(dir)).rejects.toMatchObject({ code: "in-the-way" });
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(readdirSync(dir)).toEqual([LOCK]);
   });
 });

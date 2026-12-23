@@ -3,6 +3,8 @@ export type MediaIndexErrorCode =
   | "other-model"
   /** What is on disk is not an index this can read: it is built again. */
   | "damaged"
+  /** Something that is not the index's is where one of its files goes: a person removes it. */
+  | "in-the-way"
   /** Another process is writing the index and did not finish in time. */
   | "busy"
   | "bad-input"

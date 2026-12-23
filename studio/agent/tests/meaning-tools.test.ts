@@ -427,6 +427,29 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
       }
     });
 
+    it("is said once, with what to remove, when it is where a file of the index goes", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      const rows = film(".cache", "media-index", "rows.1.jsonl");
+      rmSync(rows);
+      symlinkSync(film("film.yaml"), rows);
+      for (const [name, params] of [["pva_index_media_meaning", {}], ["pva_find_by_meaning", { description: "red" }]] as const) {
+        const refused = await run(name, { channel: "tide", ...params });
+        expect(refused.details).toEqual({ code: "failed", message: ".cache/media-index/rows.1.jsonl is a link, where the index keeps a file of its own: remove it, then try again" });
+      }
+      rmSync(rows);
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ items: 5, rebuilt: expect.stringContaining("not whole") });
+    });
+
+    it("says that a damaged index has to be refreshed, and the refresh makes it again", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      const head = film(".cache", "media-index", "index.json");
+      writeFileSync(head, readFileSync(head, "utf-8").replace('"generation":1', '"generation":0'));
+      expect((await run("pva_find_by_meaning", { channel: "tide", description: "red" })).details).toMatchObject({ code: "damaged", message: expect.stringContaining("pva_index_media_meaning") });
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ items: 5, embedded: 5, rebuilt: expect.any(String) });
+    });
+
     it("is not read: a path of the log that climbs out, or a link the log does not say", async () => {
       const run = toolsWith(() => new FakeEmbedder());
       const dir = outside();

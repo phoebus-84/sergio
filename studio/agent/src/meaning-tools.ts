@@ -71,7 +71,8 @@ function refusalOf(error: unknown): MeaningRefusal {
     case "model-missing": return { code: error.code, message: MODEL_MISSING };
     case "other-model": case "damaged": return { code: error.code, message: `${message}. pva_index_media_meaning does it` };
     case "cancelled": return { code: error.code, message: "Stopped. What was indexed is kept: run it again to go on from there" };
-    case "unreadable-picture": case "install-failed": return { code: "failed", message };
+    case "runtime-missing": return { code: error.code, message: `${message}. If its files were damaged, \`sergio meaning install\` fetches them again` };
+    case "unreadable-picture": case "install-failed": case "in-the-way": return { code: "failed", message };
     default: return { code: error.code, message };
   }
 }
