@@ -202,6 +202,13 @@ reference it is and which level has it, when it was named by its id or is kept a
 to ask again with has `referenceIds`: new in a closed schema, so a reader at 0.22.0 refuses
 the record of a picture guided by one. Nothing else that was there is changed.
 
+**0.26.0** (ADR-0098) adds what a client sends and reads to make an episode, change its
+record and ask a series what waits and what happened (`series-answers.schema.json`;
+[below](#a-series-and-its-episodes)), and `slugFromTitle`. **What breaks for a client:** a
+journal has a new kind of line, `unit-created`, which a reader at 0.23.0 counts as malformed;
+`workspace` `unit-created` is said of an episode too, with `episode`, which that reader's
+closed schema refuses; and a journal's cursor may name a unit with `@` or `#` in it.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
