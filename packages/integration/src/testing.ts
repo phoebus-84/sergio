@@ -28,9 +28,10 @@
 // scratch library (studio/agent/tests/integration-services.test.ts).
 // ---------------------------------------------------------------------------
 
-import { readFile, readlink, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative as relativeTo, resolve, sep } from "node:path";
 import {
+  type FileService,
   RENTED_APPROVAL_NEEDED,
   type Amount, type PaidRequest, type RentedEstimate, type RentedOutcome, type RentedRequest, type RentedService, type RentedSession, type RentedWork,
   type Spend, type ToolCall, type Unit, type UnitToolCall,
@@ -145,6 +146,30 @@ function fakePaths(unit: Unit) {
     return join(resolve(unit.dir), relativeTo(realDir, real));
   };
   return { inside, read: async (relative: string): Promise<Buffer> => readFile(await inside(relative)) };
+}
+
+/** The fake unit's files: written at their place, with no history kept. */
+function fakeFiles(paths: ReturnType<typeof fakePaths>, unit: Unit): FileService {
+  return {
+    async put(files) {
+      const placed = [];
+      for (const file of files) placed.push({ file, at: await paths.inside(file.path) });
+      for (const { file, at } of placed) {
+        await mkdir(dirname(at), { recursive: true });
+        if (file.temporary !== undefined) await rename(file.temporary, at);
+        else await writeFile(at, file.content!);
+      }
+    },
+    async making(work) {
+      await mkdir(resolve(unit.dir), { recursive: true });
+      const folder = await mkdtemp(join(resolve(unit.dir), ".making-"));
+      try {
+        return await work(folder);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  };
 }
 
 /** A call of a tool that works in no unit. */
@@ -285,6 +310,7 @@ function fakeRented(
 
 /** A call of a tool that works in `unit` (a real folder: the tool writes into it). */
 export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): FakeCall<UnitToolCall> {
+  const paths = fakePaths(unit);
   const ledger: FakeLedgerEntry[] = [];
   const libraryLedger: FakeLedgerEntry[] = [];
   const machines: FakeMachineEntry[] = [];
@@ -306,7 +332,8 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
     machines,
     services: {
       keys: fakeKeys(options),
-      paths: fakePaths(unit),
+      paths,
+      files: fakeFiles(paths, unit),
       rented: fakeRented(unit, options, ledger, libraryLedger, machines, room, options.signal),
       money: {
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
