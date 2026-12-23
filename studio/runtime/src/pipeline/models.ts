@@ -20,7 +20,7 @@
 // agent's tools read it at each call (`@studio/runtime/models`).
 // ---------------------------------------------------------------------------
 
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, episodePath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
@@ -36,17 +36,34 @@ type Declared = ReturnType<typeof modelsIn>;
 
 const PIPELINE_FILE = "pipeline.yaml";
 
+const plainly = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const isMissing = (e: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((e as { code?: string } | null)?.code ?? "");
+
+/** A file's text; null where there is nothing of that name; or why what is there cannot be read (a folder, a link to nothing). */
+function textAt(absolute: string, file: string): string | null | { problem: string } {
+  try {
+    return readFileSync(absolute, "utf-8");
+  } catch (e) {
+    try {
+      lstatSync(absolute);
+    } catch (none) {
+      if (isMissing(none)) return null;
+    }
+    return { problem: `${file} is there and cannot be read: ${plainly(e)}` };
+  }
+}
+
 /** A pipeline.yaml's text as parsed, or why it is none. An empty or comment-only file says nothing (js-yaml 5 refuses an empty document). */
-function parsed(raw: string, file: string): { doc?: Record<string, unknown>; problem?: string } {
+function parsed(raw: string, file: string): { doc?: Record<string, unknown>; problem?: string; list?: true } {
   if (!raw.split("\n").some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) return {};
   let doc: unknown;
   try {
     doc = loadYaml(raw);
   } catch (e) {
-    return { problem: `${file} does not parse: ${e instanceof Error ? e.message : String(e)}` };
+    return { problem: `${file} does not parse: ${plainly(e)}` };
   }
   if (doc === null || doc === undefined) return {};
-  return typeof doc !== "object" || Array.isArray(doc) ? { problem: `${file} is not a mapping` } : { doc: doc as Record<string, unknown> };
+  return typeof doc !== "object" || Array.isArray(doc) ? { problem: `${file} is not a mapping`, list: true } : { doc: doc as Record<string, unknown> };
 }
 
 const modelsOf = ({ doc, problem }: ReturnType<typeof parsed>): Declared => (problem === undefined ? modelsIn(doc) : { models: {}, problems: [{ role: null, message: problem }] });
@@ -74,34 +91,53 @@ function saidIn({ models, problems }: Declared, role: string, rule: SaidModel["r
 
 interface Manifest { models: Declared; parent?: string }
 
-/** Every pipeline manifest a unit may run, by its id: the studio's, then the library's, the nearest in place of the others. */
-function manifests(folders: readonly string[]): Map<string, Manifest> {
+/** The id a manifest that does not parse gives its pipeline, where its text leaves no doubt of it. */
+function idInText(raw: string): string | null {
+  const inside = /^pipeline:[ \t]*(?:#.*)?\r?\n((?:(?:[ \t]+.*|[ \t]*#.*|[ \t]*)(?:\r?\n|$))+)/m.exec(raw)?.[1];
+  const indent = inside && /^([ \t]+)[^\s#]/m.exec(inside)?.[1];
+  if (!indent) return null;
+  const ids = [...inside.matchAll(new RegExp(`^${indent}id:[ \\t]*["']?([a-z0-9]+(?:-[a-z0-9]+)*)["']?[ \\t]*(?:#.*)?\r?$`, "gm"))].map(([, id]) => id!);
+  return ids.length === 1 ? ids[0]! : null;
+}
+
+/**
+ * Every pipeline manifest a unit may run, by its id: the studio's, then the
+ * library's, the nearest in place of the others. One that cannot be read is
+ * a problem where its pipeline's models would be; `nobody`: of those that do
+ * not even say whose they are, which may be any.
+ */
+function manifests(folders: readonly string[], named: (file: string) => string): { found: Map<string, Manifest>; nobody: string[] } {
   const found = new Map<string, Manifest>();
+  const nobody: string[] = [];
+  const cannot = (id: string | null, problem: string) => {
+    if (id === null) nobody.push(problem);
+    else found.set(id, { models: { models: {}, problems: [{ role: null, message: problem }] } });
+  };
   const scan = (dir: string): void => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (e) {
+      if (!isMissing(e)) cannot(null, `${named(dir)} cannot be read: ${plainly(e)}`);
       return;
     }
     for (const entry of entries) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) { if (entry.name !== "node_modules" && !entry.name.startsWith(".")) scan(file); continue; }
       if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) continue;
-      let doc: { pipeline?: { id?: unknown; extends?: { pipeline?: unknown } } } | undefined;
-      try {
-        doc = loadYaml(readFileSync(file, "utf-8")) as typeof doc;
-      } catch {
-        continue; // not a pipeline: the loader says so
-      }
-      const pipeline = doc?.pipeline;
+      const raw = textAt(file, named(file));
+      if (raw === null) continue;
+      if (typeof raw !== "string") { cannot(null, raw.problem); continue; }
+      const { doc, problem, list } = parsed(raw, named(file));
+      if (problem !== undefined && !list) { cannot(idInText(raw), problem); continue; }
+      const pipeline = doc?.pipeline as { id?: unknown; extends?: { pipeline?: unknown } } | null | undefined;
       if (typeof pipeline?.id !== "string") continue;
       const parent = pipeline.extends?.pipeline;
       found.set(pipeline.id, { models: modelsIn(pipeline), ...(typeof parent === "string" ? { parent } : {}) });
     }
   };
   folders.forEach(scan);
-  return found;
+  return { found, nobody };
 }
 
 /**
@@ -121,15 +157,11 @@ export function modelsSaidFor(
   for (const dir of unitFolders(libraryRoot, unit)) {
     const absolute = path.join(dir, PIPELINE_FILE);
     const file = path.relative(libraryRoot, absolute).split(path.sep).join("/");
-    let raw: string;
-    try {
-      raw = readFileSync(absolute, "utf-8");
-    } catch {
-      continue;
-    }
-    const read = parsed(raw, file);
+    const raw = textAt(absolute, file);
+    if (raw === null) continue;
+    const read = typeof raw === "string" ? parsed(raw, file) : raw;
     const here = saidIn(modelsOf(read), role, "unit", file);
-    const before = here.length === 0 && dir !== own && read.doc ? older?.(read.doc, file) : null;
+    const before = here.length === 0 && dir !== own && "doc" in read && read.doc ? older?.(read.doc, file) : null;
     said.push(...here, ...(before ? [before] : []));
   }
   // The unit's own goes before its pipeline's: the manifests are read only when it says none.
@@ -139,7 +171,10 @@ export function modelsSaidFor(
     name ??= unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
   } catch { /* what it declares is no pipeline: said by whoever runs its stages, and by the unit's own files above */ }
   if (name !== undefined) {
-    const all = manifests([...(builtin ? [path.resolve(builtin)] : []), ...libraryPipelineFolders(libraryRoot, { channel: unit.channel, series: unit.series ?? SELF })]);
+    const named = (file: string) => { const inside = path.relative(path.resolve(libraryRoot), file); return inside.startsWith("..") ? path.basename(file) : inside.split(path.sep).join("/"); };
+    const { found: all, nobody } = manifests([...(builtin ? [path.resolve(builtin)] : []), ...libraryPipelineFolders(libraryRoot, { channel: unit.channel, series: unit.series ?? SELF })], named);
+    // One that does not say whose it is may be this unit's, and nearer than any that does.
+    if (nobody.length > 0) return [{ rule: "pipeline", from: name, problem: nobody.join("; ") }];
     const seen = new Set<string>();
     for (let at: string | undefined = name; at !== undefined && !seen.has(at); at = all.get(at)?.parent) {
       seen.add(at);

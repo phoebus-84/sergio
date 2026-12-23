@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { modelsDeclaredIn, modelsSaidFor } from "../../../src/pipeline/models.js";
@@ -101,6 +101,52 @@ describe("what a library says of a unit's models", () => {
     put(series, models({ [SPEECH]: "someone" }));
     expect(nearest()).toEqual(["unit", "tides/pipeline.yaml", "fal:far@v1"]);
     expect(nearest(SPEECH)).toEqual(["unit", series, expect.stringMatching(/"someone" is not a model's id/)]);
+  });
+});
+
+describe("a file that cannot be read", () => {
+  const EPISODE = { channel: "tides", series: "basics", episode: "one" };
+  const series = "tides/series/basics/pipeline.yaml";
+  const base = () => put("ours.yaml", `pipeline:\n  id: ours\n  models: { ${PICTURE}: "fal:far@v1" }\n  stages: []\n`, builtin);
+
+  it.each([
+    ["a folder of that name", () => mkdirSync(join(root, series), { recursive: true })],
+    ["a link to nothing", () => { mkdirSync(dirname(join(root, series)), { recursive: true }); symlinkSync("nowhere.yaml", join(root, series)); }],
+  ])("%s is said, and nothing past it is taken", (_name, make) => {
+    put("tides/pipeline.yaml", models({ [PICTURE]: "fal:far@v1" }));
+    make();
+    expect(said(EPISODE)[0]).toEqual(["unit", series, expect.stringMatching(/pipeline\.yaml is there and cannot be read/)]);
+  });
+
+  it("a pipeline's manifest that does not parse is said for the pipeline it is, and stops no other", () => {
+    base();
+    put("tides/pipeline.yaml", "pipeline: ours\n");
+    for (const text of ["pipeline:\n  # ours\n\n  id: ours\n  models: [unclosed\n", "pipeline:\n  stages:\n    - id: one\n      asks: [x\n  id: \"ours\" # so\n"]) {
+      put("tides/pipelines/mine.yaml", text);
+      expect(said(EPISODE)).toEqual([["pipeline", "ours", expect.stringMatching(/^tides\/pipelines\/mine\.yaml does not parse/)]]);
+    }
+    put("tides/pipelines/mine.yaml", "pipeline:\n  id: other\n  models: [unclosed\n");
+    expect(said(EPISODE)).toEqual([["pipeline", "ours", "fal:far@v1"]]);
+  });
+
+  it("one that does not say whose it is may be any: it is said, unless the unit chose its own", () => {
+    base();
+    put("tides/pipeline.yaml", "pipeline: ours\n");
+    for (const text of ["[unclosed\n", "pipeline: { id: ours, models: [\n", "pipeline:\n  id: a\n  id: ours\n", "pipeline:\n  stages:\n    - title: x\n      id: one\n      asks: [\n"]) {
+      put("tides/pipelines/mine.yaml", text);
+      expect(said(EPISODE), text).toEqual([["pipeline", "ours", expect.stringMatching(/mine\.yaml does not parse/)]]);
+    }
+    put("tides/pipeline.yaml", `pipeline: ours\n${models({ [PICTURE]: "fal:own@v1" })}`);
+    expect(said(EPISODE)).toEqual([["unit", "tides/pipeline.yaml", "fal:own@v1"]]);
+  });
+
+  it("a YAML beside the pipelines that is no pipeline is none of this", () => {
+    base();
+    put("tides/pipeline.yaml", "pipeline: ours\n");
+    put("tides/pipelines/list.yaml", "- a\n- list\n");
+    put("tides/pipelines/empty.yaml", "# nothing\n");
+    put("tides/pipelines/other.yaml", "pipeline:\n");
+    expect(said(EPISODE)).toEqual([["pipeline", "ours", "fal:far@v1"]]);
   });
 });
 

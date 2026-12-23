@@ -160,6 +160,11 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     if (!ask.film) expect(made.price).toContain("would be refused");
   }, 60_000);
 
+  it.each([["does not parse", "pipeline:\n  id: ours\n  models: [unclosed\n"], ["does not parse, nor say whose it is", "[unclosed\n"]])("a pipeline of the channel's own that %s is refused, not read as saying nothing", async (how, manifest) => {
+    const made = await make(`a pipeline that ${how}`, ASKS["a picture"]!, { [CHANNEL]: "pipeline: ours\n", "pipelines/ours.yaml": manifest });
+    expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
+    expect(made.said).toContain("pipelines/ours.yaml");
+  });
   it("a film that chose a refined splat still waits for the operator", async () => {
     const made = await make("a refined film", { ...ASKS["a place, a refined splat"]!, params: { location: "yard", set: "a" } }, {});
     expect(made.failed).toBe(true);
