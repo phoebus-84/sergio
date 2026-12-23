@@ -30,6 +30,7 @@ import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor, type TurnContext } from "./turns.js";
+import { NO_TURN_FILES, type TurnFiles } from "./turn-files.js";
 import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 // The words of a turn moved to turns.ts, shared with Pi; said here too for those who import them from here.
@@ -76,6 +77,8 @@ export interface ClaudeManagerOptions {
    * failed (CHOICE_CALL_TIMEOUT_MS).
    */
   choiceTimeoutMs?: number;
+  /** Told when a unit's agent begins to work and when it is done (turn-files.ts); nothing is recorded without it. */
+  turnFiles?: TurnFiles;
 }
 
 /**
@@ -262,6 +265,10 @@ class ClaudeSession {
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
+  /** The session's messages, read to their end: the agent writes nothing after. */
+  private consumed: Promise<void> = Promise.resolve();
+  /** Stops asked so far: words not handed over yet when one is asked are not handed over. */
+  private stops = 0;
   private readonly subscriptions = new Map<string, Array<(data: Record<string, unknown>) => void>>();
 
   constructor(
@@ -271,6 +278,7 @@ class ClaudeSession {
     private readonly runChoice: RunChoiceKeeper,
     private readonly stderr: (line: string) => void = () => {},
     private readonly choiceTimeoutMs: number = CHOICE_CALL_TIMEOUT_MS,
+    private readonly turnFiles: TurnFiles = NO_TURN_FILES,
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -286,7 +294,8 @@ class ClaudeSession {
     this.lastTotal = options.resume ? null : 0;
     this.choiceVersion = this.runChoice.version;
     this.query = queryFn({ prompt: this.input, options: { ...options, abortController: this.abort } });
-    void this.consume(this.query).finally(onEnd);
+    this.consumed = this.consume(this.query);
+    void this.consumed.finally(onEnd);
   }
 
   /** A turn is in progress, or waits for one to end. */
@@ -298,7 +307,9 @@ class ClaudeSession {
    * Hands a turn to the agent; `answers` names the person's message it
    * answers, when it does. With no turn open and the studio's choice changed
    * since the session was given it, the change is given first (ADR-0078),
-   * and the words wait for it: never into a turn in progress.
+   * and the words wait for it: never into a turn in progress. They wait too
+   * for the unit's files to be noted as they are (ADR-0090), and a stop asked
+   * meanwhile ends the turn before the agent has them.
    */
   send(text: string, origin: string, answers?: string): void {
     if (this.input.isClosed) throw new Error("the session is closed");
@@ -306,8 +317,19 @@ class ClaudeSession {
     if (this.pending === 0) this.giveChoice();
     this.pending += 1;
     this.publish("agent_start", { origin, ...(answers ? { answers } : {}) });
-    this.ready = this.ready.then(() => {
-      if (!this.input.isClosed) this.input.push(text);
+    const { stops } = this;
+    const noted = this.turnFiles.begin(this.episodeSlug);
+    this.ready = this.ready.then(() => noted).then(() => {
+      if (this.input.isClosed) return;
+      if (this.stops === stops) {
+        this.input.push(text);
+        return;
+      }
+      this.pending = Math.max(0, this.pending - 1);
+      if (this.pending > 0) return;
+      this.stopping = false;
+      this.emit("agent_cancelled", { costUsd: this.lastTotal ?? 0, turnCostUsd: 0, turns: 0, queued: 0 });
+      this.turnFiles.end(this.episodeSlug);
     });
   }
 
@@ -360,6 +382,7 @@ class ClaudeSession {
    */
   async stop(): Promise<boolean> {
     const working = this.busy;
+    this.stops += 1;
     if (working) this.stopping = true;
     try {
       await this.query?.interrupt();
@@ -376,6 +399,7 @@ class ClaudeSession {
     this.input.close();
     this.abort.abort();
     rmSync(this.stateDir, { recursive: true, force: true });
+    this.turnFiles.end(this.episodeSlug, atMost(this.consumed, CLOSE_WAIT_MS));
   }
 
   onEvent(type: string, handler: (data: Record<string, unknown>) => void): () => void {
@@ -426,7 +450,10 @@ class ClaudeSession {
 
   /** The agent says or does something: a turn is open, whatever the last result counted. */
   private speaking(): void {
-    if (this.pending === 0) this.pending = 1;
+    if (this.pending > 0) return;
+    this.pending = 1;
+    // A turn no send began here: its files are noted as it is heard, not before.
+    void this.turnFiles.begin(this.episodeSlug);
   }
 
   private handle(message: SDKMessage): void {
@@ -484,7 +511,10 @@ class ClaudeSession {
         this.pending = queued ?? Math.max(0, this.pending - 1);
         const spent = { costUsd: message.total_cost_usd, ...this.turnCost(message), turns: message.num_turns, ...(queued === null ? {} : { queued }) };
         // The turn ended: a change of model or level made during it is given now, before the next.
-        if (this.pending === 0) this.giveChoice();
+        if (this.pending === 0) {
+          this.giveChoice();
+          this.turnFiles.end(this.episodeSlug);
+        }
         if (this.stopping) {
           this.stopping = false;
           this.emit("agent_cancelled", spent);
@@ -656,6 +686,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       this.runChoice,
       (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
       this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
+      this.options.turnFiles ?? NO_TURN_FILES,
     );
     this.sessions.set(episodeSlug, session);
 
@@ -853,6 +884,18 @@ export function claudeModel(info: ModelInfo): AgentModel {
     takesEffort: efforts.length > 0,
     efforts,
   };
+}
+
+/** How long a session closed in its turn is waited for before what it wrote is recorded. */
+const CLOSE_WAIT_MS = 2_000;
+
+/** Settles when `promise` does, or once `ms` have passed. */
+function atMost(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => { clearTimeout(timer); resolve(); };
+    promise.then(done, done);
+  });
 }
 
 /** `promise`, or a refusal saying `what` once `ms` have passed. */

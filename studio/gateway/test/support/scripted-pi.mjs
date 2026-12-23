@@ -25,6 +25,7 @@
 //               Pi's `tool_execution_end` carries a tool's whole result
 //   models      JSON: the models `get_available_models` answers, as Pi's Model objects (three
 //               when absent: one with xhigh, one without, one that does not reason)
+//   files       JSON: what each message has the agent do to files by itself (support/file-work.mjs)
 //   preflight   ms a prompt's preflight takes, as Pi's does (it is asynchronous): Pi asks
 //               whether a run is streaming before it, and answers and starts the run after
 //               it, so a second prompt inside the window passes the same check; it is then
@@ -41,6 +42,7 @@
 
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { workOn } from "./file-work.mjs";
 
 const dir = process.argv[2];
 const sessionDir = process.argv[process.argv.indexOf("--session-dir") + 1] ?? "";
@@ -113,6 +115,7 @@ function assistant(n, content, stopReason) {
 /** One message answered: a user message, a round of two tools, and the words after. */
 function round(message, via) {
   const n = received(message, via);
+  if (has("files")) workOn(JSON.parse(text("files")));
   const user = { role: "user", content: [{ type: "text", text: message }], timestamp: Date.now() };
   out({ type: "turn_start" });
   out({ type: "message_start", message: user });
