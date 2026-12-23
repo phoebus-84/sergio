@@ -223,7 +223,12 @@ describe("film routes", () => {
     editCut(root, filmUnit("tide"), [{ op: "add-clip", track: "v1", clip: { id: "010-shore", source: { unit: "010-shore" }, duration: 24 } }]);
 
     const frame = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/frame", payload: { frame: 3, width: 160 } });
-    expect(frame.json()).toMatchObject({ frame: 3, url: "/library/tide/scenes/010-shore/shots/010-sky/artifacts/frames/frame-000003-r1.jpg" });
+    expect(frame.json()).toMatchObject({ frame: 3, url: "/library/tide/scenes/010-shore/shots/010-sky/artifacts/frames/preview/frame-000003-r1.jpg" });
+    // A cache of what the cut says: asked again it is written over, with no line and nothing kept (ADR-0088).
+    await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/frame", payload: { frame: 3, width: 320 } });
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    expect(existsSync(join(sky, "artifacts/frames/preview/frame-000003-r1.jpg"))).toBe(true);
+    expect([existsSync(join(sky, ".revisions")), readFileSync(join(sky, "journal/events.jsonl"), "utf-8")]).toEqual([false, expect.not.stringContaining("frames/")]);
 
     expect((await app.inject({ method: "POST", url: "/api/films/tide/units/020-lamp/_/cut/render", payload: {} })).statusCode).toBe(409);
     const started = await app.inject({ method: "POST", url: "/api/films/tide/units/_/_/cut/render", payload: { quality: "final" } });

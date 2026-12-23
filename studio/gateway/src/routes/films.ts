@@ -576,7 +576,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const ref = existingUnitFrom(request);
       const body = (request.body ?? {}) as { frame?: number; width?: number };
-      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))), by: byOf(request) });
+      const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))), preview: true });
       // Relative to the library: the static mount serves it.
       return { ...frame, url: `/library/${frame.path.split("/").map(encodeURIComponent).join("/")}` };
     } catch (error) {

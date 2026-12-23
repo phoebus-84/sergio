@@ -14,8 +14,8 @@
 // were: the report keeps a fingerprint of both.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
   type Cut, type CutClip as RenderClip, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
@@ -525,7 +525,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
       audit: audited.audit,
       defects: audited.defects,
     }) });
-    await placeOutputs(dir, files, by);
+    await placeOutputs(dir, files, by, { rescue: true });
     // A render that failed its audit is kept, with its report, to be looked at. It moves no pointer and nothing is rendered from it.
     if (audited.blocking.length > 0) {
       const count = `${audited.blocking.length} finding${audited.blocking.length === 1 ? "" : "s"}`;
@@ -641,9 +641,17 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
   return settled;
 }
 
-/** One frame of a unit's cut as an image under artifacts/frames/: what the timeline shows at an instant. */
+/**
+ * One frame of a unit's cut as an image under artifacts/frames/: what the
+ * timeline shows at an instant. Made for someone to keep and judge, it is in
+ * the history as what any tool makes. As a `preview`, what an editor shows
+ * while a cut is looked at, it is a cache: drawn again from the cut whenever
+ * it is asked, at no cost, read by nothing else, and so written over with
+ * nothing kept and no line, in a folder of its own that no kept frame is in
+ * (ADR-0088). WORK_DIR is outside the history for the same reason.
+ */
 export async function renderUnitFrame(
-  root: string, ref: UnitRef, frame: number, options: { width?: number; quality?: RenderQuality; by?: ChangeBy } = {},
+  root: string, ref: UnitRef, frame: number, options: { width?: number; quality?: RenderQuality; by?: ChangeBy; preview?: boolean } = {},
 ): Promise<{ path: string; frame: number }> {
   const dir = existingUnitDir(root, ref);
   const stored = readCut(root, ref);
@@ -652,12 +660,15 @@ export async function renderUnitFrame(
   const errors = resolved.problems.filter((p) => p.severity === "error");
   if (errors.length > 0) throw new FilmError(`${unitLabel(ref)} cannot be shown: ${errors[0]!.message}`, "blocked", resolved.problems);
   const at = Math.max(0, Math.min(cutDuration(stored.cut) - 1, Math.round(frame)));
-  const output = join(dir, "artifacts", "frames", `frame-${String(at).padStart(6, "0")}-r${stored.cut.revision}.jpg`);
+  const output = join(dir, "artifacts", "frames", ...(options.preview ? ["preview"] : []), `frame-${String(at).padStart(6, "0")}-r${stored.cut.revision}.jpg`);
   try {
     await withStaging(dir, async (staging) => {
       const made = join(staging, basename(output));
       await renderCutFrame(resolved.cut, at, made, { resolveFile: resolved.resolveFile, ...(options.width ? { width: options.width } : {}) });
-      await placeOutputs(dir, [{ path: output, temporary: made }], options.by);
+      if (options.preview) {
+        mkdirSync(dirname(output), { recursive: true });
+        renameSync(made, output);
+      } else await placeOutputs(dir, [{ path: output, temporary: made }], options.by);
     });
   } catch (error) {
     if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
