@@ -15,6 +15,8 @@ import { parse } from "yaml";
 import { editSpec, specEpisode } from "@studio/episode/testing";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { freeSpace } from "@studio/contracts/src/unit-space.mjs";
+import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
+import type { SeriesWaiting } from "@studio/contracts/bindings/ts/series-answers.ts";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -73,7 +75,7 @@ async function studio() {
     }
     throw new Error(`no ${type} among ${said.map((event) => event.type).join(", ")}`);
   };
-  return { root, episode, ask, stages, shown, reviews, heard, said };
+  return { root, episode, gateway, operator, ask, stages, shown, reviews, heard, said };
 }
 
 describe("a person decides on an episode's spec", () => {
@@ -128,12 +130,41 @@ describe("a person decides on an episode's spec", () => {
     expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved" } });
   });
 
+  it("is of the stage as v0.8.0 had it: one signed before stages said what they ask still holds (ADR-0096)", async () => {
+    const s = await studio();
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
+    // The hash of `spec` by v0.8.0's own loader and planHashOf: a key that enters it asks everyone to approve their specs again.
+    expect(s.reviews()).toMatchObject([{ data: { binding: { planHash: "942e6c52c8ec03a4888c751bc08e2e3825661d8d27970247e3e465640d502f90" } } }]);
+    expect((await s.stages()).spec!.review!.state).toBe("approved");
+  });
+
   it("is about the spec alone: the models its pipeline.yaml says are chosen after, and it holds (ADR-0096)", async () => {
     const s = await studio();
     const before = await s.shown();
     await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: before });
     writeFileSync(join(s.episode, "pipeline.yaml"), "pipeline: series-production\nmodels:\n  still-from-prompt: fal:fal-ai/some-model\n");
     expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved", reviewOf: before, files: [{ path: "episode-spec.json" }] } });
+  });
+
+  it("is among what waits in its series while it is asked, sent back or to be read again: with whose word, and since when (ADR-0098)", async () => {
+    const s = await studio();
+    const waits = async () => {
+      const answer = await s.gateway.app.inject({ url: `/api/channels/${REF.channel}/series/${REF.series}/waiting`, headers: { authorization: `Bearer ${s.operator}` } });
+      expect([answer.statusCode, validateSeriesAnswer("SeriesWaiting", answer.json())], answer.body).toEqual([200, []]);
+      return (answer.json() as SeriesWaiting).waiting.filter(({ stage }) => stage.stageId === "spec");
+    };
+    expect(await waits()).toEqual([]);
+    await s.ask("agent", "POST", "/stages/spec/approve", { note: "Please read it." });
+    const asked = (await s.stages()).spec!.review as Review & { at: string };
+    expect(await waits()).toMatchObject([{ kind: "review", source: "files", since: asked.at, request: { origin: "agent", note: "Please read it." }, rejection: null, stage: { review: { reviewOf: asked.reviewOf } } }]);
+    await s.ask("person", "POST", "/stages/spec/reject", { reviewOf: asked.reviewOf, note: "Shorter." });
+    const sent = (await s.stages()).spec!.review as Review & { at: string };
+    expect(await waits()).toMatchObject([{ kind: "review", since: sent.at, rejection: { origin: "human", note: "Shorter.", at: sent.at } }]);
+    // Changed since: the rejection was of other bytes, and no record says when the file changed.
+    editSpec(s.episode, (spec) => { spec.revision = 7; });
+    expect(await waits()).toMatchObject([{ kind: "review", since: null, rejection: null, stage: { review: { state: "changed" } } }]);
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
+    expect(await waits()).toEqual([]);
   });
 
   it("does not hold a spec sent back once it was changed: it waits to be read again", async () => {

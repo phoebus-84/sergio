@@ -64,6 +64,14 @@ export function waitsSince(kind: WaitingKind, stage: Report, events: readonly Pa
   return last((e) => before.has(stageOf(e)) && typeof e.type === "string" && ENDS.has(e.type)) ?? (stage.dependsOn.length === 0 ? at(events[0]) : null);
 }
 
+/**
+ * Since when a stage that follows the episode's files waits, as its `review`
+ * says: when it was asked or sent back. No record says when files changed
+ * under a decision, nor since when one does not hold.
+ */
+const reviewWaitsSince = ({ state, at: when }: NonNullable<Report["review"]>): string | null =>
+  (state === "requested" || state === "rejected" ? when ?? null : null);
+
 /** When the layout sheet on disk was made, for an episode whose stages follow its files. */
 async function sheetMade(dir: string): Promise<string | null> {
   try {
@@ -149,7 +157,9 @@ async function waitingIn(
   });
   if (waits.length === 0) return { all, waiting: [] };
   const source = status.value.source ?? "journal";
-  const events = source === "files" ? [] : await readEvents(root, ref);
+  // Of an episode whose stages follow its files, the journal says something of
+  // those a person decides on alone (its spec, ADR-0099): they have a `review`.
+  const events = source === "journal" || waits.some(({ stage }) => stage.review) ? await readEvents(root, ref) : [];
   const records = reviewRecordsOf(events);
   const rejections = standingRejectionsOf(events);
   const made = source === "files" ? await sheetMade(episodePath(root, ref.channel, ref.series, ref.episode)) : null;
@@ -157,10 +167,11 @@ async function waitingIn(
     all,
     waiting: waits.map(({ stage, kind }): WaitingStage => ({
       unit, ref: { ...ref }, kind, source,
-      since: source === "files" ? made : waitsSince(kind, stage, events),
+      since: stage.review ? reviewWaitsSince(stage.review) : source === "files" ? made : waitsSince(kind, stage, events),
       stage,
       request: kind === "review" ? recordOf(records.filter((r) => r.stageId === stage.stageId && r.decision === "requested").at(-1)) : null,
-      rejection: kind === "review" ? recordOf(rejections.get(stage.stageId)) : null,
+      // A rejection of such a stage is of the bytes it was made on: once they changed, it stands on nothing.
+      rejection: kind === "review" && (!stage.review || stage.review.state === "rejected") ? recordOf(rejections.get(stage.stageId)) : null,
     })),
   };
 }
