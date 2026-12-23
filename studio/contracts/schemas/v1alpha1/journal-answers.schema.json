@@ -52,7 +52,19 @@
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
         "undo": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }] }, "description": "For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084)." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
-        "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
+        "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
+        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say." }
+      }
+    },
+    "StepElsewhere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "level", "events"],
+      "description": "Another journal that holds events of the step asked: read them there with the same `correlationId`.",
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
+        "events": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "How many; null when that journal cannot be read, and may hold some." }
       }
     },
     "UnitLines": {

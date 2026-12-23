@@ -134,8 +134,12 @@ what a level's kept contents take (`keptVersions`), and a restore refuses one
 whose bytes are not those of its id. `withFileLocks` waits no longer than a
 change across processes does, and `withNameHeld` holds a name nobody waits
 for. No schema refuses what it took: both journal queries take a
-`correlationId`, one step's events, and `EngineRecord` has `staging`. **A
-`tool-run` line may carry `files` and `partial`, which a reader at 0.16.0 or
+`correlationId`, one step's events (a unit's journal then says in `elsewhere`
+which others hold more of it), and `EngineRecord` has `staging`.
+`src/recovered.mjs` keeps what could not be put in place in the unit's
+`.cache/recovered/`, `src/engine-folder.mjs` holds the engine's own folders to
+be no link, and `src/step-id.mjs` is the shape of a step's id. **A
+`tool-run` line may carry `files`, `partial` and `recovered`, which a reader at 0.16.0 or
 before counts as malformed**: a client that reads journals must move with the
 engine. What an engine answers changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
 kind `delete`, which only a `restored` one had; a `tool-run` line and a

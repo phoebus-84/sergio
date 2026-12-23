@@ -23,6 +23,9 @@
     "error": "s1.provenance.json was not written",
     "partial": [
       "assets/images/s1.jpg"
+    ],
+    "recovered": [
+      "lighthouse/scenes/010-shore/shots/020-close/.cache/recovered/run_01KCAW2Q000000000000000001/1.json"
     ]
   }
 }

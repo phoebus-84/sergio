@@ -77,6 +77,8 @@ export interface ToolRunData {
   files?: number;
   /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
   partial?: string[];
+  /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. Absent when there are none. */
+  recovered?: string[];
 }
 
 export interface JournalEvent {
