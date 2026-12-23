@@ -746,7 +746,7 @@ describe("a turn is never closed in silence", () => {
     const root = library();
     await dead(root, "turn_dead");
     const lock = markIn(root, "turn_dead");
-    await takeLock(lock, EPISODE.key, () => Date.now() - 60_000);
+    await takeLock(lock, JSON.stringify({ unit: ref, stage: "open" }), () => Date.now() - 60_000);
     rmSync(join(root, ...EPISODE.dir, ".cache"), { recursive: true });
     for (let starts = 0; starts < 2; starts += 1) {
       const running = await gatewayOver(root, claude());
@@ -761,7 +761,7 @@ describe("a turn is never closed in silence", () => {
     const keeper = new TurnKeeper({ root });
     cleanups.push(() => keeper.close());
     await dead(root, "turn_dead");
-    await takeLock(markIn(root, "turn_dead"), EPISODE.key, () => Date.now() - 60_000);
+    await takeLock(markIn(root, "turn_dead"), JSON.stringify({ unit: ref, stage: "open" }), () => Date.now() - 60_000);
     rmSync(join(root, ...EPISODE.dir, ".cache"), { recursive: true });
     await keeper.session(EPISODE.key).begin();
     expect(unrecorded(root, EPISODE).map(({ correlationId }) => correlationId)).toEqual(["turn_dead"]);

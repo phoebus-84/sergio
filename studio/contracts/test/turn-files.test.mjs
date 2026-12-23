@@ -371,8 +371,8 @@ test("a file a request takes long to make is nobody's until it is made, and one 
 });
 
 test("what a request writes as a turn's baseline is taken is a person's, whichever the baseline found", async (t) => {
-  const { root, at, begin, end, lines, put } = await library(t);
-  for (const name of ["before.md", "after.md"]) await put(name, "one");
+  const { root, at, begin, end, lines, person, put } = await library(t);
+  for (const name of ["before.md", "after.md", "both.md"]) await put(name, "one");
   const ledger = requestLedger(root);
   const write = (name, text) => withLedger(ledger, () => reportWrite(at(name), () => writeFileSync(at(name), text)));
   const real = { readdir: fsp.readdir, writeFile: fsp.writeFile };
@@ -390,6 +390,9 @@ test("what a request writes as a turn's baseline is taken is a person's, whichev
     // Once after: it finds what was there before. Its note waits for the baseline.
     if (path.basename(String(file)) === "turn.json") {
       write("after.md", "a person's");
+      // Written by a request, then through the history: the first is noted last, and is not what stands.
+      write("both.md", "a request's");
+      await writeFiles(person, [{ path: "both.md", content: Buffer.from("the last") }]);
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     return real.writeFile(file, ...rest);
@@ -402,8 +405,9 @@ test("what a request writes as a turn's baseline is taken is a person's, whichev
     syncBuiltinESMExports();
   }
   assert.ok(looked);
+  await ledger.settled(5_000);
   await end();
-  assert.deepEqual(await lines(), []);
+  assert.deepEqual((await lines()).map(({ data }) => [data.origin, data.path]), [["human", "both.md"]]);
 });
 
 test("with no turn open a request's writers look at nothing", async (t) => {
@@ -447,6 +451,112 @@ test("what changed while a writer that cannot report ran is said to be of unknow
     await end("turn_2");
   });
   assert.equal((await lines()).at(-1).data.origin, "unknown");
+});
+
+test("a file taken away is of unknown origin only when it went while a writer that cannot report ran", async (t) => {
+  const { root, at, begin, end, lines, put } = await library(t);
+  for (const name of ["before/a.md", "during/a.md", "after/a.md", "whole/b/a.md"]) await put(name, "one");
+  await begin();
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+  await rm(at("before/a.md"));
+  await pause();
+  await besideUnreported(root, EPISODE, "run_1", async () => {
+    await rm(at("during/a.md"));
+    await pause();
+  });
+  await pause();
+  await rm(at("after/a.md"));
+  await rm(at("whole"), { recursive: true });
+  await end();
+  assert.deepEqual((await lines()).map(({ data }) => [data.path, data.origin]), [["after/a.md", "agent"], ["before/a.md", "agent"], ["during/a.md", "unknown"], ["whole/b/a.md", "agent"]]);
+});
+
+test("a turn's lines that count are said once, however often its end was cut short after them", async (t) => {
+  const { root, at, begin, dir, end, lines, put } = await library(t);
+  await put("clip.mp4", "frames");
+  await begin();
+  await utimes(at("clip.mp4"), 1, 1);
+  const keep = path.join(root, "turn");
+  await cp(path.join(dir, ".cache", "turns", "turn_1"), keep, { recursive: true });
+  await end();
+  for (let again = 0; again < 2; again += 1) {
+    await mkdir(at(".cache/turns"), { recursive: true });
+    await cp(keep, at(".cache/turns/turn_1"), { recursive: true });
+    await end();
+  }
+  assert.equal(await closeUnrecorded(root, EPISODE, "turn_1", "why"), true);
+  assert.equal(await closeUnrecorded(root, EPISODE, "turn_1", "why"), true);
+  assert.deepEqual(unrecorded(await lines()).map(({ scope }) => scope), ["touched", "turn"]);
+});
+
+test("a turn that begins on one unit as another ends on its own is marked, and recorded", async (t) => {
+  const { root, scene, begin, end, linesOf } = await library(t);
+  await begin("turn_1");
+  await writeFile(path.join(scene, "script.md"), "one");
+  // The other's end takes its mark, the last, away just before this one's is written.
+  const real = fsp.writeFile;
+  let met = false;
+  fsp.writeFile = async (file, ...rest) => {
+    if (!met && path.basename(String(file)) === "turn_2.lock") {
+      met = true;
+      await end("turn_1");
+    }
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    const taken = await takeBaseline(root, SCENE, "turn_2");
+    t.after(() => taken.lease.letGo());
+  } finally {
+    fsp.writeFile = real;
+    syncBuiltinESMExports();
+  }
+  assert.ok(met);
+  await writeFile(path.join(scene, "script.md"), "two");
+  await reconcileTurn(root, SCENE, "turn_2");
+  assert.deepEqual((await linesOf(scene)).map(brief), [["written", "script.md"]]);
+  assert.deepEqual(await readdir(path.join(root, ".locks", "turns")), [], "the folder of the marks stays");
+});
+
+test("a turn begins though the folder of the marks goes as it is marked", async (t) => {
+  const { root, begin, end, lines, put } = await library(t);
+  await put("a.md", "one");
+  const real = fsp.writeFile;
+  let taken = 0;
+  fsp.writeFile = async (file, ...rest) => {
+    if (path.basename(String(file)) === "turn_1.lock" && (taken += 1) <= 3) await rm(path.join(root, ".locks", "turns"), { recursive: true });
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    await begin();
+  } finally {
+    fsp.writeFile = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(taken, 4);
+  await put("a.md", "two");
+  await end();
+  assert.deepEqual((await lines()).map(brief), [["written", "a.md"]]);
+});
+
+test("a unit of any name a folder may have is told from the agent's work as another is", async (t) => {
+  for (const name of ["my episode", "tab\there", "line\nthere", 'said "so"', "été 海", "open said"]) {
+    const { root } = await library(t);
+    const unit = { channel: "les sons", series: name, episode: name };
+    const dir = path.join(root, "les sons", "series", name, "episodes", name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "a.md"), "one");
+    await begun(root, unit, "turn_1");
+    assert.deepEqual(await unitsWithTurns(root), [unit]);
+    await asked(root, async () => reportWrite(path.join(dir, "a.md"), () => writeFileSync(path.join(dir, "a.md"), "a person's")));
+    await writeFile(path.join(dir, "b.md"), "the agent's");
+    assert.deepEqual((await turnsLeft(root, unit)).living, ["turn_1"], name);
+    await reconcileTurn(root, unit, "turn_1");
+    const said = parseJournal(await readFile(path.join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" });
+    assert.deepEqual(said.map(brief), [["created", "b.md"]], name);
+    assert.deepEqual(await turnsLeft(root, unit), { living: [], dead: [] }, name);
+  }
 });
 
 test("a lock held in the same process is waited for no longer than the turn may be", async (t) => {
@@ -820,7 +930,7 @@ test("an open turn is marked beside the library's locks: with its baseline gone 
   // One closed, and stopped before its mark was removed, says nothing more.
   await mkdir(at(".cache/turns/.closed-turn_2-1-1"), { recursive: true });
   await mkdir(path.join(root, ".locks/turns"), { recursive: true });
-  await writeFile(path.join(root, ".locks/turns/turn_2.lock"), JSON.stringify({ token: "t", expiresAt: "2020-01-01T00:00:00.000Z", resource: "lessons/physics/tides said" }));
+  await writeFile(path.join(root, ".locks/turns/turn_2.lock"), JSON.stringify({ token: "t", expiresAt: "2020-01-01T00:00:00.000Z", resource: JSON.stringify({ unit: EPISODE, stage: "said" }) }));
   assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: [] });
   assert.deepEqual(await unitsWithTurns(root), []);
 });
@@ -981,7 +1091,7 @@ test("a turn's mark says how far it is: of one whose agent had no words yet, or 
   assert.deepEqual((await turnsLeft(root, EPISODE)).living, ["turn_2"]);
   assert.deepEqual(await end("turn_2", { open: true }), { outcome: "open", changed: 0, left: 0 });
   await expired(); // renewed meanwhile, it says the same
-  assert.match(await readFile(mark("turn_2"), "utf-8"), /tides said"/);
+  assert.equal(JSON.parse(JSON.parse(await readFile(mark("turn_2"), "utf-8")).resource).stage, "said");
   lease.letGo();
   await expired();
   assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: [] });
@@ -1033,6 +1143,7 @@ test("how many texts had no copy as a turn began is kept in its record", async (
   await end();
   assert.equal(JSON.parse(await readFile(at("journal/turns/turn_1.json"), "utf-8")).textsWithNoCopy, 3);
   assert.equal((await writeFiles(person, [{ path: "journal/turns/turn_1.json", content: Buffer.from("{}") }])).outcome, "record");
+  for (const name of ["journal/turns/notes.md", "journal/turns/x/y.json"]) assert.equal((await writeFiles(person, [{ path: name, content: Buffer.from("x") }])).outcome, "record", name);
 });
 
 test("what a tool places in the agent's turn is said once, by its own line, and what the shell does to it after is told from it", async (t) => {

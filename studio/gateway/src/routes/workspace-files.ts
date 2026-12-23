@@ -346,7 +346,7 @@ export async function listDirectory(
       return;
     }
     for (const entry of entries) {
-      if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name) || engineRecordAt([path.basename(current), entry.name]) === "turns") continue;
+      if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name) || (path.basename(current) === ".cache" && engineRecordAt([".cache", entry.name]) === "turns")) continue;
       const abs = path.join(current, entry.name);
       if (isWriteTemporary(entry.name)) {
         if (temporaryOf(entry.name)?.what === "removing") removing.push(abs);

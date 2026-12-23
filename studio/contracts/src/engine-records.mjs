@@ -37,7 +37,7 @@
 //   turns           `<unit>/.cache/turns/…`: the baseline an agent's turn is told
 //                   from (turn-files.mjs, ADR-0090), there while it is open:
 //                   one changed would have the history say what was not there.
-//                   And `<unit>/journal/turns/<turn>.json`: the whole lists a
+//                   And `<unit>/journal/turns/…`: `<turn>.json`, the whole lists a
 //                   turn's line in the journal names the first of.
 //                   The rest of `.cache` is anyone's to remove.
 //   staging         `<unit>/.making/…`: what a tool at work has made so far,
@@ -83,14 +83,13 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const TURNS = names(TURNS_DIR);
+const TURNS = [names(TURNS_DIR), ["journal", "turns"]];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
   { record: "journal", tail: names(JOURNAL_RELATIVE_PATH) },
   { record: "agent-session", tail: names(AGENT_SESSION_PATH) },
   { record: "sheet-review", tail: names(SHEET_REVIEW_PATH) },
-  { record: "turns", tail: ["journal", "turns", "*.json"] },
   { record: "reference", tail: ["templates", "*", "references", "*.json"] },
 ];
 
@@ -126,8 +125,10 @@ export function engineRecordIn(parts, folds = false) {
   if (store >= 0) return { record: "revisions", owner: store };
   const locks = at.indexOf(LOCKS_DIR);
   if (locks >= 0) return { record: "locks", owner: locks };
-  for (let i = 0; i + TURNS.length <= at.length; i++) {
-    if (TURNS.every((name, j) => at[i + j] === name)) return { record: "turns", owner: i };
+  for (const folder of TURNS) {
+    for (let i = 0; i + folder.length <= at.length; i++) {
+      if (folder.every((name, j) => at[i + j] === name)) return { record: "turns", owner: i };
+    }
   }
   const staging = at.indexOf(STAGING_DIR);
   if (staging >= 0) return { record: "staging", owner: staging };
