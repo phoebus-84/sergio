@@ -1,0 +1,323 @@
+{
+  "UnitSpace": [
+    {
+      "unit": "lighthouse/_/_",
+      "level": "film",
+      "bytes": 10500,
+      "keptVersions": {
+        "count": 3,
+        "bytes": 3000,
+        "files": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "path": "assets/images/s1.jpg",
+            "count": 3,
+            "bytes": 3000,
+            "oldest": "2026-10-01T10:00:00.000Z",
+            "newest": "2026-11-02T10:00:00.000Z",
+            "folder": null
+          },
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "path": "references/harbour.reference.json",
+            "count": 3,
+            "bytes": 3000,
+            "oldest": "2026-10-01T10:00:00.000Z",
+            "newest": "2026-11-02T10:00:00.000Z",
+            "why": "history"
+          }
+        ],
+        "oldest": "2026-10-01T10:00:00.000Z",
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "previews": {
+        "files": 2,
+        "bytes": 500,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "mediaIndex": {
+        "of": "lighthouse",
+        "files": 3,
+        "bytes": 6000,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "turnRecords": {
+        "files": 1,
+        "bytes": 1000,
+        "oldest": "2026-12-01T10:00:00.000Z",
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "recovered": {
+        "files": 0,
+        "bytes": 0,
+        "oldest": null,
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "notMeasured": [
+        {
+          "what": "cutPieces",
+          "why": "Not counted"
+        },
+        {
+          "what": "otherCaches",
+          "why": "Not counted"
+        }
+      ],
+      "strays": [
+        {
+          "what": "keptVersions",
+          "of": "lighthouse/_/_",
+          "path": ".revisions/score.wav/notes.txt"
+        }
+      ]
+    },
+    {
+      "unit": "lessons/sources/harbour",
+      "level": "source",
+      "bytes": 0,
+      "keptVersions": {
+        "count": 0,
+        "bytes": 0,
+        "files": [],
+        "oldest": null,
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "previews": {
+        "files": 0,
+        "bytes": 0,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "mediaIndex": {
+        "of": "lessons",
+        "files": 0,
+        "bytes": 0,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "turnRecords": {
+        "files": 0,
+        "bytes": 0,
+        "oldest": null,
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "recovered": {
+        "files": 0,
+        "bytes": 0,
+        "oldest": null,
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "notMeasured": [
+        {
+          "what": "levelFiles",
+          "why": "Not counted"
+        },
+        {
+          "what": "otherCaches",
+          "why": "Not counted"
+        }
+      ],
+      "strays": []
+    }
+  ],
+  "SpaceFreed": [
+    {
+      "unit": "lighthouse/_/_",
+      "level": "film",
+      "dryRun": true,
+      "rule": {
+        "olderThanDays": 30,
+        "keepLast": 5,
+        "keptVersions": true,
+        "previews": false,
+        "mediaIndex": false
+      },
+      "bytes": 3000,
+      "keptVersions": {
+        "count": 3,
+        "bytes": 3000,
+        "files": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "path": "assets/images/s1.jpg",
+            "count": 3,
+            "bytes": 3000,
+            "oldest": "2026-10-01T10:00:00.000Z",
+            "newest": "2026-11-02T10:00:00.000Z",
+            "folder": "harbour/scenes/010-shore/shots/020-close"
+          }
+        ],
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "spared": [
+        {
+          "why": "last",
+          "count": 5,
+          "bytes": 5000
+        },
+        {
+          "why": "approval",
+          "count": 1,
+          "bytes": 900
+        }
+      ],
+      "skipped": [],
+      "previews": null,
+      "mediaIndex": null,
+      "note": "No undo brings it back",
+      "strays": [
+        {
+          "what": "keptVersions",
+          "of": "lighthouse/_/_",
+          "path": ".revisions/score.wav/notes.txt"
+        }
+      ]
+    },
+    {
+      "unit": "lighthouse/_/_",
+      "level": "film",
+      "dryRun": false,
+      "rule": {
+        "olderThanDays": 30,
+        "keepLast": 5,
+        "keptVersions": true,
+        "previews": true,
+        "mediaIndex": true
+      },
+      "bytes": 3500,
+      "keptVersions": {
+        "count": 3,
+        "bytes": 3000,
+        "files": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "path": "assets/images/s1.jpg",
+            "count": 3,
+            "bytes": 3000,
+            "oldest": "2026-10-01T10:00:00.000Z",
+            "newest": "2026-11-02T10:00:00.000Z"
+          }
+        ],
+        "again": {
+          "possible": false,
+          "how": "Once dropped it cannot be put back"
+        }
+      },
+      "spared": [
+        {
+          "why": "last",
+          "count": 5,
+          "bytes": 5000
+        },
+        {
+          "why": "approval",
+          "count": 1,
+          "bytes": 900
+        }
+      ],
+      "skipped": [
+        {
+          "what": "keptVersions",
+          "unit": "lighthouse/_/_",
+          "path": "score.wav",
+          "why": "busy"
+        },
+        {
+          "what": "mediaIndex",
+          "why": "busy"
+        },
+        {
+          "what": "unit",
+          "unit": "lighthouse/010-shore/_",
+          "why": "elsewhere"
+        }
+      ],
+      "previews": {
+        "files": 2,
+        "bytes": 500,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "mediaIndex": {
+        "files": 0,
+        "bytes": 0,
+        "again": {
+          "possible": true,
+          "how": "Drawn again when it is looked at, at no cost"
+        }
+      },
+      "note": "No undo brings it back",
+      "run": "space_01KCAW2Q000000000000000001",
+      "stopped": false,
+      "journaled": true,
+      "strays": []
+    }
+  ],
+  "SpaceFreeRequest": [
+    {
+      "dryRun": true
+    },
+    {
+      "dryRun": false,
+      "olderThanDays": 90,
+      "keepLast": 1,
+      "keptVersions": true,
+      "previews": true,
+      "mediaIndex": true
+    }
+  ],
+  "SpaceRefusal": [
+    {
+      "error": "OPERATOR_REQUIRED",
+      "message": "Only the operator frees space.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11"
+    },
+    {
+      "error": "FILE_BUSY",
+      "message": "Space of this film is being freed already.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "retryable": true
+    },
+    {
+      "error": "RECORD_UNREADABLE",
+      "message": "artifacts is a link that leads out of the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "details": {
+        "record": "artifacts"
+      }
+    }
+  ]
+}

@@ -15,9 +15,9 @@
 // A person clears it: nothing here removes any.
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as fs from "./disk.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { realPlaceWithin } from "./path-guard.mjs";
 import { isStepId, newStepId } from "./step-id.mjs";

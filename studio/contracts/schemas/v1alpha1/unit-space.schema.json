@@ -1,0 +1,758 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/unit-space.schema.json",
+  "title": "What a unit takes on disk beside its files, and freeing it",
+  "description": "What the gateway answers about the space the engine's own copies and records take in a unit and every unit below it (`GET {unit}/space`), what a person sends to free some (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094). The agent's tools answer the same documents in `details`. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "SpaceKey": {
+      "$ref": "agent-session.schema.json#/$defs/UnitKey",
+      "description": "The unit asked, by its key; a channel's source, which only the tool measures, is `channel/sources/name`."
+    },
+    "SpaceLevel": {
+      "enum": [
+        "episode",
+        "film",
+        "scene",
+        "shot",
+        "source"
+      ],
+      "description": "What was asked about. A film is with its scenes and their shots, a scene with its shots."
+    },
+    "Again": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "possible",
+        "how"
+      ],
+      "description": "Whether it can be made again from what stays.",
+      "properties": {
+        "possible": {
+          "type": "boolean"
+        },
+        "how": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How, and what it costs in money and time; or why it cannot. A sentence a person reads."
+        }
+      }
+    },
+    "KeptFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "path",
+        "count",
+        "bytes",
+        "oldest",
+        "newest"
+      ],
+      "description": "Earlier contents of one file.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/SpaceKey",
+          "description": "The unit whose file it is."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file, in its unit. It may not be there any more."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "oldest": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the one kept longest was kept: when the file stopped holding it, not when it was written."
+        },
+        "newest": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "folder": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where its unit really is, when the unit is a link: the folder's path in the library, which can be another channel's; null when it is out of the library, where it is measured and never freed. Absent when the unit is at its address."
+        },
+        "why": {
+          "const": "history",
+          "description": "Present on a record whose history another guarantee reads (ADR-0095): none of its versions is ever freed. Only in `UnitSpace`: they are never among what goes."
+        }
+      }
+    },
+    "NotMeasured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "why"
+      ],
+      "properties": {
+        "what": {
+          "enum": [
+            "cutPieces",
+            "levelFiles",
+            "otherCaches"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What it is. A sentence a person reads."
+        }
+      }
+    },
+    "Stray": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "of",
+        "path"
+      ],
+      "description": "A file in one of the engine's folders that the engine did not name: someone put it there. It is counted in nothing, and left.",
+      "properties": {
+        "what": {
+          "enum": [
+            "keptVersions",
+            "previews",
+            "mediaIndex"
+          ],
+          "description": "Whose folder it is in."
+        },
+        "of": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file, from there."
+        }
+      }
+    },
+    "UnitSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "bytes",
+        "keptVersions",
+        "previews",
+        "mediaIndex",
+        "turnRecords",
+        "recovered",
+        "notMeasured",
+        "strays"
+      ],
+      "description": "`GET {unit}/space`: what the unit and every unit below it take, beside their files.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/SpaceKey"
+        },
+        "level": {
+          "$ref": "#/$defs/SpaceLevel"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All that is measured here together, which is not all the unit takes beside its files: `notMeasured` says what is left out, and is to be shown with it. The channel's index is counted whole for each of its episodes."
+        },
+        "keptVersions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "bytes",
+            "files",
+            "oldest",
+            "again"
+          ],
+          "description": "The earlier contents of the files, which undo, redo and restore put back. Bytes are the contents' sizes: a file system that shares blocks between copies may have less on disk.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oldest": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeptFile"
+              },
+              "description": "The largest first."
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "previews": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "files",
+            "bytes",
+            "again"
+          ],
+          "description": "The frames an editor was shown of the units' cuts (`.cache/previews/`).",
+          "properties": {
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "mediaIndex": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "files",
+            "bytes",
+            "again"
+          ],
+          "description": "The index by which media are found by what they show (`.cache/media-index/`).",
+          "properties": {
+            "of": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The channel or the film whose index it is: one, for all its units."
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "turnRecords": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "files",
+            "bytes",
+            "oldest",
+            "again"
+          ],
+          "description": "The whole lists of what the agent's turns touched and could not record (`journal/turns/`). Never freed.",
+          "properties": {
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oldest": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "recovered": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "files",
+            "bytes",
+            "oldest",
+            "again"
+          ],
+          "description": "What tools made and could not put in place (`.cache/recovered/`). Cleared by hand, never freed here.",
+          "properties": {
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "oldest": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "notMeasured": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/NotMeasured"
+          },
+          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any."
+        },
+        "strays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stray"
+          },
+          "description": "What is in the folders measured and is not the engine's."
+        }
+      }
+    },
+    "SpaceFreeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dryRun"
+      ],
+      "description": "What `POST {unit}/space/free` takes.",
+      "properties": {
+        "dryRun": {
+          "type": "boolean",
+          "description": "True: say what the same request would drop, and change nothing. False, the drop itself, is the operator's alone, and cannot be undone."
+        },
+        "olderThanDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 36500,
+          "default": 30,
+          "description": "Only versions replaced more than this many days ago go."
+        },
+        "keepLast": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 5,
+          "description": "Of each file, this many of the last replaced always stay, however old."
+        },
+        "keptVersions": {
+          "type": "boolean",
+          "default": true,
+          "description": "False: no kept version goes."
+        },
+        "previews": {
+          "type": "boolean",
+          "default": false,
+          "description": "True: every preview goes."
+        },
+        "mediaIndex": {
+          "type": "boolean",
+          "default": false,
+          "description": "True: the channel's or the film's whole index goes, for all its units."
+        }
+      }
+    },
+    "Spared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "why",
+        "count",
+        "bytes"
+      ],
+      "properties": {
+        "why": {
+          "enum": [
+            "last",
+            "recent",
+            "history",
+            "held",
+            "approval",
+            "take",
+            "release",
+            "record"
+          ],
+          "description": "`last`: among the last of its file; `recent`: not replaced long enough ago; `history`: of a record whose history another guarantee reads, a reference picture's or a research source's, none of which ever goes; `held`: the bytes the file holds now; `approval`: a stage's review stands on it; `take`: a take does; `release`: a character's release does; `record`: another record of the channel or the film names it by its hash. The first that holds, in this order, is the one said."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Skipped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "what",
+        "why"
+      ],
+      "description": "What was left as it was found, though the rule says it goes. Of a file, what had gone before it was stopped is among the dropped.",
+      "properties": {
+        "what": {
+          "enum": [
+            "unit",
+            "keptVersions",
+            "mediaIndex"
+          ]
+        },
+        "unit": {
+          "$ref": "#/$defs/SpaceKey"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "why": {
+          "enum": [
+            "busy",
+            "failed",
+            "elsewhere"
+          ],
+          "description": "`busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here."
+        }
+      },
+      "dependentRequired": {
+        "path": [
+          "unit"
+        ]
+      },
+      "if": {
+        "properties": {
+          "what": {
+            "const": "keptVersions"
+          }
+        },
+        "required": [
+          "what"
+        ]
+      },
+      "then": {
+        "required": [
+          "unit",
+          "path"
+        ],
+        "properties": {
+          "unit": true,
+          "path": true
+        }
+      }
+    },
+    "SpaceFreed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "dryRun",
+        "rule",
+        "bytes",
+        "keptVersions",
+        "spared",
+        "skipped",
+        "previews",
+        "mediaIndex",
+        "note",
+        "strays"
+      ],
+      "description": "`POST {unit}/space/free`: what went; with `dryRun`, what the same request would drop now.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/SpaceKey"
+        },
+        "level": {
+          "$ref": "#/$defs/SpaceLevel"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "rule": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "olderThanDays",
+            "keepLast",
+            "keptVersions",
+            "previews",
+            "mediaIndex"
+          ],
+          "description": "What was asked, the defaults filled in.",
+          "properties": {
+            "olderThanDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500
+            },
+            "keepLast": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "keptVersions": {
+              "type": "boolean"
+            },
+            "previews": {
+              "type": "boolean"
+            },
+            "mediaIndex": {
+              "type": "boolean"
+            }
+          }
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "All that went, or would."
+        },
+        "keptVersions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "bytes",
+            "files",
+            "again"
+          ],
+          "description": "The versions that went, or would, file by file.",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/KeptFile"
+              },
+              "description": "The largest first."
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "spared": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Spared"
+          },
+          "description": "The versions that stay, by why."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "description": "In a dry run, which waits for nothing, only what is `elsewhere`."
+        },
+        "previews": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files",
+                "bytes",
+                "again"
+              ],
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "again": {
+                  "$ref": "#/$defs/Again"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when they were not asked to go."
+        },
+        "mediaIndex": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files",
+                "bytes",
+                "again"
+              ],
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "again": {
+                  "$ref": "#/$defs/Again"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it was not asked to go."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "That it cannot be undone."
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^space_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "description": "The run's id, as the journal's `space-freed` line has it. Not of a dry run."
+        },
+        "stopped": {
+          "type": "boolean",
+          "description": "True when the gateway stopped before all was gone through. Not of a dry run."
+        },
+        "journaled": {
+          "type": "boolean",
+          "description": "Whether the journal has the line. False when nothing went, or when it could not be written: it is then written later. Not of a dry run."
+        },
+        "strays": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stray"
+          },
+          "description": "What is in the folders gone through and is not the engine's: left where it is."
+        }
+      },
+      "if": {
+        "properties": {
+          "dryRun": {
+            "const": true
+          }
+        },
+        "required": [
+          "dryRun"
+        ]
+      },
+      "then": {
+        "properties": {
+          "run": false,
+          "stopped": false,
+          "journaled": false,
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "why": {
+                  "const": "elsewhere"
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "run",
+          "stopped",
+          "journaled"
+        ],
+        "properties": {
+          "run": true,
+          "stopped": true,
+          "journaled": true
+        }
+      }
+    },
+    "SpaceErrorCode": {
+      "type": "string",
+      "enum": [
+        "BAD_REQUEST",
+        "OPERATOR_REQUIRED",
+        "UNIT_NOT_FOUND",
+        "FILE_BUSY",
+        "ENGINE_FOLDER",
+        "RECORD_UNREADABLE",
+        "UNIT_ELSEWHERE",
+        "LINK_NOT_TOLD"
+      ],
+      "description": "Why it refused: what was sent is not a request (400); the drop asked with the agent's credential (403); no such unit (404); space of the same channel or film is being freed (409, retryable); one of the engine's own folders is a link (409); a record that may point at a kept version cannot be read, `details.record` by its path in the library and `details.records` every one that is so for the same reason: nothing went (409); the unit asked, `details.unit`, is a link out of the library, or a link of another channel leaves the library and leads back to it (`details.link`) (409); whether such a link, `details.link`, leads back could not be told, and the message says why and what can be done (409)."
+    },
+    "SpaceRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/SpaceErrorCode"
+        }
+      }
+    }
+  }
+}

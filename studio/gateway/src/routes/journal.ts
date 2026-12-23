@@ -29,10 +29,12 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { realPathOf } from "@studio/contracts/src/file-place.mjs";
+import { placeAt, realPathOf } from "@studio/contracts/src/file-place.mjs";
+import { noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
+import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { EPISODES_CONTAINER, SERIES_CONTAINER, unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
-  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, StepElsewhere, Undo, UnitJournal,
+  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
@@ -133,15 +135,31 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
  * now, or is one: what it would write or delete is another file, the link's
  * (ADR-0090). A file changed through the gateway by a link is said by its own
  * path, so none that was not made a link since has one.
+ *
+ * Nor has one whose earlier content is no longer kept (ADR-0094): that is
+ * said in its place, so that a history shows why it cannot be undone rather
+ * than offer what would be refused.
  */
-async function undoNow(root: string, ref: UnitRef, event: JournalEvent): Promise<Undo | null> {
+async function undoNow(root: string, ref: UnitRef, event: JournalEvent): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null }> {
   const undo = undoOf(ref, event);
-  if (!undo || event.type !== "file-changed") return undo;
+  const as = (now: Undo | null) => ({ undo: now, noLongerKept: null });
+  if (!undo || event.type !== "file-changed") return as(undo);
   const folder = unitFolder(root, ref);
-  if (!folder) return undo;
+  if (!folder) return as(undo);
   const unit = await realPathOf(folder);
   const file = join(unit, String((event.data as { path?: unknown }).path));
-  return (await realPathOf(file)) === file ? undo : null;
+  if ((await realPathOf(file)) !== file) return as(null);
+  if (undo.kind !== "restore") return as(undo);
+  const { id } = undo.body;
+  try {
+    const store = (await placeAt(root, unit, file))?.store ?? [];
+    if (store.length === 0 || (await revisionFile(store, id))) return as(undo);
+    return { undo: null, noLongerKept: { id, droppedAt: (await noLongerKept(store, id))?.droppedAt ?? null } };
+  } catch (error) {
+    // The store is a link: the restore refuses it, and says so.
+    if (error instanceof EngineFolderRefused) return as(undo);
+    throw error;
+  }
 }
 
 /** A unit of a film's page: its table and how many of its events are below the cursor, or its highest events read from its file. */
@@ -371,6 +389,12 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
   const { root } = options;
   const reader = options.reader ?? new JournalReader();
 
+  /** For each of a page's events, what puts it back, and what no longer can. */
+  const undosOf = async (ref: UnitRef, events: UnitJournal["events"]): Promise<Pick<UnitJournal, "undo" | "noLongerKept">> => {
+    const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent)));
+    return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept) };
+  };
+
   const journalOf = (ref: UnitRef) => join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH);
 
   /** The other journals that hold a step of `ref`: one that cannot be read is said, with no count. */
@@ -420,7 +444,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], earlier: null, malformed: index?.malformed ?? 0, ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
+    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], earlier: null, malformed: index?.malformed ?? 0, ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
     if (!index) {
       if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
       return answer;
@@ -431,7 +455,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         const page = await unitPageFromFile(reader, index, limit, cursor, type, step);
         if (!page.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
         answer.events = page.events.map(({ event }) => event);
-        answer.undo = await Promise.all(answer.events.map((event) => undoNow(root, ref, event as JournalEvent)));
+        Object.assign(answer, await undosOf(ref, answer.events));
         const oldest = page.events[0];
         answer.earlier = page.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
         return answer;
@@ -469,7 +493,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         }
         answer.events = await reader.events(index, places.reverse());
       }
-      answer.undo = await Promise.all(answer.events.map((event) => undoNow(root, ref, event as JournalEvent)));
+      Object.assign(answer, await undosOf(ref, answer.events));
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
@@ -584,7 +608,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       const event = events.get(`${unit}:${at}`);
       if (!event) continue;
       const ref = read[unit]!.ref;
-      const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, undo: await undoNow(root, ref, event) };
+      const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event)) };
       answer.entries.push(entry);
     }
     const last = page.at(-1);

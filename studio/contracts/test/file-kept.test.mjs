@@ -8,7 +8,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
-import { keptVersions, listRevisions, recordRevision, removeHalfKept, revisionFile } from "../src/file-revisions.mjs";
+import { listRevisions, noLongerKept, recordRevision, removeHalfKept, revisionFile } from "../src/file-revisions.mjs";
+import { unitSpace } from "../src/unit-space.mjs";
 import { temporaryFor } from "../src/write-temporary.mjs";
 
 async function film(t) {
@@ -84,13 +85,15 @@ test("a kept version whose bytes are not those its id says is not put back, and 
   assert.equal((await restoreFile(at.history, { path: "a.md", id })).outcome, "restored");
 });
 
+const keptOfFilm = async (at, slug = "tide") => (await unitSpace(at.root, { channel: slug, series: "_", episode: "_" })).keptVersions;
+
 test("what a unit's kept versions take is said for all and for each file, largest first, and nothing is removed", async (t) => {
   const at = await film(t);
-  assert.deepEqual(await keptVersions(at.dir), { count: 0, bytes: 0, files: [] });
+  assert.partialDeepStrictEqual(await keptOfFilm(at), { count: 0, bytes: 0, files: [], oldest: null });
   for (const text of ["1", "22", "333"]) await at.write("a.md", text);
   await at.write("assets/images/s1.png", "x".repeat(100));
   await deleteFile(at.history, { path: "assets/images/s1.png" });
-  const all = await keptVersions(at.dir);
+  const all = await keptOfFilm(at);
   assert.deepEqual([all.count, all.bytes], [3, 103]);
   assert.deepEqual(all.files.map(({ path: name, count, bytes }) => ({ name, count, bytes })), [
     { name: "assets/images/s1.png", count: 1, bytes: 100 }, { name: "a.md", count: 2, bytes: 3 },
@@ -158,10 +161,25 @@ test("a store that is a link is not measured, and a link in one is not followed:
   await at.write("a.md", "two");
   const other = path.join(at.root, "other");
   await mkdir(other);
+  await writeFile(path.join(other, "film.yaml"), "title: Other\n");
   await symlink(path.join(at.dir, ".revisions"), path.join(other, ".revisions"));
-  await assert.rejects(keptVersions(other), { code: "ENGINE_FOLDER" });
+  await assert.rejects(keptOfFilm(at, "other"), { code: "ENGINE_FOLDER" });
   await rm(path.join(other, ".revisions"));
   await mkdir(path.join(other, ".revisions"));
   await symlink(at.store("a.md"), path.join(other, ".revisions", "a.md"));
-  assert.deepEqual(await keptVersions(other), { count: 0, bytes: 0, files: [] });
+  assert.partialDeepStrictEqual(await keptOfFilm(at, "other"), { count: 0, bytes: 0, files: [] });
+});
+
+test("a kept version whose bytes are gone is said to be no longer kept, by the list and by a restore, and not to be unknown", async (t) => {
+  const at = await film(t);
+  await at.write("a.md", "one");
+  await at.write("a.md", "two");
+  const [id] = await at.ids("a.md");
+  const places = [{ levelDir: at.dir, key: "a.md" }];
+  assert.equal(await noLongerKept(places, id), null);
+  await rm(path.join(at.store("a.md"), id));
+  assert.deepEqual(await noLongerKept(places, id), { droppedAt: null });
+  assert.deepEqual((await listRevisions(places)).map((one) => [one.id, one.contentAvailable]), [[id, false]]);
+  assert.deepEqual(await restoreFile(at.history, { path: "a.md", id }), { outcome: "not-kept", path: "a.md", id, droppedAt: null });
+  assert.equal(await readFile(path.join(at.dir, "a.md"), "utf-8"), "two");
 });

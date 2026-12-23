@@ -1,19 +1,24 @@
 // ---------------------------------------------------------------------------
-// What a unit's kept versions take (ADR-0088)
+// What a unit takes on disk beside its files, and what freeing it would drop
+// (ADR-0088, ADR-0094)
 // ---------------------------------------------------------------------------
 // What a change replaces is kept in the unit's `.revisions`, whatever its
-// size, and nothing removes it by itself. This says how much there is, per
-// file, so that a person can decide. Removing any is not a tool.
+// size, and nothing removes it by itself. One tool says how much there is,
+// with the previews, the media index and the turns' records; the other says
+// what a person would drop by a rule. Dropping it is not a tool: what goes
+// cannot be brought back, so only the operator does it, from the application.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { keptVersions, type KeptVersions } from "@studio/contracts/src/file-revisions.mjs";
-import { recoveredFiles, type RecoveredFiles } from "@studio/contracts/src/recovered.mjs";
+import { parse as parseYaml } from "yaml";
+import type { KeptFile, SpaceFreed, UnitSpace } from "@studio/contracts/bindings/ts/unit-space.js";
+import { FREE_SPACE_DEFAULTS, freeSpace, sourceSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 
 export const KEPT_VERSIONS_TOOL = "pva_kept_versions";
+export const PLAN_FREE_SPACE_TOOL = "pva_plan_free_space";
 
 /** How many files the words name; the details hold every one. */
 const NAMED = 12;
@@ -24,38 +29,100 @@ const size = (bytes: number): string => {
   while (value >= 1024 && at < units.length - 1) { value /= 1024; at += 1; }
   return `${at === 0 ? value : value.toFixed(1)} ${units[at]}`;
 };
-const versions = (count: number) => `${count} ${count === 1 ? "version" : "versions"}`;
+const some = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
-/** What the unit keeps of runs that could not put it in place, in words; nothing when there is none. */
-export function describeRecovered(recovered: RecoveredFiles): string[] {
-  if (recovered.count === 0) return [];
-  const { count, bytes, oldest } = recovered;
-  return [`${count} ${count === 1 ? "file" : "files"} (${size(bytes)}, the oldest of ${oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`];
+function named(asked: string, files: readonly KeptFile[]): string[] {
+  return [
+    ...files.slice(0, NAMED).map((file) => `- ${file.unit === asked ? "" : `${file.unit}: `}${file.path}: ${some(file.count, "version")}, ${size(file.bytes)}, kept from ${file.oldest.slice(0, 10)} to ${file.newest.slice(0, 10)}${file.folder === undefined ? "" : `, really in ${file.folder ?? "a folder out of the library, where nothing is freed"}`}${file.why === "history" ? ", never freed: its history is read" : ""}`),
+    ...(files.length > NAMED ? [`- and ${files.length - NAMED} smaller`] : []),
+  ];
 }
 
-export function describeKept(label: string, kept: KeptVersions): string {
-  if (kept.count === 0) return `${label} keeps no earlier version of its files`;
-  const files = kept.files.slice(0, NAMED).map((file) => `- ${file.path}: ${versions(file.count)}, ${size(file.bytes)}, from ${file.oldest.slice(0, 10)} to ${file.newest.slice(0, 10)}`);
+/** What someone put in the engine's folders. */
+function describeStrays(strays: UnitSpace["strays"]): string[] {
+  if (strays.length === 0) return [];
+  const shown = strays.slice(0, NAMED).map(({ of, path }) => `${of}: ${path}`);
+  return [`${some(strays.length, "file")} in the engine's folders that it did not make, left where they are: ${shown.join("; ")}${strays.length > NAMED ? "; and more" : ""}`];
+}
+
+export function describeSpace(space: UnitSpace): string {
+  const { unit, keptVersions: kept, previews, mediaIndex, turnRecords, recovered } = space;
   return [
-    `${label} keeps ${versions(kept.count)} of ${kept.files.length} ${kept.files.length === 1 ? "file" : "files"}: ${size(kept.bytes)}. None is removed by itself`,
-    ...files, ...(kept.files.length > NAMED ? [`- and ${kept.files.length - NAMED} smaller`] : []),
+    kept.count === 0 ? `${unit} keeps no earlier version of its files`
+      : `${unit} keeps ${some(kept.count, "version")} of ${some(kept.files.length, "file")}: ${size(kept.bytes)}. None is removed by itself, and none can be made again`,
+    ...named(unit, kept.files),
+    ...(previews.files > 0 ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
+    ...(mediaIndex.files > 0 ? [`The index of what the media of ${mediaIndex.of} show, one for all its units (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
+    ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
+    ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
+    ...describeStrays(space.strays),
+    "Not counted here:", ...space.notMeasured.map(({ why }) => `- ${why}`),
   ].join("\n");
 }
+
+const WHY: Record<SpaceFreed["spared"][number]["why"], string> = {
+  last: "among the last of its file", recent: "replaced too recently", history: "the history of a record that is read as such, and never goes", held: "what the file holds now", approval: "a stage's review stands on it",
+  take: "a take stands on it", release: "a character's release stands on it", record: "a record names it",
+};
+
+export function describePlan(plan: SpaceFreed): string {
+  const { unit, rule, keptVersions: kept, previews, mediaIndex } = plan;
+  return [
+    `Nothing was dropped. Asked by a person, this would free ${size(plan.bytes)} of ${unit}, for good:`,
+    ...(rule.keptVersions ? [`${some(kept.count, "version")} of ${some(kept.files.length, "file")} (${size(kept.bytes)}), replaced over ${some(rule.olderThanDays, "day")} ago, the last ${rule.keepLast} of each file left`, ...named(unit, kept.files)] : []),
+    ...plan.spared.map(({ why, count, bytes }) => `- ${count} ${count === 1 ? "stays" : "stay"} (${size(bytes)}): ${WHY[why]}`),
+    ...(previews ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
+    ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
+    ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit ?? "the media index"} is out of the library: left as it is`),
+    ...describeStrays(plan.strays),
+    "Only a person frees space, from the application",
+  ].join("\n");
+}
+
+const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
+const inLibrary = <T>(answer: T | null, label: string): T => {
+  if (answer === null) throw new Error(`there is no unit ${label} in the library`);
+  return answer;
+};
 
 export function registerKeptTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: KEPT_VERSIONS_TOOL,
     label: "Kept Versions",
     description:
-      "How much the earlier versions of a unit's files take: what is replaced or deleted is kept in the unit, whatever its size, so that it can be put back. " +
-      "Says how many there are, their size, and for each file its versions, their bytes and the dates of the oldest and the newest; and what the unit's recovered files take, which tools made and could not put in place. " +
-      "In a film each level keeps its own: ask the film, the scene and the shot apart. Reads only: it removes nothing.",
+      "What a unit takes on disk beside its files, a film with its scenes and shots: the earlier versions of its files (what is replaced or deleted is kept, whatever its size, so that it can be put back), " +
+      "how many, their bytes, and for each file its versions and when the oldest and the newest were kept; the editor's previews; the index media are found by; the records of the agent's turns; " +
+      "and the files tools made and could not put in place. Says of each whether it can be made again, and what that costs; and what it does not count. Reads only: it removes nothing.",
     parameters: Type.Object({ ...WORKSPACE_PARAMS }),
     async execute(_id, params) {
-      const unit = workspaceOf(process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library"), params);
-      const kept = await keptVersions(unit.dir);
-      const recovered = await recoveredFiles(unit.dir);
-      return { content: [{ type: "text" as const, text: [describeKept(unit.label, kept), ...describeRecovered(recovered)].join("\n") }], details: { ...kept, recovered } };
+      const root = libraryRoot();
+      const unit = workspaceOf(root, params);
+      const space = inLibrary(unit.kind === "source" ? await sourceSpace(root, unit.channel, unit.source) : await unitSpace(root, unit), unit.label);
+      return { content: [{ type: "text" as const, text: describeSpace(space) }], details: space };
+    },
+  });
+
+  pi.registerTool({
+    name: PLAN_FREE_SPACE_TOOL,
+    label: "Plan Free Space",
+    description:
+      "What a person would drop by freeing space of a unit, a film with its scenes and shots: file by file, the kept versions replaced over olderThanDays ago, but the last keepLast of each file and any that an approval, a take, a release or another record still points at; " +
+      "with previews or mediaIndex, those too. Changes nothing: only a person frees space, from the application, and what goes cannot be brought back. Say so when you propose it.",
+    parameters: Type.Object({
+      channel: WORKSPACE_PARAMS.channel,
+      series: Type.String({ description: "Series slug; in a film, the scene, or _ for the film itself" }),
+      episode: Type.String({ description: "Episode slug; in a film, the shot, or _ for the scene itself" }),
+      olderThanDays: Type.Optional(Type.Integer({ minimum: 1, maximum: 36_500, description: `Only versions replaced more than this many days ago. Default ${FREE_SPACE_DEFAULTS.olderThanDays}` })),
+      keepLast: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000, description: `How many of the last versions of each file always stay. Default ${FREE_SPACE_DEFAULTS.keepLast}` })),
+      keptVersions: Type.Optional(Type.Boolean({ description: "False to leave the kept versions alone. Default true" })),
+      previews: Type.Optional(Type.Boolean({ description: "The editor's previews too. Default false" })),
+      mediaIndex: Type.Optional(Type.Boolean({ description: "The channel's or the film's media index too. Default false" })),
+    }),
+    async execute(_id, { channel, series, episode, ...asked }, signal) {
+      const root = libraryRoot();
+      const { label } = workspaceOf(root, { channel, series, episode });
+      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml, signal }), label);
+      return { content: [{ type: "text" as const, text: describePlan(plan) }], details: plan };
     },
   });
 }

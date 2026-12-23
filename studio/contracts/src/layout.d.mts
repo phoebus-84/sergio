@@ -33,6 +33,8 @@ export interface UnitRef { channel: string; series: string; episode: string }
 export declare function projectKind(root: string, project: string): ProjectKind;
 /** The level a three-position reference names: an episode in a channel; the shot, scene or film in a film. */
 export declare function unitLevel(root: string, ref: UnitRef): UnitLevel;
+/** The same in a project whose kind is told already: nothing is read. */
+export declare function unitLevelAs(kind: ProjectKind, ref: UnitRef): UnitLevel;
 /** The unit a film unit belongs to; null for the film itself. */
 export declare function parentUnit(ref: UnitRef): UnitRef | null;
 export declare function filmPath(root: string, film: string): string;
@@ -48,6 +50,8 @@ export declare class UnitNameError extends RangeError {
     readonly code: string;
 }
 export declare function episodePath(root: string, channel: string, series: string, episode: string): string;
+/** The same in a project whose kind is told already: nothing is read. */
+export declare function episodePathAs(kind: ProjectKind, root: string, channel: string, series: string, episode: string): string;
 export declare function seriesTemplatePath(root: string, channel: string, series: string, id: string, version: string): string;
 export declare function seriesReferencePath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;
 export declare function seriesReferenceWithdrawalPath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;

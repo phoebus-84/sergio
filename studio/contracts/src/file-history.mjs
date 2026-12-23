@@ -49,7 +49,7 @@ import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
-import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { damagedRevision, noLongerKept, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
@@ -519,7 +519,9 @@ export function overlapOf(files) {
  * restore is a change like any other, and is undone like one. `allow` is
  * asked under the lock, with the kept content's file, and stops the restore
  * with what it answers, unless null. A kept content whose bytes are no longer
- * those its id says is not put back (`damaged`).
+ * those its id says is not put back (`damaged`); one whose bytes are no
+ * longer kept is said so, with when a person freed its space (`not-kept`,
+ * ADR-0094).
  */
 export async function restoreFile(history, { path: asked, named = asked, id, expected, allow }) {
   const levelDir = levelOf(history);
@@ -540,7 +542,10 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     const stale = await staleAgainst(place.real, expected);
     if (stale) return { outcome: "stale", path: named, stale };
     const kept = await revisionFile(place.store, id);
-    if (!kept) return { outcome: "unknown", path: named };
+    if (!kept) {
+      const dropped = await noLongerKept(place.store, id);
+      return dropped ? { outcome: "not-kept", path: named, id, ...dropped } : { outcome: "unknown", path: named };
+    }
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
     const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
     if (refusal) return { outcome: "refused", path: named, refusal };

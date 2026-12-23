@@ -8,7 +8,10 @@
 //
 // Every write now snapshots the *previous* content first, so history accrues
 // as a side effect of ordinary editing. Restoring is itself a write, so it
-// snapshots too: nothing in here ever destroys a version.
+// snapshots too. One function in here destroys a version, `dropVersion`, and
+// only for a person who frees space (unit-space.mjs, ADR-0094): its bytes go
+// and its record stays, saying when. Whether a version is kept is always told
+// by whether its bytes are there, never by what its record says.
 //
 // Snapshots live in `<level>/.revisions/<relative-path>/<id>`, beside the work
 // rather than in a central store, so moving a workspace moves its history.
@@ -20,19 +23,21 @@
 // the first the one new snapshots go to.
 // ---------------------------------------------------------------------------
 
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import * as fs from "./disk.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
+/** What the name of a snapshot's record adds to its id. */
+const META = ".meta.json";
+
 /** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
 export async function revisionOfFile(file) {
   const hash = createHash("sha256");
-  await pipeline(createReadStream(file), hash);
+  await pipeline(fs.createReadStream(file), hash);
   return hash.digest("hex").slice(0, 16);
 }
 
@@ -151,11 +156,15 @@ export async function removeHalfKept(places, gone) {
   for (const name of left) await fs.rm(path.join(store, name), { force: true });
 }
 
-/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
+/**
+ * Every snapshot of a file, from every place it was kept, newest first; one
+ * kept in two places once. One whose bytes are no longer kept is listed too,
+ * `contentAvailable: false`, with `droppedAt` when a person freed its space.
+ */
 export async function listRevisions(places) {
   const all = new Map();
   for (const place of places) {
-    for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.has(meta.id)) all.set(meta.id, meta);
+    for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.get(meta.id)?.contentAvailable) all.set(meta.id, meta);
   }
   return [...all.values()].sort((a, b) => b.id.localeCompare(a.id));
 }
@@ -166,13 +175,15 @@ async function listRevisionsAt(
 ) {
   const store = await storeFor(levelDir, relPath);
   if (!store) return [];
-  const entries = (await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const entries = new Set((await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name));
 
   const metas = [];
   for (const entry of entries) {
-    if (!entry.endsWith(".meta.json")) continue;
+    if (!entry.endsWith(META)) continue;
     try {
-      metas.push(JSON.parse(await fs.readFile(path.join(store, entry), "utf-8")));
+      const { dropped, ...meta } = JSON.parse(await fs.readFile(path.join(store, entry), "utf-8"));
+      const contentAvailable = entries.has(entry.slice(0, -META.length));
+      metas.push({ ...meta, contentAvailable, ...(!contentAvailable && dropped ? { droppedAt: dropped.at } : {}) });
     } catch { /* skip unreadable snapshot */ }
   }
 
@@ -210,43 +221,136 @@ export async function damagedRevision(file, id) {
   return (await revisionOfFile(file)) === said ? null : said;
 }
 
-// ── What the kept contents take ─────────────────────────────────────────────
+/**
+ * What there is of a snapshot whose bytes are not kept any more: `{ droppedAt }`,
+ * when a person freed its space, or null when its record does not say (only
+ * the record was ever kept, or its bytes were removed by hand). Null when its
+ * bytes are there, or there is no record of it.
+ */
+export async function noLongerKept(places, id) {
+  if (await revisionFile(places, id)) return null;
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  for (const { levelDir, key } of places) {
+    const store = await storeFor(levelDir, key);
+    const meta = store && await readRecord(path.join(store, `${id}${META}`));
+    if (meta) return { droppedAt: typeof meta.dropped?.at === "string" ? meta.dropped.at : null };
+  }
+  return null;
+}
 
-const META = ".meta.json";
+/** A snapshot's record; null when it is not there, is a link, or cannot be read. */
+async function readRecord(file) {
+  try {
+    return (await fs.lstat(file)).isFile() ? JSON.parse(await fs.readFile(file, "utf-8")) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── The versions of a store, to say what they take and to drop them ─────────
+
+/** The id of a snapshot (`makeId`): the time of the content, and its revision. What is called otherwise in a store is no version. */
+const ID = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z__([0-9a-f]{16})$/;
+
+/** A snapshot's record: of one whose bytes are kept, were, or never were (`size-`, before ADR-0084). */
+const RECORD = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z__(?:[0-9a-f]{16}|size-\d+)\.meta\.json$/;
 
 /**
- * How much a level's store holds: per file, how many earlier contents, their
- * bytes, and the dates of the oldest and the newest; and all of them. Only
- * read: nothing here removes any (ADR-0088). The dates are the contents' own
- * (when each was written, as its id says), not when each was replaced. Bytes
- * are the contents' sizes: a file system that shares blocks between copies
- * may have less on disk. A content whose record alone was kept is not counted.
- * No link in the store is followed, and a store that is one is refused
+ * The files a level's store holds a version of, by their paths in the level;
+ * with `under`, only those in that folder of it; and in `strays` whatever is
+ * there that the engine did not name, by its path in the store. Only read. No
+ * link in the store is followed, and a store that is one is refused
  * (EngineFolderRefused): what it leads to is not the level's.
  */
-export async function keptVersions(levelDir) {
-  const store = await engineFolder(levelDir, REVISIONS_DIR);
-  const files = [];
+export async function storedFiles(levelDir, under = "") {
+  const start = under.split("/").filter(Boolean);
+  const store = await engineFolder(levelDir, REVISIONS_DIR, ...start);
+  const files = [], strays = [];
   const walk = async (dir, names) => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
       throw error;
     });
-    const kept = [];
+    if (names.length > 0 && entries.some((entry) => entry.isFile() && ID.test(entry.name))) files.push(names.join("/"));
+    for (const entry of entries) {
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
+      else if (!entry.isFile() || !(names.length > 0 && (ID.test(entry.name) || RECORD.test(entry.name)) || isWriteTemporary(entry.name))) strays.push([...names, entry.name].join("/"));
+    }
+  };
+  if (store) await walk(store, start);
+  return { files, strays: strays.sort() };
+}
+
+/**
+ * The versions of a file whose bytes are kept, from every place, the last
+ * replaced first: each with its bytes and `keptAt`, when it was kept, that is
+ * when the file stopped holding it. (Its id says when it was *written*, which
+ * can be long before.) A copy is given its name when its content is kept, and
+ * that is the time of its last change of any kind (its ctime): its mtime can
+ * be the content's own, where a copy is a clone (macOS). A library copied
+ * elsewhere reads as kept on that day: later than it was, never earlier.
+ */
+export async function keptOf(places) {
+  const all = new Map();
+  for (const { levelDir, key } of places) {
+    const store = await storeFor(levelDir, key);
+    if (!store) continue;
+    for (const entry of await fs.readdir(store, { withFileTypes: true })) {
+      const [, hour, minute, second, milli, revision] = ID.exec(entry.name) ?? [];
+      if (!entry.isFile() || revision === undefined) continue;
+      const file = path.join(store, entry.name);
+      const stat = await fs.lstat(file).catch(() => null);
+      if (!stat?.isFile()) continue;
+      const written = Date.parse(`${hour}:${minute}:${second}.${milli}Z`);
+      const one = all.get(entry.name) ?? { id: entry.name, revision, keptAt: 0, bytes: 0, size: stat.size, files: [] };
+      one.keptAt = Math.max(one.keptAt, stat.mtimeMs, stat.ctimeMs, Number.isNaN(written) ? 0 : written);
+      one.bytes += stat.size;
+      one.files.push(file);
+      all.set(entry.name, one);
+    }
+  }
+  return [...all.values()].sort((a, b) => b.keptAt - a.keptAt || b.id.localeCompare(a.id));
+}
+
+/**
+ * Drop a version (one of `keptOf`): its record first says that it was dropped
+ * and by which run, then its bytes go. Stopped between the two, the bytes are
+ * there and it is a kept version still, since only they say so. Under the
+ * file's lock.
+ */
+export async function dropVersion(version, { at, run }) {
+  for (const file of version.files) {
+    const record = `${file}${META}`;
+    const meta = await readRecord(record) ?? {
+      id: version.id, createdAt: new Date(version.keptAt).toISOString(), size: version.size, revision: version.revision, reason: "edit",
+    };
+    const temporary = temporaryFor(path.join(path.dirname(file), "dropping"));
+    try {
+      await fs.writeFile(temporary, JSON.stringify({ ...meta, contentAvailable: false, dropped: { at, run } }, null, 2), { flag: "wx" });
+      await fs.rename(temporary, record);
+    } finally {
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+    }
+    await fs.rm(file, { force: true });
+  }
+}
+
+/** The versions of a level's stored files that `run` dropped: how many, of how many files, and their bytes. For a run that was cut short, to be said. */
+export async function droppedBy(levelDir, run, under = "") {
+  const start = under.split("/").filter(Boolean);
+  const store = await engineFolder(levelDir, REVISIONS_DIR, ...start);
+  const found = [];
+  const walk = async (dir, names) => {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     const there = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
     for (const entry of entries) {
       if (entry.isDirectory()) await walk(path.join(dir, entry.name), [...names, entry.name]);
-      else if (entry.isFile() && there.has(`${entry.name}${META}`)) {
-        const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
-        const meta = await fs.readFile(path.join(dir, `${entry.name}${META}`), "utf-8").then(JSON.parse).catch(() => null);
-        if (stat && typeof meta?.createdAt === "string") kept.push({ bytes: stat.size, at: meta.createdAt });
+      else if (entry.isFile() && entry.name.endsWith(META) && !there.has(entry.name.slice(0, -META.length))) {
+        const meta = await readRecord(path.join(dir, entry.name));
+        if (meta?.dropped?.run === run) found.push({ path: names.join("/"), id: entry.name.slice(0, -META.length), bytes: Number.isSafeInteger(meta.size) ? meta.size : 0 });
       }
     }
-    if (kept.length === 0) return;
-    const dates = kept.map((one) => one.at).sort();
-    files.push({ path: names.join("/"), count: kept.length, bytes: kept.reduce((sum, one) => sum + one.bytes, 0), oldest: dates[0], newest: dates.at(-1) });
   };
-  if (store) await walk(store, []);
-  files.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
-  return { count: files.reduce((sum, one) => sum + one.count, 0), bytes: files.reduce((sum, one) => sum + one.bytes, 0), files };
+  if (store) await walk(store, start);
+  return found;
 }
