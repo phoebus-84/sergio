@@ -78,7 +78,7 @@ describe("synthesizeSpeech", () => {
   });
 
   it("sends neither the key nor the text on to where a redirect says", async () => {
-    // Another host by its name: a header fetch does not know for a key goes on to it.
+    // Another host, by its name.
     const elsewhere = baseUrl.replace("127.0.0.1", "localhost");
     handlers.push((_req, _body, res) => { res.writeHead(307, { location: `${elsewhere}/elsewhere` }); res.end(); }, json(200, ANSWER));
     expect(await failure(speak())).toMatchObject({ code: "bad-request", status: 307 });
