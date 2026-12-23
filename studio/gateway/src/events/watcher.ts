@@ -127,8 +127,9 @@ export class WorkspaceWatcher {
     // the agent says or does; `session-entry` announces it (ADR-0064).
     if (isSessionRecord(path.dirname(filename), path.basename(filename))) return;
     // The file a save is written through before its rename: the save is
-    // said of the file it writes, once.
-    if (isWriteTemporary(filename)) return;
+    // said of the file it writes, once. A folder being deleted is renamed so
+    // too: nothing in it is news.
+    if (filename.split(path.sep).some(isWriteTemporary)) return;
     if (isMachines(filename)) return;
     this.pendingPaths.add(filename);
     this.scheduleFlush();
@@ -136,7 +137,7 @@ export class WorkspaceWatcher {
 
   /** Watch a folder and every folder under it that is not watched yet. */
   private watchTree(relDir: string): void {
-    if (this.stopped || this.folders.has(relDir) || isMachines(relDir)) return;
+    if (this.stopped || this.folders.has(relDir) || isMachines(relDir) || isWriteTemporary(relDir)) return;
     const dir = path.join(this.root, relDir);
     let watch: fs.FSWatcher;
     let inode: number | null = null;

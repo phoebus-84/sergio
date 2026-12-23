@@ -24,18 +24,17 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { entryLockIn, placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
-import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
+import { placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
-import { historyOf, journalEdit, originOf, stepOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
+import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { listRevisions, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
-  deleteFile, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type WrittenFile,
+  deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
@@ -406,10 +405,6 @@ export function registerWorkspaceFileRoutes(
 
   const unitFor = (req: FastifyRequest) =>
     unitOfLevel(root, level, req.params as { channel: string; series?: string; episode?: string });
-  /** Say a change in the unit's journal, once it is made; nothing for a level that is no unit. */
-  const journalFile = async (req: FastifyRequest, unit: ReturnType<typeof unitFor>, data: Omit<FileChangedData, "origin">) => {
-    if (unit) await journalEdit(root, unit, { type: "file-changed", data: { ...data, origin: originOf(req) } }, req.log, stepOf(req));
-  };
 
   // ── List ──────────────────────────────────────────────────────────────
   app.get(`${prefix}/files`, {
@@ -464,16 +459,9 @@ export function registerWorkspaceFileRoutes(
     // A folder, and a file, are made where the path really leads, and not
     // through a link out of the level: a create wrote through one (#211).
     if (body.kind === "directory") {
-      const where = await placeIn(root, levelDir, target);
-      if (!where) return refuseOutside(reply, body.path);
-      const madeNow = await withLibraryLocks(root, [where.lock], async (held) => {
-        if (await fs.lstat(where.real).then(() => true, () => false)) return false;
-        await held.check();
-        await fs.mkdir(where.real, { recursive: true });
-        return true;
-      });
-      if (!madeNow) return exists();
-      await journalFile(request, unit, { change: "created", path: where.key, kind: "directory", previous: null });
+      const result = await makeFolder(historyOf(root, levelDir, unit, request), { path: target, named: body.path });
+      if (result.outcome === "exists") return exists();
+      if (result.outcome !== "made") return refuseChange(reply, result);
       const made: FileCreated = { path: body.path, kind: "directory" };
       return reply.status(201).send(made);
     }
@@ -571,51 +559,18 @@ export function registerWorkspaceFileRoutes(
     if (!from || !to) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const unit = unitFor(request);
 
-    // Both paths under their locks, taken at once (#251): a move of a file a
-    // write waits on, or onto a path being made, waits its turn. A move takes
-    // the entry, so a link moved is locked as the link.
-    const locks = [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)];
-    const moved = await withLibraryLocks(root, locks, async (held): Promise<{ directory: boolean } | null> => {
-      let moving;
-      try {
-        moving = await fs.lstat(from);
-      } catch {
-        fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
-        return null;
-      }
-      try {
-        await fs.access(to);
-        fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
-        return null;
-      } catch { /* expected */ }
-      // A record only the engine writes, or a folder that holds one, moved
-      // away; a file moved onto one's place (#264).
-      const hit = await recordTouched(levelDir, from, body.from, { tree: true, to: { target: to, named: body.to } });
-      if (hit) {
-        refuseRecord(reply, hit);
-        return null;
-      }
+    const result = await moveFile(historyOf(root, levelDir, unit, request), {
+      from, to, namedFrom: body.from, namedTo: body.to,
       // What a held cut stands on is a person's (ADR-0073): moved from, or to.
-      const refusal = refusedToAgent(root, request, (await changesOfTree(from, to))
-        .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") })));
-      if (refusal) {
-        refuseToAgent(reply, refusal);
-        return null;
-      }
-
-      await fs.mkdir(path.dirname(to), { recursive: true });
-      await held.check(); // asked last: a lock lost since is another process's
-      await fs.rename(from, to);
-      return { directory: moving.isDirectory() };
+      allow: async () => refusedToAgent(root, request, (await changesOfTree(from, to))
+        .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") }))),
     });
-    // Refused under the lock: the answer is sent.
-    if (moved === null) return reply;
-    const moving = { isDirectory: () => moved.directory };
-    await journalFile(request, unit, {
-      change: "moved", path: storeKey(levelDir, from), to: storeKey(levelDir, to), kind: moving.isDirectory() ? "directory" : "file", previous: null,
-    });
+    if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
+    if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
+    if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
+    if (result.outcome !== "moved") return refuseChange(reply, result);
     // A cut moved in, or a folder holding one (a unit's artifacts/, a unit).
-    noteCutWrites(root, request, moving.isDirectory() ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
+    noteCutWrites(root, request, result.directory ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
   });

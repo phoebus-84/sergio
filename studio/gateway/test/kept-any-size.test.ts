@@ -12,9 +12,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runContext, withRunContext, type RunContext } from "@studio/agent/src/run-context.ts";
@@ -242,6 +244,40 @@ describe("a file another process is changing (ADR-0084)", () => {
       expect(Date.now(), name).toBeGreaterThanOrEqual(until);
     }
     expect(await readdir(join(root, ".locks"))).toEqual([]);
+  });
+
+  it("moved onto the place of a file another process is making, stopped as it makes it: the person's stays", async () => {
+    const { app, root, film } = await gateway();
+    await writeFile(join(film, "mine.md"), "a person's\n");
+    // Stopped just before the new file is given its name.
+    const child = spawn(process.execPath, ["--input-type=module", "-e", `
+      import fsp from "node:fs/promises";
+      import { syncBuiltinESMExports } from "node:module";
+      const real = { ...fsp };
+      for (const call of ["link", "rename"]) fsp[call] = async (from, to) => {
+        if (String(to).endsWith("new.md")) { process.stdout.write("stopped\\n"); process.kill(process.pid, "SIGSTOP"); }
+        return real[call](from, to);
+      };
+      syncBuiltinESMExports();
+      const { writeFiles } = await import(${JSON.stringify(createRequire(import.meta.url).resolve("@studio/contracts/src/file-history.mjs"))});
+      const result = await writeFiles({ root: ${JSON.stringify(root)}, unit: { channel: "tide", series: "_", episode: "_" }, origin: "agent", lockClock: { ttlMs: 1000 } },
+        [{ path: "new.md", content: Buffer.from("the agent's") }]);
+      process.stdout.write("ended " + result.outcome);
+    `], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      let said = "";
+      const ended = new Promise((resolve) => child.on("close", resolve));
+      await new Promise<void>((resolve) => child.stdout.on("data", (chunk) => { said += chunk; if (said.includes("stopped")) resolve(); }));
+      const res = await app.inject({ method: "POST", url: `${FILM}/move`, payload: { from: "mine.md", to: "new.md" } });
+      expect(res.statusCode, res.body).toBe(200);
+      child.kill("SIGCONT");
+      await ended;
+      expect(said).toContain("ended busy");
+      expect(await readFile(join(film, "new.md"), "utf-8")).toBe("a person's\n");
+      expect((await readdir(film)).filter((name) => name.includes(".sergio-") || name === "mine.md")).toEqual([]);
+    } finally {
+      child.kill("SIGKILL");
+    }
   });
 
   it("is refused 409 FILE_BUSY, retryable, when it does not come free", async () => {

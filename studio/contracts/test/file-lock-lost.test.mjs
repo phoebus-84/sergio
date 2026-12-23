@@ -7,10 +7,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deleteFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { deleteFile, makeFolder, moveFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { parseJournal } from "../src/journal.mjs";
 
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
@@ -33,7 +33,7 @@ async function library(t) {
     return (await Promise.all(ids.map((id) => readFile(path.join(store, id), "utf-8")))).sort();
   };
   /** Everything of the library that is no content: what a change must not leave. */
-  const left = async () => (await readdir(root, { recursive: true })).filter((name) => /\.sergio-(write|removed)$|\.lock/.test(path.basename(name)) && name !== ".locks");
+  const left = async () => (await readdir(root, { recursive: true })).filter((name) => /\.sergio-(write|removing|removed)$|\.lock/.test(path.basename(name)) && name !== ".locks");
   return { root, dir, text, lines, kept, left, history: { root, unit: UNIT, origin: "agent" } };
 }
 
@@ -46,7 +46,7 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
   const source = `
     import fsp from "node:fs/promises";
     import { syncBuiltinESMExports } from "node:module";
-    const { writeFiles, deleteFile, restoreFile } = await import(${JSON.stringify(HISTORY)});
+    const { writeFiles, deleteFile, restoreFile, moveFile, makeFolder } = await import(${JSON.stringify(HISTORY)});
     const ms = (n) => new Promise((resolve) => setTimeout(resolve, n));
     const freeze = () => { process.stdout.write("frozen\\n"); process.kill(process.pid, "SIGSTOP"); };
     const real = { ...fsp };
@@ -255,12 +255,12 @@ test("what killed changes left of a file is removed by its next change, and noth
     assert.equal((await writeFiles(quick, [{ path: "a.md", content: Buffer.from(call) }])).outcome, "written");
     assert.deepEqual(await at.left(), []);
   }
-  // A delete killed with the file moved beside itself: its content is kept.
+  // A delete killed with the file moved beside itself: put back, so kept by the write.
   const killed = other(t, at, `deleteFile(history, { path: "a.md" })`, { wrap: freezing("rename", "(from) => from.endsWith('a.md')", "after") });
   await killed.says("frozen");
   killed.child.kill("SIGKILL");
   await new Promise((resolve) => killed.child.on("close", resolve));
-  const [aside] = (await readdir(at.dir)).filter((name) => name.endsWith(".sergio-removed"));
+  const [aside] = (await readdir(at.dir)).filter((name) => name.endsWith(".sergio-removing"));
   await writeFile(path.join(at.dir, aside), "another's");
   // A live writer's of the file beside, and one of a name that only starts the same.
   const live = other(t, at, `writeFiles(history, [{ path: "b.md", content: Buffer.from("live") }])`, { wrap: freezing("rename", "(from, to) => to.endsWith('b.md')") });
@@ -271,6 +271,115 @@ test("what killed changes left of a file is removed by its next change, and noth
   const names = (await readdir(at.dir)).filter((name) => /\.sergio-/.test(name));
   assert.equal(names.length, 2);
   assert.ok(names.includes(".a.md.5.1.2.sergio-write") && names.some((name) => name.startsWith(".b.md.")));
+});
+
+/** Stop before what gives a new file its name, whichever call does. */
+const naming = (name) => ["link", "rename"].map((call) => freezing(call, `(from, to) => to.endsWith(${JSON.stringify(name)})`).replaceAll("done", `${call}Done`)).join("\n");
+
+test("a new file frozen before it has its name replaces nothing that came there: a move, a folder, an editor's", async (t) => {
+  for (const [what, come, there] of [
+    ["a move", (quick) => moveFile(quick, { from: "mine.md", to: "new.md" }), "mine"],
+    ["a folder", (quick) => makeFolder(quick, { path: "new.md" }), null],
+    // Writes without a lock: nothing cleared the new file.
+    ["an editor", (quick, dir) => writeFile(path.join(dir, "new.md"), "mine").then(() => ({ outcome: "made" })), "mine"],
+  ]) {
+    const at = await library(t);
+    await writeFile(path.join(at.dir, "mine.md"), "mine");
+    const frozen = other(t, at, `writeFiles(history, [{ path: "new.md", content: Buffer.from("theirs") }])`, { wrap: naming("new.md") });
+    await frozen.says("frozen");
+    assert.match((await come({ ...at.history, lockClock: { ttlMs: TTL } }, at.dir)).outcome, /^(moved|made)$/);
+    frozen.child.kill("SIGCONT");
+    assert.deepEqual(await frozen.result(), { outcome: "busy", path: "new.md" }, what);
+    if (there) assert.equal(await at.text("new.md"), there);
+    else assert.ok((await stat(path.join(at.dir, "new.md"))).isDirectory());
+    assert.ok((await at.lines()).every((line) => line.change !== "written"));
+    assert.deepEqual(await at.left(), []);
+  }
+});
+
+test("a move frozen before it has its new name, or before the old one goes, loses nothing written at either", async (t) => {
+  const at = await library(t);
+  const quick = { ...at.history, lockClock: { ttlMs: TTL } };
+  await writeFile(path.join(at.dir, "a.md"), "first");
+  const move = `moveFile(history, { from: "a.md", to: "b.md" })`;
+  const before = other(t, at, move, { wrap: naming("b.md") });
+  await before.says("frozen");
+  assert.equal((await writeFiles(quick, [{ path: "b.md", content: Buffer.from("mine") }])).outcome, "written");
+  before.child.kill("SIGCONT");
+  assert.deepEqual(await before.result(), { outcome: "busy", path: "a.md" });
+  assert.deepEqual([await at.text("a.md"), await at.text("b.md")], ["first", "mine"]);
+  assert.equal((await deleteFile(quick, { path: "b.md" })).outcome, "deleted");
+
+  const after = other(t, at, move, { wrap: freezing("rename", "(from) => from.endsWith('a.md')") });
+  await after.says("frozen");
+  assert.equal((await writeFiles(quick, [{ path: "a.md", content: Buffer.from("second") }])).outcome, "written");
+  after.child.kill("SIGCONT");
+  assert.equal((await after.result()).outcome, "moved");
+  assert.deepEqual([await at.text("a.md"), await at.text("b.md")], ["second", "first"]);
+  assert.deepEqual(await at.left(), []);
+});
+
+for (const [step, wrap] of [
+  ["between asking the lock and taking it away", freezing("rename", "(from) => from.endsWith('sub')")],
+  ["as it takes it away", freezing("rename", "(from) => from.endsWith('sub')", "after")],
+  ["before it is certain", freezing("rename", "(from, to) => to.endsWith('.sergio-removed')")],
+]) {
+  test(`a folder's delete frozen ${step} loses nothing written in it since`, async (t) => {
+    const at = await library(t);
+    await mkdir(path.join(at.dir, "sub", "deep"), { recursive: true });
+    for (const name of ["a.md", "b.md", "deep/c.md"]) await writeFile(path.join(at.dir, "sub", name), "first");
+    const frozen = other(t, at, `deleteFile(history, { path: "sub", recursive: true })`, { wrap });
+    await frozen.says("frozen");
+    assert.equal((await writeFiles({ ...at.history, lockClock: { ttlMs: TTL } }, [{ path: "sub/a.md", content: Buffer.from("mine") }, { path: "sub/new.md", content: Buffer.from("mine") }])).outcome, "written");
+    frozen.child.kill("SIGCONT");
+    assert.deepEqual(await frozen.result(), { outcome: "busy", path: "sub" });
+    assert.deepEqual(await Promise.all(["a.md", "new.md", "b.md", "deep/c.md"].map((name) => at.text(`sub/${name}`))), ["mine", "mine", "first", "first"]);
+    assert.deepEqual(await at.kept("sub/a.md"), ["first"]);
+    assert.ok((await at.lines())[0].previous?.endsWith(revisionOf("first")));
+    assert.ok((await at.lines()).every((line) => line.change === "written"));
+    assert.deepEqual(await at.left(), []);
+  });
+}
+
+for (const [step, wrap] of [
+  ["just after it took the file away", freezing("rename", "(from) => from.endsWith('a.md')", "after")],
+  ["before it is certain", freezing("rename", "(from, to) => to.endsWith('.sergio-removed')")],
+]) {
+  test(`a delete frozen ${step} is undone by whoever takes the lock, even one refused`, async (t) => {
+    const at = await library(t);
+    await writeFile(path.join(at.dir, "a.md"), "first");
+    const frozen = other(t, at, `deleteFile(history, { path: "a.md" })`, { wrap });
+    await frozen.says("frozen");
+    const refused = await writeFiles({ ...at.history, lockClock: { ttlMs: TTL } }, [{ path: "a.md", content: Buffer.from("mine"), expected: revisionOf("other") }]);
+    // Stale against the file, which is there again: not against its absence.
+    assert.deepEqual([refused.outcome, refused.stale?.currentRevision], ["stale", revisionOf("first")]);
+    frozen.child.kill("SIGCONT");
+    assert.deepEqual(await frozen.result(), { outcome: "busy", path: "a.md" });
+    assert.equal(await at.text("a.md"), "first");
+    assert.deepEqual(await at.lines(), []);
+    assert.deepEqual(await at.left(), []);
+  });
+}
+
+test("a file, a link and a folder are moved where nothing is, and said", async (t) => {
+  const at = await library(t);
+  await writeFile(path.join(at.dir, "a.md"), "first", { mode: 0o755 });
+  await utimes(path.join(at.dir, "a.md"), 1_000, 1_000);
+  await symlink("a.md", path.join(at.dir, "link.md"));
+  await mkdir(path.join(at.dir, "sub"));
+  const moved = async (from, to) => (await moveFile(at.history, { from, to })).outcome;
+  assert.equal(await moved("a.md", "deep/a.md"), "moved");
+  const now = await stat(path.join(at.dir, "deep", "a.md"));
+  assert.deepEqual([now.mode & 0o777, now.mtimeMs, now.nlink], [0o755, 1_000_000, 1]);
+  assert.equal(await moved("link.md", "other.md"), "moved");
+  assert.equal(await readlink(path.join(at.dir, "other.md")), "a.md");
+  assert.equal(await moved("sub", "deep/sub"), "moved");
+  assert.equal(await moved("sub", "x"), "missing");
+  assert.equal(await moved("deep/a.md", "deep/sub"), "exists");
+  assert.equal(await moved("deep/a.md", "journal/events.jsonl"), "exists");
+  assert.deepEqual((await at.lines()).map(({ path: from, to, kind }) => [from, to, kind]),
+    [["a.md", "deep/a.md", "file"], ["link.md", "other.md", "file"], ["sub", "deep/sub", "directory"]]);
+  assert.deepEqual(await at.left(), []);
 });
 
 test("a link is deleted as the link, and leaves nothing", async (t) => {

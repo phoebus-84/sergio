@@ -7,10 +7,11 @@
 // leaves exactly it out (it used to say `…/run.sh.<pid>.<n>.tmp` removed after
 // every save). Hidden by its leading dot from the listings that hide those.
 //
-// A file deleted is renamed to another beside it first (`.sergio-removed`),
-// and the same is true of that one. A crash can leave either: the names say
-// which file they were of, so that its next change removes them
-// (file-history.mjs, ADR-0084).
+// A file or a folder deleted is renamed beside itself first
+// (`.sergio-removing`), and again once it is certain that the delete stands
+// (`.sergio-removed`); the same is true of those. A crash can leave any: the
+// names say what they were of and how far it went, so that the next change of
+// it removes them or puts them back (file-history.mjs, ADR-0084).
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
@@ -19,7 +20,7 @@ import * as path from "node:path";
 // ends, and only in its own container, and a name must never be another's.
 let made = Math.floor(Math.random() * 2 ** 40);
 
-const PATTERN = /^\.(.+)\.\d+\.\d+\.sergio-(write|removed)$/;
+const PATTERN = /^\.(.+)\.\d+\.\d+\.sergio-(write|removing|removed)$/;
 
 const beside = (target, what) => path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${(made += 1)}.sergio-${what}`);
 
@@ -28,18 +29,23 @@ export function temporaryFor(target) {
   return beside(target, "write");
 }
 
-/** A fresh path beside `target` for it to be moved to as it is deleted: `.<name>.<pid>.<n>.sergio-removed`. */
+/** A fresh path beside `target` for it to be moved to as it is deleted, to be put back unless the delete stands. */
+export function removingFor(target) {
+  return beside(target, "removing");
+}
+
+/** A fresh path beside `target` for what was there, deleted for good. */
 export function removedFor(target) {
   return beside(target, "removed");
 }
 
-/** Which file a name temporaryFor or removedFor makes is of, and which of the two; null for any other name. */
+/** Which file a name made here is of, and which of the three; null for any other name. */
 export function temporaryOf(name) {
   const [, of, what] = PATTERN.exec(name) ?? [];
   return of === undefined ? null : { of, what };
 }
 
-/** Whether a path (or a name) is one temporaryFor or removedFor makes. */
+/** Whether a path (or a name) is one made here. */
 export function isWriteTemporary(file) {
   return PATTERN.test(path.basename(file));
 }

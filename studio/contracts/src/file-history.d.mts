@@ -138,6 +138,32 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   allow?: (at: { real: string }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
+export type FolderMade =
+  | { outcome: "made"; path: string; key: string }
+  | { outcome: "exists"; path: string }
+  | FileRefusal;
+
+/** Make a folder where nothing is, and say it in the unit's journal. */
+export declare function makeFolder(history: FileHistory, folder: { path: string; named?: string }): Promise<FolderMade>;
+
+export type FileMovedTo<R = never> =
+  | { outcome: "moved"; path: string; directory: boolean }
+  | { outcome: "missing"; path: string }
+  /** Something is where it would go. */
+  | { outcome: "exists"; path: string }
+  | { outcome: "refused"; path: string; refusal: R }
+  | FileRefusal;
+
+/** Move or rename a file, a link (as the link) or a folder of the level to a path where nothing is; what comes there meanwhile is never replaced. */
+export declare function moveFile<R = never>(history: FileHistory, move: {
+  from: string;
+  to: string;
+  namedFrom?: string;
+  namedTo?: string;
+  /** Asked under the lock before anything is moved; what it answers stops the move, unless null. */
+  allow?: () => R | null | Promise<R | null>;
+}): Promise<FileMovedTo<R>>;
+
 /** Append one line about a change made through the gateway or a tool to the unit's journal: after the change, never instead of it. Never throws. */
 export declare function journalChange(
   root: string,
