@@ -12,8 +12,8 @@ provider made is owed). Supersedes nothing.
 
 A provider that makes a picture, a clip or a place in three dimensions answers
 with addresses: of the file it made, of where to ask how a job is going, of
-where to put a person's file. Those addresses are the provider's word. They were
-taken as they came, and the key went with some of them.
+where to put a person's file. Those addresses are the provider's word, and a key
+is for the provider's own host.
 
 ADR-0100 settled the same matter for the archives. The machine that asks is a
 person's, or a server, inside a network of its own, and what an outside answer
@@ -47,12 +47,18 @@ names must not decide what is asked there, nor who is given a key.
 5. **The other keys follow no redirect**: RunPod's, ElevenLabs's, OpenAI's and
    ChatGPT's, and fal's when the gateway checks it. Each goes to the host its
    client was made for. A redirect of RunPod's API is refused with both hosts.
-6. **A job's download** is asked over `https` at every hop, five at most, up to
-   100 GiB: a model's weights come in files of tens of GB.
+6. **A job's download, and a model's for a ComfyUI workflow**, is asked over
+   `https` at every hop, five at most, up to 100 GiB: a model's weights come in
+   files of tens of GB.
 7. **What the scene composer gives ffmpeg is a file**: each input is opened with
    `-protocol_whitelist file,crypto,data`. Nothing calls `composeVideo` but its
    own command line, and the package does not export it; it is held all the same.
-8. **A transport or a `fetch` given to a client takes the guard's place**, and has
+8. **The browser that plays a Strudel piece has no network of its own.** Nothing
+   resolves in it, and WebRTC sends nothing. With `network: true` what a piece
+   asks for is fetched outside the browser, by 1. A piece opens no WebSocket,
+   WebRTC or WebTransport connection, with the network allowed or not: it needs
+   files, and a connection the browser makes is one this guard does not see.
+9. **A transport or a `fetch` given to a client takes the guard's place**, and has
    to hold addresses itself. Only tests give one.
 
 **Left as a person configured it.** These are local or private by design, and
@@ -66,6 +72,10 @@ are not to be brought under this rule:
   key to that host alone, no redirect; a pod is stopped at the host its lease
   recorded;
 - `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes.
+  A stand-in for Atlas on this machine (`http://127.0.0.1`) answers for the API
+  and no longer for the files: the addresses it gives to upload to and read from
+  are an answer's, and are held to 1 and 4. The package's fake takes its place
+  in tests.
 
 ## Consequences
 
@@ -82,7 +92,7 @@ are not to be brought under this rule:
 - Where names resolve to addresses that are not public (some VPNs), a provider's
   file is not reached, as an archive is not.
 - A sample that could not be asked is a problem of the piece, `refused-request`,
-  with its reason; before, the piece waited for it until its time was up.
+  with its reason, and so is a connection a piece tries to open.
 - For a series' episode nothing differs: the same tools fetch for an episode and
   for a film's shot.
 
@@ -92,6 +102,15 @@ are not to be brought under this rule:
   which this guard does not see.
 - A job's `sha256` is required on a rented machine and optional elsewhere. Whether
   to require it everywhere is the owner's to decide.
+- A job's download and a ComfyUI model's are held to `https`, and not to public
+  addresses: the line runs on the machine the job runs on, by curl, which has no
+  such guard, and this package is not there. On a rented machine a `sha256` is
+  required.
+- A connection a Strudel piece tries from a worker is stopped, and may not be in
+  the piece's `requests`: the page is told of its own alone.
+- The WebRTC switch was tried in the Chrome and the headless shell this was made
+  with. A test holds it with the Chrome that is there; a Chrome that ignored the
+  switch would be held by the page's refusal alone.
 - A job's `git clone` checks `https` on the address it is given, and leaves
   redirects to git.
 - curl before 8.4 holds a download's size only when the server says it; there the
