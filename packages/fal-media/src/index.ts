@@ -27,6 +27,7 @@ export type {
   PriceRule,
   RuleAmount,
   DeprecationInfo,
+  NotFoundInfo,
   ProfileOperation,
   MediaKind,
   Bounds,

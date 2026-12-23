@@ -86,6 +86,7 @@ export function modelProfileOf(profile: EndpointProfile) {
         ...(deprecation.sunsetDate ? { sunsetDate: deprecation.sunsetDate } : {}),
       },
     } : {}),
+    ...(profile.notFound ? { notFound: { ...profile.notFound } } : {}),
   };
 }
 

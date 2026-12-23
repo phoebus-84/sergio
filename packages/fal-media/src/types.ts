@@ -291,6 +291,13 @@ export interface PricingMetadata extends PriceDeclaration {
   readonly estimatedUnitCost: number | null;
 }
 
+/** fal answered that the endpoint does not exist. Nothing is refused for it: whoever is shown the profile is told. */
+export interface NotFoundInfo {
+  /** The day (YYYY-MM-DD) it was looked for. */
+  readonly on: string;
+  readonly message: string;
+}
+
 /** Deprecation information for a profile that should no longer be used. */
 export interface DeprecationInfo {
   readonly message: string;
@@ -326,4 +333,6 @@ export interface EndpointProfile {
   readonly pricing: PricingMetadata;
   /** Non-null if the profile is deprecated. */
   readonly deprecation: DeprecationInfo | null;
+  /** Only on a profile whose endpoint fal said is not there. */
+  readonly notFound?: NotFoundInfo;
 }

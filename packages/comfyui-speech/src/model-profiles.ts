@@ -8,7 +8,7 @@ import { DEFAULT_NODE_SETTINGS } from "./config.js";
 import { DEFAULT_REFERENCE_SECONDS, DEFAULT_SAMPLING, MAX_VOICE_DESCRIPTION, QWEN_NODE_LANGUAGES, QWEN_NODE_SPEAKERS, SAMPLING_LIMITS } from "./speech.js";
 import { loadWorkflow, WORKFLOW_NAMES, type WorkflowName } from "./workflows.js";
 
-interface Input { name: string; kind: "text" | "audio"; required: boolean; role?: "source" | "voice-sample"; description: string }
+interface Input { name: string; kind: "text" | "audio"; required: boolean; role?: "source" | "voice-sample"; characters?: { min: number; max: number }; description: string }
 type Settings = Record<string, Record<string, unknown>>;
 
 const TEXT: Input = { name: "text", kind: "text", required: true, description: "The sentence to say." };
@@ -57,7 +57,7 @@ const TAKES: Readonly<Record<WorkflowName, { inputs: readonly Input[]; settings:
     },
   },
   design: {
-    inputs: [TEXT, { name: "voiceDescription", kind: "text", required: true, description: `Who speaks, and how: age, timbre, accent, manner. At most ${MAX_VOICE_DESCRIPTION} characters.` }],
+    inputs: [TEXT, { name: "voiceDescription", kind: "text", required: true, characters: { min: 1, max: MAX_VOICE_DESCRIPTION }, description: "Who speaks, and how: age, timbre, accent, manner." }],
     settings: { ...SAVE, ...SPEECH, model: { ...SIZE.model, description: "The size of the model that learns the voice, when it is kept." } },
   },
 };

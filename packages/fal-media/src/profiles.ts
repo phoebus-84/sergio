@@ -14,6 +14,7 @@ import type {
   PriceDeclaration,
   PriceRule,
   DeprecationInfo,
+  NotFoundInfo,
   ProfileOperation,
 } from "./types.js";
 import { FalValidationError } from "./errors.js";
@@ -310,6 +311,7 @@ export function defineProfile(opts: {
   capabilities: EndpointCapabilities;
   pricing: PriceDeclaration;
   deprecation?: DeprecationInfo;
+  notFound?: NotFoundInfo;
 }): EndpointProfile {
   // Freeze schema so it is truly immutable
   const frozenSchema: readonly ParameterField[] = Object.freeze(
@@ -335,6 +337,7 @@ export function defineProfile(opts: {
     deprecation: opts.deprecation
       ? Object.freeze({ ...opts.deprecation })
       : null,
+    ...(opts.notFound ? { notFound: Object.freeze({ ...opts.notFound }) } : {}),
   });
 }
 
@@ -573,6 +576,7 @@ export const fluxFillV1: EndpointProfile = defineProfile({
     source: { readOn: null, from: "the profile as first written; the model's page at fal, its llms.txt and its schema answer 404" },
     unverified: "This model was not found at fal on 2026-12-22, and nobody has read its price there: the endpoint looks retired",
   },
+  notFound: { on: "2026-12-22", message: "fal answered that this endpoint does not exist (404 for its page and its schema)" },
 });
 
 /**

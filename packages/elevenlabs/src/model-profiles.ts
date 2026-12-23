@@ -11,7 +11,7 @@ const { speechSynthesis, forcedAlignment } = ELEVENLABS_PROFILES;
 type Settings = Record<string, Record<string, unknown>>;
 
 const cloud = () => ({ places: ["cloud" as const] });
-const rate = <Per extends string>(amount: number, per: Per) => ({ basis: "rate" as const, amount, currency: "USD", per, from: "published" as const });
+const rate = <Per extends string>(amount: number, per: Per, { estimate }: { estimate: true }) => ({ basis: "rate" as const, amount, currency: "USD", per, from: "published" as const, estimate });
 
 export const modelProfiles = () => [
   {
@@ -33,7 +33,7 @@ export const modelProfiles = () => [
       required: ["voiceId"],
       additionalProperties: false as const,
     },
-    price: rate(speechSynthesis.usdPerThousandCharacters, "thousand-characters"),
+    price: rate(speechSynthesis.usdPerThousandCharacters, "thousand-characters", speechSynthesis),
     where: cloud(),
   },
   {
@@ -47,7 +47,7 @@ export const modelProfiles = () => [
     ],
     outputs: [{ kind: "word-timing" as const }],
     parameters: { type: "object" as const, properties: {} as Settings, additionalProperties: false as const },
-    price: rate(forcedAlignment.usdPerMinute, "minute"),
+    price: rate(forcedAlignment.usdPerMinute, "minute", forcedAlignment),
     where: cloud(),
   },
 ];

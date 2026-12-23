@@ -388,7 +388,7 @@ export interface PoseImagesInput {
 export const POSED_PICTURES = { min: 1, max: 64 } as const;
 
 export function images2PosedRGBDBody(input: PoseImagesInput): Json {
-  if (input.images.length < POSED_PICTURES.min || input.images.length > POSED_PICTURES.max) throw new AtlasValidationError("posing takes 1 to 64 pictures");
+  if (input.images.length < POSED_PICTURES.min || input.images.length > POSED_PICTURES.max) throw new AtlasValidationError(`posing takes ${POSED_PICTURES.min} to ${POSED_PICTURES.max} pictures`);
   return {
     frames: input.images.map((image) => ({ imageAsset: wireAsset(image) })),
     ...(input.targetResolution ? { targetResolution: [...input.targetResolution] } : {}),
@@ -448,7 +448,7 @@ export interface MeshInput {
 
 export function splats2MeshBody(input: MeshInput): Json {
   if (input.targetFaces !== undefined && (!Number.isInteger(input.targetFaces) || input.targetFaces < 1)) throw new AtlasValidationError("targetFaces is a whole number of faces");
-  if (input.textureSize !== undefined && (!Number.isInteger(input.textureSize) || input.textureSize < MESH_TEXTURE_SIDE.min || input.textureSize > MESH_TEXTURE_SIDE.max)) throw new AtlasValidationError("textureSize is from 1 to 8192");
+  if (input.textureSize !== undefined && (!Number.isInteger(input.textureSize) || input.textureSize < MESH_TEXTURE_SIDE.min || input.textureSize > MESH_TEXTURE_SIDE.max)) throw new AtlasValidationError(`textureSize is from ${MESH_TEXTURE_SIDE.min} to ${MESH_TEXTURE_SIDE.max}`);
   if (input.texture !== undefined && !MESH_TEXTURES.includes(input.texture)) throw new AtlasValidationError(`texture is one of ${MESH_TEXTURES.join(", ")}`);
   if (input.cameras !== undefined && !MESH_CAMERAS.includes(input.cameras)) throw new AtlasValidationError(`cameras is one of ${MESH_CAMERAS.join(", ")}`);
   return {
