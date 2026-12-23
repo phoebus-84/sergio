@@ -110,6 +110,66 @@ describe("GET …/episodes/:episode/journal (#228)", () => {
     expect((await get(`${EPISODE_URL}?type=stage-leased`, UNIT_ROUTE)).events).toEqual([]);
   });
 
+  it("keeps the events of one step alone, in a unit's journal and in a film's", async () => {
+    const { folder, note, get } = await library();
+    const film = { channel: "tide", series: "_", episode: "_" };
+    const sky = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const line = (ref: typeof EPISODE, type: string, data: Record<string, unknown>, correlationId?: string) =>
+      appendJournalEvent(folder(ref), { type, actor: "human", episode: ref, data, ...(correlationId ? { correlationId } : {}) } as never);
+    const changed = (path: string) => ({ change: "written", path, kind: "file", origin: "human", previous: null, fromNothing: true, revision: "0123456789abcdef" });
+    for (const ref of [EPISODE, film, sky]) {
+      await note(ref, 1);
+      await line(ref, "file-changed", changed("a.png"), "run_1");
+      await line(ref, "file-changed", changed("b.png"), "run_2");
+      await line(ref, "file-changed", changed("a.json"), "run_1");
+      // As a run's line was written before it carried the run's id itself.
+      await line(ref, "tool-run", { tool: "pva_generate_image", origin: "human", outcome: "completed", correlationId: "run_1", params: {} });
+      await note(ref, 2);
+    }
+    const all = await get(`${EPISODE_URL}?correlationId=run_1`, UNIT_ROUTE);
+    expect(all.events.map((e: { type: string; data: { path?: string } }) => e.data.path ?? e.type)).toEqual(["a.png", "a.json", "tool-run"]);
+    expect([all.earlier, all.undo.map((undo: unknown) => undo !== null)]).toEqual([null, [true, true, false]]);
+    const last = await get(`${EPISODE_URL}?correlationId=run_1&limit=2`, UNIT_ROUTE);
+    expect(last.events).toEqual(all.events.slice(1));
+    expect((await get(`${EPISODE_URL}?correlationId=run_1&limit=2&before=${encodeURIComponent(last.earlier)}`, UNIT_ROUTE)).events).toEqual(all.events.slice(0, 1));
+    expect((await get(`${EPISODE_URL}?correlationId=run_1&type=file-changed`, UNIT_ROUTE)).events).toEqual(all.events.slice(0, 2));
+    expect(await get(`${EPISODE_URL}?correlationId=run_9`, UNIT_ROUTE)).toMatchObject({ events: [], earlier: null });
+    const inFilm = await get("/api/films/tide/journal?correlationId=run_1", FILM_ROUTE);
+    expect(inFilm.entries).toHaveLength(6);
+    expect(new Set(inFilm.entries.map((e: { unit: string }) => e.unit))).toEqual(new Set(["tide/_/_", "tide/010-shore/010-sky"]));
+    const page = await get("/api/films/tide/journal?correlationId=run_1&limit=4", FILM_ROUTE);
+    expect([...page.entries, ...(await get(`/api/films/tide/journal?correlationId=run_1&limit=4&before=${encodeURIComponent(page.earlier)}`, FILM_ROUTE)).entries]).toEqual(inFilm.entries);
+    await get(`${EPISODE_URL}?correlationId=`, UNIT_ROUTE, 400);
+  });
+
+  it("says of one step's events, in a unit's journal, which other journals of the film or the channel hold more, and how many", async () => {
+    const { root, folder, get } = await library();
+    const sky = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const film = { channel: "tide", series: "_", episode: "_" };
+    const put = (ref: typeof EPISODE, step: string) => appendJournalEvent(folder(ref), {
+      type: "file-changed", actor: "human", episode: ref, correlationId: step, data: { change: "written", path: "a.png", kind: "file", origin: "human", previous: null, fromNothing: true, revision: "0123456789abcdef" },
+    } as never);
+    for (const ref of [sky, film, film]) await put(ref, "run_1");
+    await put(sky, "run_2");
+    const url = "/api/channels/tide/series/010-shore/episodes/010-sky/journal";
+    expect((await get(`${url}?correlationId=run_1`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: 2 }]);
+    expect((await get(`${url}?correlationId=run_1&limit=1&type=tool-run`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: 2 }]);
+    expect((await get(`${url}?correlationId=run_2`, UNIT_ROUTE)).elsewhere).toEqual([]);
+    expect(await get(url, UNIT_ROUTE)).not.toHaveProperty("elsewhere");
+    expect((await get("/api/channels/tide/series/_/episodes/_/journal?correlationId=run_1", UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/010-shore/010-sky", level: "shot", events: 1 }]);
+    // A step the unit's own journal has nothing of, and one that cannot be read: said, not left out.
+    await rm(join(folder(film), "journal", "events.jsonl"));
+    await mkdir(join(folder(film), "journal", "events.jsonl"));
+    expect((await get(`${url}?correlationId=run_1`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: null }]);
+    // A run over several episodes of a channel.
+    const other = { ...EPISODE, episode: "waves" };
+    await mkdir(join(folder(other), "journal"), { recursive: true });
+    await put(EPISODE, "run_3");
+    await put(other, "run_3");
+    expect((await get(`${EPISODE_URL}?correlationId=run_3`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "lessons/physics/waves", level: "episode", events: 1 }]);
+    expect(root).toBeTruthy();
+  });
+
   it("refuses a limit of 0, one past the bound, and a cursor the journal does not hold", async () => {
     const { note, get } = await library();
     await note(EPISODE, 0);

@@ -22,8 +22,11 @@
 // on each other for ever.
 //
 // A lock is held only while the change is made: after the request's body is
-// read, never across a wait on a person or the network, and it is released
-// however the change ends, a thrown error included.
+// read, never across a wait on a person, the network or a program, and it is
+// released however the change ends, a thrown error included. Whoever holds
+// one takes no other: what a change needs it takes at once. Every wait for
+// one has an end, in this process as across them, and ends in
+// FilesBusyError: a holder that never lets go stops itself, and no one else.
 //
 // A lock file can be lost while its holder still runs: a process frozen past
 // its lease, or a machine whose clock jumped, finds another has taken it. So
@@ -47,22 +50,65 @@ import { LOCK_TTL_MS, readLock, reclaimLock, releaseLock, renewLock, takeLock } 
 /** The changes asked and not yet ended, in the order they were asked. */
 const asked = [];
 
-/** Whether two keys are one file, or one is a folder holding the other. */
-function overlap(a, b) {
-  if (a === b) return true;
-  const [short, long] = a.length < b.length ? [a, b] : [b, a];
-  return long.startsWith(short.endsWith(path.sep) ? short : short + path.sep);
+/** The folders a key is in, nearest first. */
+function* foldersOf(key) {
+  for (let at = path.dirname(key); ; at = path.dirname(at)) {
+    yield at;
+    if (path.dirname(at) === at) return;
+  }
 }
 
-/** Run `work` once no change asked before it holds one of `keys` or a folder of one; release them however it ends. */
-export async function withFileLocks(keys, work) {
+/**
+ * Whether a key is one of `keys`, a folder holding one, or in one: asked of a
+ * set, so that two changes of thousands of files are not compared file by file.
+ */
+function overlapping(keys) {
+  const own = new Set(keys);
+  const folders = new Set();
+  for (const key of own) for (const folder of foldersOf(key)) folders.add(folder);
+  return (key) => {
+    if (own.has(key) || folders.has(key)) return true;
+    for (const folder of foldersOf(key)) if (own.has(folder)) return true;
+    return false;
+  };
+}
+
+/** Added to a lease, longer than a lock left by a crash lasts: a change asked just after one is made, not refused. */
+const WAIT_BEYOND_MS = 5_000;
+
+/** Resolves when `work` does, or once `waitMs` have passed or `signal` says to stop: whether it did. */
+async function within(work, waitMs, signal) {
+  if (waitMs <= 0 || signal?.aborted) return false;
+  let timer, stop;
+  const end = new Promise((resolve) => {
+    stop = () => resolve(false);
+    timer = setTimeout(stop, waitMs);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([work.then(() => true), end]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+/**
+ * Run `work` once no change asked before it holds one of `keys` or a folder
+ * of one; release them however it ends. Refused with FilesBusyError when they
+ * do not come free in `waitMs`, or `signal` stops the wait.
+ */
+export async function withFileLocks(keys, work, { waitMs = LOCK_TTL_MS + WAIT_BEYOND_MS, signal } = {}) {
   const mine = [...new Set(keys)].sort();
-  const before = asked.filter((held) => held.keys.some((key) => mine.some((own) => overlap(key, own))));
+  const isMine = overlapping(mine);
+  const before = asked.filter((held) => held.keys.some(isMine));
   let release;
   const entry = { keys: mine, done: new Promise((resolve) => (release = resolve)) };
   asked.push(entry);
   try {
-    await Promise.all(before.map((held) => held.done));
+    if (before.length > 0 && !(await within(Promise.all(before.map((held) => held.done)), waitMs, signal))) {
+      throw new FilesBusyError("The file is being changed and did not come free: nothing was changed, try again");
+    }
     return await work();
   } finally {
     asked.splice(asked.indexOf(entry), 1);
@@ -77,7 +123,8 @@ export function fileLocksAsked() {
 
 /** Whether a change asked in this process holds or waits for `key`, or for a folder of it or a file in it. */
 export function fileLockAsked(key) {
-  return asked.some((held) => held.keys.some((own) => overlap(own, key)));
+  const isIt = overlapping([key]);
+  return asked.some((held) => held.keys.some(isIt));
 }
 
 // ── Across processes ────────────────────────────────────────────────────────
@@ -85,8 +132,6 @@ export function fileLockAsked(key) {
 /** The folder of the library's lock files, at its root. */
 export const LIBRARY_LOCKS_DIR = LOCKS_DIR;
 
-/** Added to a lease, longer than a lock left by a crash lasts: a change asked just after one is made, not refused. */
-const WAIT_BEYOND_MS = 5_000;
 const POLL_MS = 25;
 const monotonicNow = () => performance.now();
 
@@ -97,6 +142,16 @@ export class FilesBusyError extends Error {
     this.name = "FilesBusyError";
     this.code = "FILE_BUSY";
   }
+}
+
+/** How many lock files are read or written at once: a step of thousands of files must not open them all. */
+const AT_ONCE = 32;
+
+/** Do `work` for each of `items`, a few at a time; its answers in their order. */
+async function eachOf(items, work) {
+  const answers = [];
+  for (let i = 0; i < items.length; i += AT_ONCE) answers.push(...await Promise.all(items.slice(i, i + AT_ONCE).map(work)));
+  return answers;
 }
 
 /** What a lock's file is called: its key is a path, which can be longer than a name may be. */
@@ -130,8 +185,9 @@ async function isLive(file, { now, monotonic, ttlMs, seen }) {
  */
 async function takeAll(dir, keys, clock) {
   const mine = [];
+  const isMine = overlapping(keys);
   const letGo = async () => {
-    await Promise.all(mine.map(releaseLock));
+    await eachOf(mine, releaseLock);
     return null;
   };
   try {
@@ -148,7 +204,7 @@ async function takeAll(dir, keys, clock) {
       if (!name.endsWith(".lock") || names.has(name)) continue;
       const held = await isLive(path.join(dir, name), clock);
       // One that cannot be read yet could be of anything.
-      if (held && (held.resource === null || keys.some((key) => overlap(key, held.resource)))) return await letGo();
+      if (held && (held.resource === null || isMine(held.resource))) return await letGo();
     }
     return mine;
   } catch (error) {
@@ -165,6 +221,7 @@ async function takeAll(dir, keys, clock) {
 class HeldLocks {
   constructor(locks, until, clock) {
     this.locks = locks;
+    this.of = new Map(locks.map((lock) => [lock.resource, lock]));
     this.until = until;
     this.clock = clock;
     this.gone = false;
@@ -183,7 +240,7 @@ class HeldLocks {
     if (this.ranOut()) return;
     const from = this.clock.monotonic();
     try {
-      const ours = await Promise.all(this.locks.map((lock) => renewLock(lock, this.clock.now, this.clock.ttlMs)));
+      const ours = await eachOf(this.locks, (lock) => renewLock(lock, this.clock.now, this.clock.ttlMs));
       if (!ours.every(Boolean)) this.gone = true;
       else if (!this.ranOut()) this.until = from + this.clock.ttlMs;
     } catch { /* not renewed: tried again, until the lease runs out */ }
@@ -195,17 +252,22 @@ class HeldLocks {
     return this.gone;
   }
 
-  /** Whether the locks are no longer held: the lease ran out, or a lock's file is not ours now. */
-  async lost() {
+  /**
+   * Whether the locks are no longer held: the lease ran out, or a lock's file
+   * is not ours now. With `key`, only that one's file is read: whoever takes
+   * the file, or a folder of it, removes its lock first.
+   */
+  async lost(key) {
     if (this.ranOut()) return true;
-    const held = await Promise.all(this.locks.map((lock) => readLock(lock.file)));
-    if (held.some((now, i) => now?.token !== this.locks[i].token)) this.gone = true;
+    const locks = key === undefined ? this.locks : [this.of.get(key)];
+    const ours = await eachOf(locks, async (lock) => (await readLock(lock.file))?.token === lock.token);
+    if (!ours.every(Boolean)) this.gone = true;
     return this.ranOut();
   }
 
-  /** Throws FilesBusyError when the locks are no longer held: asked just before what changes a file. */
-  async check() {
-    if (await this.lost()) {
+  /** Throws FilesBusyError when the locks (or `key`'s) are no longer held: asked just before what changes a file. */
+  async check(key) {
+    if (await this.lost(key)) {
       throw new FilesBusyError("The file's lock was lost while it was being changed, and another process may be changing it: nothing was changed, try again");
     }
   }
@@ -215,7 +277,9 @@ class HeldLocks {
  * Run `work` as the only change, in any process of this machine, of the files
  * of the library at `root` that `keys` name: under `withFileLocks`, then
  * under a lock file for each key. Refused with FilesBusyError when another
- * process holds one for longer than `waitMs`.
+ * change, of this process or another, holds one for longer than `waitMs`, or
+ * `signal` stops the wait: a stopped run waits for nothing, and one that has
+ * its locks finishes what it began.
  *
  * `work` is handed what is held, and asks its `check` just before it changes
  * anything. A `work` that meets a system's error once its locks are lost is
@@ -225,18 +289,18 @@ class HeldLocks {
  */
 export async function withLibraryLocks(root, keys, work, options = {}) {
   const { ttlMs = LOCK_TTL_MS, now = Date.now, monotonic = monotonicNow } = options;
-  const { waitMs = ttlMs + WAIT_BEYOND_MS } = options;
+  const { waitMs = ttlMs + WAIT_BEYOND_MS, signal } = options;
+  const deadline = monotonic() + waitMs;
   return withFileLocks(keys, async () => {
     const wanted = [...new Set(keys)].sort();
     // One folder for a library, however its root is spelled: its real path's.
     const dir = path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR);
     await fs.mkdir(dir, { recursive: true });
     const clock = { ttlMs, now, monotonic, seen: new Map() };
-    const deadline = monotonic() + waitMs;
     let from = monotonic();
     let locks;
     while (!(locks = await takeAll(dir, wanted, clock))) {
-      if (monotonic() >= deadline) throw new FilesBusyError();
+      if (monotonic() >= deadline || signal?.aborted) throw new FilesBusyError();
       await new Promise((resolve) => setTimeout(resolve, POLL_MS * (0.5 + Math.random())));
       from = monotonic();
     }
@@ -248,7 +312,42 @@ export async function withLibraryLocks(root, keys, work, options = {}) {
       throw error;
     } finally {
       await held.end();
-      await Promise.all(locks.map(releaseLock));
+      await eachOf(locks, releaseLock);
     }
-  });
+  }, { waitMs, signal });
+}
+
+// ── A name held while something is made for it ──────────────────────────────
+
+/** The names held by this process. */
+const heldNames = new Set();
+
+/**
+ * Run `work` while `name` is held against every process of the machine: a
+ * second holder is refused at once (`taken`), and nobody ever waits. It is no
+ * lock on a file or a folder: whoever writes, moves or deletes there does not
+ * see it. So it can be held for as long as a provider or a program takes, for
+ * two runs not to make the same thing at once, and says nothing of what is at
+ * the name when the work is put there.
+ */
+export async function withNameHeld(root, name, work, taken) {
+  const own = path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR, `${createHash("sha256").update(name).digest("hex")}.name`);
+  if (heldNames.has(own)) throw taken();
+  heldNames.add(own);
+  try {
+    await fs.mkdir(path.dirname(own), { recursive: true });
+    await isLive(own, { now: Date.now, monotonic: monotonicNow, ttlMs: LOCK_TTL_MS, seen: new Map() }); // a lapsed one goes
+    const lock = await takeLock(own, name);
+    if (!lock) throw taken();
+    const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
+    renewing.unref();
+    try {
+      return await work();
+    } finally {
+      clearInterval(renewing);
+      await releaseLock(lock);
+    }
+  } finally {
+    heldNames.delete(own);
+  }
 }

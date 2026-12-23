@@ -17,7 +17,7 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
   formatRuntime, timecode, type ApproachInForce,
@@ -30,7 +30,8 @@ import {
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
-import { runActor } from "./run-context.js";
+import { inTurn } from "./in-turn.js";
+import { runActor, runBy } from "./run-context.js";
 import { styleAfterCreate, styleFilmFormat } from "./style-tools.js";
 
 const UNIT_PARAMS = {
@@ -426,7 +427,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { film, files: _files, ...options } = params;
           let result;
           try {
-            result = await withFileMutationQueue(join(library, film, "footage", "catalog.json"), () =>
+            result = await inTurn(join(library, film, "footage", "catalog.json"), `the ingest of ${basename(file)} into ${film}'s footage`, () =>
               ingestFootage(library, film, file, { ...options, ...(signal ? { signal } : {}) }));
           } catch (error) {
             if (signal?.aborted && (error as { code?: unknown }).code === "cancelled") return stopped(params.files.slice(index));
@@ -480,7 +481,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const library = await root();
         if (params.annotate) {
           const { id, ...change } = params.annotate;
-          const clip = await withFileMutationQueue(join(library, params.film, "footage", "catalog.json"), async () => annotateFootage(library, params.film, id, change));
+          const clip = await inTurn(join(library, params.film, "footage", "catalog.json"), `the note on ${id} in ${params.film}'s footage`, async () => annotateFootage(library, params.film, id, change));
           return ok(`✅ ${clip.id}: ${Object.keys(change).join(", ")} updated`, { clip });
         }
         const clips = searchFootage(library, params.film, params.query ?? "", {
@@ -672,11 +673,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const range = params.from !== undefined || params.to !== undefined
           ? { from: Math.round((params.from ?? 0) * fps), to: params.to !== undefined ? Math.round(params.to * fps) : Number.MAX_SAFE_INTEGER }
           : undefined;
-        return await withFileMutationQueue(join(library, params.film, "output", ".render"), async () => {
+        return await inTurn(join(library, params.film, "output", ".render"), `the render of ${unitLabel(ref)}`, async () => {
           let last = "";
           const render = await renderUnit(library, ref, {
             quality: (params.quality as "final" | "preview" | undefined) ?? "final",
             actor: runActor(),
+            by: runBy(),
             ...(range ? { range } : {}),
             ...(params.cascade === false ? { cascade: false } : {}),
             ...(params.force ? { force: true } : {}),
@@ -718,7 +720,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const ref = unit(params);
         const fps = readCut(library, ref).cut?.format.fps ?? 24;
         const frame = params.frame ?? Math.round((params.seconds ?? 0) * fps);
-        const result = await renderUnitFrame(library, ref, frame, params.width ? { width: params.width } : {});
+        const result = await renderUnitFrame(library, ref, frame, { ...(params.width ? { width: params.width } : {}), by: runBy() });
         return ok(`✅ frame ${result.frame} (${timecode(result.frame, fps)}) of ${unitLabel(ref)} → ${result.path}`, { ...result });
       } catch (error) {
         return fail(error);

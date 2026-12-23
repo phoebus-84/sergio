@@ -17,8 +17,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, extname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { extname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { createFalClient, getProfile, FalHttpError, FalValidationError, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
 import { defineIntegration, type PriceRequest, type UnitToolCall } from "@av/integration";
@@ -250,13 +250,10 @@ export default defineIntegration({
 
         const output = result.outputs.find((o) => o.contentType.startsWith("video/")) ?? result.outputs[0];
         if (!output) throw new Error("Wan 2.2 completed without a video output");
-        const download = await fetch(output.url, { signal });
-        if (!download.ok) throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
-        const data = Buffer.from(await download.arrayBuffer());
+        const data = await services.money.fetch(output.url, signal).catch((e: unknown) => {
+          throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        });
 
-        const clipPlace = await services.paths.inside(outputRelative);
-        mkdirSync(dirname(clipPlace), { recursive: true });
-        writeFileSync(clipPlace, data);
         const sha = (frame: Frame) => createHash("sha256").update(frame.bytes).digest("hex");
         const provenance = {
           version: 1,
@@ -284,7 +281,7 @@ export default defineIntegration({
           outputSha256: createHash("sha256").update(data).digest("hex"),
           completedAt: result.completedAt.toISOString(),
         };
-        writeFileSync(await services.paths.inside(provenanceRelative), JSON.stringify(provenance, null, 2));
+        await services.files.put([{ path: outputRelative, content: data }, { path: provenanceRelative, content: JSON.stringify(provenance, null, 2) }]);
 
         return {
           content: [{

@@ -60,8 +60,12 @@ finds nothing in two hundred clips that hold it.
   time are not seen: seeing them would cost a hash of all footage each time.
 - **Read and written by where a path resolves**, by the guard the studio's
   writers ask: a log entry that leads out of the film is not read (footage the
-  log says is linked excepted), and a link out of the project under `.cache`
-  keeps nothing.
+  log says is linked excepted). The index's own folder is the engine's
+  ([ADR-0088](0088-what-a-tool-makes-is-in-the-history-like-an-edit.md)): a
+  link at any name of it is refused wherever it leads, each time it is used.
+  Nothing in it is a unit's file, so none of it is in a history: it is a cache,
+  made again from the files at no cost, and
+  `WRITES_UNJOURNALED` says so of `pva_index_media_meaning`.
 - **A clip is indexed by its contact sheet's instants up to a minute**, so
   that an answer's second is a tile the reader can look at; a longer clip by a
   multiple of them, five seconds apart at most, up to 240 (20 minutes; longer

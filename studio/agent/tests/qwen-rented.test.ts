@@ -142,6 +142,38 @@ const LINES = [
   { sceneId: "n3", text: "E il mare, sotto, ascoltava.", voice: "serena", language: "italian", seed: 11 },
 ];
 
+describe("what a rented machine said is paid for", () => {
+  const asARun = async (lines: unknown[]) => {
+    const { registerCapabilityTools } = await import("../src/capability-tools.js");
+    const { stepPerCall } = await import("../src/run-context.js");
+    const map = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    registerCapabilityTools(stepPerCall({ registerTool: (t: { name: string }) => map.set(t.name, t as never) }) as never);
+    return map.get("pva_synthesize_speech")!.execute("call-1", { ...REF, provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines }, undefined, undefined, undefined)
+      .then((r: any) => ({ failed: Boolean(r.isError), said: r.content.map((part: { text: string }) => part.text).join("\n") as string }), (error: Error) => ({ failed: true, said: error.message }));
+  };
+
+  it("no machine starts where the unit cannot be worked in", async () => {
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(dir, ".making"));
+    expect(await asARun(LINES)).toMatchObject({ failed: true, said: expect.stringMatching(/not a folder of its own/) });
+    expect(posts()).toHaveLength(0);
+    expect((await readBudget(dir)).rentedMachines).toEqual([]);
+  });
+
+  it("the lines that came are kept when the next does not: the machine that said them is gone", async () => {
+    failFetch = "n3";
+    const failed = await asARun(LINES);
+    expect(failed.failed).toBe(true);
+    for (const name of ["n1", "n2"]) {
+      const at = new RegExp(`${name}\\.wav, made for speech ${name}, is kept at (\\S+?)(;|$)`).exec(failed.said)?.[1];
+      expect(at, failed.said).toBeTruthy();
+      expect(readFileSync(at!, "utf-8")).toMatch(/^RIFF/);
+    }
+    expect(existsSync(narration("n1.wav"))).toBe(false);
+    expect(deletes()).toHaveLength(1);
+  });
+});
+
 describe("many lines of Qwen speech on one rented machine", () => {
   it("speaks every line in one machine run, writes takes and receipts as today's, records the cost and deletes the machine", async () => {
     const r = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });

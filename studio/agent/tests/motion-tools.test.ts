@@ -154,7 +154,7 @@ describe("motion for a rig", () => {
       const provenance = JSON.parse(readFileSync(join(dir, "assets", "models", "guide.clip.wave.provenance.json"), "utf8"));
       expect(provenance).toMatchObject({ version: 1, tool: "pva_retarget_clip", clip: "guide.clip.wave.glb", rig: "guide.glb", source: "library-wave.fbx", action: "Wave", faces: "+z", sourceFaces: "+z", report: { frames: 31 } });
       for (const key of ["clipSha256", "rigSha256", "sourceSha256"]) expect(provenance[key]).toMatch(/^[0-9a-f]{64}$/);
-      expect(journal()).toEqual([]);
+      expect(journal().filter((e) => e.type.startsWith("spend-"))).toEqual([]);
     });
 
     it("takes a clip by name, a body that stays where it stands, and a map", async () => {
@@ -202,7 +202,7 @@ describe("motion for a rig", () => {
         estimatedCost: { amount: HUNYUAN_MOTION.priceUsd, currency: "USD" },
       });
       expect(JSON.parse(readFileSync(join(dir, "assets", "models", "guide.clip.greet.provenance.json"), "utf8"))).toMatchObject({ tool: "pva_generate_motion", generation: { prompt: "A person waves hello.", seed: 41 } });
-      expect(journal().map((event) => event.type)).toEqual(["spend-reserved", "spend-settled"]);
+      expect(journal().filter((e) => e.type.startsWith("spend-")).map((event) => event.type)).toEqual(["spend-reserved", "spend-settled"]);
       expect(journal()[0]!.data).toMatchObject({ capability: "motion.generate", provider: "fal", profile: hunyuanMotion.profileId, purpose: "motion greet", estimate: { currency: "USD", micros: toMicros(HUNYUAN_MOTION.priceUsd) } });
     });
 
@@ -216,7 +216,7 @@ describe("motion for a rig", () => {
       expect(lines[1]).toBe("   it was made and paid for, and could not be put on the rig: the file holds no motion: only a pose, or nothing");
       expect(lines[2]).toContain('pva_retarget_clip { channel, series, episode, rigPath: "assets/models/guide.glb", sourcePath: "assets/motion/greet.fbx", name: "greet" }');
       expect(existsSync(join(dir, "assets", "motion", "greet.fbx"))).toBe(true);
-      expect(journal().map((event) => event.type)).toEqual(["spend-reserved", "spend-settled"]);
+      expect(journal().filter((e) => e.type.startsWith("spend-")).map((event) => event.type)).toEqual(["spend-reserved", "spend-settled"]);
     });
 
     it("refuses before it spends when what it would write leaves the episode through a link (#280)", async () => {

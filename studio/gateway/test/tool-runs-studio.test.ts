@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,6 +123,43 @@ describe("a picture a person makes", () => {
     const record = JSON.parse(readFileSync(join(episode, "assets/images/s2.provenance.json"), "utf-8"));
     expect(validateImageProvenance(record)).toEqual([]);
     expect(record).toMatchObject({ tool: "pva_generate_images", model: "fal-ai/flux/schnell", aspectRatio: "9:16" });
+  });
+
+  it.each([["an episode", EPISODE], ["a film", "/api/channels/tide/series/_/episodes/_"]])("is one step of the history of %s, undone and done again as one; the money is not given back", async (_what, unit) => {
+    type Line = { type: string; correlationId?: string; data: Record<string, unknown> };
+    const step = async (id: string) => {
+      const page = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json() as { events: Line[]; undo: ({ method: "POST" | "DELETE"; path: string; body: object | null } | null)[] };
+      return page.events.map((event, i) => ({ event, undo: page.undo[i]! })).filter(({ event }) => event.correlationId === id);
+    };
+    /** As a client does: the undo of each line of the step that has one, newest first, under one id. */
+    const undo = async (id: string, as: string) => {
+      for (const line of (await step(id)).reverse()) {
+        if (!line.undo) continue;
+        const { method, path, body } = line.undo;
+        const res = await gateway.app.inject({ method, url: path, headers: { ...operator, "x-correlation-id": as }, ...(body ? { payload: body } : {}) });
+        expect(res.statusCode, res.body).toBe(200);
+      }
+    };
+    const at = (name: string) => join(unit === EPISODE ? episode : join(library, "tide"), "assets/images", name);
+    const prompt = () => (JSON.parse(readFileSync(at("lamp.provenance.json"), "utf-8")) as { prompt: string }).prompt;
+
+    const first = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp" });
+    const second = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp in the fog" });
+    const lines = await step(second.id);
+    // The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
+    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
+    expect(lines[1]!.event.data.note).toMatch(/does not give it back/);
+    await undo(second.id, "undo_00000000-0000-4000-8000-000000000001");
+    expect(prompt()).toBe("a lamp");
+    await undo("undo_00000000-0000-4000-8000-000000000001", "undo_00000000-0000-4000-8000-000000000002");
+    expect(prompt()).toBe("a lamp in the fog");
+    await undo("undo_00000000-0000-4000-8000-000000000002", "undo_00000000-0000-4000-8000-000000000003");
+
+    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
+    await undo(first.id, "undo_00000000-0000-4000-8000-000000000004");
+    expect([existsSync(at("lamp.jpg")), existsSync(at("lamp.provenance.json"))]).toEqual([false, false]);
+    const spent = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json().events as Line[];
+    expect(spent.filter((line) => line.type === "spend-released")).toEqual([]);
   });
 
   it("is of the run's unit in every item of a batch", async () => {
@@ -310,16 +347,25 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("media found by 
     expect(await run(EPISODE, "pva_index_media_meaning", { episode: "ep-two" })).toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH" } });
   });
 
-  it("keeps the index out of what is the unit's: its listing, its history and its journal", async () => {
+  it("keeps the index out of what is the unit's: its files, its listing, its history and its journal", async () => {
+    // Made again whole, it changes no file of a unit and keeps none (ADR-0088): but its cache, only the run's own line.
+    const outside = () => Object.fromEntries(Object.entries(tree()).filter(([file]) => !file.includes("media-index")));
+    for (const [unit, folder] of [[EPISODE, "kitchen"], [FILM, "tide"]] as const) {
+      await rm(join(library, folder, ".cache/media-index"), { recursive: true });
+      const [before, lines] = [outside(), journal().length];
+      expect(await index(unit)).toMatchObject({ items: 2, embedded: 2 });
+      const after = outside();
+      expect([...new Set([...Object.keys(before), ...Object.keys(after)])].filter((file) => before[file] !== after[file]).map((file) => file.endsWith(JOURNAL_RELATIVE_PATH))).toEqual([true]);
+      if (unit === EPISODE) expect(journal().slice(lines).map(({ type, data }) => [type, (data as { files?: number }).files ?? 0])).toEqual([["tool-run", 0]]);
+    }
     for (const [level, folder] of [["/api/channels/kitchen", "kitchen"], ["/api/channels/tide", "tide"]] as const) {
       const listed = async (query: string) => (await gateway.app.inject({ method: "GET", url: `${level}/files?recursive=true${query}`, headers: operator })).body;
       const shown = await listed("");
       expect(shown).toContain('"entries"');
       expect(shown).not.toMatch(/\.cache|media-index|writer\.lock/);
       const places = readdirSync(join(library, folder), { recursive: true, encoding: "utf-8" }).map((path) => path.replaceAll("\\", "/"));
-      // Its files are where they are looked for, no lock of it is left, and nothing of it was kept as a file's history.
+      // Its files are where they are looked for, and no lock of it is left.
       expect(places.filter((path) => path.includes("media-index")).sort()).toEqual([".cache/media-index", ".cache/media-index/index.json", ".cache/media-index/rows.1.jsonl", ".cache/media-index/vectors.1.f32"]);
-      expect(places.filter((path) => path.includes(".revisions"))).toEqual([]);
     }
     const about = journal().filter((line) => JSON.stringify(line).includes("meaning"));
     expect(new Set(about.map((line) => line.type))).toEqual(new Set(["tool-run"]));

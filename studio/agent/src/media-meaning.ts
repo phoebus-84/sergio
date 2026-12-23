@@ -16,13 +16,14 @@
 // hashes it then, and reads it again if its bytes are others.
 // ---------------------------------------------------------------------------
 
-import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
 import { MediaIndex, MediaIndexError, giveWay, withPauses, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
 import { extractStill, probeFile } from "@av/video-composer";
+import { EngineFolderRefused, engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder.mjs";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaFound, MediaIndexRefreshed, MediaPicked, MediaPlace } from "@studio/contracts/bindings/ts/media-meaning.js";
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
@@ -31,7 +32,8 @@ import { readFootage, type FootageClip, type FootageOrigin } from "@studio/film"
 import { writePlaceSync } from "./trust-guards.js";
 
 /** Relative to the project, beside the gateway's measures (ADR-0081). */
-export const MEANING_DIR = join(".cache", "media-index");
+const MEANING_PLACE = [".cache", "media-index"] as const;
+export const MEANING_DIR = join(...MEANING_PLACE);
 const STILLS = "stills";
 
 /** Tiles of a contact sheet: a clip's first instants are its sheet's own. */
@@ -283,13 +285,14 @@ function placeOfUnit(root: string, { channel, series, episode }: MediaUnit): { k
 }
 
 /**
- * The index's folder, and that of its stills: every place it writes, by where
- * it resolves. One a link leads out of the project keeps nothing (ADR-0081).
+ * The index's folder, there or not. It and that of its stills are the
+ * engine's own (ADR-0088): looked at each time they are used, and refused
+ * when a name of them is a link, wherever it leads.
  */
 function indexDir(root: string, project: string): string {
   const dir = projectDir(root, project);
-  inside(root, dir, join(MEANING_DIR, STILLS));
-  return inside(root, dir, MEANING_DIR);
+  engineFolderSync(dir, ...MEANING_PLACE, STILLS);
+  return join(dir, MEANING_DIR);
 }
 
 // ── Building it ─────────────────────────────────────────────────────────────
@@ -333,10 +336,16 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     index = MediaIndex.open<Meta>(dir, embedder);
   }
 
+  const write = async (change: Parameters<typeof index.write>[0]): Promise<void> => {
+    indexDir(root, project);
+    await index.write(change);
+  };
+
   const { sources, refused: problems } = await sourcesOf(root, project, options.policy, index, signal);
   const problem = (source: Source, error: unknown): void => {
     stop();
-    // A machine that cannot embed at all is no fault of the file.
+    // A machine that cannot embed at all, or an index with nowhere to be kept, is no fault of the file.
+    if (error instanceof EngineFolderRefused) throw error;
     if (error instanceof MediaIndexError && error.code !== "unreadable-picture") throw error;
     problems.push({ id: source.id, title: source.place.title, message: messageOf(error).replaceAll(`${projectDir(root, project)}/`, "") });
   };
@@ -383,11 +392,11 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
       put.push({ id: source.id, stamp, words: source.words, meta: metaOf(source), moments: moments ?? await index.momentsOf(from) });
       await giveWay(signal);
     }
-    await index.write({ put });
+    await write({ put });
   }
   const here = new Set([...sources, ...problems].map(({ id }) => id));
   const gone = [...index.items()].map(({ id }) => id).filter((id) => !here.has(id));
-  await index.write({ update, remove: gone });
+  await write({ update, remove: gone });
 
   let done = 0;
   let embedded = 0;
@@ -432,7 +441,7 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
         }
       }
     }
-    await index.write({ put });
+    await write({ put });
     embedded += put.length;
     done += some.length;
   }
@@ -460,13 +469,14 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
       if (moments.length === 0) throw new Error("no frame of it could be read");
       if (source.still) {
         const shown = moments.find(({ at }) => at === middle) ?? moments[0]!;
-        const target = inside(root, projectDir(root, project), join(MEANING_DIR, STILLS, basename(stillOf(dir, source.hash))));
-        mkdirSync(dirname(target), { recursive: true });
-        const partial = `${target}.${process.pid}.part.jpg`;
+        const stillsDir = makeEngineFolderSync(projectDir(root, project), ...MEANING_PLACE, STILLS);
+        const target = join(stillsDir, basename(stillOf(dir, source.hash)));
+        // A name nobody can have laid a link at.
+        const partial = join(stillsDir, `${randomUUID()}.part.jpg`);
         await extractStill(source.file, shown.at, partial, { width: FRAME_WIDTH });
         renameSync(partial, target);
       }
-      await index.write({ put: [itemOf(entry, moments)] });
+      await write({ put: [itemOf(entry, moments)] });
       embedded++;
     } catch (error) {
       problem(source, error);
@@ -480,11 +490,11 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     const id = first.get(entry.stamp)!;
     if (index.get(id)) repeated.push(itemOf(entry, await index.momentsOf(id)));
   }
-  if (repeated.length > 0) await index.write({ put: repeated });
+  if (repeated.length > 0) await write({ put: repeated });
 
   // A file changed into one that cannot be read is not answered by what it showed before.
   const unreadable = problems.map(({ id }) => id).filter((id) => index.get(id));
-  if (unreadable.length > 0) await index.write({ remove: unreadable });
+  if (unreadable.length > 0) await write({ remove: unreadable });
 
   const own = sources.filter(({ id, place }) => isWithin(place.workspace, within) && index.get(id)).length;
   return {
@@ -588,7 +598,7 @@ function admitted({ index, now, within }: Asked, filters: MediaFilters, but?: st
 function placeOf({ dir, now, within }: Asked, item: IndexedItem<Meta>, alsoAt: readonly string[] = []): MediaPlace {
   const { place, hash } = now.get(item.id)!;
   const inUnit = [place.workspace, place.path].filter(Boolean).join("/");
-  const still = existsSync(stillOf(dir, hash)) ? `${MEANING_DIR.replaceAll("\\", "/")}/${STILLS}/${hash.replace(/^sha256:/, "")}.jpg` : null;
+  const still = lstatSync(stillOf(dir, hash), { throwIfNoEntry: false })?.isFile() ? `${MEANING_DIR.replaceAll("\\", "/")}/${STILLS}/${hash.replace(/^sha256:/, "")}.jpg` : null;
   return { ...place, inUnit: isWithin(place.workspace, within), preview: place.kind === "image" ? inUnit : place.sheet ? null : still, alsoAt: [...alsoAt] };
 }
 

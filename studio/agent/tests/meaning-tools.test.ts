@@ -4,7 +4,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -339,7 +339,7 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     expect((await run("pva_index_media_meaning", { channel: "../tide" })).details.message).toContain("is not a slug");
     const outside = mkdtempSync(join(scratch, "outside-"));
     symlinkSync(outside, film(".cache"));
-    expect((await run("pva_index_media_meaning", { channel: "tide" })).details.message).toContain("through a symbolic link");
+    expect((await run("pva_index_media_meaning", { channel: "tide" })).details.message).toContain("is not a folder of its own: it is a link");
     expect(readdirSync(outside)).toEqual([]);
   });
 
@@ -441,9 +441,37 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
         const dir = outside();
         symlinkSync(dir, film(...at));
         const refused = await run("pva_index_media_meaning", { channel: "tide" });
-        expect(refused.details, at.join("/")).toMatchObject({ code: "failed", message: expect.stringContaining("through a symbolic link") });
+        expect(refused.details, at.join("/")).toMatchObject({ code: "failed", message: expect.stringContaining("is not a folder of its own: it is a link") });
         expect(readdirSync(dir), at.join("/")).toEqual(["secret.png"]);
       }
+    });
+
+    it("is not used, for a question either, when it stays in the film (ADR-0088)", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      renameSync(film(".cache", "media-index"), film("notes"));
+      symlinkSync(film("notes"), film(".cache", "media-index"));
+      const before = readdirSync(film("notes"));
+      for (const [name, params] of [["pva_index_media_meaning", {}], ["pva_find_by_meaning", { description: "red" }]] as const) {
+        expect((await run(name, { channel: "tide", ...params })).details, name).toMatchObject({ code: "failed", message: expect.stringContaining("is not a folder of its own: it is a link") });
+      }
+      expect(readdirSync(film("notes"))).toEqual(before);
+    });
+
+    it("stops the making of the index when it is laid while it runs", async () => {
+      const embedder = new FakeEmbedder();
+      const dir = outside();
+      let laid = false;
+      embedder.before = () => {
+        if (laid) return;
+        laid = true;
+        rmSync(film(".cache"), { recursive: true, force: true });
+        symlinkSync(dir, film(".cache"));
+      };
+      const refused = await toolsWith(() => embedder)("pva_index_media_meaning", { channel: "tide" });
+      expect(laid).toBe(true);
+      expect(refused.details).toMatchObject({ code: "failed", message: expect.stringContaining("is not a folder of its own: it is a link") });
+      expect(readdirSync(dir)).toEqual(["secret.png"]);
     });
 
     it("is said once, with what to remove, when it is where a file of the index goes", async () => {

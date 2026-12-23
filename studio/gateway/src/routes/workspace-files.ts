@@ -32,10 +32,11 @@ import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
+import { STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { listRevisions, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
-  deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type WrittenFile,
+  deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type StepStopped, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
@@ -243,6 +244,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
   locks: "in the folder of the locks its writers hold",
+  staging: "in the folder where the unit's tools at work make things",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */
@@ -278,18 +280,25 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "record": return refuseRecord(reply, refusal.hit);
     case "outside": return refuseOutside(reply, refusal.path);
     case "stale": return refuseStale(reply, refusal.path, expected, refusal.stale);
-    case "not-a-file": return notAFile(reply, refusal.path);
+    case "not-a-file": return notAFile(reply, refusal.path, refusal.written);
     case "busy": {
       const written = refusal.written?.map((file) => file.path) ?? [];
       const made = written.length > 0 ? `${written.join(", ")} was written before it, and nothing else was changed` : "nothing was changed";
       return refuse(reply, 409, ErrorCode.FILE_BUSY, `${refusal.path} is being changed by another process and did not come free: ${made}, try again`, { path: refusal.path, ...(written.length > 0 ? { written } : {}) });
     }
+    case "overlap": return refuse(reply, 400, "BAD_REQUEST", refusal.path === refusal.other
+      ? `${refusal.path} is named twice: nothing was written`
+      : `${refusal.path} and ${refusal.other} cannot both be written: they are one file, or one is a folder the other is in. Nothing was written`, { path: refusal.path, other: refusal.other });
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
 
-const notAFile = (reply: FastifyReply, relative: string) =>
-  fail(reply, 400, "BAD_REQUEST", `Not a file's path: ${relative} names a folder, or goes through a file`);
+/** What of a step was made before it stopped, as an answer says it: a client told nothing would take the whole as undone. */
+const madeBefore = (written: readonly { path: string }[] = []) => (written.length > 0 ? `: ${written.map((file) => file.path).join(", ")} was written before it, and nothing else was changed` : "");
+
+const notAFile = (reply: FastifyReply, relative: string, written: readonly { path: string }[] = []) =>
+  refuse(reply, 400, "BAD_REQUEST", `Not a file's path: ${relative} names a folder, or goes through a file${madeBefore(written)}`,
+    written.length > 0 ? { path: relative, written: written.map((file) => file.path) } : undefined);
 
 // ── Listing ─────────────────────────────────────────────────────────────────
 
@@ -300,7 +309,7 @@ function presentationOf(contentType: string | null): FileEntry["presentation"] {
 }
 
 /** Names that are never content and are hidden from listings. */
-const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions"]);
+const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions", STAGING_DIR]);
 
 
 export interface Listing {
@@ -543,15 +552,25 @@ export function registerWorkspaceFileRoutes(
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     // One step: every file decided before any is written, under all their
     // locks (#251), each keeping what it replaces (ADR-0084).
-    const result = await writeFiles(historyOf(root, levelDir, unit, request), files.map(({ rel, abs, buffer }) => ({
-      path: abs, named: rel, content: buffer, change: "uploaded",
-    })));
+    const noteWritten = (written: readonly { path: string }[]) => {
+      const names = new Set(written.map((file) => file.path));
+      noteCutWrites(root, request, files.filter(({ rel }) => names.has(rel)).map(({ abs }) => abs), request.log);
+    };
+    let result;
+    try {
+      result = await writeFiles(historyOf(root, levelDir, unit, request), files.map(({ rel, abs, buffer }) => ({
+        path: abs, named: rel, content: buffer, change: "uploaded" as const,
+      })));
+    } catch (error) {
+      const step = (error as StepStopped).step;
+      if (!step || step.written.length === 0) throw error;
+      noteWritten(step.written);
+      request.log.error(error);
+      return refuse(reply, 500, ErrorCode.INTERNAL, `${step.path} could not be written${madeBefore(step.written)}`, { path: step.path, written: step.written.map((file) => file.path) });
+    }
     if (result.outcome === "exists" || result.outcome === "too-large") return notAFile(reply, result.path);
     if (result.outcome !== "written") {
-      if (result.outcome === "busy" && result.written) {
-        const written = result.written.map((file) => file.path);
-        noteCutWrites(root, request, files.filter(({ rel }) => written.includes(rel)).map(({ abs }) => abs), request.log);
-      }
+      if ("written" in result && result.written) noteWritten(result.written);
       return refuseChange(reply, result);
     }
     noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
@@ -702,6 +721,9 @@ export function registerWorkspaceFileRoutes(
     });
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "unknown") return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
+    if (result.outcome === "damaged") {
+      return refuse(reply, 409, ErrorCode.REVISION_DAMAGED, `The kept version is damaged: its bytes are not those that were kept as ${id}. Nothing was changed`, { path: relative, id });
+    }
     if (result.outcome !== "restored") return refuseChange(reply, result, expectedRevision);
     noteCutWrites(root, request, [target], request.log);
 

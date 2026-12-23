@@ -28,7 +28,8 @@
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
         "before": { "$ref": "#/$defs/Cursor", "description": "The page that ends just before this event of the unit's journal: what `earlier` named (`<id>#<offset>`), or an id (its last line). An event the journal does not hold is refused." },
-        "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." }
+        "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. With `type`, both hold." }
       }
     },
     "FilmJournalQuery": {
@@ -37,7 +38,8 @@
       "description": "What GET /api/films/:film/journal takes in its query: the newest page by default, or the page of the events made before an id.",
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
-        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." }
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "Only the events of this step: those whose `correlationId` it is (a `tool-run` line older than ADR-0088 has it in its data). A step the journal does not hold matches none. A run that went through several units of the film has its events in each." }
       }
     },
     "UnitJournal": {
@@ -50,7 +52,19 @@
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
         "undo": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }] }, "description": "For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084)." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
-        "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
+        "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
+        "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say." }
+      }
+    },
+    "StepElsewhere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "level", "events"],
+      "description": "Another journal that holds events of the step asked: read them there with the same `correlationId`.",
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
+        "events": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "How many; null when that journal cannot be read, and may hold some." }
       }
     },
     "UnitLines": {
@@ -96,7 +110,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "method", "path", "body"],
-      "description": "Take a file away again that the entry put back where nothing was (the undo of a delete, undone; ADR-0084): the delete of the unit's level, guarded by the revision the entry left (refused 409 when the file moved on). The delete keeps the file, so its own entry's undo brings it back. The request is whole in its path: `body` is null, and none is sent.",
+      "description": "Take a file away that the entry put where nothing was: one written, uploaded or made by a tool there (ADR-0088), or one a restore put back (the undo of a delete, undone; ADR-0084): the delete of the unit's level, guarded by the revision the entry left (refused 409 when the file moved on). The delete keeps the file, so its own entry's undo brings it back. The request is whole in its path: `body` is null, and none is sent.",
       "properties": {
         "kind": { "const": "delete" },
         "method": { "const": "DELETE" },
@@ -126,7 +140,7 @@
     },
     "Undo": {
       "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }, { "$ref": "#/$defs/DeleteFile" }],
-      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where a restore found none. A request like any other, refused as it would be."
+      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where the entry found none. A request like any other, refused as it would be."
     },
     "FilmJournalEntry": {
       "type": "object",

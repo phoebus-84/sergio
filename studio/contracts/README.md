@@ -127,6 +127,28 @@ one's (a property they do not know); their readers also count every line that
 says `fromNothing` as malformed. A client pinned to an older contracts version
 must move to the engine's, together with the engine.
 
+**0.17.0** (ADR-0088) is for what a tool makes. `src/unit-outputs.mjs` puts a
+call's files in their unit through `file-history.mjs`, as one step
+(`placeOutputs`, which says what it had placed when it fails, and with `rescue`
+what became of each file it could not put), after they were
+made in the unit's `.making/` (`withStaging`; `openStaging` for one that outlives a
+function). `orRescue` keeps what a longer piece of work had made when it fails. `src/file-revisions.mjs` says
+what a level's kept contents take (`keptVersions`), and a restore refuses one
+whose bytes are not those of its id. `withFileLocks` waits no longer than a
+change across processes does, and `withNameHeld` holds a name nobody waits
+for. No schema refuses what it took: both journal queries take a
+`correlationId`, one step's events (a unit's journal then says in `elsewhere`
+which others hold more of it), and `EngineRecord` has `staging`.
+`src/recovered.mjs` keeps what could not be put in place in the unit's
+`.cache/recovered/`, or in the next place that can hold it, and answers for each file, `src/engine-folder.mjs` holds the engine's own folders to
+be no link, and `src/step-id.mjs` is the shape of a step's id. **A
+`tool-run` line may carry `files`, `partial`, `recovered` and `lost`, which a reader at 0.16.0 or
+before counts as malformed**: a client that reads journals must move with the
+engine. What an engine answers changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
+kind `delete`, which only a `restored` one had; a `tool-run` line and a
+spend's carry the event's own `correlationId`; and a `spend-settled` line
+says in `note` that the money is spent for good.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
@@ -286,7 +308,7 @@ records of the same facts are `execution-event.schema.json` and
 
 ## Media found by what they show
 
-`src/media-meaning.mjs` (ADR-0087, contracts 0.16.0) names the answer of each
+`src/media-meaning.mjs` (ADR-0087, contracts 0.18.0) names the answer of each
 tool that searches by meaning (`MEANING_TOOLS`: `MediaIndexRefreshed`,
 `MediaFound`, `MediaPicked`) and how they refuse (`MeaningRefusal`: a `code`
 and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's

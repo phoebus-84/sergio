@@ -10,7 +10,8 @@
 //   its blocks (below). A few hundred bytes a journal, and some 2 KB for each
 //   megabyte of it.
 // - a table of its lines, while the bound allows: where each event's line is
-//   in the file, its id and its kind, so that a page reads its own lines alone.
+//   in the file, its id, its kind and a mark of its step, so that a page reads
+//   its own lines alone, a step's too.
 //
 // What says a file is the same one is keyed as `rememberedDigest`
 // (studio/runtime/src/execution/takes.ts) keys a file's digest: its device and
@@ -21,10 +22,11 @@
 // table is checked against the file: it is parsed and its id compared with the
 // one in the table, and a difference reads the journal again.
 //
-// The bound is in bytes. A line of a table costs ENTRY_BYTES, 31 bytes (its id
-// packed in 17, where it starts in 8, its length in 4, its kind in 2), and 4
+// The bound is in bytes. A line of a table costs ENTRY_BYTES, 35 bytes (its id
+// packed in 17, where it starts in 8, its length in 4, its
+// kind in 2, its step's mark in 4), and 4
 // more in a journal whose ids are not in the order of its lines; a table is cut
-// to its length once read. The default, 128 MiB, holds some 4.3 million lines.
+// to its length once read. The default, 128 MiB, holds some 3.8 million lines.
 // When a table would pass it, the tables not read for `idleMs` are dropped,
 // the least recently read first; the tables read since are never dropped for
 // another, so a film read again and again keeps those it holds. A journal
@@ -56,8 +58,8 @@ export type { JournalEvent };
 
 /** An id packed: the 26 characters after `evt_`, 5 bits each, in 17 bytes, in the order of the ids. */
 const ID_BYTES = 17;
-/** What a line of a table costs: its id, where it starts, its length, its kind. */
-export const ENTRY_BYTES = ID_BYTES + 8 + 4 + 2;
+/** What a line of a table costs: its id, where it starts, its length, its kind, its step's mark. */
+export const ENTRY_BYTES = ID_BYTES + 8 + 4 + 2 + 4;
 /** What a line costs more in a journal whose ids are not in the order of its lines. */
 export const SORTED_BYTES = 4;
 /** The bound on the tables, by default. */
@@ -132,6 +134,20 @@ function kindNumber(type: string): number {
   return number;
 }
 
+/** The step an event is part of: its correlation id, which a `tool-run` line older than ADR-0088 has in its data only. */
+export function stepOfEvent(event: JournalEvent): string | undefined {
+  if (event.correlationId !== undefined || event.type !== "tool-run") return event.correlationId;
+  return (event.data as { correlationId?: string }).correlationId;
+}
+
+/** A step in 4 bytes (FNV-1a), 0 for none: two steps can have one mark, so a line it finds is read before it is said to be of the step. */
+export function stepMark(step: string | undefined): number {
+  if (step === undefined) return 0;
+  let mark = 0x811c9dc5;
+  for (let i = 0; i < step.length; i += 1) mark = Math.imul(mark ^ step.charCodeAt(i), 0x01000193);
+  return (mark >>> 0) || 1;
+}
+
 /** The lines of one journal: its events, in the order of the file. */
 class LineTable {
   count = 0;
@@ -140,6 +156,7 @@ class LineTable {
   starts: Float64Array;
   lengths: Uint32Array;
   kinds: Uint16Array;
+  steps: Uint32Array;
   /** The events' places in the order of their ids; none while that is the order of the file. */
   sorted: Uint32Array | null = null;
 
@@ -149,6 +166,7 @@ class LineTable {
     this.starts = new Float64Array(capacity);
     this.lengths = new Uint32Array(capacity);
     this.kinds = new Uint16Array(capacity);
+    this.steps = new Uint32Array(capacity);
   }
 
   get bytes(): number {
@@ -164,12 +182,14 @@ class LineTable {
     lengths.set(this.lengths.subarray(0, this.count));
     const kinds = new Uint16Array(capacity);
     kinds.set(this.kinds.subarray(0, this.count));
+    const steps = new Uint32Array(capacity);
+    steps.set(this.steps.subarray(0, this.count));
     if (this.sorted) {
       const sorted = new Uint32Array(capacity);
       sorted.set(this.sorted.subarray(0, this.count));
       this.sorted = sorted;
     }
-    Object.assign(this, { ids, starts, lengths, kinds, capacity });
+    Object.assign(this, { ids, starts, lengths, kinds, steps, capacity });
   }
 
   /** Cut to its length: exactly, or when what it holds more is more than its growth leaves. */
@@ -183,13 +203,14 @@ class LineTable {
     return this.ids.compare(this.ids, b * ID_BYTES, (b + 1) * ID_BYTES, a * ID_BYTES, (a + 1) * ID_BYTES);
   }
 
-  add(id: string, start: number, length: number, type: string): void {
+  add(id: string, start: number, length: number, type: string, step: string | undefined): void {
     const at = this.count;
     if (at >= this.capacity) this.resize(this.capacity + Math.max(16, this.capacity >> 2));
     packId(id, this.ids, at * ID_BYTES);
     this.starts[at] = start;
     this.lengths[at] = length;
     this.kinds[at] = kindNumber(type);
+    this.steps[at] = stepMark(step);
     this.count = at + 1;
     // Ids grow along the file, but for two writers in one millisecond and a file
     // put together from others: keep an order of the ids only then.
@@ -292,6 +313,11 @@ export class JournalIndex {
     return KINDS[this.lines().kinds[place]!]!;
   }
 
+  /** The mark of the step of the event at a place (`stepMark`). */
+  stepAt(place: number): number {
+    return this.lines().steps[place]!;
+  }
+
   /** The place in the file's order of the event `rank` in the order of (id, line). */
   byRank(rank: number): number {
     return this.lines().byRank(rank);
@@ -369,7 +395,14 @@ export interface ScannedLine {
   id: string;
   /** The event, or null when the line is none after all. */
   event(): JournalEvent | null;
+  /** Whether it is an event of this step: a line that does not hold the id is not parsed to say no. */
+  isOf(step: string): boolean;
 }
+
+const isOf = (line: { event(): JournalEvent | null }, step: string): boolean => {
+  const event = line.event();
+  return event !== null && stepOfEvent(event) === step;
+};
 
 /** The id of a line written as the journal's writer writes it, read without parsing the line. */
 const ID_AT_HEAD = /^\{"apiVersion":"[^"\\]{1,64}","kind":"[^"\\]{1,64}","id":"(evt_[0-9A-HJKMNP-TV-Z]{26})"/;
@@ -383,6 +416,9 @@ function scanned(chunk: Buffer, from: number, to: number, offset: number): Scann
     return {
       offset,
       id: head[1]!,
+      isOf(step) {
+        return bytes.includes(JSON.stringify(step)) && isOf(this, step);
+      },
       event() {
         if (parsed === undefined) {
           const read = parseLine(bytes, 0, bytes.length);
@@ -394,7 +430,7 @@ function scanned(chunk: Buffer, from: number, to: number, offset: number): Scann
   }
   const read = parseLine(chunk, from, to);
   if (typeof read !== "object") return null;
-  return { offset, id: read.id, event: () => read };
+  return { offset, id: read.id, event: () => read, isOf(step) { return isOf(this, step); } };
 }
 
 export interface JournalReaderOptions {
@@ -644,7 +680,7 @@ export class JournalReader {
       return false;
     }
     index.count += 1;
-    index.table?.add(read.id, start, to - from, read.type);
+    index.table?.add(read.id, start, to - from, read.type, stepOfEvent(read));
     const { marks } = index;
     if (start >= index.nextMark) {
       marks.offsets.push(start);
@@ -686,6 +722,29 @@ export class JournalReader {
     const retried = await this.readPlaces(again, wanted.map(({ id }) => again.placeOf(id)));
     if (!retried) throw new JournalUnreadable("it changed while it was read");
     return retried;
+  }
+
+  /**
+   * Of the places given, in their order, the first `most` that are events of
+   * the step, with their events: found by their marks, and read to be sure.
+   */
+  async ofStep(index: JournalIndex, places: Iterable<number>, step: string, most: number): Promise<{ place: number; event: JournalEvent }[]> {
+    const mark = stepMark(step);
+    const found: { place: number; event: JournalEvent }[] = [];
+    let batch: number[] = [];
+    const take = async () => {
+      const events = await this.events(index, batch);
+      events.forEach((event, i) => { if (found.length < most && stepOfEvent(event) === step) found.push({ place: batch[i]!, event }); });
+      batch = [];
+    };
+    for (const place of places) {
+      if (index.stepAt(place) !== mark) continue;
+      batch.push(place);
+      if (batch.length + found.length >= most) await take();
+      if (found.length >= most) return found;
+    }
+    if (batch.length > 0) await take();
+    return found;
   }
 
   private async readPlaces(index: JournalIndex, places: number[]): Promise<JournalEvent[] | null> {

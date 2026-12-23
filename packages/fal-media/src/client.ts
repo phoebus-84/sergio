@@ -387,51 +387,57 @@ export class FalClientImpl implements FalClient {
       ? queued["status_url"]
       : `${resultUrl}/status`;
 
-    let sleptMs = 0;
-    // The deadline uses whichever has advanced further, the clock or the time
-    // actually spent sleeping. A coarse or frozen clock would otherwise poll
-    // forever, which is exactly what a stuck job looks like.
-    while (Math.max(this.clock.nowMs() - startedMs, sleptMs) < maxWaitMs) {
-      if (signal?.aborted) {
-        // A cancelled wait leaves the job running at the provider; say so
-        // rather than implying the spend was avoided.
-        this.logger.warn("fal wait cancelled", { requestId, note: "job may still be running" });
-        throw new FalCancelledError(`cancelled while waiting for ${requestId}`);
+    try {
+      let sleptMs = 0;
+      // The deadline uses whichever has advanced further, the clock or the time
+      // actually spent sleeping. A coarse or frozen clock would otherwise poll
+      // forever, which is exactly what a stuck job looks like.
+      while (Math.max(this.clock.nowMs() - startedMs, sleptMs) < maxWaitMs) {
+        if (signal?.aborted) {
+          // A cancelled wait leaves the job running at the provider; say so
+          // rather than implying the spend was avoided.
+          this.logger.warn("fal wait cancelled", { requestId, note: "job may still be running" });
+          throw new FalCancelledError(`cancelled while waiting for ${requestId}`);
+        }
+
+        const status = await this.request("GET", statusUrl, undefined, input, signal);
+        const state = String(status["status"] ?? "IN_PROGRESS").toUpperCase();
+
+        if (state === "COMPLETED") {
+          // The queue answers with the result inline, or points at it.
+          const payload = status["result"] !== undefined
+            ? status
+            : { ...status, result: await this.fetchResult(status, resultUrl, input, signal) };
+
+          const result = this.finish(contract, input, { ...payload, request_id: requestId, status: "COMPLETED" }, startedMs);
+          return result;
+        }
+
+        if (state === "FAILED" || state === "ERROR") {
+          const error = new FalAdapterError(
+            `fal job ${requestId} failed`,
+            "FAL_JOB_FAILED",
+            false,
+            { requestId, detail: status["error"] ?? null },
+          );
+          this.logError(error, input);
+          throw error;
+        }
+
+        await this.sleeper.sleep(pollMs, signal);
+        sleptMs += pollMs;
+        // Back off, so a slow job does not generate hundreds of requests.
+        pollMs = Math.min(pollMs * 1.5, 15_000);
       }
 
-      const status = await this.request("GET", statusUrl, undefined, input, signal);
-      const state = String(status["status"] ?? "IN_PROGRESS").toUpperCase();
-
-      if (state === "COMPLETED") {
-        // The queue answers with the result inline, or points at it.
-        const payload = status["result"] !== undefined
-          ? status
-          : { ...status, result: await this.fetchResult(status, resultUrl, input, signal) };
-
-        const result = this.finish(contract, input, { ...payload, request_id: requestId, status: "COMPLETED" }, startedMs);
-        return result;
-      }
-
-      if (state === "FAILED" || state === "ERROR") {
-        const error = new FalAdapterError(
-          `fal job ${requestId} failed`,
-          "FAL_JOB_FAILED",
-          false,
-          { requestId, detail: status["error"] ?? null },
-        );
-        this.logError(error, input);
-        throw error;
-      }
-
-      await this.sleeper.sleep(pollMs, signal);
-      sleptMs += pollMs;
-      // Back off, so a slow job does not generate hundreds of requests.
-      pollMs = Math.min(pollMs * 1.5, 15_000);
+      const timeout = new FalTimeoutError(maxWaitMs, "operation", { requestId, endpointId: input.binding.endpointId });
+      this.logError(timeout, input);
+      throw timeout;
+    } catch (error) {
+      // The job is fal's by now, whatever broke the wait: whoever asked can still have it by its id.
+      if (error instanceof Error && !(error instanceof FalAdapterError && error.code === "FAL_JOB_FAILED")) Object.assign(error, { requestId });
+      throw error;
     }
-
-    const timeout = new FalTimeoutError(maxWaitMs, "operation", { requestId, endpointId: input.binding.endpointId });
-    this.logError(timeout, input);
-    throw timeout;
   }
 
   /**

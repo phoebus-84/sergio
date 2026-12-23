@@ -453,7 +453,7 @@ works on a film's unit.
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
 | `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
-| `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
+| `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }`, answered `{ path, frame, url }`. A preview, written over in the unit's `.cache/previews/`: a cache, in no history and no listing (ADR-0088); `url` is under `/library/` as any file's, signed the same |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
 
@@ -467,21 +467,47 @@ kept (`previous`) gives `{ kind: "restore", method: "POST", path:
 what the event left: the revision it wrote, or `null` for a file it deleted;
 the restore is refused with `409` when the file is no longer as the event
 left it, a file made again at the path since a delete included, and nothing
-is overwritten (a line with neither has no undo). A `restored` line that put a
-file back where nothing was (`fromNothing`: a delete undone) gives `{ kind:
-"delete", method: "DELETE", path:
+is overwritten (a line with neither has no undo). A `written`, `uploaded` or
+`restored` line that put a file where nothing was (`fromNothing`; ADR-0088)
+gives `{ kind: "delete", method: "DELETE", path:
 "…/files?path=…&expectedRevision=…", body: null }`, the whole request in its
 path: the delete made again, which keeps the file again. A
 `take-selected` line with the take the stage stood on before (`previous`)
 gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
 body: { attempt, expected } }`, refused when the take changed since. Every
 other entry has `undo: null`: a cut keeps no earlier state (the cut is
-overwritten), a file made or uploaded where nothing was has nothing to put
-back, and the other kinds are the engine's own records.
+overwritten), and the other kinds are the engine's own records: a spend's
+line too, which says in its `note` that undoing what it paid for does not
+give the money back.
+
+What a tool's run made is one step as well (ADR-0088): the lines of its files,
+its spends and its `tool-run` line have the run's id as `event.correlationId`,
+in every unit it wrote in. The `tool-run` line says how many files the run
+changed (`data.files`) and, when it did not complete, names those it had changed
+all the same, which stay (`data.partial`, the first 20): a step made in part.
+What it made and could not put in its unit is named in `data.recovered`, where
+the engine keeps it (`…/.cache/recovered/<run>/`): by paths of the library that
+no route lists or serves, or by a whole path in the system's temporary folder
+when no place of the library could hold it. What could be kept nowhere, or was
+never fetched, is in `data.lost`, each `{ file, requestId?, address? }`: the
+provider's id of the request and the file's address there, to fetch it again
+with. The address is without its query, which may be what opens the file, and
+absent when it was signed. One that has neither is lost for good.
+
+`?correlationId=<id>` keeps one step's events, on a unit's journal and on a
+film's, with `limit`, `before` and `earlier` as without it (and with `type`, on a
+unit's): a step of thousands of files is shown, or undone, without paging the
+journal around it. A unit's journal asked so has `elsewhere`: the other journals
+of its film, or of its channel, that hold events of the step, each `{ unit,
+level, events }` (`events` null when that journal cannot be read). A shot's run
+has its spends on its film's ledger, for one. Ask them with the same
+`correlationId`; a film's own journal route has them all in one list.
 
 The `file-changed` lines one request made share its correlation id
 (`event.correlationId`: the `X-Correlation-Id` sent, or the one made for it;
-none when the id sent is over 128 characters), and are one step. A client
+one sent is a UUID in lower case or a ULID, after
+a word in lower case and `_` or not, and any other is refused `400
+BAD_REQUEST` on every route), and are one step. A client
 undoes a step by asking the `undo` of each of its entries, newest first, all
 under one new `X-Correlation-Id`: the entries that makes are one step in
 turn, undone the same way, which does the first again (ADR-0084). The
@@ -729,13 +755,18 @@ restore, a create, an upload (all its files at once), a move (both its paths
 at once) and a delete take it; a folder's lock holds every file under it.
 The lock holds across the processes of the machine (ADR-0084): it is also a
 file in the library's `.locks/`, by the means of the spend ledger's. A change
-waits for one another process holds, and is answered `409 FILE_BUSY`,
-`retryable`, with nothing changed, when it does not come free in 35 seconds;
+waits for one another change holds, of the gateway or of another process, and is
+answered `409 FILE_BUSY`, `retryable`, with nothing changed, when it does not
+come free in 35 seconds (no tool holds one while it generates or renders);
 a lock left by a process that died lapses in 30. A change whose own lock was
 lost while it was made (the process was stopped, or the clock jumped) is
 answered the same, and what it had taken away is back. A new file, and one
 moved, never replaces what came to its path meanwhile. Of an upload's files, those written before it are named in
-`details.written`, and stay.
+`details.written`, and stay, whatever stopped it (a full disk answers `500
+INTERNAL` with them). Two names of an upload that are one file, or a folder
+and a file in it, are `400 BAD_REQUEST` with `details: { path, other }`, and
+nothing is written. A kept version whose bytes are no longer those its id says
+is not restored: `409 REVISION_DAMAGED` with `details: { path, id }`.
 
 The records only the engine writes are refused to every route here that
 changes something, `403 ENGINE_RECORD` with `details: { path, record }`
@@ -747,8 +778,9 @@ credential, at every level, through any link or spelling: a unit's
 withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), anything in a `.revisions`
-(`revisions`), and anything in a `.locks` (`locks`: the lock files of a
-unit's stages and of its spend ledger). Reading them stays. A folder that holds one is refused too,
+(`revisions`), anything in a `.locks` (`locks`: the lock files of a unit's
+stages and of its spend ledger), and anything in a `.making` (`staging`: what
+its tools at work are making, which no listing shows). Reading them stays. A folder that holds one is refused too,
 unless the record's owner is in it (a unit moved or deleted whole). So an
 episode whose render a standing reference names is not renamed, moved or
 deleted, short of its whole series: the refusal says the way out, which is
@@ -1343,7 +1375,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   by its signal, and the run is `running` until the tool has stopped: it is
   `cancelled` when it ended because of that, `completed` when it gave its
   result all the same, `failed` when it broke for another reason.
-  `cancelRequestedAt` says a stop had been asked, whatever came of it.
+  `cancelRequestedAt` says a stop had been asked, whatever came of it. A run
+  is `running` until its line is in the journal: one that reads as ended has it.
 - **On the event stream**, channel `pipeline`: `tool-run.started`,
   `tool-run.progress` (at most four a second), then `tool-run.completed` or
   `tool-run.failed` (`state` `failed` or `cancelled`, and
@@ -1351,8 +1384,12 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   parameters or the result: read the run.
 - **In the journal.** Each run that ends, a read-only one's too, appends one
   `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
-  `correlationId` (the run's id), `params` as sent, `error` when it did not
-  complete, `cancelRequestedAt` when a stop had been asked. It has no `undo`. What the tool spends is on the unit's ledger with
+  `correlationId` (the run's id), `params` as sent, `files` (how many it
+  changed), `error` when it did not complete and `partial` (those it had
+  changed all the same), `recovered` and `lost` (what it made and could not
+  put there), `cancelRequestedAt` when a stop had been asked. It has no `undo`:
+  the lines of the files it made, which carry the same id (the event's own
+  `correlationId` on both), have theirs. What the tool spends is on the unit's ledger with
   the actor `human`.
 - **In memory.** The gateway holds the runs, the latest 200 that ended and,
   apart, the latest 20 of read-only tools; a restart forgets them.
@@ -1387,7 +1424,8 @@ of `@studio/contracts` (`gateway-error.schema.json`, held with
 
 `error` is a code, `SCREAMING_SNAKE` for the gateway's own and `kebab-case`
 for a family's (`no-unit`, `render-in-progress`); `correlationId` is the
-request's `x-correlation-id` when it sent one that is not empty, else one
+request's `x-correlation-id` when it sent one (held to the shape of the
+engine's own ids: another is refused `400` and not said back), else one
 made for the request (the log says the same), whatever built the refusal (an
 empty one was echoed empty, and some refusals said an id of their own); `details` is absent when there is nothing to
 add; `retryable` is said, `true`, only by a refusal that means "not now"
@@ -1426,8 +1464,10 @@ Uploads are multipart and capped on their own.
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
-| `FILE_BUSY` | 409 | A change of a file, or of a folder, another process is changing, which did not come free, or was taken while it was changed; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
-| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store), with `details.path` and `details.record`; nothing changed |
+| `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
+| `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
+| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
+| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

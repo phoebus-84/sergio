@@ -72,7 +72,9 @@ import { leastCap, RENTED_HOLD_WAIT_SECONDS, rentedCeiling, rentedTimeLimit, req
 import { estimateLine, recordSpeed, type RentedEstimate } from "./rented-estimates.js";
 import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, type InFlightRun } from "./rented-exit.js";
 import { ledgerRelative, leaseSpends, nothingMade, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
-import { runActor } from "./run-context.js";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { withStagingTaken } from "./paid-work.js";
+import { runActor, runStep } from "./run-context.js";
 
 export * from "./rented-approval.js";
 export * from "./rented-estimates.js";
@@ -173,7 +175,10 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
   rentedMachine(studioMachines(run.libraryRoot), run.machine);
   requireApproval([run.estimate], run.approvedUsd);
-  return inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry));
+  // A place to work in each unit it is for, proven, before a machine is started or anything reserved (paid-work.ts).
+  const units = run.split?.filter((s) => s.weight > 0).map((s) => s.unit) ?? (run.unit ? [run.unit] : []);
+  const dirs = units.map((unit) => episodePath(run.libraryRoot, unit.channel, unit.series, unit.episode));
+  return withStagingTaken(dirs, () => inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry)));
 }
 
 async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
@@ -227,7 +232,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
     if (i === payers.length) return perform(spends);
     const p = payers[i]!;
     return withSpend<Whole>(p.ledgerDir, {
-      episode: p.ref, actor: runActor(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
+      episode: p.ref, actor: runActor(), correlationId: runStep(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
       purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}${shared ? ` (${Math.round(p.share * 100)}% of a batch of ${payers.length})` : ""}`,
       estimate: { currency: "USD", micros: toMicros(ceiling.usd * p.share) }, priced: true, envelope: p.envelope,
       detail: {

@@ -19,6 +19,7 @@ import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { isWriteTemporary } from "@studio/contracts/src/write-temporary.mjs";
+import { STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { LIBRARY_LOCKS_DIR } from "@studio/contracts/src/file-locks.mjs";
 import { unitKey } from "@studio/film";
 import { unitContaining } from "./production-watch.js";
@@ -40,11 +41,12 @@ export interface WatcherOptions {
  * measures' (a project's .cache/media). The machine's own, rebuilt from the
  * library, read by no client: a render or a measure writes many files there,
  * half-made ones among them, and none is news. Not said, and not watched.
- * Nor are the library's own locks, made and removed with every change.
+ * Nor are the library's own locks, made and removed with every change, nor
+ * what a unit's tools at work are making (.making).
  */
 const isMachines = (rel: string): boolean => {
   const names = rel.split(path.sep);
-  return names.includes(".cache") || names[0] === LIBRARY_LOCKS_DIR;
+  return names.includes(".cache") || names.includes(STAGING_DIR) || names[0] === LIBRARY_LOCKS_DIR;
 };
 
 const NATIVE_RECURSIVE = process.platform === "darwin" || process.platform === "win32";

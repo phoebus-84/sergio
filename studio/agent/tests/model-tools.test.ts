@@ -252,7 +252,7 @@ describe("pva_generate_model", () => {
   it("reserves the price of what is asked on the episode's ledger, and settles it", async () => {
     budget(100_000_000);
     await generate();
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({ capability: "model.generate", provider: "fal", profile: tripoH31ImageTo3d.profileId, purpose: "model deer" });
     expect((events[0]!.data as { estimate: { micros: number } }).estimate.micros).toBe(toMicros(tripoH31PriceUsd()));
@@ -325,7 +325,7 @@ describe("pva_generate_model", () => {
     budget(100_000_000);
     fetchMock.mockImplementationOnce(async () => Response.json({ detail: "no storage" }, { status: 403 }));
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     expect(existsSync(models("deer.provenance.json"))).toBe(false);
   });
 

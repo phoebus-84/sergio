@@ -18,6 +18,7 @@
     "params": {
       "sceneId": "s1",
       "prompt": "a lamp in the fog"
-    }
+    },
+    "files": 2
   }
 }

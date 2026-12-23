@@ -43,6 +43,8 @@ export interface JournalEvent {
   actor: JournalActor;
   type: JournalEventType;
   data: Record<string, unknown>;
+  /** Shared by the events of one step (ADR-0084). */
+  correlationId?: string;
 }
 
 export interface JournalEventInput {

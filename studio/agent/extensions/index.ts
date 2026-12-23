@@ -21,6 +21,7 @@ import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { closeRentedOnShutdown } from "../src/rented.js";
+import { stepPerCall } from "../src/run-context.js";
 import { registerJobTools } from "../src/job-tools.js";
 import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
@@ -38,6 +39,7 @@ import { registerModelTools } from "../src/model-tools.js";
 import { registerRigTools } from "../src/rig-tools.js";
 import { registerRigSheetTools } from "../src/rig-sheet-tools.js";
 import { registerMotionTools } from "../src/motion-tools.js";
+import { registerKeptTools } from "../src/kept-tools.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerReleaseTools } from "../src/release-tools.js";
 import { registerStageShotTools } from "../src/stage-shot-tools.js";
@@ -135,7 +137,9 @@ function buildDiagnostics(): PvaDiagnostics {
 // Extension factory
 // ---------------------------------------------------------------------------
 
-export default function (pi: ExtensionAPI): void {
+export default function (api: ExtensionAPI): void {
+  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
+  const pi = stepPerCall(api);
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
@@ -361,6 +365,7 @@ export default function (pi: ExtensionAPI): void {
   registerRigTools(studio);
   registerRigSheetTools(studio);
   registerMotionTools(studio);
+  registerKeptTools(studio);
   registerRigShotTools(studio);
   registerReleaseTools(studio);
   registerStageShotTools(studio);

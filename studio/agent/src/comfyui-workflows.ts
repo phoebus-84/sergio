@@ -33,8 +33,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, extname, join, relative } from "node:path";
 import {
   BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, listWorkflows, probeWorkflow, requiredModels, runWorkflow, serverInfo,
   withDefaults,
@@ -45,13 +45,15 @@ import {
   comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
-import { readCheckedFile, writePlace } from "./trust-guards.js";
+import { answeringFor, owe } from "./paid-work.js";
+import { readCheckedFile } from "./trust-guards.js";
 import { findMachine, LOCAL } from "@av/machines";
 import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
-import { runActor } from "./run-context.js";
+import { runActor, runStep } from "./run-context.js";
+import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
 /** Under the library's .render/: the operator's workflows. */
@@ -381,7 +383,16 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
 }
 
 /** Writes what a run made into the workspace, each file with its receipt, and the GPU time in an episode's journal. */
-export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
+export function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
+  // A run of a batch fails on its own, and answers for what the server made for it.
+  return answeringFor(async () => {
+    const { request: { ws, name } } = prepared;
+    owe({ dir: ws.dir, what: `${prepared.entry.name} ${name}`, requestId: run.promptId, files: run.outputs.map((output) => ({ name: basename(output.file.filename), content: output.bytes })) });
+    return writeOutputs(prepared, run, on);
+  });
+}
+
+async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
   const { request: r, entry, workflow, files, folders } = prepared;
   const written: RunResult["files"] = [];
   const planned = run.outputs.map((output, index) => {
@@ -416,32 +427,36 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
     createdAt,
   };
   let receipt: Record<string, unknown> = common;
-  for (const { output, path } of planned) {
-    // Guarded again where it is written, after the run: the folder was checked before the GPU was used (#280).
-    const placed = await guardWorkspacePath(r.libraryRoot, r.ws, path);
-    if (!placed.allowed) throw new Error(`${path}: ${placed.reason ?? "rejected"}`);
-    const absolute = placed.resolved!;
-    mkdirSync(await writePlace(r.libraryRoot, r.ws.dir, dirname(absolute)), { recursive: true });
-    writeFileSync(`${absolute}.tmp`, output.bytes, { flag: "wx" });
-    renameSync(`${absolute}.tmp`, absolute);
-    const durationSeconds = output.role === "image" ? null : mediaSeconds(absolute);
-    receipt = {
-      ...common,
-      output: {
-        node: output.node, role: output.role, path, sha256: sha256(output.bytes), bytes: output.bytes.length,
-        ...(output.role === "image" ? {} : { durationSeconds }),
-        serverFile: `${output.file.subfolder ? `${output.file.subfolder}/` : ""}${output.file.filename}`,
-      },
-    };
-    const receiptPath = `${path}${RECEIPT_SUFFIX}`;
-    writeFileSync(await writePlace(r.libraryRoot, r.ws.dir, `${absolute}${RECEIPT_SUFFIX}`), `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
-    written.push({ path, receiptPath, role: output.role, bytes: output.bytes.length, durationSeconds });
-  }
+  await withStaging(r.ws.dir, async (staging) => {
+    const outputs: Output[] = [];
+    for (const [index, { output, path }] of planned.entries()) {
+      // Guarded again where it is written, after the run: the folder was checked before the GPU was used (#280).
+      const placed = await guardWorkspacePath(r.libraryRoot, r.ws, path);
+      if (!placed.allowed) throw new Error(`${path}: ${placed.reason ?? "rejected"}`);
+      const absolute = placed.resolved!;
+      const made = join(staging, `${index}${extname(path)}`);
+      writeFileSync(made, output.bytes);
+      const durationSeconds = output.role === "image" ? null : mediaSeconds(made);
+      receipt = {
+        ...common,
+        output: {
+          node: output.node, role: output.role, path, sha256: sha256(output.bytes), bytes: output.bytes.length,
+          ...(output.role === "image" ? {} : { durationSeconds }),
+          serverFile: `${output.file.subfolder ? `${output.file.subfolder}/` : ""}${output.file.filename}`,
+        },
+      };
+      const receiptPath = `${path}${RECEIPT_SUFFIX}`;
+      outputs.push({ path: absolute, temporary: made, expected: null }, { path: `${absolute}${RECEIPT_SUFFIX}`, content: jsonText(receipt), expected: null });
+      written.push({ path, receiptPath, role: output.role, bytes: output.bytes.length, durationSeconds });
+    }
+    // Every output of the run with its receipt, or none (ADR-0088); never over a file (ADR-0021).
+    await putInUnit(r.libraryRoot, r.ws.dir, outputs);
+  });
 
   // The GPU's time, in the unit's journal: what a run cost when money is $0.
   if (r.ws.kind === "episode") {
     await appendJournalEvent(r.ws.dir, {
-      type: "artifact-written", actor: runActor(),
+      type: "artifact-written", actor: runActor(), correlationId: runStep(),
       episode: { channel: r.ws.channel, series: r.ws.series, episode: r.ws.episode },
       data: {
         provider: COMFYUI_WORKFLOW_PROVIDER, workflow: entry.name, paths: written.map((f) => f.path), promptId: run.promptId,

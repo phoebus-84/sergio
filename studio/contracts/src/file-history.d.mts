@@ -21,8 +21,12 @@ export interface FileHistory {
   writer?: JournalActor;
   /** The step the change is part of: the lines that share it are one step, undone as one (ADR-0084). */
   correlationId?: string;
-  /** How long to wait for a file another process is changing, in milliseconds; longer than a lock left by a crash lasts, by default. */
+  /** How long to wait for a file another change holds, in milliseconds; longer than a lock left by a crash lasts, by default. */
   waitMs?: number;
+  /** Stops that wait (`busy`); never a change that has begun. */
+  signal?: AbortSignal | undefined;
+  /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
+  placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
   /** The lock's lease and clocks: a test's to give. */
   lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */
@@ -38,6 +42,7 @@ export interface Stale {
   currentRevision: string | null;
 }
 
+/** Of several files, `written`: those written, and journaled, before the one refused. None when it is absent. */
 export type FileRefusal =
   /** The unit named is not in the library. */
   | { outcome: "no-unit"; path: string }
@@ -46,12 +51,14 @@ export type FileRefusal =
   /** The path leads out of the level through a link. */
   | { outcome: "outside"; path: string }
   /** The path names a folder, or goes through a file; or, with `temporary`, the caller's file is a link or no regular file. */
-  | { outcome: "not-a-file"; path: string; temporary?: string }
+  | { outcome: "not-a-file"; path: string; temporary?: string; written?: WrittenFile[] }
   /**
    * Another process is changing the file, or a folder of it, and it did not come free, or took it while this one
-   * changed it: the same change may pass later. `written`, of several files: those written, and journaled, before it.
+   * changed it: the same change may pass later.
    */
   | { outcome: "busy"; path: string; written?: WrittenFile[] }
+  /** Two paths of the call are one file, or `other` is a folder `path` is in: nothing was written. */
+  | { outcome: "overlap"; path: string; other: string }
   /** The file is not at the state expected. */
   | { outcome: "stale"; path: string; stale: Stale };
 
@@ -91,6 +98,11 @@ export type FilesWritten =
   | { outcome: "too-large"; path: string; size: number; limit: number }
   | FileRefusal;
 
+/** On an error `writeFiles` throws once it writes (a full disk): the file it was at, and those written, and journaled, before it. */
+export interface StepStopped {
+  step?: { path: string; written: WrittenFile[] };
+}
+
 /**
  * Write files of a unit as one change each, every one decided before any is
  * written: what each replaces is kept, it is put in place whole, and the
@@ -98,10 +110,15 @@ export type FilesWritten =
  */
 export declare function writeFiles(history: FileHistory, files: readonly FileToWrite[]): Promise<FilesWritten>;
 
+/** Why files, each by its one key (FilePlace.lock), cannot all be written in one step; null when they can. */
+export declare function overlapOf(files: readonly { named: string; lock: string }[]): { outcome: "overlap"; path: string; other: string } | null;
+
 export type FileRestored<R = never> =
   | { outcome: "restored"; path: string; key: string; previous: RevisionMeta | null }
   /** No such kept content of the file. */
   | { outcome: "unknown"; path: string }
+  /** The kept content's bytes are no longer those its id says: nothing was changed. */
+  | { outcome: "damaged"; path: string; id: string }
   | { outcome: "refused"; path: string; refusal: R }
   | FileRefusal;
 
