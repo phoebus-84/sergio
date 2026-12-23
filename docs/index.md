@@ -53,6 +53,7 @@ Reusable outside this project. They know nothing about episodes or pipelines.
 | [blender](./packages/blender) | `scene.create`, `scene.render` |
 | [video-composer](./packages/video-composer) | `video.compose` (multitrack), `media.probe` |
 | [media-index](./packages/media-index) | pictures and moments of video found by what they show: by description, like this one, the most different |
+| [reference-stills](./packages/reference-stills) | stills of films to look at, with the film's credits; no provider is ready yet |
 | [media-measure](./packages/media-measure) | measures of a delivered file: what was promised, defects, what a correction changed, consistency with references |
 
 Three more packages are used by the studio's tools but not yet listed in
