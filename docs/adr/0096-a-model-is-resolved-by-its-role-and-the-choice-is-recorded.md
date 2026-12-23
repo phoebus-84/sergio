@@ -121,6 +121,33 @@ stage whose capability a model does says for which work; every role exists; no
 stage's words name a model; every role has its default, and each default is a model
 that is there and does that work.
 
+**What a stage asks is no part of what its approval is of.** A person's approval, and
+their leave to retry, are signed with the hash of what the stage was (`planHashOf`, in
+the contracts). `asks` says of a stage what it did already, so it is left out of that
+hash, there and for every caller, and an approval given before this still stands. All
+else a stage says still counts: changed, it asks again. The keys that count and those
+that do not are two closed lists, and a key on neither counts, and fails a test until
+someone decides. An approval signed by an engine between this decision and its mend,
+with `asks` in the hash, is not kept and is asked again: that engine was never in a
+release, and holding two hashes would let every reader accept either for good.
+
+Measured on the 87 stages of the built-in pipelines, each version by its own code: from
+`v0.8.0` to the step before this one no hash moved; with `asks` hashed these 16 did, by
+that key alone; without it, none. It holds for every stage, those that ask nothing
+among them, such as a series' `spec`: a key added to any is to be decided on.
+
+| Pipeline | Stage, and who accepts it |
+|---|---|
+| `narrated-illustrated-video` | `narration` (nobody), `illustrations` (a person) |
+| `fairy-tale-adaptation` | `narration` (nobody), `illustrations` (a person) |
+| `repository-documentation` | `narration` (nobody), `illustrations`, `architecture-diagram` (a person) |
+| `series-production` | `takes`, `pictures` (a person) |
+| `film-project` | `score` (a person) |
+| `film-project-auto` | `score` (nobody) |
+| `film-scene`, `film-scene-auto` | `sound` (nobody) |
+| `film-shot`, `film-shot-directed` | `media` (a person) |
+| `film-shot-auto` | `media` (nobody) |
+
 **One read tells a window all of it**: `GET /api/models` and `pva_list_models`,
 asked with a unit and a role, answer `choice`: the model, by whose word, whether it
 can be used here, what else would do, and each tool that asks for that work with
