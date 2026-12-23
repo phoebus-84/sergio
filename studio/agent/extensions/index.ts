@@ -22,6 +22,7 @@ import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { closeRentedOnShutdown } from "../src/rented.js";
 import { stepPerCall } from "../src/run-context.js";
+import { heldToLibrary } from "../src/unit-params.js";
 import { registerJobTools } from "../src/job-tools.js";
 import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
@@ -139,12 +140,13 @@ function buildDiagnostics(): PvaDiagnostics {
 // ---------------------------------------------------------------------------
 
 export default function (api: ExtensionAPI): void {
-  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
-  const pi = stepPerCall(api);
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
   const definitions = new Map<string, { name: string; parameters?: unknown }>();
+  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
+  // And it is of a unit of the library, whatever its names say: asked before the tool is.
+  const pi = heldToLibrary(stepPerCall(api), (name) => definitions.get(name));
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);
   const diagnostics = buildDiagnostics();
