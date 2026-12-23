@@ -70,11 +70,14 @@ export const DEFAULT_RUN_TIMEOUT_SECONDS = 1800;
  * speech, or a sound of no kind, asks for nothing any tool asks for this way.
  */
 export const COMFYUI_RUN_ROLES: ToolRoles = {
-  "with a workflow of kind image": "still-from-prompt",
-  "with a workflow of kind image-edit": "picture-edited",
-  "with a workflow of kind video": "clip-from-prompt",
-  "with a workflow of kind video, and a first frame": "clip-from-first-frame",
-  "with a workflow of kind music": "music-from-words",
+  asks: {
+    "with a workflow of kind image": { role: "still-from-prompt" },
+    "with a workflow of kind image-edit": { role: "picture-edited", held: "the picture, in inputs" },
+    "with a workflow of kind video": { role: "clip-from-prompt" },
+    "with a workflow of kind video, and a first frame": { role: "clip-from-first-frame", held: "the picture, in inputs" },
+    "with a workflow of kind music": { role: "music-from-words" },
+  },
+  besides: { inputs: "the workflow's inputs, files among them, by the names it gives them", folder: "where the outputs go" },
 };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 

@@ -478,18 +478,27 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 // ── Tools ───────────────────────────────────────────────────────────────────
 
 /** What the H3 clip tool asks a model for (ADR-0092). */
-export const H3_ROLES: ToolRoles = { "from the opening picture": "clip-from-first-frame", "with a closing picture": "clip-between-frames" };
+export const H3_ROLES: ToolRoles = {
+  asks: {
+    "from the opening picture": { role: "clip-from-first-frame", files: { firstFramePath: "first-frame" } },
+    "with a closing picture": { role: "clip-between-frames", files: { firstFramePath: "first-frame", lastFramePath: "last-frame" } },
+  },
+};
 
 /** What the speech tool asks a model for, whoever speaks. */
 export const SPEECH_ROLES: ToolRoles = {
-  "in a voice of the model's, or one saved": "speech-from-text",
-  "like a recording": "speech-like-a-sample",
-  "like a recording whose words are known, or a voice enrolled": "speech-like-a-transcribed-sample",
-  "in a voice described": "speech-in-a-described-voice",
+  asks: {
+    "in a voice of the model's, or one saved": { role: "speech-from-text" },
+    "like a recording": { role: "speech-like-a-sample", files: { referenceAudioPath: "voice-sample" } },
+    "like a recording whose words are known": { role: "speech-like-a-transcribed-sample", files: { referenceAudioPath: "voice-sample" } },
+    "in a voice enrolled": { role: "speech-like-a-transcribed-sample", held: "the recording and its words, given to the worker when the voice was enrolled" },
+    "in a voice described": { role: "speech-in-a-described-voice" },
+  },
+  besides: { voiceConsentPath: "the record of the owner's consent", voiceSettings: "settings, sent as they are" },
 };
 
-/** What aligning a take asks a model for, when a provider's does it. */
-export const ALIGN_ROLES: ToolRoles = { "of a take and its text": "words-timed" };
+/** What aligning a take asks a model for, a provider's or the worker's own, which is no model of the list. */
+export const ALIGN_ROLES: ToolRoles = { asks: { "of a take and its text": { role: "words-timed", held: "the take's own sound" } } };
 
 /** A MiniMax H3 clip's call and price: the profile's, for the resolution and the seconds asked. Throws on what the tool refuses. */
 export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {

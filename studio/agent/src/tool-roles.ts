@@ -24,8 +24,21 @@ import { MODEL_TOOL_ROLES } from "./model-tools.js";
 import { MOTION_ROLES } from "./motion-tools.js";
 import { RIG_ROLES } from "./rig-tools.js";
 
-/** When a tool asks a model, and for which kind of work, by its id. */
-export type ToolRoles = Readonly<Record<string, string>>;
+/** One way a tool asks a model: the kind of work, by its role's id, and what it gives. */
+export interface AskedRole {
+  role: string;
+  /** Which of the tool's parameters names a file it gives, and what that file is for: the use the role's `gives` has. */
+  files?: Readonly<Record<string, string>>;
+  /** Where the rest of what the role gives comes from, when no parameter names it. */
+  held?: string;
+}
+
+/** The kinds of work a tool asks a model for, by when it does. */
+export interface ToolRoles {
+  asks: Readonly<Record<string, AskedRole>>;
+  /** Parameters that name a file, or are open, and give the model nothing: each with what it is. */
+  besides?: Readonly<Record<string, string>>;
+}
 
 /** Every tool that asks a model for work, whoever wrote it. */
 export const TOOL_ROLES: Readonly<Record<string, ToolRoles>> = {
@@ -45,8 +58,15 @@ export const TOOL_ROLES: Readonly<Record<string, ToolRoles>> = {
   ...Object.fromEntries((INTEGRATIONS as readonly Integration[]).flatMap((integration) => integration.tools).flatMap((tool) => (tool.modelRoles ? [[tool.name, tool.modelRoles]] : []))),
 };
 
+/** Tools that ask a model for what is no role, each with why (ADR-0092). */
+export const ASK_WITHOUT_ROLE: Readonly<Record<string, string>> = {
+  pva_verify_take: "a local model writes down what a take says, to compare it with its text: a check, whose words go in its record and nowhere in a production, and no model of the list does it",
+  pva_index_media_meaning: "a local model turns pictures into numbers to search by, and makes no text and no medium",
+  pva_find_by_meaning: "the same model turns the words of a search into numbers",
+};
+
 /** Every role, with the tools that ask for it. */
 export const rolesAsked = (): ModelRole[] => MODEL_ROLES.map((role) => ({
   ...structuredClone(role) as ModelRole,
-  askedBy: Object.entries(TOOL_ROLES).flatMap(([tool, asks]) => Object.entries(asks).filter(([, id]) => id === role.id).map(([when]) => ({ tool, when }))),
+  askedBy: Object.entries(TOOL_ROLES).flatMap(([tool, { asks }]) => Object.entries(asks).filter(([, ask]) => ask.role === role.id).map(([when]) => ({ tool, when }))),
 }));

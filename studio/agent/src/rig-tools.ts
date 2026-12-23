@@ -54,7 +54,10 @@ import type { ToolRoles } from "./tool-roles.js";
 
 export const RIG_TOOL = "pva_rig_model";
 /** What the tool asks a model for (ADR-0092). */
-export const RIG_ROLES: ToolRoles = { "of a model": "rig-for-a-model" };
+export const RIG_ROLES: ToolRoles = {
+  asks: { "of a model": { role: "rig-for-a-model", files: { modelPath: "source", imagePath: "reference" } } },
+  besides: { clips: "the ids of stock clips" },
+};
 
 export type RigEngine = "hyper3d" | "meshy";
 export const RIG_ENGINES: readonly [RigEngine, ...RigEngine[]] = ["hyper3d", "meshy"];

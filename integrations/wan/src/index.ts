@@ -145,7 +145,13 @@ export default defineIntegration({
       unit: "budgeted",
       parameters,
       price: wanPrice,
-      modelRoles: { "from the opening picture": "clip-from-first-frame", "with a closing picture, or as a loop": "clip-between-frames" },
+      modelRoles: {
+        asks: {
+          "from the opening picture": { role: "clip-from-first-frame", files: { imagePath: "first-frame" } },
+          "with a closing picture": { role: "clip-between-frames", files: { imagePath: "first-frame", endImagePath: "last-frame" } },
+          "as a loop": { role: "clip-between-frames", files: { imagePath: "first-frame" }, held: "the opening picture again, as the closing one" },
+        },
+      },
       async execute(params: WanParams, call: UnitToolCall) {
         const { signal, onUpdate, services } = call;
         const price = wanPrice(params);

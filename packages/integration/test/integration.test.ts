@@ -57,7 +57,9 @@ test("the keys an integration reads are named, in upper case", () => {
 test("a tool says for which kind of work it asks a model, by when it does, or says nothing", () => {
   const tool = { name: "pva_x", label: "X", description: "x", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) };
   const problems = (modelRoles: unknown) => checkIntegration({ id: "x", version: "1.0.0", tools: [{ ...tool, modelRoles }] }).filter((p) => p.includes("modelRoles"));
-  assert.deepEqual(problems({ "from a picture": "some-work" }), []);
-  assert.deepEqual(problems(undefined), []);
-  for (const wrong of [{}, ["some-work"], "some-work", { "from a picture": "" }, { "from a picture": 3 }]) assert.equal(problems(wrong).length, 1, JSON.stringify(wrong));
+  const ask = (value: unknown) => ({ asks: { "from a picture": value } });
+  for (const right of [undefined, ask({ role: "some-work" }), { ...ask({ role: "some-work", files: { imagePath: "source" }, held: "the rest" }), besides: { outputPath: "where it goes" } }]) assert.deepEqual(problems(right), []);
+  for (const wrong of [{}, { asks: {} }, "some-work", ask("some-work"), ask({}), ask({ role: "" }), ask({ role: "x", files: ["imagePath"] }), ask({ role: "x", held: 3 }), { ...ask({ role: "x" }), besides: { outputPath: 1 } }]) {
+    assert.equal(problems(wrong).length, 1, JSON.stringify(wrong));
+  }
 });

@@ -24,7 +24,10 @@ const fail = (error: unknown) => ({
 const db = (n: number | null | undefined, unit: string) => (n === null || n === undefined || !Number.isFinite(n) ? "–" : `${n.toFixed(1)} ${unit}`);
 
 /** What pva_clean_voice asks a model for (ADR-0092). */
-export const CLEAN_VOICE_ROLES: ToolRoles = { "of a recording": "voice-isolated" };
+export const CLEAN_VOICE_ROLES: ToolRoles = {
+  asks: { "of a recording": { role: "voice-isolated", files: { inputPath: "source" } } },
+  besides: { outputPath: "where the voice goes" },
+};
 
 export function registerAudioTools(pi: ExtensionAPI): void {
   const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");

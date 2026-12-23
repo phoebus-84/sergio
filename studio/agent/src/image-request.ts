@@ -68,7 +68,12 @@ export type ImagePlan = {
 );
 
 /** What the picture tools ask a model for (ADR-0092). */
-export const IMAGE_ROLES: ToolRoles = { "from the prompt": "still-from-prompt", "with reference pictures": "still-from-references" };
+export const IMAGE_ROLES: ToolRoles = {
+  asks: {
+    "from the prompt": { role: "still-from-prompt" },
+    "with reference pictures": { role: "still-from-references", files: { referenceImagePaths: "reference" } },
+  },
+};
 
 /** owner/name, with more segments allowed; nothing that could change the address it is put in. */
 const FAL_MODEL_ID = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9._-]*)+$/i;
