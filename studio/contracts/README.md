@@ -188,6 +188,10 @@ capabilities, `music.generate` and `speech.isolate`. **What breaks for a client:
 `ModelList` has `roles`, which is required, and each model's `roles`; the schema is
 closed, so a reader at 0.20.0 refuses the answer.
 
+**0.22.0** (ADR-0093) adds `reserveNothingHere` to `src/budget.mjs`, by which a
+process that can be ended at any moment says that it reserves no money. It only
+adds: no schema changes.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

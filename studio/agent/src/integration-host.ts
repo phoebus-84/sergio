@@ -33,6 +33,7 @@ import {
   type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
 } from "@av/integration";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
+import type { Apart } from "./apart.js";
 import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
 import { paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { readCheckedFile } from "./trust-guards.js";
@@ -224,6 +225,7 @@ export function registerIntegrations(
         label: tool.label,
         description: tool.description,
         parameters: publishedSchema(tool) as never,
+        ...(tool.apart ? { apart: { ...tool.apart, ...(integration.keys ? { keys: integration.keys } : {}) } satisfies Apart } : {}),
         execute: (toolCallId, params, signal, onUpdate) => {
           const made = callFor(integration, tool, params as Record<string, unknown>, { toolCallId, signal, onUpdate: onUpdate as ((update: unknown) => void) | undefined }, libraryRoot());
           // a rented run that waits for the operator's approved cap: the estimate and the cap to ask for, not a failure

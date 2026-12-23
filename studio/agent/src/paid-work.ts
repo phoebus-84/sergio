@@ -267,7 +267,7 @@ async function settle(scope: Scope): Promise<string[]> {
 }
 
 export interface Answer { isError?: boolean; content?: { type: string; text?: string }[] }
-export const wordsOf = (answer: Answer): string => (answer.content ?? []).map((part) => part.text ?? "").join("\n");
+export const wordsOf = (answer: Answer): string => (Array.isArray(answer.content) ? answer.content : []).map((part) => part?.text ?? "").join("\n");
 export const alsoSaying = (answer: Answer, text: string): Answer => ({ ...answer, content: [...(answer.content ?? []), { type: "text", text }] });
 
 /** Do `work` answering for what is made for it: when it fails, by throwing or by saying so, all of that is kept, or said. */
@@ -281,7 +281,7 @@ export async function answeringFor<T>(work: () => Promise<T>): Promise<T> {
       let answer: T = await work();
       if (!(answer as Answer | undefined)?.isError) return answer;
       const failed = answer as Answer;
-      if (failed.content) answer = { ...failed, content: failed.content.map((part) => (part.text === undefined ? part : { ...part, text: saidWithout(part.text, addresses()) })) } as T;
+      if (Array.isArray(failed.content)) answer = { ...failed, content: failed.content.map((part) => (typeof part?.text !== "string" ? part : { ...part, text: saidWithout(part.text, addresses()) })) } as T;
       const said = await settle(scope);
       return said.length > 0 ? alsoSaying(answer as Answer, `What was made for it: ${said.join("; ")}`) as T : answer;
     } catch (error) {

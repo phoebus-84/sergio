@@ -96,7 +96,10 @@ unit, find and bring in free material, or only offer choices for those, the
 operator can run too, without the agent, through the gateway (`POST …/tool-runs`,
 [ADR-0085](adr/0085-the-gateway-runs-the-agents-tools-for-the-operator.md)):
 the list is `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, and
-`studio/gateway/docs/API.md` says how.
+`studio/gateway/docs/API.md` says how. The gateway runs the ones that would keep
+it from answering (`pva_synthesize_sound`, `pva_music_render`,
+`pva_stitch_video_clips`, `pva_render_graphics`) in a process of their own, which takes some seconds to
+start ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.md)).
 
 - **Health:** `pva_version`, `pva_diagnostics`, `pva_config`, `pva_health`,
   `pva_rpc_health`, `pva_capability_status`.

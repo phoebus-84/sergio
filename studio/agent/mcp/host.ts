@@ -11,6 +11,7 @@
 // Nothing here is loaded by Pi. Under Pi the extension gets Pi's own API.
 // ---------------------------------------------------------------------------
 
+import type { Apart } from "../src/apart.js";
 import { withRunContext, type RunContext } from "../src/run-context.js";
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -27,6 +28,8 @@ export interface HostedTool {
   label?: string;
   description: string;
   parameters: unknown;
+  /** It holds its process while it works: a host that must go on answering runs it in another (./apart.ts). */
+  apart?: Apart;
   execute(
     toolCallId: string,
     params: unknown,

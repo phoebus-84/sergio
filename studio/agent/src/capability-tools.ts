@@ -20,6 +20,7 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import { runsApart } from "./apart.js";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import {
@@ -647,7 +648,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_synthesize_sound (avg-jur) ---------------------------------
 
-  pi.registerTool({
+  pi.registerTool(runsApart({ why: "it computes every sample in one go: 14 s for three minutes of `shimmer`" }, {
     name: "pva_synthesize_sound",
     label: "Synthesize Sound",
     description:
@@ -710,7 +711,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         };
       }
     },
-  });
+  }));
 
   // --- Tool: pva_generate_image / pva_generate_images (fal.ai or an OpenAI plan)
 
@@ -1186,7 +1187,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_stitch_video_clips --------------------------------------
 
-  pi.registerTool({
+  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for" }, {
     name: "pva_stitch_video_clips",
     label: "Stitch Video Clips",
     description:
@@ -1264,7 +1265,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         };
       }
     },
-  });
+  }));
 
   // --- Tool: pva_synthesize_speech (via TTS) ------------------------------
 
