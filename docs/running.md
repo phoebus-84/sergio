@@ -189,10 +189,13 @@ models:
 `local:worker` is the voice worker, with whichever model it holds. A model that is
 not there, does other work, cannot be used by the tool or has no key here is refused,
 with what would do in its place; nothing is used instead of it. So is a
-`pipeline.yaml` that does not parse. `pva_list_models { role, channel, series,
+`pipeline.yaml`, or a pipeline of the library's, that cannot be read or does not
+parse, and a kind of work that is misspelt. A call that says only `provider` still
+follows the unit's choice when it is one of that provider's. `pva_list_models { role, channel, series,
 episode }`, and `GET /api/models` with the same, say which model a unit would use now,
 by whose word, and which tools follow the choice. What is made keeps it, as `binding`
-in the record beside it.
+in the record beside it; the journal's line that closes a paid call has it too, so a
+call that failed says which model it asked.
 
 `pva_generate_image` and each picture of `pva_generate_images` take, besides
 the prompt, who draws and with what. All of it is optional, and without it the

@@ -193,7 +193,24 @@ the vocabulary, by reference: they had a list of eight of their own. It adds how
 model is chosen for a kind of work and the record of it
 ([below](#how-a-model-is-chosen)): an optional `binding` in an `ImageProvenance`, in
 a take's `Voice` and in a `WordTiming`'s `Alignment`, `asks` on a pipeline's stage
-and `models` on a pipeline. A record made before has none and still holds.
+and `models` on a pipeline. The lines that close a spend say the model too: `data.binding`
+of `spend-settled` and `spend-released` (`withSpend`'s `binding`). A record made before
+has none and still holds.
+
+**What a reader at 0.21.0 or before refuses.** These schemas are closed, so a
+validator of an earlier version refuses a document that has the new key, and a
+client that validates what it reads must move with the engine:
+
+- an `ImageProvenance` with `binding`: every picture made from now on;
+- a `Voice` with `binding`, in a take and so in the narration that holds it: every
+  take whose speech says it;
+- a `WordTiming` whose `alignment` has `binding`: every timing an aligner measures;
+- a `ModelList` with `choice`: only the answer to a question with a channel and a
+  role; and a `ModelQuery` with `series` or `episode`;
+- a `CapabilityBinding` or a `ProviderJob` of a capability outside the eight.
+
+A pipeline's manifest and a journal's line are open: an earlier reader takes them, and
+an earlier engine does not follow a manifest's `models`.
 
 ## A signed address of a library file
 

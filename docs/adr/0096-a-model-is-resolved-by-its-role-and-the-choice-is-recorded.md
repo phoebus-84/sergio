@@ -41,10 +41,34 @@ models:
 **What is chosen and cannot be taken is refused, with why and with what would do.
 The next is never taken in its place.** That holds for a model that is not there,
 one that does other work, one the tool cannot send a request to, and one whose key
-is not set. It holds too for a file that does not parse, and for a kind of work
-misspelt: either may be hiding the choice, and guessing past it would use, and may
-pay, a model nobody chose. Before, a `pipeline.yaml` that did not parse drew the
-picture with the default.
+is not set. A refusal of the resolver is the tool's: none catches it to go on with
+another. Before, a `pipeline.yaml` that did not parse drew the picture with the
+default.
+
+It holds too for what may be hiding the choice, since guessing past it would use,
+and may pay, a model nobody chose:
+
+- a `pipeline.yaml` that is there and cannot be read, or does not parse: every kind
+  of work asked there is refused, naming the file;
+- a pipeline's manifest that cannot be read or does not parse: whatever is left to
+  that pipeline. When its text does not say which pipeline it is, it may be any, and
+  whatever the unit has not chosen itself is refused;
+- a name in `models` that is no kind of work: only the kind of work it may be
+  misspelt, which the refusal names. One like none of them may be any, and the kinds
+  of work that file does not say are refused. What is said well beside it counts.
+
+**A pipeline that is not there refuses nothing.** A unit that names a pipeline there
+is none of, or what is no pipeline's name, gets the default, as before: its stages
+cannot run, and a picture asked by hand is not stopped for it. The binding's `note`,
+the window's read and a refusal for want of a model say that it is not there.
+
+**A provider's name alone names no model.** `provider: fal` on a picture, or
+`elevenlabs` on a line or on its timing, says who, so the unit's choice is still
+read: one of that provider's is taken or refused as any, a file that cannot be read
+refuses, and when the choice is another provider's the call has the named one's
+default. A call that names a model (`model`, `engine`, `quality`, a workflow) is
+taken without reading the file. A rented voice names its checkpoint and is such a
+call; a line for the ComfyUI server has the workflow its voice needs.
 
 **A default is said for every role, and is null where nothing chose one.** Eight
 are. Which tool makes a clip was always the caller's choice, and a default there
@@ -64,6 +88,14 @@ name as they always could, and whose picture's answer now says so; and the
 checkpoint the voice worker holds, which it says itself or does not. A record made
 before has no binding, and still reads.
 
+**The line that closes a paid call says the binding too**, whether it worked or
+not: a call that failed made nothing to say it, and the journal is then the only
+place that can answer which model failed. A call refused by its provider, given up
+while it ran, or collected later has it. The reservation's line does not: it is what
+is asked before, and is as it was. A rented machine's lines do not either: the money
+is the machine's, and what is made on it says its model. A call refused before
+anything is reserved writes no line, and its refusal names the model.
+
 **A stage asks roles** (`asks`) and names no model. `check:pipelines` holds that: a
 stage whose capability a model does says for which work; every role exists; no
 stage's words name a model; every role has its default, and each default is a model
@@ -74,6 +106,9 @@ asked with a unit and a role, answer `choice`: the model, by whose word, whether
 can be used here, what else would do, and each tool that asks for that work with
 what it makes of the choice. A tool that is one model's own does not follow it, and
 the answer says so: a setting is never shown as if it did something it does not.
+Where a tool uses the choice only when its call says something besides (an ElevenLabs
+voice's id, the voice a workflow is for, the operator's go-ahead for a refined
+splat), the read says on what it depends and not that it uses it.
 
 ## Consequences
 
@@ -90,4 +125,8 @@ the answer says so: a setting is never shown as if it did something it does not.
 - An integration's tool is one model's own. One that follows the choice will need
   to be handed it.
 - The runtime reads the models through the agent's workspace, by name, when a run is
-  resolved. If it cannot, the run's record says so for each role.
+  resolved. If it cannot, the run's record says so for each role. It costs a resolve
+  0.2 s, for the providers' declarations and the TypeScript loader: the door it opens
+  loads no tool.
+- ElevenLabs takes models the studio does not declare. A line asked with one is bound
+  as that one, `declared: false`, and not as the model that is declared.
