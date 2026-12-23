@@ -267,7 +267,8 @@ export class CodexImageClient {
   /** One request, with transport failures mapped onto our error type. */
   async #send(url: string, init: RequestInit): Promise<Response> {
     try {
-      return await this.#fetch(url, init);
+      // Not followed: what is sent carries a credential, and the pictures given.
+      return await this.#fetch(url, { ...init, redirect: "manual" });
     } catch (err) {
       if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
         throw new CodexImageError("ABORTED", "Image generation was cancelled");
