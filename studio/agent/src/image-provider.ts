@@ -69,8 +69,10 @@ export function olderPictureChoice(role: string, doc: Record<string, unknown>, f
   if (role !== STILL_FROM_PROMPT && role !== STILL_FROM_REFERENCES) return null;
   const { image, providers } = doc as { image?: { provider?: unknown }; providers?: { imageGeneration?: unknown } };
   const value = image?.provider ?? providers?.imageGeneration;
-  if (typeof value !== "string" || !value.trim()) return null;
-  return { rule: "unit", from: `${file} (${image?.provider !== undefined && image.provider !== null ? "image.provider" : "providers.imageGeneration"})`, ...pictureModel(parseProvider(value)) };
+  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return null;
+  const from = `${file} (${image?.provider !== undefined && image.provider !== null ? "image.provider" : "providers.imageGeneration"})`;
+  if (typeof value !== "string") return { rule: "unit", from, problem: `it is the name of a provider or a model, not ${JSON.stringify(value)}` };
+  return { rule: "unit", from, ...pictureModel(parseProvider(value)) };
 }
 
 /** Which of the two draws, of a model chosen for a picture. */

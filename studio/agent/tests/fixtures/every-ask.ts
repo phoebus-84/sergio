@@ -182,6 +182,7 @@ async function answer(input: string | URL, init?: RequestInit): Promise<Response
   const headers = Object.fromEntries([...new Headers(init?.headers).entries()].filter(([name]) => !SECRET.test(name)).map(([name, value]) => [name, plain(value)]).sort());
   const body = await bodyOf(init?.body);
   sent.push({ to: `${init?.method ?? "GET"} ${plain(url)}`, ...(Object.keys(headers).length > 0 ? { headers } : {}), ...(body !== undefined ? { body } : {}) });
+  if (failing && (init?.method ?? "GET") === "POST" && !/upload|assets/.test(url)) return failing(url, init);
   if (url.startsWith("https://chatgpt.com/")) {
     const item = { type: "image_generation_call", id: "ig_1", status: "completed", output_format: "png", result: LOOK.toString("base64") };
     return new Response(`event: response.output_item.done\ndata: ${JSON.stringify({ type: "response.output_item.done", item })}\n\nevent: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed", output: [item] } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
@@ -213,13 +214,20 @@ async function answer(input: string | URL, init?: RequestInit): Promise<Response
   return network.fetch(input, init);
 }
 
+/** While set, every provider answers this in place of doing the work it was sent. */
+let failing: ((url: string, init?: RequestInit) => Promise<Response>) | null = null;
+export async function withFailing<T>(how: NonNullable<typeof failing>, work: () => Promise<T>): Promise<T> {
+  failing = how;
+  try { return await work(); } finally { failing = null; }
+}
+
 const channelOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 /** The folder of the unit an ask works in, once it has asked. */
 export const folderOf = (name: string, ask: Ask): string => (ask.film ? join(library, channelOf(name)) : episodePath(library, channelOf(name), REF.series, REF.episode));
 
 /** Runs an ask in a unit of its own, with what the library says first; what was sent is its own alone, not that of the asks before it. */
-export async function make(name: string, ask: Ask, says: Record<string, string> = {}) {
+export async function make(name: string, ask: Ask, says: Record<string, string> = {}, signal?: AbortSignal, last?: (channelFolder: string) => void) {
   const channel = channelOf(name);
   if (ask.film) createFilm(library, { slug: channel, title: channel });
   const dir = folderOf(name, ask);
@@ -235,17 +243,19 @@ export async function make(name: string, ask: Ask, says: Record<string, string> 
       writeFileSync(join(dir, path), body);
     }
     const ctx = { modelRegistry: { getApiKeyForProvider: async () => TOKEN } };
-    return tools.get(one.tool)!.execute("call-1", { ...where, ...one.params }, undefined, undefined, ctx)
+    return tools.get(one.tool)!.execute("call-1", { ...where, ...one.params }, signal, undefined, ctx)
       .then((r) => ({ failed: Boolean(r.isError), said: r.content.map((part) => part.text).join("\n") }), (e: Error) => ({ failed: true, said: e.message }));
   };
   for (const one of ask.first ?? []) expect(await run(one)).toMatchObject({ failed: false });
   const journal = () => (existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : []);
-  const before = journal().length;
+  // Once the steps it follows are done.
+  last?.(join(library, channel));
+  const already = journal().length;
   sent = [];
   const { failed, said } = await run(ask);
   const mine = sent;
   const priced = await tools.get("pva_estimate_cost")!.execute("call-2", { tool: ask.tool, params: { ...where, ...ask.params } }, undefined, undefined, undefined);
-  return { dir, failed, said, sent: mine, reserved: journal().slice(before).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
+  return { dir, failed, said, sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }) => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
 }
 
 /** What is kept of an ask: its requests, its reservations and its price. */

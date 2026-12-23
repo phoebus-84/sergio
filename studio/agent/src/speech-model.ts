@@ -11,7 +11,7 @@
 import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
 import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
 import { gatherModels } from "./model-list.js";
-import { ModelRefused, modelFor, ranOn, saidFor, type Chosen, type ModelBinding, type ModelUnit } from "./model-choice.js";
+import { ModelRefused, modelFor, ranOn, saidFor, type Chosen, type ModelAsk, type ModelBinding, type ModelUnit } from "./model-choice.js";
 import { type Runs } from "./model-runs.js";
 import { COMFYUI_PROVIDER, speechModelId } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER } from "./elevenlabs-speech.js";
@@ -57,10 +57,25 @@ export interface Speaker {
   chosen: Chosen | null;
 }
 
+/**
+ * The unit's choice, for a call that names a provider and no model: taken or
+ * refused when it is one of that provider's, or cannot be read. Null when it
+ * is another's, or there is none: the call is then for whom it names.
+ */
+function chosenOf(libraryRoot: string, { role, unit, runs }: ModelAsk, provider: string): Chosen | null {
+  const [said] = saidFor(role, unit ? { libraryRoot, ...unit } : undefined);
+  if (!said || said.rule === "default" || (said.model !== undefined && NAMES[said.model.slice(0, said.model.indexOf(":"))] !== provider)) return null;
+  return modelFor(libraryRoot, { role, unit, runs });
+}
+
 /** Who speaks a line: whom the call names, else who is chosen for it in the unit. */
-export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk & { provider?: string | undefined }): Speaker {
-  if (p.provider !== undefined) return { provider: p.provider, chosen: null };
+export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk & { provider?: string | undefined; model?: string | undefined }): Speaker {
   const role = speechWork(p);
+  if (p.provider !== undefined) {
+    const chosen = p.model === undefined ? chosenOf(libraryRoot, { role, unit, runs: speaksHere }, p.provider) : null;
+    // A workflow of the ComfyUI server's is told by the line's voice: whoever names the server has the one its voice needs.
+    return { provider: p.provider, chosen: chosen?.binding.provider === "comfyui" && chosen.binding.model !== speechModelId(speechWorkflow(p)) ? null : chosen };
+  }
   if (saidFor(role, unit ? { libraryRoot, ...unit } : undefined).length === 0) return { provider: WORKER_PROVIDER, chosen: null };
   const chosen = modelFor(libraryRoot, { role, unit, runs: speaksHere });
   const needed = speechModelId(speechWorkflow(p));
@@ -101,7 +116,9 @@ export function alignsHere(model: Parameters<Runs>[0]): string | null {
 /** Who times a take's words, and why; no binding when nobody is asked: the words come with an edit or with the speech. */
 export function alignerFor(libraryRoot: string, unit: ModelUnit | undefined, provider?: string): { provider: string; binding: ModelBinding | null } {
   if (provider === "derived" || provider === "synthesis") return { provider, binding: null };
+  const ask: ModelAsk = { role: "words-timed", unit, runs: alignsHere };
+  const own = provider === undefined ? null : chosenOf(libraryRoot, ask, provider);
   const call = provider === undefined ? undefined : { from: "provider", model: provider === ELEVENLABS_PROVIDER ? elevenLabs("words-timed") : WORKER };
-  const chosen = modelFor(libraryRoot, { role: "words-timed", unit, ...(call ? { call } : {}), runs: alignsHere });
+  const chosen = own ?? modelFor(libraryRoot, { ...ask, ...(call ? { call } : {}) });
   return { provider: providerOf(chosen), binding: chosen.binding };
 }

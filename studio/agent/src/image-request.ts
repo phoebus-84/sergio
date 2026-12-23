@@ -23,7 +23,7 @@ import {
   CODEX_PROVIDER, DEFAULT_CODEX_MODEL, DEFAULT_FAL_MODEL, STILL_FROM_PROMPT, STILL_FROM_REFERENCES, pictureModel, pictureProvider, type ImageProvider,
 } from "./image-provider.js";
 import { drawsHere } from "./model-runs.js";
-import { ModelRefused, modelFor, unitOf, type CallModel, type ModelBinding } from "./model-choice.js";
+import { ModelRefused, modelFor, saidFor, unitOf, type CallModel, type Chosen, type ModelAsk, type ModelBinding } from "./model-choice.js";
 import { falEstimate, type PaidPrice, type PricedCall } from "./spend.js";
 import type { ToolRoles } from "./tool-roles.js";
 
@@ -85,7 +85,7 @@ export const IMAGE_ROLES: ToolRoles = {
 /** owner/name, with more segments allowed; nothing that could change the address it is put in. */
 const FAL_MODEL_ID = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9._-]*)+$/i;
 
-/** The provider and model of one call: what the call names, else what the series configured. */
+/** The provider and model a call names; of the two, what it leaves out is the unit's provider, and that provider's default model. */
 export function chooseImageProvider(configured: ImageProvider, choice: Pick<ImageChoice, "provider" | "model">): ImageProvider {
   const { provider } = choice;
   const model = choice.model?.trim();
@@ -162,13 +162,21 @@ function planCodex(model: string, binding: ModelBinding, choice: ImageChoice): I
 }
 
 /**
- * The model a call names, if it names any. A provider alone is that
- * provider's: the model chosen for the unit when it is one of its own, else
- * the provider's default.
+ * The model a call names, if it names any. A provider alone names none: the
+ * unit's choice still says which when it is one of that provider's, and is
+ * then taken or refused as any (`undefined`). When it is another provider's,
+ * or there is none, the call is for the default of the one it names.
  */
-function namedByCall(choice: ImageChoice, configured: () => ImageProvider): CallModel | undefined {
+function namedByCall(libraryRoot: string, { role, unit }: ModelAsk, choice: ImageChoice): CallModel | undefined {
   if (choice.provider === undefined && choice.model === undefined) return undefined;
-  const named = chooseImageProvider(configured(), choice);
+  const bare: ImageProvider = { kind: "fal", model: DEFAULT_FAL_MODEL };
+  const chosen = choice.provider !== undefined && choice.model !== undefined ? undefined : saidFor(role, unit ? { libraryRoot, ...unit } : undefined)[0];
+  const unread = chosen?.problem !== undefined;
+  const kind = chosen?.model?.startsWith("codex:") ? "codex" as const : "fal" as const;
+  // A file that cannot be read may say this provider's model. Only fal's names have an owner, so one that has is told without it.
+  if (unread && !choice.model?.includes("/")) return undefined;
+  const named = chooseImageProvider(kind === "codex" ? { kind, model: DEFAULT_CODEX_MODEL } : bare, choice);
+  if (choice.model === undefined && chosen && chosen.rule !== "default" && chosen.model?.startsWith(`${named.kind}:`)) return undefined;
   if (named.kind === "fal") drawsPictures(named.model);
   return { ...pictureModel(named), from: choice.model !== undefined ? "model" : "provider" };
 }
@@ -180,19 +188,9 @@ function planImage(libraryRoot: string, params: WorkspaceParams, choice: ImageCh
   if (typeof params.channel !== "string" || !params.channel) throw new Error("channel is needed: its pipeline.yaml says who draws");
   const role = choice.referenceImagePaths?.length ? STILL_FROM_REFERENCES : STILL_FROM_PROMPT;
   const unit = unitOf(params);
-  const ask = { role, unit, runs: drawsHere };
-  /** What the unit is drawn with when its call names nobody; with nothing chosen for it, fal's default. */
-  const configured = (): ImageProvider => {
-    try {
-      return pictureProvider(modelFor(libraryRoot, ask));
-    } catch (e) {
-      // The call names its own: only the unit's provider was looked for. But a file that cannot be read may say this provider's model.
-      if (e instanceof ModelRefused && (e.refusal.code !== "unreadable" || choice.model !== undefined)) return { kind: "fal", model: DEFAULT_FAL_MODEL };
-      throw e;
-    }
-  };
-  const call = namedByCall(choice, configured);
-  let chosen;
+  const ask: ModelAsk = { role, unit, runs: drawsHere };
+  const call = namedByCall(libraryRoot, ask, choice);
+  let chosen: Chosen;
   try {
     chosen = modelFor(libraryRoot, { ...ask, ...(call ? { call } : {}) });
   } catch (e) {

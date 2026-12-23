@@ -160,6 +160,68 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     if (!ask.film) expect(made.price).toContain("would be refused");
   }, 60_000);
 
+  // Every ask that names nothing, and each that names only a provider: what the unit chose decides it.
+  const FOLLOWING = Object.entries(SAID).filter(([name, [, rule]]) => rule === "default" && ASKS[name]!.tool !== "pva_comfyui_run").map(([name]) => name);
+  const wrong = (role: string) => (role === "motion-from-words" ? flux : "fal:fal-ai/hunyuan-motion@v1");
+  it("is swept over every tool that follows a unit's choice", () => {
+    const swept = new Set(FOLLOWING.map((name) => ASKS[name]!.tool));
+    expect(Object.entries(TOOL_ROLES).filter(([tool, { picks }]) => picks?.how === "choice" && !swept.has(tool)).map(([tool]) => tool)).toEqual([]);
+  });
+  it.each(FOLLOWING.flatMap((name) => [[name, "gone"], [name, "of other work"], [name, "in a file that does not parse"], [name, "in a folder of that name"]] as const))("%s, where the unit's choice is %s: refused, and nothing is sent or reserved", async (name, how) => {
+    const [role] = SAID[name]!;
+    const id = `${name} ${how}`;
+    const ask = ASKS[name]!;
+    const text = how === "gone" ? says({ [role]: "fal:someone/gone@v1" }) : how === "of other work" ? says({ [role]: wrong(role) }) : "models: [unclosed\n";
+    const made = await make(id, ask, {}, undefined, (channel) => {
+      if (how === "in a folder of that name") mkdirSync(join(channel, CHANNEL), { recursive: true });
+      else writeFileSync(join(channel, CHANNEL), text);
+    });
+    expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
+    expect(made.said).toContain("pipeline.yaml");
+  }, 60_000);
+
+  const still = "still-from-prompt";
+  const byProvider = (provider: string, more = {}) => ({ ...ASKS["a picture"]!, params: { ...ASKS["a picture"]!.params, provider, ...more } });
+  it.each<[string, string, string, RegExp]>([
+    ["a model of fal that is gone", "fal", says({ [still]: "fal:someone/gone@v1" }), /someone\/gone@v1.*there is no such model/],
+    ["a clip model of fal", "fal", says({ [still]: LOOP }), /it does other work/],
+    ["a filler under the older key", "fal", "image:\n  provider: fal-ai/flux/fill\n", /flux\/fill|other work/],
+    ["a routing model that is gone", "openai-codex", says({ [still]: "codex:gpt-9" }), /codex:gpt-9.*there is no such model/],
+  ])("a picture that names only its provider, where the unit chose %s: refused, not drawn with another", async (name, provider, file, why) => {
+    const made = await make(`provider alone ${name}`, byProvider(provider), { [CHANNEL]: file });
+    expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
+    expect(made.said).toMatch(why);
+    expect(made.price).toContain("would be refused");
+  });
+  it("and one whose unit chose another provider's model is drawn by the one it names", async () => {
+    for (const [name, provider, id, to] of [["fal over the plan", "fal", plan!, /fal\.run/], ["the plan over fal", "openai-codex", "fal:someone/gone@v1", /chatgpt/]] as const) {
+      const made = await make(name, byProvider(provider), { [CHANNEL]: says({ [still]: id }) });
+      expect([made.failed, made.sent.some((one) => to.test(one.to))], made.said).toEqual([false, true]);
+    }
+  });
+
+  // One behaviour for whoever takes a provider's name: it says who, and not which model.
+  const SPOKEN = "speech-from-text", TIMED = "words-timed";
+  it.each<[string, string, string]>([
+    ["a line by ElevenLabs", "a file that does not parse", "models: [unclosed\n"],
+    ["a line by ElevenLabs", "a model of its that is gone", says({ [SPOKEN]: "elevenlabs:gone" })],
+    ["a line", "a checkpoint it does not take", says({ [SPOKEN]: "local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit" })],
+    ["a line", "a file that does not parse", "models: [unclosed\n"],
+    ["words timed by ElevenLabs", "a file that does not parse", "models: [unclosed\n"],
+    ["words timed by ElevenLabs", "a model of its that is gone", says({ [TIMED]: "elevenlabs:gone" })],
+  ])("%s, whose call names its provider alone, where the unit has %s: refused, and nothing is sent or reserved", async (name, what, file) => {
+    const made = await make(`${name} alone ${what}`, but(name, name === "a line" ? { provider: "qwen-local" } : {}), { [CHANNEL]: file });
+    expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
+    expect(made.said).toContain("pipeline.yaml");
+  });
+  it("and one whose unit chose another provider's model, or says this one's, is spoken by the one it names", async () => {
+    for (const [name, id, rule] of [["another's", "comfyui:speech/speaker", "call"], ["its own", "elevenlabs:text-to-speech", "unit"]] as const) {
+      const made = await make(`eleven named over ${name}`, ASKS["a line by ElevenLabs"]!, { [CHANNEL]: says({ [SPOKEN]: id }) });
+      expect(made.failed, made.said).toBe(false);
+      expect(bindingsIn(made.dir)[0]!.binding).toMatchObject({ rule, model: "elevenlabs:text-to-speech" });
+    }
+  });
+
   it.each([["does not parse", "pipeline:\n  id: ours\n  models: [unclosed\n"], ["does not parse, nor say whose it is", "[unclosed\n"]])("a pipeline of the channel's own that %s is refused, not read as saying nothing", async (how, manifest) => {
     const made = await make(`a pipeline that ${how}`, ASKS["a picture"]!, { [CHANNEL]: "pipeline: ours\n", "pipelines/ours.yaml": manifest });
     expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
