@@ -258,4 +258,56 @@ describe("a stage executed and a take selected while an agent works (ADR-0090)",
     await app.close();
     expect(parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" })).toEqual([]);
   });
+
+  /** The lines of the unit that say a file changed, or that something is not recorded. */
+  const lines = async (dir: string) => parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"))
+    .filter(({ type }) => type === "file-changed" || type === "turn-unrecorded").map(({ data }) => data as Record<string, unknown>);
+  const operator = { "x-test-principal": "operator" };
+
+  it("a take too large to be read is the person's, and its line says that its content is not known", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    await writeFile(join(dir, "assets", "images", "s1.png"), Buffer.alloc(9 * 1024 * 1024, 7));
+    await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true } });
+    await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 1 }, headers: operator });
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const selected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 3 }, headers: operator });
+    expect(selected.json().ok, selected.body).toBe(true);
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(await lines(dir)).toEqual([{ change: "written", path: "artifacts/frames/s1.png", kind: "file", revisionUnknown: true, previous: null, origin: "human" }]);
+  });
+
+  it("what a stage a person ran wrote before it failed is theirs", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+    await writeFile(join(dir, "assets", "images", "s2.png"), "");
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const executed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true }, headers: operator });
+    expect(executed.json().outcome?.status, executed.body).toBe("failed");
+    expect(await frame(dir)).toBe("third illustration");
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(await lines(dir)).toEqual([]);
+  });
+
+  for (const principal of ["operator", "agent"]) {
+    it(`a person's take put back over what a stage made, as the ${principal} completes it, is not the agent's work`, async () => {
+      const { app, dir, root } = await appWithTwoTakes();
+      const headers = { "x-test-principal": principal };
+      await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 1 }, headers: operator });
+      const claimed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/claim`, payload: { rerun: true }, headers });
+      const { leaseId } = claimed.json().outcome;
+      expect(leaseId, claimed.body).toBeTruthy();
+      await writeFile(join(dir, "artifacts", "frames", "s1.png"), "the agent's own");
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      const completed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/complete`, payload: { outputs: ["artifacts/frames/s1.png"], leaseId }, headers });
+      expect(completed.json().ok, completed.body).toBe(true);
+      expect(await frame(dir)).toBe("first illustration");
+      await reconcileTurn(root, REF, "turn_1");
+      await app.close();
+      expect(await lines(dir)).toEqual([]);
+    });
+  }
 });
