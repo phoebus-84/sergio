@@ -16,13 +16,17 @@ export interface ChangeBy {
   correlationId?: string | undefined;
   /** Told of a line that could not be written: the console by default. */
   warn?: ((message: string) => void) | undefined;
+  /** The run's own id, made by the engine: it names the folder of what could not be put in place. Never an id a client sent. */
+  run?: string | undefined;
+  /** Told of each file kept in `.cache/recovered/`, by its path in the library. */
+  recovered?: ((path: string) => void) | undefined;
   /** The run's: once it says to stop, no file another change holds is waited for; what has begun is finished. */
   signal?: AbortSignal | undefined;
   /** Told of each file changed, by its path in the unit, once it is. */
   placed?: ((path: string, unit: EpisodeRef | null) => void) | undefined;
 }
 
-export declare function newStepId(): string;
+export { isStepId, newStepId } from "./step-id.mjs";
 
 /** The library a folder of work is in, and the unit it is; null for one that is no unit. */
 export declare function whereUnitIs(dir: string): { root: string; unit: EpisodeRef | null };
@@ -57,14 +61,17 @@ export interface PlacedOutput {
   size: number;
 }
 
-/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept outside the unit and the error says where. Throws OutputRefused. */
+/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/` and the error says where. Throws OutputRefused. */
 export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly string[]; rescue?: boolean }): Promise<PlacedOutput[]>;
 
-/** Keep files that cannot be put in the unit at `dir` outside it, where a person finds them; where each is, or null when none could be. */
+/** Keep files that cannot be put in the unit at `dir` in its `.cache/recovered/` (recovered.mjs); where each is, or null when none could be. */
 export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<string[] | null>;
 
-/** Do `work` with a folder of the unit nothing else touches (`.making`, an engine's record), removed after. */
+/** Do `work` with a folder of the unit nothing else touches (`.making`, an engine's record), removed after. Throws EngineFolderRefused when `.making` is a link. */
 export declare function withStaging<T>(dir: string, work: (staging: string) => Promise<T>): Promise<T>;
+
+/** Move a staged file into a cache of its unit, the folder `names` of it, over what is there: nothing is kept, and nothing said. Throws EngineFolderRefused when a link is on the way. */
+export declare function cacheOutput(dir: string, temporary: string, ...names: string[]): Promise<string>;
 
 /** Every file under `from`, as files to put under `to`. */
 export declare function stagedFiles(from: string, to: string): Promise<{ path: string; temporary: string }[]>;

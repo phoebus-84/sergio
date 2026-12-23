@@ -3,13 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import fsp, { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import fsp, { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { parseJournal } from "../src/journal.mjs";
-import { OutputRefused, placeOutputs, stagedFiles, whereUnitIs, withStaging } from "../src/unit-outputs.mjs";
+import { recoveredFiles } from "../src/recovered.mjs";
+import { OutputRefused, cacheOutput, placeOutputs, rescueOutputs, stagedFiles, whereUnitIs, withStaging } from "../src/unit-outputs.mjs";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
 import { withFileLocks } from "../src/file-locks.mjs";
 
@@ -161,20 +162,131 @@ test("a file to take away that cannot be is refused before any is written; one t
   });
 });
 
-test("what was paid for and cannot be put in its unit is kept outside it, and the error says where", async (t) => {
+const RUN = "run_01KCAW2Q0000000000000000G1";
+const outsideOf = async (root) => {
+  const outside = path.join(root, "..", `${path.basename(root)}-outside`);
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "precious.txt"), "theirs");
+  return outside;
+};
+const recoveredIn = async (level) => {
+  const at = path.join(level, ".cache", "recovered");
+  const runs = await readdir(at).catch(() => []);
+  return Promise.all(runs.map(async (run) => ({
+    run, list: (await readFile(path.join(at, run, "files.jsonl"), "utf-8")).trim().split("\n").map(JSON.parse), at: path.join(at, run),
+  })));
+};
+
+test("what was paid for and cannot be put in place is kept under its unit, numbered, with the name it had; the error says where", async (t) => {
+  const { root, dir, lines } = await library(t);
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(outside, path.join(dir, "out"));
+  const told = [];
+  let kept;
+  await withStaging(dir, async (staging) => {
+    await writeFile(path.join(staging, "b.mp4"), "second");
+    // Two of one name, of two folders: both were paid for.
+    const files = [{ path: "out/clip.mp4", content: "first" }, { path: "out/takes/clip.mp4", temporary: path.join(staging, "b.mp4") }, { path: "../../clip.mp4", content: "third" }];
+    await assert.rejects(placeOutputs(dir, files, { run: RUN, correlationId: RUN, recovered: (at) => told.push(at) }, { rescue: true }), (error) => {
+      kept = error.keptAt;
+      for (const at of kept) assert.ok(error.message.includes(at), error.message);
+      return error instanceof OutputRefused;
+    });
+  });
+  const [one, ...others] = await recoveredIn(dir);
+  assert.deepEqual([one.run, others], [RUN, []]);
+  assert.deepEqual(await Promise.all(kept.map((at) => readFile(at, "utf-8"))), ["first", "second", "third"]);
+  assert.deepEqual(one.list.map(({ file, path: was, bytes }) => [file, was, bytes]), [["1.mp4", "out/clip.mp4", 5], ["2.mp4", "out/takes/clip.mp4", 6], ["3.mp4", "../../clip.mp4", 5]]);
+  assert.deepEqual(told, kept.map((at) => path.relative(root, at).split(path.sep).join("/")));
+  assert.deepEqual(await readdir(outside), ["precious.txt"]);
+  assert.deepEqual(await lines(), []);
+  const { count, bytes, oldest } = await recoveredFiles(dir);
+  assert.deepEqual([count, bytes, Number.isNaN(Date.parse(oldest))], [3, 16, false]);
+  // The same run again, and two at once: none takes another's number.
+  await Promise.all([1, 2, 3].map(() => assert.rejects(placeOutputs(dir, [{ path: "out/clip.mp4", content: "more" }], { run: RUN }, { rescue: true }))));
+  assert.deepEqual((await readdir(one.at)).sort(), ["1.mp4", "2.mp4", "3.mp4", "4.mp4", "5.mp4", "6.mp4", "files.jsonl"]);
+});
+
+test("nothing a client sends names a folder: an id that climbs is data in the list, and leads nowhere", async (t) => {
   const { root, dir } = await library(t);
-  await mkdir(path.join(root, "outside"));
-  await symlink(path.join(root, "outside"), path.join(dir, "out"));
-  await assert.rejects(
-    placeOutputs(dir, [{ path: "out/clip.mp4", content: "paid" }, { path: "out/clip.json", content: "{}" }], { correlationId: "run_1" }, { rescue: true }),
-    (error) => {
-      assert.equal(error.keptAt.length, 2);
-      assert.ok(error.message.includes(path.join(root, "_recovered", "run_1", "out", "clip.mp4")));
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await symlink(outside, path.join(dir, "out"));
+  const before = (await readdir(path.join(root, ".."))).filter((name) => name.includes("zz-escaped"));
+  for (const by of [{ correlationId: "../../../../../../../zz-escaped" }, { correlationId: RUN }, { run: "../../../../../../../zz-escaped" }]) {
+    await assert.rejects(placeOutputs(dir, [{ path: "out/clip.mp4", content: "paid" }], by, { rescue: true }), (error) => {
+      assert.equal(error.code, "OUTPUT_OUTSIDE");
+      for (const at of error.keptAt) assert.ok(at.startsWith(path.join(dir, ".cache", "recovered") + path.sep), at);
       return true;
-    },
-  );
-  assert.equal(await readFile(path.join(root, "_recovered", "run_1", "out", "clip.mp4"), "utf-8"), "paid");
-  assert.deepEqual(await readdir(path.join(root, "outside")), []);
+    });
+  }
+  const kept = await recoveredIn(dir);
+  assert.equal(kept.length, 3);
+  for (const { run } of kept) assert.match(run, /^step_[0-9a-f-]{36}$/); // the engine's own, never the client's
+  assert.deepEqual(kept.map(({ list }) => list[0].step).filter((id) => id === RUN), [RUN]);
+  assert.deepEqual((await readdir(path.join(root, ".."))).filter((name) => name.includes("zz-escaped")), before);
+  assert.deepEqual(await readdir(outside), ["precious.txt"]);
+});
+
+test("where a unit's cache is a link, or the unit is gone, what is recovered goes to the nearest level that can hold it", async (t) => {
+  const { root, dir } = await library(t);
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const files = [{ path: "clip.mp4", content: "paid" }];
+  await symlink(outside, path.join(dir, ".cache"));
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, "lessons", "series", "physics", ".cache", "recovered", RUN, "1.mp4"));
+  await rm(path.join(root, "lessons", "series"), { recursive: true });
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, "lessons", ".cache", "recovered", RUN, "1.mp4"));
+  await rm(path.join(root, "lessons"), { recursive: true });
+  assert.equal((await rescueOutputs(dir, files, { run: RUN }))[0], path.join(root, ".cache", "recovered", RUN, "1.mp4"));
+  await rm(path.join(root, ".cache"), { recursive: true });
+  await mkdir(path.join(outside, "run"));
+  await writeFile(path.join(outside, "run", "1.mp4"), "theirs, and not to be counted");
+  for (const inside of [["recovered"], ["recovered", RUN]]) {
+    await rm(path.join(root, ".cache"), { recursive: true, force: true });
+    await mkdir(path.join(root, ".cache", ...inside.slice(0, -1)), { recursive: true });
+    await symlink(outside, path.join(root, ".cache", ...inside));
+    assert.equal(await rescueOutputs(dir, files, { run: RUN }), null);
+    assert.deepEqual(await recoveredFiles(root), { count: 0, bytes: 0, oldest: null });
+  }
+  assert.deepEqual((await readdir(outside)).sort(), ["precious.txt", "run"]);
+  assert.deepEqual(await readdir(path.join(outside, "run")), ["1.mp4"]);
+});
+
+/** Keep the first file put at `name` from its place until `until` resolves; answers when one has come. */
+function holdPlacing(t, name, until) {
+  const real = { link: fsp.link, rename: fsp.rename };
+  let arrive, met = false;
+  const arrived = new Promise((resolve) => { arrive = resolve; });
+  for (const call of ["link", "rename"]) fsp[call] = async (from, to) => {
+    if (!met && path.basename(String(to)) === name) {
+      met = true;
+      arrive();
+      await until;
+    }
+    return real[call](from, to);
+  };
+  syncBuiltinESMExports();
+  t.after(() => { Object.assign(fsp, real); syncBuiltinESMExports(); });
+  return arrived;
+}
+const soon = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("two steps at once on the same files: the second writes nothing until the first is whole", async (t) => {
+  const { dir } = await library(t);
+  let letGo;
+  const arrived = holdPlacing(t, "b.txt", new Promise((resolve) => { letGo = resolve; }));
+  const order = [];
+  const step = (name) => placeOutputs(dir, ["a.txt", "b.txt"].map((at) => ({ path: at, content: name })), { placed: (at) => order.push(`${name} ${at}`) });
+  const first = step("one");
+  await arrived;
+  const second = step("two");
+  await soon(200);
+  assert.deepEqual(order, ["one a.txt"]);
+  letGo();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["one a.txt", "one b.txt", "two a.txt", "two b.txt"]);
 });
 
 test("a file another change of this process holds is waited for a while, then refused; a stopped run does not wait", async (t) => {
@@ -185,12 +297,112 @@ test("a file another change of this process holds is waited for a while, then re
   assert.equal((await writeFiles({ ...history, waitMs: 50 }, [{ path: "a", content: Buffer.from("a") }])).outcome, "busy");
   const controller = new AbortController();
   const asked = placeOutputs(dir, [{ path: "a", content: "paid" }], { signal: controller.signal }, { rescue: true });
+  const from = performance.now();
   setTimeout(() => controller.abort(), 20);
   await assert.rejects(asked, (error) => error.code === "OUTPUT_BUSY" && error.keptAt.length === 1);
+  assert.ok(performance.now() - from < 5_000, "it went on waiting after it was stopped");
   release();
   await held;
   // Stopped, and nothing to wait for: what it made is put in place all the same.
   assert.equal((await placeOutputs(dir, [{ path: "a", content: "paid" }], { signal: controller.signal })).length, 1);
+});
+
+test("a stopped run does not wait for another process either", async (t) => {
+  const { root, dir } = await library(t);
+  await mkdir(path.join(root, ".locks"));
+  await writeFile(path.join(root, ".locks", "theirs.lock"), JSON.stringify({ token: "theirs", expiresAt: new Date(Date.now() + 600_000).toISOString(), resource: dir }));
+  const controller = new AbortController();
+  const from = performance.now();
+  setTimeout(() => controller.abort(), 50);
+  await assert.rejects(placeOutputs(dir, [{ path: "a", content: "paid" }], { signal: controller.signal }), { code: "OUTPUT_BUSY" });
+  const took = performance.now() - from;
+  assert.ok(took >= 40 && took < 5_000, `${took}`);
+});
+
+test("a .making that is a link is refused, and nothing is written or removed through it", async (t) => {
+  const { root, dir } = await library(t);
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  // As a dead owner's would look, there.
+  const id = "00000000-0000-4000-8000-000000000000";
+  await mkdir(path.join(outside, id));
+  await writeFile(path.join(outside, `${id}.lock`), JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` }));
+  const there = (await readdir(outside)).sort();
+  await symlink(outside, path.join(dir, ".making"));
+  let ran = false;
+  await assert.rejects(withStaging(dir, async () => { ran = true; }), { code: "ENGINE_FOLDER" });
+  assert.equal(ran, false);
+  assert.deepEqual((await readdir(outside)).sort(), there);
+  assert.equal(await readFile(path.join(outside, "precious.txt"), "utf-8"), "theirs");
+});
+
+test("a .making changed for a link while a tool works: nothing is taken from there, placed from there or removed there", async (t) => {
+  const { root, dir } = await library(t);
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await withStaging(dir, async (staging) => {
+    const id = path.basename(staging);
+    await mkdir(path.join(outside, id));
+    await writeFile(path.join(outside, id, "clip.mp4"), "theirs");
+    await rename(path.join(dir, ".making"), path.join(dir, "moved"));
+    await symlink(outside, path.join(dir, ".making"));
+    await assert.rejects(placeOutputs(dir, [{ path: "clip.mp4", temporary: path.join(staging, "clip.mp4") }], undefined, { rescue: true }), (error) => error.code === "OUTPUT_FAILED" && error.keptAt === null);
+  });
+  assert.equal(existsSync(path.join(dir, "clip.mp4")), false);
+  assert.deepEqual(await readdir(path.join(dir, ".cache", "recovered")).catch(() => []), []);
+  const [id] = (await readdir(outside)).filter((name) => name !== "precious.txt");
+  assert.equal(await readFile(path.join(outside, id, "clip.mp4"), "utf-8"), "theirs");
+});
+
+test("what is staged goes to a cache over what was there, with no line; never from or to a link", async (t) => {
+  const { root, dir, lines } = await library(t);
+  const outside = await outsideOf(root);
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  for (const text of ["one", "two"]) await withStaging(dir, async (staging) => {
+    await writeFile(path.join(staging, "frame.jpg"), text);
+    assert.equal(await cacheOutput(dir, path.join(staging, "frame.jpg"), ".cache", "previews"), path.join(dir, ".cache", "previews", "frame.jpg"));
+  });
+  assert.equal(await readFile(path.join(dir, ".cache", "previews", "frame.jpg"), "utf-8"), "two");
+  assert.deepEqual([await lines(), existsSync(path.join(dir, ".revisions"))], [[], false]);
+  await withStaging(dir, async (staging) => {
+    await writeFile(path.join(staging, "frame.jpg"), "three");
+    await rm(path.join(dir, ".cache"), { recursive: true });
+    await symlink(outside, path.join(dir, ".cache"));
+    await assert.rejects(cacheOutput(dir, path.join(staging, "frame.jpg"), ".cache", "previews"), { code: "ENGINE_FOLDER" });
+    await rm(path.join(dir, ".cache"));
+    await mkdir(path.join(outside, path.basename(staging)));
+    await writeFile(path.join(outside, path.basename(staging), "frame.jpg"), "theirs");
+    await rename(path.join(dir, ".making"), path.join(dir, "moved"));
+    await symlink(outside, path.join(dir, ".making"));
+    await assert.rejects(cacheOutput(dir, path.join(staging, "frame.jpg"), ".cache", "previews"), { code: "ENGINE_FOLDER" });
+    assert.equal(await readFile(path.join(outside, path.basename(staging), "frame.jpg"), "utf-8"), "theirs");
+  });
+  assert.equal(existsSync(path.join(dir, ".cache", "previews", "frame.jpg")), false);
+});
+
+test("the sweep takes only what the engine named, of an owner proven dead: the rest is left, and said", async (t) => {
+  const { dir } = await library(t);
+  const making = path.join(dir, ".making");
+  const uuid = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+  const dead = JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: `999999999@${hostname()}` });
+  const lock = { [uuid(1)]: null, [uuid(2)]: "{half", [uuid(3)]: dead, "somebody's": dead, [uuid(4)]: JSON.stringify({ token: "t", expiresAt: new Date(0).toISOString(), resource: "who knows" }) };
+  for (const [name, text] of Object.entries(lock)) {
+    await mkdir(path.join(making, name), { recursive: true });
+    await writeFile(path.join(making, name, "clip.mp4"), name);
+    if (text !== null) {
+      await writeFile(path.join(making, `${name}.lock`), text);
+      await utimes(path.join(making, `${name}.lock`), new Date(0), new Date(0));
+    }
+  }
+  const said = [];
+  const warn = console.warn;
+  console.warn = (message) => said.push(String(message));
+  t.after(() => { console.warn = warn; });
+  await withStaging(dir, async () => undefined);
+  const left = (await readdir(making)).filter((name) => !name.endsWith(".lock")).sort();
+  assert.deepEqual(left, [uuid(1), uuid(2), uuid(4), "somebody's"].sort());
+  for (const name of [uuid(1), uuid(2), uuid(4)]) assert.ok(said.some((line) => line.includes(name)), `${name}: ${said}`);
+  assert.equal(await readFile(path.join(making, uuid(1), "clip.mp4"), "utf-8"), uuid(1));
 });
 
 test("the cost of a step grows with its files, not with their square", async (t) => {

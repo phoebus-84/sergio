@@ -20,14 +20,16 @@ import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { deleteFile, overlapOf, revisionOf, writeFiles } from "./file-history.mjs";
+import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { STAGING_DIR } from "./engine-records.mjs";
 import { entryLockIn, placeIn, recordTouched } from "./file-place.mjs";
 import { revisionOfFile } from "./file-revisions.mjs";
 import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER } from "./layout.mjs";
 import { LOCK_TTL_MS, readLock, renewLock, takeLock } from "./lock-file.mjs";
+import { keepRecovered } from "./recovered.mjs";
+import { isStepId, newStepId } from "./step-id.mjs";
 
-/** An id for a step nobody named: an agent's call of a tool. */
-export const newStepId = () => `step_${randomUUID()}`;
+export { isStepId, newStepId };
 
 const isFilm = (dir) => {
   try {
@@ -95,7 +97,7 @@ function historyFor(dir, by = {}) {
   return {
     root, unit, levelDir: path.resolve(dir),
     origin: by.origin ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
-    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed,
+    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed, recovered: by.recovered, run: by.run,
   };
 }
 
@@ -138,7 +140,7 @@ async function refusedTogether(history, files, remove) {
  * what of the step was made.
  *
  * With `rescue`, for what was paid or slow to make, the files that could not
- * be put in place are kept outside the unit, and the error says where.
+ * be put in place are kept in its `.cache/recovered/`, and the error says where.
  */
 export async function placeOutputs(dir, files, by, { remove = [], rescue = false } = {}) {
   const history = historyFor(dir, by);
@@ -147,13 +149,18 @@ export async function placeOutputs(dir, files, by, { remove = [], rescue = false
   const placed = [];
   const stop = async (refusal, options) => {
     const left = given.filter((file) => !placed.includes(file.path));
-    const keptAt = rescue && left.length > 0 ? await keepOutside(history, left) : null;
+    const keptAt = rescue && left.length > 0 ? await keepAside(history, left) : null;
     throw new OutputRefused(refusal, { ...options, written, keptAt });
   };
   let result;
   let at = given[0]?.path ?? remove[0] ?? "";
   try {
     await fs.mkdir(history.levelDir, { recursive: true });
+    for (const file of given) {
+      at = file.path;
+      await isStagedHere(history.levelDir, file);
+    }
+    at = given[0]?.path ?? remove[0] ?? "";
     const refusal = await refusedTogether(history, given, remove);
     if (refusal) result = refusal;
     else {
@@ -182,40 +189,30 @@ export async function placeOutputs(dir, files, by, { remove = [], rescue = false
   return result.files;
 }
 
-/** The folder of a library where what could not be put in its unit is kept: no channel, by its name (listed.ts, units.ts). */
-const RESCUED_DIR = "_recovered";
+/** Keep files that cannot be put in their unit (recovered.mjs); where each is, or null when none could be. */
+export const rescueOutputs = (dir, files, by) => keepAside(historyFor(dir, by), files);
 
-/**
- * Keep files that could not be put in their unit somewhere a person finds
- * them: beside the library's channels, else where the system keeps temporary
- * files. Answers where each is; one that can be kept nowhere is left out.
- */
-export const rescueOutputs = (dir, files, by) => keepOutside(historyFor(dir, by), files);
-
-async function keepOutside(history, files) {
-  const kept = [];
-  for (const file of files) {
-    const below = path.relative(history.levelDir, path.resolve(history.levelDir, file.path));
-    for (const place of [path.join(history.root, RESCUED_DIR), path.join(os.tmpdir(), "sergio-recovered")]) {
-      const at = path.join(place, history.correlationId, below.split(path.sep).includes("..") || path.isAbsolute(below) ? path.basename(below) : below);
-      try {
-        await fs.mkdir(path.dirname(at), { recursive: true });
-        if (file.temporary === undefined) await fs.writeFile(at, file.content);
-        else await fs.rename(file.temporary, at).catch(() => fs.copyFile(file.temporary, at, fs.constants.COPYFILE_FICLONE));
-        kept.push(at);
-        break;
-      } catch { await fs.rm(at, { force: true }).catch(() => undefined); /* the next place */ }
-    }
-  }
+async function keepAside(history, files) {
+  // What was staged is taken from the unit's own `.making`, or not at all.
+  const whole = [];
+  for (const file of files) if (await isStagedHere(history.levelDir, file).then(() => true, () => false)) whole.push(file);
+  const kept = await keepRecovered({ root: history.root, dir: history.levelDir, run: history.run, step: history.correlationId }, whole);
+  for (const at of kept) history.recovered?.(path.relative(history.root, at).split(path.sep).join("/"));
   return kept.length > 0 ? kept : null;
 }
 
 // ── Where a tool at work makes things ───────────────────────────────────────
 // `<unit>/.making/<id>/`, a record only the engine writes, and `<id>.lock`
-// beside it, a lock file (lock-file.mjs) its owner renews: whoever starts work
-// in the unit removes what a dead owner left, and nothing else. A program run
-// in the owner's own thread stops it from renewing for as long as it runs, so
-// a lease that lapsed is not enough: the owner's process must be gone too.
+// beside it, a lock file (lock-file.mjs) its owner renews. The id is made here
+// and nothing a caller gives is in it. The folder is looked at each time it is
+// used, and a link is refused (engine-folder.mjs).
+//
+// Whoever starts work in the unit removes what a dead owner left, and nothing
+// else: a name of the shape made here, in the unit's own `.making`, whose lock
+// says who made it, that it lapsed, and that the owner's process is gone (a
+// program run in the owner's own thread stops it from renewing for as long as
+// it runs, so a lapsed lease is not enough). What cannot be proven is left,
+// and said once.
 
 /** The owners at work in this process: a process id is given again, to this one too. */
 const atWork = new Set();
@@ -232,33 +229,50 @@ const isRunning = (pid) => {
   }
 };
 
-async function ownerIsDead(lock) {
+const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** Whether the owner a lock names is `alive`, `dead`, or cannot be told (`unknown`: no lock, one that is a link, or one that does not say). */
+async function ownerOf(lock) {
+  if (!(await fs.lstat(lock).catch(() => null))?.isFile()) return "unknown";
   const held = await readLock(lock);
-  if (!held) return true;
-  const until = Number.isNaN(held.until) ? await fs.stat(lock).then((at) => at.mtimeMs + LOCK_TTL_MS, () => 0) : held.until;
-  if (until > Date.now()) return false;
-  const [, pid, host] = /^(\d+)@(.*)$/.exec(held.resource ?? "") ?? [];
-  if (pid === undefined) return true;
-  if (host !== os.hostname()) return Date.now() - until > ELSEWHERE_MS;
-  return Number(pid) === process.pid ? !atWork.has(held.token) : !isRunning(Number(pid));
+  const [, pid, host] = /^(\d+)@(.*)$/.exec(held?.resource ?? "") ?? [];
+  if (pid === undefined || Number.isNaN(held.until)) return "unknown";
+  if (held.until > Date.now()) return "alive";
+  if (host !== os.hostname()) return Date.now() - held.until > ELSEWHERE_MS ? "dead" : "alive";
+  return (Number(pid) === process.pid ? atWork.has(held.token) : isRunning(Number(pid))) ? "alive" : "dead";
 }
 
-/** Remove what dead owners left in a unit's folder of work. */
-async function sweep(making) {
-  const names = await fs.readdir(making).catch(() => []);
-  for (const id of new Set(names.map((name) => name.replace(/\.lock(\.reclaim)?$/, "")))) {
-    const lock = path.join(making, `${id}.lock`);
-    if (!(await ownerIsDead(lock).catch(() => false))) continue;
-    await fs.rm(path.join(making, id), { recursive: true, force: true }).catch(() => undefined);
-    await fs.rm(lock, { force: true }).catch(() => undefined);
+/** What was left because nobody could say whose it is, said once by this process. */
+const left = new Set();
+
+/** Remove what dead owners left in the unit's `.making`, and say what is left there of no known owner. */
+async function sweep(unit) {
+  const making = await engineFolder(unit, STAGING_DIR);
+  if (!making) return;
+  const names = await fs.readdir(making);
+  for (const id of new Set(names.map((name) => name.replace(/\.lock$/, "")))) {
+    const at = path.join(making, id);
+    const lock = `${at}.lock`;
+    const owner = STAGING_ID.test(id) ? await ownerOf(lock) : "unknown";
+    if (owner === "alive") continue;
+    if (owner === "dead") {
+      // Looked at again just before: a link put there since is not gone through.
+      if (await engineFolder(unit, STAGING_DIR)) await fs.rm(at, { recursive: true, force: true });
+      if (await engineFolder(unit, STAGING_DIR)) await fs.rm(lock, { force: true });
+      continue;
+    }
+    // One that ended while this looked is gone, its folder before its lock.
+    if (left.has(at) || !(await fs.lstat(at).catch(() => null))) continue;
+    left.add(at);
+    console.warn(`${at} is left as it is: nothing says which tool made it, or that it has ended. Remove it by hand if it is nobody's`);
   }
 }
 
-/** Take a place of its own in a unit's folder of work, its lock first: a folder with none is a dead owner's. */
-async function takeStaging(making) {
+/** Take a place of its own in a unit's `.making`, its lock first: its folder is never there without one. */
+async function takeStaging(unit) {
   const id = randomUUID();
   for (let tries = 0; ; tries++) {
-    await fs.mkdir(making, { recursive: true });
+    const making = await makeEngineFolder(unit, STAGING_DIR);
     try {
       const lock = await takeLock(path.join(making, `${id}.lock`), `${process.pid}@${os.hostname()}`);
       atWork.add(lock.token);
@@ -269,28 +283,57 @@ async function takeStaging(making) {
   }
 }
 
+/** Refuse a staged file whose way from the unit goes through a link: it is not what the tool made. */
+async function isStagedHere(levelDir, { temporary }) {
+  if (temporary === undefined) return;
+  const names = path.relative(levelDir, path.dirname(path.resolve(temporary))).split(path.sep);
+  if (names[0] === STAGING_DIR) await engineFolder(levelDir, ...names);
+}
+
 /**
  * Do `work` with a folder of the unit for what a program writes itself: on
  * the unit's file system, so that putting a file in place moves it and copies
  * nothing; no listing shows it, no watcher says it and no route changes it;
- * removed after, whatever came of the work.
+ * removed after, whatever came of the work. Throws EngineFolderRefused, and
+ * does nothing, when the unit's `.making` is a link. A file in it has a name
+ * of the tool's own, never a parameter's: the name it was asked by is where it
+ * is put, which is guarded, and not where it is made.
  */
 export async function withStaging(dir, work) {
-  const making = path.join(path.resolve(dir), STAGING_DIR);
-  await sweep(making);
-  const { lock, staging } = await takeStaging(making);
+  const unit = path.resolve(dir);
+  await fs.mkdir(unit, { recursive: true });
+  await sweep(unit);
+  const { lock, staging } = await takeStaging(unit);
   const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
   renewing.unref();
   try {
-    await fs.mkdir(staging, { recursive: true });
+    await fs.mkdir(staging);
     return await work(staging);
   } finally {
     clearInterval(renewing);
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-    await fs.rm(lock.file, { force: true }).catch(() => undefined);
     atWork.delete(lock.token);
-    await fs.rmdir(making).catch(() => undefined); // others at work in it
+    // Not through a link put there meanwhile. The lock goes last, and only once the folder is gone: left, the next sweep knows whose it was.
+    await engineFolder(unit, STAGING_DIR).then(async (making) => {
+      if (!making) return;
+      await fs.rm(staging, { recursive: true, force: true });
+      await fs.rm(lock.file, { force: true });
+      await fs.rmdir(making).catch(() => undefined); // others at work in it
+    }).catch((error) => console.warn(`what was made in ${staging} could not be removed: ${error.message}`));
   }
+}
+
+/**
+ * Move a file a tool staged into a cache of its unit, the folder `names` of
+ * it, over what has its name there: for what can be made again at no cost,
+ * of which nothing is kept and nothing said. Neither its way from `.making`
+ * nor its way there may go through a link. Answers where it is.
+ */
+export async function cacheOutput(dir, temporary, ...names) {
+  const unit = path.resolve(dir);
+  await isStagedHere(unit, { temporary });
+  const at = path.join(await makeEngineFolder(unit, ...names), path.basename(temporary));
+  await fs.rename(temporary, at);
+  return at;
 }
 
 /** Every file under `from`, as files to put under `to`: what a program left in a staged folder, whole. */
