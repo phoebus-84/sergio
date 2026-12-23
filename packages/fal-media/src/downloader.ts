@@ -4,14 +4,14 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { rm } from "node:fs/promises";
-import { fetchPublic, PublicFetchError } from "@av/public-fetch";
+import { fetchPublic } from "@av/public-fetch";
 import type { DownloadResult, Downloader } from "./types.js";
 import {
   FalDownloadError,
   FalCancelledError,
   FalNetworkError,
 } from "./errors.js";
-import { reasonOf } from "./transport.js";
+import { isRefusal, reasonOf } from "./transport.js";
 
 /**
  * The most a file fal made may be: 2 GiB, as an archive's download. A video of
@@ -48,7 +48,7 @@ export class HttpDownloader implements Downloader {
         ...(this.options.fetch ? { fetch: this.options.fetch } : {}),
       });
     } catch (err) {
-      if (err instanceof PublicFetchError) throw new FalDownloadError(url, err.message, false);
+      if (isRefusal(err)) throw new FalDownloadError(url, err.message, false);
       if (err instanceof Error && err.name === "AbortError") {
         throw new FalCancelledError("download cancelled");
       }
@@ -89,7 +89,7 @@ export class HttpDownloader implements Downloader {
     } catch (err) {
       await new Promise<void>((resolve) => fileStream.close(() => resolve()));
       await rm(destPath, { force: true });
-      throw err instanceof PublicFetchError ? new FalDownloadError(url, err.message, false) : err;
+      throw isRefusal(err) ? new FalDownloadError(url, err.message, false) : err;
     } finally {
       reader.releaseLock();
       fileStream.end();

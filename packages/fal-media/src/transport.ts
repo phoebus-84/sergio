@@ -5,9 +5,14 @@ import { fetchPublic, PublicFetchError } from "@av/public-fetch";
 import type { HttpRequest, HttpResponse, Transport } from "./types.js";
 import { FalHostRefusedError, FalHttpError, FalNetworkError, FalCancelledError } from "./errors.js";
 
+/** The guard would not ask, or not go on. What did not resolve, or answered nonsense, is the network's failure. */
+export const isRefusal = (err: unknown): err is PublicFetchError =>
+  err instanceof PublicFetchError && err.code !== "unresolved" && err.code !== "bad-status";
+
 /** Why a request did not go through: `fetch` says "fetch failed" of everything, and the reason in its cause. */
 export function reasonOf(err: unknown): string {
   if (!(err instanceof Error)) return String(err);
+  if (err instanceof PublicFetchError) return err.message; // it says why itself
   const cause = err.cause as { message?: string; code?: string } | undefined;
   const why = cause?.message || cause?.code;
   return why ? `${err.message}: ${why}` : err.message;
@@ -39,7 +44,7 @@ export class FetchTransport implements Transport {
     try {
       response = await this.ask(req, signal);
     } catch (err) {
-      if (err instanceof PublicFetchError) throw new FalHostRefusedError(err.message);
+      if (isRefusal(err)) throw new FalHostRefusedError(err.message);
       if (err instanceof Error && err.name === "AbortError") {
         throw new FalCancelledError("HTTP request cancelled");
       }

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PublicFetchError } from "@av/public-fetch";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { FalClientImpl } from "../src/client.js";
 import { ProfileContract } from "../src/contracts/v1.js";
@@ -67,6 +68,7 @@ describe("fal's key", () => {
         const error = await made().then(() => undefined, (e: Error & { requestId?: string }) => e);
         expect(error, elsewhere).toMatchObject({ code: "FAL_HOST_REFUSED", requestId: "req-1" });
         expect(error!.message).toContain(`${host} is not where fal's queue or API is`);
+        expect(error!.message).toMatch(/fal has the job: it may finish, and be charged\. Its result can be asked of fal, with the key, as request req-1 of fal-ai\/flux\/dev/);
         expect(error!.message).not.toContain(KEY);
         expect(asked.every(({ url }) => url.startsWith(`${QUEUE}/`)), elsewhere).toBe(true);
       }
@@ -141,6 +143,13 @@ describe("a file fal made", () => {
       expect(existsSync(join(dir, "long.mp4"))).toBe(false);
     }
   });
+});
+
+it("a name that does not resolve is the network's failure, not a refusal", async () => {
+  const fetch = (async () => { throw new PublicFetchError("unresolved", "bucket.example: its name did not resolve here"); }) as unknown as typeof globalThis.fetch;
+  const failed = { code: "FAL_NETWORK_ERROR", message: expect.stringContaining("bucket.example: its name did not resolve here") };
+  await expect(new PublicTransport({ fetch }).request({ method: "PUT", url: "https://bucket.example/put", headers: {} })).rejects.toMatchObject(failed);
+  await expect(new HttpDownloader({ fetch }).download("https://bucket.example/a.mp4", join(tmpdir(), "never"))).rejects.toMatchObject(failed);
 });
 
 it("a request that does not go through says why", async () => {
