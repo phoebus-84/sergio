@@ -210,10 +210,12 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     ["a line by ElevenLabs", "a model of its that is gone", says({ [SPOKEN]: "elevenlabs:gone" })],
     ["a line", "a checkpoint it does not take", says({ [SPOKEN]: "local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit" })],
     ["a line", "a file that does not parse", "models: [unclosed\n"],
+    ["a line by the name of a rented voice, and no machine", "a model of its that is gone", says({ [SPOKEN]: "local:gone" })],
+    ["a line by the name of a rented voice, and no machine", "a file that does not parse", "models: [unclosed\n"],
     ["words timed by ElevenLabs", "a file that does not parse", "models: [unclosed\n"],
     ["words timed by ElevenLabs", "a model of its that is gone", says({ [TIMED]: "elevenlabs:gone" })],
   ])("%s, whose call names its provider alone, where the unit has %s: refused, and nothing is sent or reserved", async (name, what, file) => {
-    const made = await make(`${name} alone ${what}`, but(name, name === "a line" ? { provider: "qwen-local" } : {}), { [CHANNEL]: file });
+    const made = await make(`${name} alone ${what}`, name.startsWith("a line by the name") ? but("a line", { provider: "qwen" }) : but(name, name === "a line" ? { provider: "qwen-local" } : {}), { [CHANNEL]: file });
     expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
     expect(made.said).toContain("pipeline.yaml");
   });

@@ -160,6 +160,7 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
         checkRentedSpeech(p);
         return notKnown(rentedReason(machine.name));
       }
+      if (provider === QWEN_RENTED_PROVIDER) speakerFor(root, unitNamed(p), { ...p, provider: SPEECH_PROVIDERS[0] });
     }
     checkSpeech(p, provider === QWEN_RENTED_PROVIDER ? SPEECH_PROVIDERS[0] : provider);
     if (provider === ELEVENLABS_PROVIDER) {

@@ -72,8 +72,9 @@ the window's read and a refusal for want of a model say that it is not there.
 read: one of that provider's is taken or refused as any, a file that cannot be read
 refuses, and when the choice is another provider's the call has the named one's
 default. A call that names a model (`model`, `engine`, `quality`, a workflow) is
-taken without reading the file. A rented voice names its checkpoint and is such a
-call; a line for the ComfyUI server has the workflow its voice needs.
+taken without reading the file. `qwen` is the worker's name too when no machine is
+rented; on a rented one it names its checkpoint, and is such a call. A line for the
+ComfyUI server has the workflow its voice needs.
 
 **A default is said for every role, and is null where nothing chose one.** Eight
 are. Which tool makes a clip was always the caller's choice, and a default there

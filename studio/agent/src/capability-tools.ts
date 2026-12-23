@@ -1352,7 +1352,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
         const unit = unitOf(params);
-        const speaker = speakerFor(LIBRARY_ROOT, unit, params);
+        let speaker = speakerFor(LIBRARY_ROOT, unit, params);
         let { provider } = speaker;
         checkSpeechPlace(params, provider);
         if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
@@ -1398,7 +1398,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
           }
           if (provider === QWEN_RENTED_PROVIDER) {
-            provider = WORKER_PROVIDER;
+            // With no machine rented it is the worker, and follows the unit as the worker's own name does.
+            speaker = speakerFor(LIBRARY_ROOT, unit, { ...params, provider: WORKER_PROVIDER });
+            provider = speaker.provider;
           }
         }
         checkSpeech(params, provider);
