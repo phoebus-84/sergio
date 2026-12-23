@@ -79,6 +79,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+it("a render drawn elsewhere, on a machine that may be paid for, is kept when it is cancelled as it is read back, and the error says where", async () => {
+  const stop = new AbortController();
+  const render = async (options: { timeline: any; outputPath: string }) => {
+    writeFileSync(options.outputPath, "an hour of a machine");
+    stop.abort();
+    return { path: options.outputPath, durationSeconds: 1, sizeBytes: 8, hash: sha256("x"), kits: [], profile: options.timeline.profile.id, loudness: null };
+  };
+  const error = await renderEpisode(dir(), { episodeRef: REF, render: render as never, signal: stop.signal }).then(() => null, (e: Error) => e);
+  const kept = /output\/\S+\.mp4 is kept at (\S+)/.exec(error!.message)?.[1];
+  expect(readFileSync(kept!, "utf-8")).toBe("an hour of a machine");
+  expect(existsSync(at("output"))).toBe(false);
+});
+
 describe("renderEpisode reports the defects of the file it rendered", () => {
   it.skipIf(!hasFfmpeg)("writes them in the report with their times, and the render still becomes current", async () => {
     deliver = flawed(join(clips, "flawed.mp4"));

@@ -12,11 +12,11 @@
 
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
-import { newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
+import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import {
@@ -463,58 +463,64 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
         ...(options.onProgress ? { onProgress: options.onProgress } : {}),
       });
     result = { ...result, path: outputPath };
-    // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
-    const measuring: Promise<RenderDefects> = measureDefects(madePath, options.signal ? { signal: options.signal } : {}).then(
-      (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
-      (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
-    );
-    // An audit that cannot run (FFmpeg missing or failing) is recorded like a failed one: the render stays, never current.
-    let audit: AuditResult | null = null;
-    let auditError: string | null = null;
-    try {
-      audit = await auditRender(madePath, expectation);
-    } catch (error) {
-      auditError = error instanceof Error ? error.message : String(error);
-    }
-    const defects = await measuring;
-    // Cancelled while it was read back: nothing of it is kept, and the episode is as it was.
-    if (options.signal?.aborted) throw new Error(`the render ${renderId} was cancelled`);
-    const timeline = rebuiltTimeline(episodeDir, decision, before);
-    if (timeline.warning) current.warnings.push(timeline.warning);
+    // Drawn, on a machine that may be paid for: whatever fails from here to its placing, it is kept and said (ADR-0088).
+    return orRescue(episodeDir, [{ path: outputPath, temporary: madePath }], by, async () => {
+      // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
+      const measuring: Promise<RenderDefects> = measureDefects(madePath, options.signal ? { signal: options.signal } : {}).then(
+        (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
+        (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
+      );
+      // An audit that cannot run (FFmpeg missing or failing) is recorded like a failed one: the render stays, never current.
+      let audit: AuditResult | null = null;
+      let auditError: string | null = null;
+      try {
+        audit = await auditRender(madePath, expectation);
+      } catch (error) {
+        auditError = error instanceof Error ? error.message : String(error);
+      }
+      const defects = await measuring;
+      // Cancelled while it was read back: the episode is as it was. One drawn here is not kept; one drawn elsewhere, on a machine that may be paid for, is.
+      if (options.signal?.aborted) {
+        if (!options.render) rmSync(madePath, { force: true });
+        throw new Error(`the render ${renderId} was cancelled`);
+      }
+      const timeline = rebuiltTimeline(episodeDir, decision, before);
+      if (timeline.warning) current.warnings.push(timeline.warning);
 
-    // The exact text rendered: a later version is compared with it section by section.
-    const report = serialize({
-      renderId,
-      createdAt: new Date().toISOString(),
-      timeline: { path: EDIT_TIMELINE_PATH, hash: `sha256:${current.hash}`, snapshot },
-      ...(current.compiledBy ? { compiledBy: current.compiledBy } : {}),
-      ...(current.validation ? { validation: current.validation } : {}),
-      ...(current.rebuilt ? { rebuilt: current.rebuilt } : {}),
-      ...(current.warnings.length > 0 ? { warnings: current.warnings } : {}),
-      render: { ...result, path: `${renderId}.mp4` },
-      audit: audit === null ? { passed: false, error: auditError } : audit.passed ? { passed: true, checks: audit.checks } : { passed: false, checks: audit.checks, findings: audit.findings },
-      defects,
+      // The exact text rendered: a later version is compared with it section by section.
+      const report = serialize({
+        renderId,
+        createdAt: new Date().toISOString(),
+        timeline: { path: EDIT_TIMELINE_PATH, hash: `sha256:${current.hash}`, snapshot },
+        ...(current.compiledBy ? { compiledBy: current.compiledBy } : {}),
+        ...(current.validation ? { validation: current.validation } : {}),
+        ...(current.rebuilt ? { rebuilt: current.rebuilt } : {}),
+        ...(current.warnings.length > 0 ? { warnings: current.warnings } : {}),
+        render: { ...result, path: `${renderId}.mp4` },
+        audit: audit === null ? { passed: false, error: auditError } : audit.passed ? { passed: true, checks: audit.checks } : { passed: false, checks: audit.checks, findings: audit.findings },
+        defects,
+      });
+      await placeOutputs(episodeDir, [
+        ...timeline.files, { path: outputPath, temporary: madePath }, { path: join(outputDir, snapshot), content: decision.text }, { path: reportPath, content: report },
+      ], by, { rescue: true });
+      if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
+      if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
+      await placeOutputs(episodeDir, [{ path: join(outputDir, "current.json"), content: serialize({ renderId, path: `${renderId}.mp4` }) }], by);
+
+      return {
+        renderId,
+        outputPath,
+        reportPath,
+        rebuilt: current.rebuilt,
+        backup: timeline.backup,
+        warnings: current.warnings,
+        compiledBy: current.compiledBy,
+        validation: current.validation,
+        result,
+        audit,
+        defects,
+        concurrency,
+      };
     });
-    await placeOutputs(episodeDir, [
-      ...timeline.files, { path: outputPath, temporary: madePath }, { path: join(outputDir, snapshot), content: decision.text }, { path: reportPath, content: report },
-    ], by, { rescue: true });
-    if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
-    if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
-    await placeOutputs(episodeDir, [{ path: join(outputDir, "current.json"), content: serialize({ renderId, path: `${renderId}.mp4` }) }], by);
-
-    return {
-      renderId,
-      outputPath,
-      reportPath,
-      rebuilt: current.rebuilt,
-      backup: timeline.backup,
-      warnings: current.warnings,
-      compiledBy: current.compiledBy,
-      validation: current.validation,
-      result,
-      audit,
-      defects,
-      concurrency,
-    };
   });
 }
