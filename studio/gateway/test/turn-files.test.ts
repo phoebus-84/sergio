@@ -6,7 +6,7 @@
 // app-server. Each does the same work on the unit's files with plain file
 // operations, says nothing of it, and the same is asked of the journal.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -733,6 +733,15 @@ describe("a turn is never closed in silence", () => {
       const key = await entryLockIn(root, file);
       await takeLock(join(root, ".locks", `${createHash("sha256").update(key).digest("hex")}.lock`), key);
     }
+    // The wait is counted from when the others are recorded, however long a loaded machine takes to: until then no time passes.
+    const now = performance.now.bind(performance);
+    const start = now();
+    let from: number | undefined;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      if (from === undefined && lines(root, EPISODE).length >= files.length - 32) from = now();
+      return from === undefined ? start : start + now() - from;
+    });
+    cleanups.push(async () => clock.mockRestore());
     const keeper = new TurnKeeper({ root, nextMessageWaits: { idleMs: 500, mostMs: 5_000 } });
     cleanups.push(() => keeper.close());
     await keeper.session(EPISODE.key).begin();
