@@ -2,7 +2,7 @@
 # A person approves each creative step. film-project-auto asks only for the final review.
 pipeline:
   id: film-project
-  version: "1.0.0"
+  version: "1.1.0"
   description: "A whole film, short or feature length: development, screenplay, look and sound, breakdown, its scenes, its music, its cut, its render and a final review. A person approves each creative step."
   capabilities:
     - id: video.compose
@@ -109,6 +109,7 @@ pipeline:
       name: "Music"
       type: editorial
       description: "The film's music: composed, licensed or generated, spotted against the scenes, kept under music/ with its provenance."
+      asks: [music-from-words]
       inputs:
         - contract: breakdown.json
           version: "1.0.0"

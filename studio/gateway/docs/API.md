@@ -1361,7 +1361,17 @@ runs.
 
 | Route | Query | Answer |
 |---|---|---|
-| `GET /api/models` | `channel`, `provider`, `input`, `output`, `role`, each optional, each once | `200 ModelList`: `{ models, roles, unusable }` |
+| `GET /api/models` | `channel`, `provider`, `input`, `output`, `role`, each optional, each once; `series` (with `channel` and `role`), `episode` (with `series`) | `200 ModelList`: `{ models, roles, unusable, choice? }` |
+
+With `channel` and `role`, `choice` says which model would do that work in that unit
+now (ADR-0096); `series` and `episode` name an episode, or a film's scene and shot, `_`
+for the level itself. `binding` is the model and by which rule it was chosen (`unit`,
+`pipeline`, `default`) and where that is said, or null with `refused` saying why;
+`usable` and `why`, whether it can be used here (null: not asked); `wouldDo`, the other
+models whose types fit; `tools`, each tool that asks for that work, whether a call that
+names no model `uses` the choice (null when that depends on what else the call says: a
+voice's name, an approval), and what it does with it, `said`. A unit that is not
+there is `404 UNIT_NOT_FOUND`.
 
 What `pva_list_models` answers, by the same function (ADR-0091): every model the
 studio's packages declare, whoever runs it, with what it takes and makes, its

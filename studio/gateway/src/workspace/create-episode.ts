@@ -87,9 +87,9 @@ async function make(root: string, channel: string, series: string, input: Episod
   const name = slug("The episode's name", made, "slug");
   const description = text("The episode's description", "description", input.description, limits.description, false);
   const request = text("The episode's request", "request", input.request, limits.request, false);
-  const pipeline = pipelineText(input.pipeline);
 
   listedSeriesOf(root, channel, series);
+  const pipeline = await pipelineText(input.pipeline, root, channel);
   const unit = `${channel}/${series}/${name}`;
   const dir = episodePath(root, channel, series, name);
   const holder = (): NameHolder | null => (listedEpisode(root, channel, series, name) ? "episode" : pathTaken(dir) ? "folder" : null);

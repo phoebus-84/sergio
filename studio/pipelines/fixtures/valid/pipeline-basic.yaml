@@ -11,6 +11,7 @@ pipeline:
       type: capability
       description: "First stage: normalizes inputs"
       capability: image.generate
+      asks: [still-from-prompt]
       inputs:
         - contract: source-input
           version: "1.0.0"
@@ -33,6 +34,7 @@ pipeline:
       type: capability
       description: "Second stage: processes intermediate artifact"
       capability: image.generate
+      asks: [still-from-prompt]
       inputs:
         - contract: intermediate-artifact
           version: "1.0.0"

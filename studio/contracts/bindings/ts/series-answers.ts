@@ -4,11 +4,11 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecord } from "./library-answers";
-import type { GatewayError } from "./gateway-error";
-import type { UnitKey } from "./agent-session";
-import type { StageStatusReport } from "./production-answers";
-import type { Cursor, Limit, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers";
+import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecord } from "./library-answers.js";
+import type { GatewayError } from "./gateway-error.js";
+import type { UnitKey } from "./agent-session.js";
+import type { StageStatusReport } from "./production-answers.js";
+import type { Cursor, Limit, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
 
 export interface EpisodeCreation {
   /** What the episode is called, trimmed; not blank. */

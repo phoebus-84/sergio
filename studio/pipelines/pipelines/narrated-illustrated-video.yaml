@@ -1,6 +1,6 @@
 pipeline:
   id: narrated-illustrated-video
-  version: "1.0.0"
+  version: "1.1.0"
   description: "Produces a 16:9 1080p narrated explainer with illustrations, captions, and FFmpeg editing. Targets 3-8 minute runtime."
   capabilities:
     - id: image.generate
@@ -99,6 +99,7 @@ pipeline:
       type: capability
       description: "Generate images for each scene based on art direction"
       capability: image.generate
+      asks: [still-from-prompt, still-from-references]
       inputs:
         - contract: art-direction.json
           version: "1.0.0"
@@ -118,6 +119,7 @@ pipeline:
       type: capability
       description: "Generate source-mapped segments, immutable accepted attempts, and mastered narration"
       capability: speech.synthesize
+      asks: [speech-from-text, speech-like-a-transcribed-sample]
       inputs:
         - contract: script.md
           version: "1.0.0"

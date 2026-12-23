@@ -142,6 +142,23 @@ describe("a channel made on disk (#299)", () => {
 });
 
 describe("a pipeline written with a unit, read as the runtime reads it (#299)", () => {
+  it("is refused where a model it says is not there, does other work, or is for no kind of work (ADR-0096)", async () => {
+    const root = library();
+    const says = (role: string, model: string) => `models:\n  ${role}: ${model}`;
+    for (const [pipeline, why] of [
+      [says("still-from-prompt", "fal:someone/gone@v1"), /there is no such model\. These would do/],
+      [says("words-timed", "elevenlabs:text-to-speech"), /it does other work/],
+      [says("still-from-promt", "fal:someone/gone@v1"), /no kind of work "still-from-promt"/],
+      [says("still-from-prompt", "someone"), /"someone" is not a model's id/],
+    ] as const) {
+      const error = await refusal(createChannel(root, { slug: "other", title: "Other", pipeline }));
+      expect([error.code, error.details?.field], pipeline).toEqual(["bad-input", "pipeline"]);
+      expect(error.message).toMatch(why);
+    }
+    await createChannel(root, { slug: "timed", title: "Timed", pipeline: says("words-timed", "elevenlabs:forced-alignment") });
+    expect(readFileSync(join(root, "timed", "pipeline.yaml"), "utf-8")).toContain("elevenlabs:forced-alignment");
+  }, 60_000);
+
   it("is written when the runtime takes it, and refused bad-input when it would fail every unit under it", async () => {
     const root = library();
     await createChannel(root, { slug: "lessons", title: "Lessons", pipeline: "pipeline: series-production" });

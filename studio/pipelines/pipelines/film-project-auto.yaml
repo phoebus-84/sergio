@@ -1,7 +1,7 @@
 # film-project with one gate: the final review. Everything before it runs without waiting for anyone.
 pipeline:
   id: film-project-auto
-  version: "1.0.0"
+  version: "1.1.0"
   description: "A whole film produced without waiting for anyone until its final review."
   extends:
     pipeline: film-project
@@ -92,6 +92,7 @@ pipeline:
       name: "Music"
       type: editorial
       description: "The film's music: composed, licensed or generated, spotted against the scenes, kept under music/ with its provenance."
+      asks: [music-from-words]
       inputs:
         - contract: breakdown.json
           version: "1.0.0"

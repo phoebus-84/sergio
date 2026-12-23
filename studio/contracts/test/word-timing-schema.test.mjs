@@ -5,6 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { addModelSchemas } from "../src/model-profile.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(resolve(root, rel), "utf-8"));
@@ -13,7 +14,7 @@ describe("word-timing schema", () => {
   const schema = read("schemas/v1alpha1/word-timing.schema.json");
   const ajv = new Ajv2020({ allErrors: true, strict: true });
   addFormats(ajv);
-  ajv.addSchema(schema);
+  addModelSchemas(ajv).addSchema(schema);
   const validate = ajv.getSchema(`${schema.$id}#/$defs/WordTiming`);
 
   it("compiles in strict mode as a v1alpha1 kind", () => {

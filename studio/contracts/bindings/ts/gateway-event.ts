@@ -4,10 +4,10 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
-import type { StageState, RenderQuality } from "./library-answers";
-import type { Origin, JournalEvent } from "./journal-event";
-import type { ToolKind, ToolName, ToolRunId } from "./tool-runs";
+import type { EntryId, UnitKey, AgentEntry } from "./agent-session.js";
+import type { StageState, RenderQuality } from "./library-answers.js";
+import type { Origin, JournalEvent } from "./journal-event.js";
+import type { ToolKind, ToolName, ToolRunId } from "./tool-runs.js";
 
 export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 

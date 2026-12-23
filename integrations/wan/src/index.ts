@@ -20,10 +20,10 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import { Type, type Static } from "typebox";
-import { createFalClient, getProfile, FalHttpError, FalValidationError, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
+import { createFalClient, FalHttpError, FalValidationError, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
 import { defineIntegration, type PriceRequest, type UnitToolCall } from "@av/integration";
 
-export const WAN_PROFILE_ID = "wan/v2.2-a14b/image-to-video/turbo@v1";
+export const WAN_PROFILE_ID = wan22TurboImageToVideo.profileId;
 export const WAN_RESOLUTIONS = ["480p", "580p", "720p"] as const;
 export type WanResolution = (typeof WAN_RESOLUTIONS)[number];
 
@@ -178,8 +178,8 @@ export default defineIntegration({
         }
 
         const falKey = await services.keys.get("FAL_KEY");
-        const profile = getProfile(WAN_PROFILE_ID);
-        if (!profile) throw new Error("Wan 2.2 turbo image-to-video profile is not installed in @av/fal-media");
+        const profile = wan22TurboImageToVideo;
+        const binding = services.models.own(params.loop ? "as a loop" : endRelative ? "with a closing picture" : "from the opening picture", `fal:${WAN_PROFILE_ID}`);
 
         const resolution: WanResolution = params.resolution ?? "720p";
         const aspectRatio = params.aspectRatio ?? "auto";
@@ -229,6 +229,7 @@ export default defineIntegration({
             {
               ...price,
               purpose: `clip ${params.name}`,
+              binding,
             },
             async (spend) => {
               spend.sending();
@@ -268,6 +269,7 @@ export default defineIntegration({
           model: "Wan 2.2 A14B image-to-video turbo",
           endpointId: profile.endpointId,
           profileId: result.profileId,
+          binding,
           schemaFingerprint: result.schemaFingerprint,
           providerRequestId: result.providerRequestId,
           idempotencyKey: result.idempotencyKey,

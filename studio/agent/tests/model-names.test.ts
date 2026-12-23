@@ -17,21 +17,15 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { listModels } from "../src/model-profiles.js";
+import known from "@studio/pipelines/lint/model-names.json" with { type: "json" };
 import debt from "./fixtures/model-names-debt.json" with { type: "json" };
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
-/** How each model is called. A new model's profile is recognised by one of these, or the first test fails: add its name. */
-const NAMES = [
-  "flux", "nano.?banana", "minimax", "\\bwan\\b", "\\bwan[-_ ]?2", "tripo", "hyper3d", "meshy", "hunyuan", "ace.?step", "z.image.turbo",
-  "qwen", "demucs", "gpt-(?:image|\\d)", "eleven_\\w", "forced-alignment",
-  "images2PosedRGBD", "posedImages2Splats", "splats2Mesh", "atlasGenerate", "atlasTextToImage",
-];
-/** Models nobody declares here: named, they are known at once. */
-const OTHERS = ["\\bveo", "\\bkling", "\\bsora\\b", "seedance", "seedream", "\\bimagen\\b", "recraft", "ideogram", "stable-?diffusion", "\\bsdxl", "\\bltx", "lyria"];
-/** The shape of an id at fal: under its own name, or <owner>/…/<this>-to-<that>. */
-const SHAPES = ["\\bfal-ai/[\\w-]", "[\\w.-]+/[\\w./-]*(?:text|image|video|audio|speech|reference|model|motion)-to-\\w+"];
-const MODEL = new RegExp([...NAMES, ...OTHERS, ...SHAPES].join("|"), "i");
+/** How each model is called. A new model's profile is recognised by one of these, or the first test fails: add its name, in @studio/pipelines, whose lint holds the stages to it too. */
+const NAMES = known.names;
+/** Models nobody declares here (named, they are known at once), and the shape of an id at fal: under its own name, or <owner>/…/<this>-to-<that>. */
+const MODEL = new RegExp([...NAMES, ...known.others, ...known.shapes].join("|"), "i");
 /** A heading's tag too, when it is not in capitals. */
 const H3 = /\bH3\b/;
 
@@ -111,8 +105,8 @@ function inventory(): Debt {
 
 describe("a model is named where it is declared", () => {
   it("and every model there is can be recognised by name", () => {
-    const known = new RegExp(NAMES.join("|"), "i");
-    const unknown = listModels("/nowhere").models.filter((m) => !known.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
+    const named = new RegExp(NAMES.join("|"), "i");
+    const unknown = listModels("/nowhere").models.filter((m) => !named.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
     expect(unknown.map((m) => m.id), "add how these are called to NAMES").toEqual([]);
   });
 

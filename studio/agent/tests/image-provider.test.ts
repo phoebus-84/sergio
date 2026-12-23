@@ -97,13 +97,10 @@ describe("image provider resolution", () => {
       expect(resolveImageProvider(root, "dyne", "software").model).toBe("fal-ai/nano-banana");
     });
 
-    it("falls back to fal rather than guessing when the yaml is malformed", () => {
+    it("refuses when the yaml is malformed: it may say who draws, and guessing past it could bill another account", () => {
       writePipeline(seriesPath(root, "dyne", "software"), "image:\n  provider: [unclosed\n");
 
-      expect(resolveImageProvider(root, "dyne", "software")).toEqual({
-        kind: "fal",
-        model: DEFAULT_FAL_MODEL,
-      });
+      expect(() => resolveImageProvider(root, "dyne", "software")).toThrow(/dyne\/series\/software\/pipeline\.yaml .*does not parse/);
     });
 
     it("looks under the layout-2 series container, not the channel root", () => {

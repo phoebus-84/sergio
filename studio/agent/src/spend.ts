@@ -28,6 +28,7 @@ import {
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { filesIn, madeFor, owe, withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
@@ -48,6 +49,8 @@ export interface PaidCall {
   model: string;
   /** What the call is for, in a few words: "image s3", "clip shot-2". */
   purpose: string;
+  /** The model chosen for it, and why (ADR-0096): the line that closes the spend says it, failed or not. */
+  binding?: ModelBinding | Readonly<Record<string, unknown>> | undefined;
   /** What it is expected to cost. Without one: what fal's default request of the model costs. */
   estimate?: Estimate;
 }
@@ -135,7 +138,7 @@ export async function paidCall<T>(
   return withStagingTaken([unit], () => withSpend(dir, {
     episode: ref, actor: runActor(), correlationId: runStep(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
-    estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
+    binding: call.binding, estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
   }, (spend) => answered(unit, call.purpose, spend, perform), {
     // The work happened and its output is on disk; the reservation stays
     // open, so the budget keeps counting it until someone looks.
@@ -186,7 +189,7 @@ export async function includedCall<T>(
     try {
       return await withSpend(ledgerDir, {
         episode: ref, actor: runActor(), correlationId: runStep(),
-        capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
+        capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose, binding: call.binding,
         // No envelope: there is no price to hold against a limit.
         estimate: nothing, priced: true, envelope: null,
       }, async () => {
@@ -223,9 +226,10 @@ export async function settleLeftOpen(
   cost: Money,
   basis: "provider" | "estimate",
   providerRequestId?: string,
+  binding?: ModelBinding,
 ): Promise<boolean> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
+  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, binding, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
 }

@@ -1,9 +1,8 @@
 {
   "integrations/wan/src/index.ts": {
-    "Wan": 8,
+    "Wan": 7,
     "assets/video/wan": 3,
-    "wan": 3,
-    "wan/v2.2-a14b/image-to-video/turbo@v1": 1
+    "wan": 3
   },
   "packages/comfyui-speech/src/speech.ts": {
     "FB_Qwen3TTSCustomVoice": 1,
@@ -118,8 +117,8 @@
   },
   "studio/agent/src/capability-tools.ts": {
     "FLUX": 2,
-    "H3": 7,
-    "MiniMax": 7,
+    "H3": 6,
+    "MiniMax": 6,
     "Nano Banana": 1,
     "Qwen": 9,
     "Qwen3-ForcedAligner": 1,
@@ -128,13 +127,10 @@
     "elevenlabs-forced-alignment": 1,
     "fal-ai/flux/dev": 1,
     "forced-alignment": 1,
-    "gpt-image": 1,
     "minimax-concat.txt": 1,
-    "minimax/h3-max-turbo/image-to-video@v1": 1,
-    "minimax/h3/image-to-video@v1": 1,
     "pva_generate_minimax_h3_video": 1,
     "qwen": 5,
-    "qwen-local": 8,
+    "qwen-local": 3,
     "qwen3-tts-local": 1
   },
   "studio/agent/src/comfyui-speech.ts": {
@@ -148,18 +144,10 @@
     "v1/text-to-speech": 1
   },
   "studio/agent/src/flux3-max-tools.ts": {
-    "FLUX": 10,
+    "FLUX": 9,
     "assets/video/flux-3-max": 4,
-    "blackforestlabs/flux-3-max/image-to-video": 1,
-    "blackforestlabs/flux-3-max/image-to-video@v1": 1,
-    "blackforestlabs/flux-3-max/text-to-video": 1,
-    "blackforestlabs/flux-3-max/text-to-video@v1": 1,
     "flux-3-max": 1,
     "pva_generate_flux3_max_video": 1
-  },
-  "studio/agent/src/image-provider.ts": {
-    "fal-ai/flux/dev": 1,
-    "gpt-6.1-sol": 1
   },
   "studio/agent/src/image-request.ts": {
     "FLUX": 2,
@@ -207,9 +195,12 @@
   "studio/agent/src/rig-tools.ts": {
     "Hyper3D": 1,
     "Meshy": 2,
-    "hyper3d": 18,
+    "hyper3d": 15,
     "meshy": 10,
     "meshyrig": 1
+  },
+  "studio/agent/src/speech-model.ts": {
+    "qwen-local": 1
   },
   "studio/agent/src/tts-client.ts": {
     "Qwen": 1

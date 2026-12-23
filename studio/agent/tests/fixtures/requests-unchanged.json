@@ -1,0 +1,1998 @@
+{
+ "a picture": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/fal-ai/flux/dev",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"image_size\":\"landscape_16_9\",\"num_inference_steps\":28}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/flux/dev@v1",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 25000
+    }
+   }
+  ],
+  "price": "pva_generate_image: $0.025, an estimate from the price the studio keeps for fal-ai/flux/dev@v1. It is what the ledger would reserve; nothing was reserved or spent.\n  1024×576 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more."
+ },
+ "a picture, its shape and seed": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/fal-ai/flux/dev",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"image_size\":\"portrait_16_9\",\"num_inference_steps\":28,\"seed\":5}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/flux/dev@v1",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 25000
+    }
+   }
+  ],
+  "price": "pva_generate_image: $0.025, an estimate from the price the studio keeps for fal-ai/flux/dev@v1. It is what the ledger would reserve; nothing was reserved or spent.\n  576×1024 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more."
+ },
+ "a picture of another declared model": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/fal-ai/nano-banana-pro",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"aspect_ratio\":\"1:1\",\"resolution\":\"2K\",\"output_format\":\"png\",\"num_images\":1}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/nano-banana-pro@v1",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 150000
+    }
+   }
+  ],
+  "price": "pva_generate_image: $0.15, an estimate from the price the studio keeps for fal-ai/nano-banana-pro@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a picture of a model that is not declared": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/fal-ai/flux/schnell",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"image_size\":\"landscape_16_9\",\"num_inference_steps\":4,\"seed\":3}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/flux/schnell",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_generate_image: not known: the studio has no price for fal-ai/flux/schnell (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
+ },
+ "a picture of a model nothing is known of": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/someone/new-one",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"image_size\":\"landscape_16_9\",\"num_inference_steps\":28}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "someone/new-one",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_generate_image: not known: the studio has no price for someone/new-one (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
+ },
+ "a picture by the plan": {
+  "sent": [
+   {
+    "to": "POST https://chatgpt.com/backend-api/codex/responses",
+    "headers": {
+     "accept": "text/event-stream",
+     "content-type": "application/json",
+     "openai-beta": "responses=experimental",
+     "originator": "pi"
+    },
+    "body": "{\"model\":\"gpt-6.1-sol\",\"store\":false,\"stream\":true,\"instructions\":\"You are generating bitmap image assets. For this request, call the image_generation tool exactly once. Do not answer with only text unless image generation is unavailable.\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"a lighthouse\"}]}],\"tools\":[{\"type\":\"image_generation\",\"output_format\":\"png\"}],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"text\":{\"verbosity\":\"low\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "openai-codex",
+    "profile": "gpt-6.1-sol (subscription)",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    }
+   }
+  ],
+  "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
+ },
+ "a picture by the plan, another routing model": {
+  "sent": [
+   {
+    "to": "POST https://chatgpt.com/backend-api/codex/responses",
+    "headers": {
+     "accept": "text/event-stream",
+     "content-type": "application/json",
+     "openai-beta": "responses=experimental",
+     "originator": "pi"
+    },
+    "body": "{\"model\":\"gpt-5.5-mini\",\"store\":false,\"stream\":true,\"instructions\":\"You are generating bitmap image assets. For this request, call the image_generation tool exactly once. Do not answer with only text unless image generation is unavailable.\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"a lighthouse\"}]}],\"tools\":[{\"type\":\"image_generation\",\"output_format\":\"png\"}],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"text\":{\"verbosity\":\"low\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "openai-codex",
+    "profile": "gpt-5.5-mini (subscription)",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    }
+   }
+  ],
+  "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
+ },
+ "a picture by the plan, from others": {
+  "sent": [
+   {
+    "to": "POST https://chatgpt.com/backend-api/codex/responses",
+    "headers": {
+     "accept": "text/event-stream",
+     "content-type": "application/json",
+     "openai-beta": "responses=experimental",
+     "originator": "pi"
+    },
+    "body": "{\"model\":\"gpt-6.1-sol\",\"store\":false,\"stream\":true,\"instructions\":\"You are generating bitmap image assets. For this request, call the image_generation tool exactly once. Do not answer with only text unless image generation is unavailable.\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"a lighthouse\"},{\"type\":\"input_image\",\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\"},{\"type\":\"input_image\",\"image_url\":\"data:image/png;base64,<547148 characters, sha256 056c78bc60e1c15821326522e74871be9443d6db6b70151e31bfa4c2b26e04f1>\"}]}],\"tools\":[{\"type\":\"image_generation\",\"output_format\":\"png\"}],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"text\":{\"verbosity\":\"low\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "openai-codex",
+    "profile": "gpt-6.1-sol (subscription)",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    }
+   }
+  ],
+  "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
+ },
+ "a picture as the series says": {
+  "sent": [
+   {
+    "to": "POST https://chatgpt.com/backend-api/codex/responses",
+    "headers": {
+     "accept": "text/event-stream",
+     "content-type": "application/json",
+     "openai-beta": "responses=experimental",
+     "originator": "pi"
+    },
+    "body": "{\"model\":\"gpt-6.1-sol\",\"store\":false,\"stream\":true,\"instructions\":\"You are generating bitmap image assets. For this request, call the image_generation tool exactly once. Do not answer with only text unless image generation is unavailable.\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"a lighthouse\"}]}],\"tools\":[{\"type\":\"image_generation\",\"output_format\":\"png\"}],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"text\":{\"verbosity\":\"low\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "openai-codex",
+    "profile": "gpt-6.1-sol (subscription)",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    }
+   }
+  ],
+  "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
+ },
+ "a picture from others as the series says": {
+  "sent": [
+   {
+    "to": "POST https://chatgpt.com/backend-api/codex/responses",
+    "headers": {
+     "accept": "text/event-stream",
+     "content-type": "application/json",
+     "openai-beta": "responses=experimental",
+     "originator": "pi"
+    },
+    "body": "{\"model\":\"gpt-5.5\",\"store\":false,\"stream\":true,\"instructions\":\"You are generating bitmap image assets. For this request, call the image_generation tool exactly once. Do not answer with only text unless image generation is unavailable.\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"a lighthouse\"},{\"type\":\"input_image\",\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\"}]}],\"tools\":[{\"type\":\"image_generation\",\"output_format\":\"png\"}],\"tool_choice\":\"auto\",\"parallel_tool_calls\":false,\"text\":{\"verbosity\":\"low\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "openai-codex",
+    "profile": "gpt-5.5 (subscription)",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    }
+   }
+  ],
+  "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
+ },
+ "a picture as the channel says": {
+  "sent": [
+   {
+    "to": "POST https://fal.run/fal-ai/nano-banana-2",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a lighthouse\",\"aspect_ratio\":\"16:9\",\"resolution\":\"2K\",\"output_format\":\"png\",\"num_images\":1}"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/nano-banana-2",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_generate_image: not known: the studio has no price for fal-ai/nano-banana-2 (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
+ },
+ "two pictures": {
+  "sent": [
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   },
+   {
+    "to": "GET https://cdn.example/out.jpg"
+   },
+   {
+    "to": "POST https://fal.run/fal-ai/flux/dev",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"one\",\"image_size\":\"landscape_16_9\",\"num_inference_steps\":28}"
+   },
+   {
+    "to": "POST https://fal.run/fal-ai/flux/dev",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"two\",\"image_size\":\"portrait_4_3\",\"num_inference_steps\":28}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/flux/dev@v1",
+    "purpose": "image s1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 25000
+    }
+   },
+   {
+    "capability": "image.generate",
+    "provider": "fal",
+    "profile": "fal-ai/flux/dev@v1",
+    "purpose": "image s2",
+    "estimate": {
+     "currency": "USD",
+     "micros": 25000
+    }
+   }
+  ],
+  "price": "pva_generate_images: $0.05, an estimate from the price the studio keeps for fal-ai/flux/dev@v1. It is what the ledger would reserve; nothing was reserved or spent.\n  1024×576 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more.\n  768×1024 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more.\n  1. fal-ai/flux/dev: $0.025\n  2. fal-ai/flux/dev: $0.025"
+ },
+ "a clip, H3": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/minimax/h3/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"it moves\",\"duration\":5,\"resolution\":\"2K\",\"seed\":11,\"enable_safety_checker\":true,\"prompt_expansion_mode\":\"disabled\",\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "minimax/h3/image-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 650000
+    }
+   }
+  ],
+  "price": "pva_generate_minimax_h3_video: $0.65, an estimate from the price the studio keeps for minimax/h3/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a clip to a last frame, H3": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/minimax/h3/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"it moves\",\"duration\":8,\"resolution\":\"2K\",\"seed\":11,\"enable_safety_checker\":true,\"prompt_expansion_mode\":\"disabled\",\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"end_image_url\":\"data:image/png;base64,<547148 characters, sha256 056c78bc60e1c15821326522e74871be9443d6db6b70151e31bfa4c2b26e04f1>\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "minimax/h3/image-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 1040000
+    }
+   }
+  ],
+  "price": "pva_generate_minimax_h3_video: $1.04, an estimate from the price the studio keeps for minimax/h3/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a clip, H3 turbo": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/minimax/h3-max-turbo/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"it moves\",\"duration\":5,\"resolution\":\"768P\",\"seed\":11,\"enable_safety_checker\":true,\"prompt_expansion_mode\":\"disabled\",\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3-max-turbo/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3-max-turbo/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "minimax/h3-max-turbo/image-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_generate_minimax_h3_video: $0.20, an estimate from the price the studio keeps for minimax/h3-max-turbo/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a clip from words, FLUX 3": {
+  "sent": [
+   {
+    "to": "GET https://api.fal.ai/v1/models/pricing?endpoint_id=blackforestlabs%2Fflux-3-max%2Ftext-to-video"
+   },
+   {
+    "to": "POST https://queue.fal.run/blackforestlabs/flux-3-max/text-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"a storm\",\"duration\":5,\"resolution\":\"720p\",\"reasoning_level\":\"high\",\"aspect_ratio\":\"16:9\",\"generate_audio\":true,\"seed\":11}"
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/text-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/text-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "blackforestlabs/flux-3-max/text-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
+ },
+ "a clip, FLUX 3": {
+  "sent": [
+   {
+    "to": "GET https://api.fal.ai/v1/models/pricing?endpoint_id=blackforestlabs%2Fflux-3-max%2Fimage-to-video"
+   },
+   {
+    "to": "POST https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"prompt\":\"a storm\",\"duration\":5,\"resolution\":\"720p\",\"reasoning_level\":\"high\",\"aspect_ratio\":\"16:9\",\"generate_audio\":true,\"seed\":11}"
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "blackforestlabs/flux-3-max/image-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
+ },
+ "a clip to a last frame, FLUX 3": {
+  "sent": [
+   {
+    "to": "GET https://api.fal.ai/v1/models/pricing?endpoint_id=blackforestlabs%2Fflux-3-max%2Fimage-to-video"
+   },
+   {
+    "to": "POST https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"end_image_url\":\"data:image/png;base64,<547148 characters, sha256 056c78bc60e1c15821326522e74871be9443d6db6b70151e31bfa4c2b26e04f1>\",\"prompt\":\"a storm\",\"duration\":5,\"resolution\":\"720p\",\"reasoning_level\":\"high\",\"aspect_ratio\":\"16:9\",\"generate_audio\":true,\"seed\":11}"
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/blackforestlabs/flux-3-max/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "blackforestlabs/flux-3-max/image-to-video@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
+ },
+ "a clip, Wan": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"prompt\":\"it moves\",\"seed\":11,\"resolution\":\"720p\",\"aspect_ratio\":\"auto\",\"enable_safety_checker\":true,\"enable_output_safety_checker\":false,\"enable_prompt_expansion\":false,\"acceleration\":\"regular\",\"video_quality\":\"high\",\"video_write_mode\":\"balanced\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "wan/v2.2-a14b/image-to-video/turbo@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 100000
+    }
+   }
+  ],
+  "price": "pva_generate_wan_video: $0.10, an estimate from the price the studio keeps for wan/v2.2-a14b/image-to-video/turbo@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a loop, Wan": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"prompt\":\"it moves\",\"end_image_url\":\"data:image/png;base64,<547120 characters, sha256 274474180d38931b34e8542f116b203bef81e9bd954f3eadf64a51cfed8c8d9b>\",\"seed\":11,\"resolution\":\"480p\",\"aspect_ratio\":\"auto\",\"enable_safety_checker\":true,\"enable_output_safety_checker\":false,\"enable_prompt_expansion\":false,\"acceleration\":\"regular\",\"video_quality\":\"high\",\"video_write_mode\":\"balanced\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/wan/v2.2-a14b/image-to-video/turbo/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "wan/v2.2-a14b/image-to-video/turbo@v1",
+    "purpose": "clip c1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 50000
+    }
+   }
+  ],
+  "price": "pva_generate_wan_video: $0.05, an estimate from the price the studio keeps for wan/v2.2-a14b/image-to-video/turbo@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a picture that speaks": {
+  "sent": [
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"image.png\",\"content_type\":\"image/png\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/image.png",
+    "headers": {
+     "content-type": "image/png"
+    },
+    "body": "sha256 88dfd2d682dce70a651a5679748930808ad221c976ceb1b853d68821e77d030d"
+   },
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"audio.wav\",\"content_type\":\"audio/wav\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/audio.wav",
+    "headers": {
+     "content-type": "audio/wav"
+    },
+    "body": "sha256 df5d0e24484926619062200f7f31211b1661955a73be6226018bc4109417cad0"
+   },
+   {
+    "to": "POST https://queue.fal.run/minimax/h3-max/lip-sync/image-to-video",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"https://files.example/image.png\",\"audio_url\":\"https://files.example/audio.wav\",\"resolution\":\"768P\",\"enable_transcription\":true,\"seed\":11,\"enable_safety_checker\":true}"
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3-max/lip-sync/image-to-video/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/minimax/h3-max/lip-sync/image-to-video/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.mp4"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "video.generate",
+    "provider": "fal",
+    "profile": "minimax/h3-max/lip-sync/image-to-video@v1",
+    "purpose": "avatar talk",
+    "estimate": {
+     "currency": "USD",
+     "micros": 480000
+    }
+   }
+  ],
+  "price": "pva_generate_avatar_speech: $0.48, an estimate from the price the studio keeps for minimax/h3-max/lip-sync/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a model": {
+  "sent": [
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"image.png\",\"content_type\":\"image/png\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/image.png",
+    "headers": {
+     "content-type": "image/png"
+    },
+    "body": "sha256 88dfd2d682dce70a651a5679748930808ad221c976ceb1b853d68821e77d030d"
+   },
+   {
+    "to": "POST https://queue.fal.run/tripo3d/h3.1/image-to-3d",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"https://files.example/image.png\",\"texture\":true,\"pbr\":true,\"model_seed\":11,\"texture_seed\":11,\"texture_quality\":\"standard\",\"geometry_quality\":\"standard\",\"texture_alignment\":\"original_image\",\"auto_size\":false,\"orientation\":\"default\",\"quad\":false,\"enable_safety_checker\":true}"
+   },
+   {
+    "to": "GET https://queue.fal.run/tripo3d/h3.1/image-to-3d/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/tripo3d/h3.1/image-to-3d/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/model.glb"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "model.generate",
+    "provider": "fal",
+    "profile": "tripo3d/h3.1/image-to-3d@v1",
+    "purpose": "model deer",
+    "estimate": {
+     "currency": "USD",
+     "micros": 300000
+    }
+   }
+  ],
+  "price": "pva_generate_model: $0.30, an estimate from the price the studio keeps for tripo3d/h3.1/image-to-3d@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a model, detailed": {
+  "sent": [
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"image.png\",\"content_type\":\"image/png\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/image.png",
+    "headers": {
+     "content-type": "image/png"
+    },
+    "body": "sha256 88dfd2d682dce70a651a5679748930808ad221c976ceb1b853d68821e77d030d"
+   },
+   {
+    "to": "POST https://queue.fal.run/tripo3d/h3.1/image-to-3d",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"image_url\":\"https://files.example/image.png\",\"texture\":true,\"pbr\":true,\"model_seed\":11,\"texture_seed\":11,\"texture_quality\":\"detailed\",\"geometry_quality\":\"detailed\",\"texture_alignment\":\"original_image\",\"auto_size\":false,\"orientation\":\"default\",\"quad\":true,\"enable_safety_checker\":true}"
+   },
+   {
+    "to": "GET https://queue.fal.run/tripo3d/h3.1/image-to-3d/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/tripo3d/h3.1/image-to-3d/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/model.glb"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "model.generate",
+    "provider": "fal",
+    "profile": "tripo3d/h3.1/image-to-3d@v1",
+    "purpose": "model deer",
+    "estimate": {
+     "currency": "USD",
+     "micros": 650000
+    }
+   }
+  ],
+  "price": "pva_generate_model: $0.65, an estimate from the price the studio keeps for tripo3d/h3.1/image-to-3d@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a rig": {
+  "sent": [
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"model.glb\",\"content_type\":\"model/gltf-binary\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/model.glb",
+    "headers": {
+     "content-type": "model/gltf-binary"
+    },
+    "body": "sha256 9d5a677239b05920892f962a15e28ccc88b37d835b41f5b36693edbca01a0190"
+   },
+   {
+    "to": "POST https://queue.fal.run/hyper3d/rigging",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"model_url\":\"https://files.example/model.glb\",\"bone_template\":\"auto\",\"skinning_method\":\"core\",\"in_place\":false,\"geometry_file_format\":\"glb\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/hyper3d/rigging/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/hyper3d/rigging/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/model.glb"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "rig.create",
+    "provider": "fal",
+    "profile": "hyper3d/rigging@v1",
+    "purpose": "rig rigged",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_rig_model: $0.20, an estimate from the price the studio keeps for hyper3d/rigging@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a rig, the other engine": {
+  "sent": [
+   {
+    "to": "POST https://rest.alpha.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"file_name\":\"model.glb\",\"content_type\":\"model/gltf-binary\"}"
+   },
+   {
+    "to": "PUT https://bucket.example/put/model.glb",
+    "headers": {
+     "content-type": "model/gltf-binary"
+    },
+    "body": "sha256 9d5a677239b05920892f962a15e28ccc88b37d835b41f5b36693edbca01a0190"
+   },
+   {
+    "to": "POST https://queue.fal.run/meshy/rigging",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"model_url\":\"https://files.example/model.glb\",\"height_meters\":1.2,\"include_fingers\":false,\"enable_animation\":false,\"enable_safety_checker\":true}"
+   },
+   {
+    "to": "GET https://queue.fal.run/meshy/rigging/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/meshy/rigging/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/model.glb"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "rig.create",
+    "provider": "fal",
+    "profile": "meshy/rigging@v1",
+    "purpose": "rig rigged",
+    "estimate": {
+     "currency": "USD",
+     "micros": 200000
+    }
+   }
+  ],
+  "price": "pva_rig_model: $0.20, an estimate from the price the studio keeps for meshy/rigging@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a motion": {
+  "sent": [
+   {
+    "to": "POST https://queue.fal.run/fal-ai/hunyuan-motion",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":\"A person waves.\",\"seed\":11,\"duration\":5,\"guidance_scale\":5,\"output_format\":\"fbx\"}"
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/hunyuan-motion/requests/r/status",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://queue.fal.run/fal-ai/hunyuan-motion/requests/r",
+    "headers": {
+     "content-type": "application/json"
+    }
+   },
+   {
+    "to": "GET https://cdn.example/made.fbx"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "motion.generate",
+    "provider": "fal",
+    "profile": "fal-ai/hunyuan-motion@v1",
+    "purpose": "motion greet",
+    "estimate": {
+     "currency": "USD",
+     "micros": 80000
+    }
+   }
+  ],
+  "price": "pva_generate_motion: $0.08, an estimate from the price the studio keeps for fal-ai/hunyuan-motion@v1. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a place, posed": {
+  "sent": [
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0004",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0004:trace",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0005?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0006?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0007?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0008?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0009?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0010?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"asset\":{\"displayName\":\"picture-001.png\"}}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"asset\":{\"displayName\":\"picture-002.png\"}}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"asset\":{\"displayName\":\"picture-003.png\"}}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0001:completeUpload",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0001:createUploadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"contentType\":\"image/png\",\"contentLength\":922480}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0002:completeUpload",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0002:createUploadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"contentType\":\"image/png\",\"contentLength\":922480}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0003:completeUpload",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0003:createUploadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{\"contentType\":\"image/png\",\"contentLength\":922480}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0005:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0006:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0007:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0008:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0009:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0010:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/tasks:images2PosedRGBD",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json",
+     "idempotency-key": "sergio-839b58e47801e34d9f9b4bd635f10a3d0daa9de7"
+    },
+    "body": "{\"frames\":[{\"imageAsset\":{\"assetId\":\"asset_0001\"}},{\"imageAsset\":{\"assetId\":\"asset_0002\"}},{\"imageAsset\":{\"assetId\":\"asset_0003\"}}],\"targetResolution\":[1280,720]}"
+   },
+   {
+    "to": "PUT https://store.fake.invalid/upload/asset_0001",
+    "headers": {
+     "content-type": "image/png",
+     "x-fake-upload": "1"
+    },
+    "body": "sha256 239155b599e478ae48954973eef6a2a129e6bc2c27fff005f5ebb8565ff17037"
+   },
+   {
+    "to": "PUT https://store.fake.invalid/upload/asset_0002",
+    "headers": {
+     "content-type": "image/png",
+     "x-fake-upload": "1"
+    },
+    "body": "sha256 96a51be06362d05989652a4e00aea72b3dec5a63053b0371908aff7a860da63f"
+   },
+   {
+    "to": "PUT https://store.fake.invalid/upload/asset_0003",
+    "headers": {
+     "content-type": "image/png",
+     "x-fake-upload": "1"
+    },
+    "body": "sha256 e3f2c1892134010e219fdab226295bd372069954739decc9034083e382f876d0"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "world.reconstruct",
+    "provider": "worldlabs-atlas",
+    "profile": "worldlabs-atlas/images2PosedRGBD",
+    "purpose": "location yard, set a: pose 3 pictures",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_location_set: not known: World Labs is paid by what the set has to make, which the tool works out from the pictures it is given"
+ },
+ "a place, seen": {
+  "sent": [
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0021",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0021:trace",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0022?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0025?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0028?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0022:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0025:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0028:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/tasks:atlasGenerate",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json",
+     "idempotency-key": "sergio-4b754b452972cb801540074ba13de3e55fec50b2"
+    },
+    "body": "{\"contextFrames\":[{\"imageAsset\":{\"assetId\":\"asset_0011\"},\"camera\":{\"extrinsics\":{\"position\":[0,1.5,3],\"quaternion\":[0,0,0,1],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0015\"},\"confidenceAsset\":{\"assetId\":\"asset_0016\"}}},{\"imageAsset\":{\"assetId\":\"asset_0012\"},\"camera\":{\"extrinsics\":{\"position\":[1.1682550269259515,1.5,2.7631829820086553],\"quaternion\":[0,0.19866933079506122,0,0.9800665778412416],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0017\"},\"confidenceAsset\":{\"assetId\":\"asset_0018\"}}},{\"imageAsset\":{\"assetId\":\"asset_0013\"},\"camera\":{\"extrinsics\":{\"position\":[2.1520682726985685,1.5,2.0901201280414963],\"quaternion\":[0,0.3894183423086505,0,0.9210609940028851],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0019\"},\"confidenceAsset\":{\"assetId\":\"asset_0020\"}}}],\"targetCameras\":[{\"extrinsics\":{\"position\":[3,1.5,1.8369701987210297e-16],\"quaternion\":[0,0.7071067811865475,0,0.7071067811865476],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},{\"extrinsics\":{\"position\":[3.6739403974420594e-16,1.5,-3],\"quaternion\":[0,1,0,6.123233995736765e-17],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},{\"extrinsics\":{\"position\":[-3,1.5,-5.51091059616309e-16],\"quaternion\":[0,-0.7071067811865476,0,0.7071067811865475],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}}],\"returnDepth\":true}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "world.render",
+    "provider": "worldlabs-atlas",
+    "profile": "worldlabs-atlas/atlasGenerate.perView",
+    "purpose": "location yard, set a: views around (3)",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_location_views: not known: World Labs is paid by the views asked of a set that is there: the tool works it out from the set"
+ },
+ "a place, a draft splat": {
+  "sent": [
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0041",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0041:trace",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0042?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0042:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/tasks:posedImages2Splats",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json",
+     "idempotency-key": "sergio-6b957d2fe000936169437cfcd0c2bd9b1ba58b14"
+    },
+    "body": "{\"posedFrames\":[{\"imageAsset\":{\"assetId\":\"asset_0031\"},\"camera\":{\"extrinsics\":{\"position\":[0,1.5,3],\"quaternion\":[0,0,0,1],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0035\"},\"confidenceAsset\":{\"assetId\":\"asset_0036\"}}},{\"imageAsset\":{\"assetId\":\"asset_0032\"},\"camera\":{\"extrinsics\":{\"position\":[1.1682550269259515,1.5,2.7631829820086553],\"quaternion\":[0,0.19866933079506122,0,0.9800665778412416],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0037\"},\"confidenceAsset\":{\"assetId\":\"asset_0038\"}}},{\"imageAsset\":{\"assetId\":\"asset_0033\"},\"camera\":{\"extrinsics\":{\"position\":[2.1520682726985685,1.5,2.0901201280414963],\"quaternion\":[0,0.3894183423086505,0,0.9210609940028851],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0039\"},\"confidenceAsset\":{\"assetId\":\"asset_0040\"}}}],\"refine\":false}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "world.reconstruct",
+    "provider": "worldlabs-atlas",
+    "profile": "worldlabs-atlas/posedImages2Splats.draft",
+    "purpose": "location yard, set a: draft splat from 3 frames",
+    "estimate": {
+     "currency": "USD",
+     "micros": 500000
+    }
+   }
+  ],
+  "price": "pva_location_splat: not known: World Labs is paid by the splat's quality and by what the set already has: the tool works it out from the set"
+ },
+ "a place, a refined splat": {
+  "sent": [
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0055",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0055:trace",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0056?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0056:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/tasks:posedImages2Splats",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json",
+     "idempotency-key": "sergio-1bd2dde1d8fb326ce7b0d61cb41deb28c2f8a686"
+    },
+    "body": "{\"posedFrames\":[{\"imageAsset\":{\"assetId\":\"asset_0043\"},\"camera\":{\"extrinsics\":{\"position\":[0,1.5,3],\"quaternion\":[0,0,0,1],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0047\"},\"confidenceAsset\":{\"assetId\":\"asset_0048\"}}},{\"imageAsset\":{\"assetId\":\"asset_0044\"},\"camera\":{\"extrinsics\":{\"position\":[1.1682550269259515,1.5,2.7631829820086553],\"quaternion\":[0,0.19866933079506122,0,0.9800665778412416],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0049\"},\"confidenceAsset\":{\"assetId\":\"asset_0050\"}}},{\"imageAsset\":{\"assetId\":\"asset_0045\"},\"camera\":{\"extrinsics\":{\"position\":[2.1520682726985685,1.5,2.0901201280414963],\"quaternion\":[0,0.3894183423086505,0,0.9210609940028851],\"coordinateSystem\":\"rub\"},\"intrinsics\":{\"fx\":900,\"fy\":900,\"cx\":640,\"cy\":360,\"width\":1280,\"height\":720}},\"depth\":{\"depthAsset\":{\"assetId\":\"asset_0051\"},\"confidenceAsset\":{\"assetId\":\"asset_0052\"}}}],\"refine\":true}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "world.reconstruct",
+    "provider": "worldlabs-atlas",
+    "profile": "worldlabs-atlas/posedImages2Splats.refined",
+    "purpose": "location yard, set a: refined splat from 3 frames",
+    "estimate": {
+     "currency": "USD",
+     "micros": 5000000
+    }
+   }
+  ],
+  "price": "pva_location_splat: not known: World Labs is paid by the splat's quality and by what the set already has: the tool works it out from the set"
+ },
+ "a place, its mesh": {
+  "sent": [
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0069",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://atlas.fake.invalid/api/v2/operations/op_0069:trace",
+    "headers": {
+     "accept": "application/json"
+    }
+   },
+   {
+    "to": "GET https://store.fake.invalid/read/asset_0070?X-Signature=fake-quarter-hour"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/assets/asset_0070:createReadUrl",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json"
+    },
+    "body": "{}"
+   },
+   {
+    "to": "POST https://atlas.fake.invalid/api/v2/tasks:splats2Mesh",
+    "headers": {
+     "accept": "application/json",
+     "content-type": "application/json",
+     "idempotency-key": "sergio-c1e0cce4e5fb1d0e09fec7911576772aeb9e775d"
+    },
+    "body": "{\"splatAsset\":{\"assetId\":\"asset_0068\"}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "world.mesh",
+    "provider": "worldlabs-atlas",
+    "profile": "worldlabs-atlas/splats2Mesh",
+    "purpose": "location yard, set a: mesh draft from the draft splat",
+    "estimate": {
+     "currency": "USD",
+     "micros": 0
+    },
+    "priced": false
+   }
+  ],
+  "price": "pva_location_mesh: not known: World Labs is paid by what the set already has: the tool works it out from the set"
+ },
+ "a workflow, a picture": {
+  "sent": [
+   {
+    "to": "GET http://comfy.test:8188/system_stats"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPTextEncode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ConditioningZeroOut"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/EmptySD3LatentImage"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/KSampler"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ModelSamplingAuraFlow"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/SaveImage"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/UNETLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAEDecode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAELoader"
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"3\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"11\",0],\"positive\":[\"6\",0],\"negative\":[\"7\",0],\"latent_image\":[\"13\",0],\"seed\":9,\"steps\":9,\"cfg\":1,\"sampler_name\":\"res_multistep\",\"scheduler\":\"simple\",\"denoise\":1}},\"6\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"18\",0],\"text\":\"a lighthouse\"}},\"7\":{\"class_type\":\"ConditioningZeroOut\",\"inputs\":{\"conditioning\":[\"6\",0]}},\"8\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"3\",0],\"vae\":[\"17\",0]}},\"9\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"8\",0],\"filename_prefix\":\"studio-workflows/<id>\"}},\"11\":{\"class_type\":\"ModelSamplingAuraFlow\",\"inputs\":{\"model\":[\"16\",0],\"shift\":3}},\"13\":{\"class_type\":\"EmptySD3LatentImage\",\"inputs\":{\"width\":1024,\"height\":1024,\"batch_size\":1}},\"16\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"z_image_turbo_bf16.safetensors\",\"weight_dtype\":\"default\"}},\"17\":{\"class_type\":\"VAELoader\",\"inputs\":{\"vae_name\":\"z_image_ae.safetensors\"}},\"18\":{\"class_type\":\"CLIPLoader\",\"inputs\":{\"clip_name\":\"qwen_3_4b.safetensors\",\"type\":\"lumina2\",\"device\":\"default\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p1"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.png&subfolder=studio-workflows&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_comfyui_run: nothing: it runs on this machine and calls no paid service"
+ },
+ "a workflow, a picture edited": {
+  "sent": [
+   {
+    "to": "GET http://comfy.test:8188/system_stats"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPTextEncode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ConditioningZeroOut"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/EmptyFlux2LatentImage"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/GetImageSize"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ImageScaleToTotalPixels"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/KSampler"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/LoadImage"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ReferenceLatent"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/SaveImage"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/UNETLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAEDecode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAEEncode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAELoader"
+   },
+   {
+    "to": "POST http://comfy.test:8188/upload/image",
+    "body": [
+     [
+      "image",
+      "88dfd2d682dce70a651a567974893080.png",
+      "",
+      "88dfd2d682dce70a651a5679748930808ad221c976ceb1b853d68821e77d030d"
+     ],
+     [
+      "type",
+      "input"
+     ],
+     [
+      "overwrite",
+      "true"
+     ],
+     [
+      "subfolder",
+      "studio-workflows"
+     ]
+    ]
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"flux-2-klein-4b.safetensors\",\"weight_dtype\":\"default\"}},\"2\":{\"class_type\":\"CLIPLoader\",\"inputs\":{\"clip_name\":\"qwen_3_4b.safetensors\",\"type\":\"flux2\",\"device\":\"default\"}},\"3\":{\"class_type\":\"VAELoader\",\"inputs\":{\"vae_name\":\"flux2-vae.safetensors\"}},\"4\":{\"class_type\":\"LoadImage\",\"inputs\":{\"image\":\"studio-workflows/88dfd2d682dce70a651a567974893080.png\"}},\"5\":{\"class_type\":\"ImageScaleToTotalPixels\",\"inputs\":{\"image\":[\"4\",0],\"upscale_method\":\"lanczos\",\"megapixels\":1,\"resolution_steps\":1}},\"6\":{\"class_type\":\"VAEEncode\",\"inputs\":{\"pixels\":[\"5\",0],\"vae\":[\"3\",0]}},\"7\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"2\",0],\"text\":\"at night\"}},\"8\":{\"class_type\":\"ReferenceLatent\",\"inputs\":{\"conditioning\":[\"7\",0],\"latent\":[\"6\",0]}},\"9\":{\"class_type\":\"ConditioningZeroOut\",\"inputs\":{\"conditioning\":[\"7\",0]}},\"10\":{\"class_type\":\"GetImageSize\",\"inputs\":{\"image\":[\"5\",0]}},\"11\":{\"class_type\":\"EmptyFlux2LatentImage\",\"inputs\":{\"width\":[\"10\",0],\"height\":[\"10\",1],\"batch_size\":1}},\"12\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"1\",0],\"positive\":[\"8\",0],\"negative\":[\"9\",0],\"latent_image\":[\"11\",0],\"seed\":9,\"steps\":4,\"cfg\":1,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"13\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"12\",0],\"vae\":[\"3\",0]}},\"14\":{\"class_type\":\"SaveImage\",\"inputs\":{\"images\":[\"13\",0],\"filename_prefix\":\"studio-workflows/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p2"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.png&subfolder=studio-workflows&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_comfyui_run: nothing: it runs on this machine and calls no paid service"
+ },
+ "a workflow, a clip": {
+  "sent": [
+   {
+    "to": "GET http://comfy.test:8188/system_stats"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CLIPTextEncode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CreateVideo"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/KSampler"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ModelSamplingSD3"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/SaveVideo"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/UNETLoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAEDecode"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAELoader"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/Wan22ImageToVideoLatent"
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"3\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"48\",0],\"positive\":[\"6\",0],\"negative\":[\"7\",0],\"latent_image\":[\"55\",0],\"seed\":9,\"steps\":20,\"cfg\":5,\"sampler_name\":\"uni_pc\",\"scheduler\":\"simple\",\"denoise\":1}},\"6\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"38\",0],\"text\":\"it moves\"}},\"7\":{\"class_type\":\"CLIPTextEncode\",\"inputs\":{\"clip\":[\"38\",0],\"text\":\"blurry, low quality, still image, static, frozen, subtitles, text, watermark, logo, jpeg artifacts, deformed, extra fingers, poorly drawn hands, poorly drawn face, distorted limbs, cluttered background\"}},\"8\":{\"class_type\":\"VAEDecode\",\"inputs\":{\"samples\":[\"3\",0],\"vae\":[\"39\",0]}},\"37\":{\"class_type\":\"UNETLoader\",\"inputs\":{\"unet_name\":\"wan2.2_ti2v_5B_fp16.safetensors\",\"weight_dtype\":\"default\"}},\"38\":{\"class_type\":\"CLIPLoader\",\"inputs\":{\"clip_name\":\"umt5_xxl_fp16.safetensors\",\"type\":\"wan\",\"device\":\"default\"}},\"39\":{\"class_type\":\"VAELoader\",\"inputs\":{\"vae_name\":\"wan2.2_vae.safetensors\"}},\"48\":{\"class_type\":\"ModelSamplingSD3\",\"inputs\":{\"model\":[\"37\",0],\"shift\":8}},\"55\":{\"class_type\":\"Wan22ImageToVideoLatent\",\"inputs\":{\"vae\":[\"39\",0],\"width\":1280,\"height\":704,\"length\":121,\"batch_size\":1}},\"57\":{\"class_type\":\"CreateVideo\",\"inputs\":{\"images\":[\"8\",0],\"fps\":24}},\"58\":{\"class_type\":\"SaveVideo\",\"inputs\":{\"video\":[\"57\",0],\"filename_prefix\":\"studio-workflows/<id>\",\"format\":\"auto\",\"codec\":\"auto\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p3"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=made_00001_.mp4&subfolder=&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_comfyui_run: nothing: it runs on this machine and calls no paid service"
+ },
+ "a workflow, music": {
+  "sent": [
+   {
+    "to": "GET http://comfy.test:8188/system_stats"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/CheckpointLoaderSimple"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ConditioningZeroOut"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/EmptyAceStepLatentAudio"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/KSampler"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/ModelSamplingSD3"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/SaveAudio"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/TextEncodeAceStepAudio"
+   },
+   {
+    "to": "GET http://comfy.test:8188/object_info/VAEDecodeAudio"
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"14\":{\"class_type\":\"TextEncodeAceStepAudio\",\"inputs\":{\"clip\":[\"40\",1],\"tags\":\"slow piano\",\"lyrics\":\"[inst]\",\"lyrics_strength\":0.99}},\"17\":{\"class_type\":\"EmptyAceStepLatentAudio\",\"inputs\":{\"seconds\":60,\"batch_size\":1}},\"18\":{\"class_type\":\"VAEDecodeAudio\",\"inputs\":{\"samples\":[\"52\",0],\"vae\":[\"40\",2]}},\"40\":{\"class_type\":\"CheckpointLoaderSimple\",\"inputs\":{\"ckpt_name\":\"ace_step_v1_3.5b.safetensors\"}},\"44\":{\"class_type\":\"ConditioningZeroOut\",\"inputs\":{\"conditioning\":[\"14\",0]}},\"51\":{\"class_type\":\"ModelSamplingSD3\",\"inputs\":{\"model\":[\"40\",0],\"shift\":5}},\"52\":{\"class_type\":\"KSampler\",\"inputs\":{\"model\":[\"51\",0],\"positive\":[\"14\",0],\"negative\":[\"44\",0],\"latent_image\":[\"17\",0],\"seed\":9,\"steps\":50,\"cfg\":5,\"sampler_name\":\"euler\",\"scheduler\":\"simple\",\"denoise\":1}},\"59\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"18\",0],\"filename_prefix\":\"studio-workflows/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p4"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-workflows&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_comfyui_run: nothing: it runs on this machine and calls no paid service"
+ },
+ "a line": {
+  "sent": [
+   {
+    "to": "POST http://voices.test/synthesize",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"voice\":\"default\",\"speed\":1}"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on this machine, in the local voice worker"
+ },
+ "a line, its speaker and manner": {
+  "sent": [
+   {
+    "to": "POST http://voices.test/synthesize",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"voice\":\"serena\",\"speed\":1,\"seed\":4,\"instruct\":\"calm\",\"language\":\"italian\"}"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on this machine, in the local voice worker"
+ },
+ "a line, a voice enrolled": {
+  "sent": [
+   {
+    "to": "POST http://voices.test/voices/11111111-2222-3333-4444-555555555555/synthesize",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"language\":\"auto\",\"model_size\":\"1.7B\",\"seed\":4}"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on this machine, in the local voice worker"
+ },
+ "a line, the worker by another name": {
+  "sent": [
+   {
+    "to": "POST http://voices.test/synthesize",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"voice\":\"default\",\"speed\":1}"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on this machine, in the local voice worker"
+ },
+ "a line by ComfyUI": {
+  "sent": [
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"FB_Qwen3TTSCustomVoice\",\"inputs\":{\"text\":\"Good morning.\",\"speaker\":\"Serena\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"language\":\"Auto\",\"seed\":4,\"instruct\":\"\",\"temperature\":0.9,\"repetition_penalty\":1.05,\"attention\":\"auto\",\"unload_model_after_generate\":true}},\"2\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"1\",0],\"filename_prefix\":\"studio-speech/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p5"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on the operator's own ComfyUI server"
+ },
+ "a line by ComfyUI, a saved voice": {
+  "sent": [
+   {
+    "to": "GET http://comfy.test:8188/object_info/FB_Qwen3TTSLoadSpeaker"
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"FB_Qwen3TTSLoadSpeaker\",\"inputs\":{\"filename\":\"Anna.wav\"}},\"2\":{\"class_type\":\"FB_Qwen3TTSVoiceClone\",\"inputs\":{\"target_text\":\"Good morning.\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"language\":\"Auto\",\"voice_clone_prompt\":[\"1\",0],\"seed\":4,\"x_vector_only\":false,\"temperature\":0.9,\"repetition_penalty\":1.05,\"attention\":\"auto\",\"unload_model_after_generate\":true}},\"3\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"2\",0],\"filename_prefix\":\"studio-speech/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p6"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on the operator's own ComfyUI server"
+ },
+ "a line by ComfyUI, like a recording": {
+  "sent": [
+   {
+    "to": "POST http://comfy.test:8188/upload/image",
+    "body": [
+     [
+      "image",
+      "df5d0e24484926619062200f7f31211b.wav",
+      "",
+      "df5d0e24484926619062200f7f31211b1661955a73be6226018bc4109417cad0"
+     ],
+     [
+      "type",
+      "input"
+     ],
+     [
+      "overwrite",
+      "true"
+     ],
+     [
+      "subfolder",
+      "studio-speech"
+     ]
+    ]
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"LoadAudio\",\"inputs\":{\"audio\":\"studio-speech/df5d0e24484926619062200f7f31211b.wav\"}},\"2\":{\"class_type\":\"FB_Qwen3TTSVoiceClone\",\"inputs\":{\"target_text\":\"Good morning.\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"language\":\"Auto\",\"ref_audio\":[\"1\",0],\"ref_text\":\"\",\"seed\":4,\"x_vector_only\":true,\"temperature\":0.9,\"repetition_penalty\":1.05,\"attention\":\"auto\",\"unload_model_after_generate\":true}},\"3\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"2\",0],\"filename_prefix\":\"studio-speech/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p7"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on the operator's own ComfyUI server"
+ },
+ "a line by ComfyUI, like a recording cleaned, its words known": {
+  "sent": [
+   {
+    "to": "POST http://comfy.test:8188/upload/image",
+    "body": [
+     [
+      "image",
+      "df5d0e24484926619062200f7f31211b.wav",
+      "",
+      "df5d0e24484926619062200f7f31211b1661955a73be6226018bc4109417cad0"
+     ],
+     [
+      "type",
+      "input"
+     ],
+     [
+      "overwrite",
+      "true"
+     ],
+     [
+      "subfolder",
+      "studio-speech"
+     ]
+    ]
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"LoadAudio\",\"inputs\":{\"audio\":\"studio-speech/df5d0e24484926619062200f7f31211b.wav\"}},\"2\":{\"class_type\":\"TrimAudioDuration\",\"inputs\":{\"audio\":[\"1\",0],\"start_index\":0,\"duration\":15}},\"3\":{\"class_type\":\"AudioSeparation\",\"inputs\":{\"audio\":[\"2\",0],\"chunk_fade_shape\":\"linear\",\"chunk_length\":10,\"chunk_overlap\":0.1}},\"4\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"3\",3],\"filename_prefix\":\"studio-speech/<id>-cleaned-reference\"}},\"5\":{\"class_type\":\"FB_Qwen3TTSVoiceClonePrompt\",\"inputs\":{\"ref_audio\":[\"3\",3],\"ref_text\":\"What it says.\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"attention\":\"auto\",\"x_vector_only\":false,\"unload_model_after_generate\":false}},\"7\":{\"class_type\":\"FB_Qwen3TTSVoiceClone\",\"inputs\":{\"target_text\":\"Good morning.\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"language\":\"Auto\",\"voice_clone_prompt\":[\"5\",0],\"seed\":4,\"x_vector_only\":false,\"temperature\":0.9,\"repetition_penalty\":1.05,\"attention\":\"auto\",\"unload_model_after_generate\":true}},\"8\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"7\",0],\"filename_prefix\":\"studio-speech/<id>\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p8"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-speech&type=output"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>-cleaned-reference_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on the operator's own ComfyUI server"
+ },
+ "a line by ComfyUI, a voice described": {
+  "sent": [
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"FB_Qwen3TTSVoiceDesign\",\"inputs\":{\"text\":\"Good morning.\",\"instruct\":\"an old sailor\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"language\":\"Auto\",\"seed\":4,\"temperature\":0.9,\"repetition_penalty\":1.05,\"attention\":\"auto\",\"unload_model_after_generate\":true}},\"2\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"1\",0],\"filename_prefix\":\"studio-speech/<id>\"}},\"3\":{\"class_type\":\"FB_Qwen3TTSVoiceClonePrompt\",\"inputs\":{\"ref_audio\":[\"1\",0],\"ref_text\":\"Good morning.\",\"model_choice\":\"1.7B\",\"device\":\"auto\",\"precision\":\"bf16\",\"attention\":\"auto\",\"x_vector_only\":false,\"unload_model_after_generate\":true}},\"4\":{\"class_type\":\"FB_Qwen3TTSSaveVoice\",\"inputs\":{\"voice_clone_prompt\":[\"3\",0],\"filename\":\"Host\",\"audio\":[\"1\",0],\"ref_text\":\"Good morning.\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p9"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_synthesize_speech: nothing: it runs on the operator's own ComfyUI server"
+ },
+ "a line by ElevenLabs": {
+  "sent": [
+   {
+    "to": "POST https://api.elevenlabs.io/v1/text-to-speech/aVoice01/with-timestamps?output_format=pcm_24000",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"model_id\":\"eleven_v3\",\"seed\":4,\"voice_settings\":{\"stability\":0.5,\"similarity_boost\":0.75}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "speech.synthesize",
+    "provider": "elevenlabs",
+    "profile": "elevenlabs-speech-synthesis",
+    "purpose": "speech n1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 3900
+    }
+   }
+  ],
+  "price": "pva_synthesize_speech: $0.0039, an estimate from the price the studio keeps for elevenlabs-speech-synthesis. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a line by ElevenLabs, another model": {
+  "sent": [
+   {
+    "to": "POST https://api.elevenlabs.io/v1/text-to-speech/aVoice01/with-timestamps?output_format=pcm_24000",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"text\":\"Good morning.\",\"model_id\":\"eleven_flash_v2_5\",\"language_code\":\"en\",\"voice_settings\":{\"stability\":0.5,\"similarity_boost\":0.75}}"
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "speech.synthesize",
+    "provider": "elevenlabs",
+    "profile": "elevenlabs-speech-synthesis",
+    "purpose": "speech n1",
+    "estimate": {
+     "currency": "USD",
+     "micros": 3900
+    }
+   }
+  ],
+  "price": "pva_synthesize_speech: $0.0039, an estimate from the price the studio keeps for elevenlabs-speech-synthesis. It is what the ledger would reserve; nothing was reserved or spent."
+ },
+ "a line like a recording, with nobody named to speak it": {
+  "sent": [],
+  "reserved": [],
+  "refused": "yes",
+  "price": "pva_synthesize_speech: would be refused"
+ },
+ "a line in a voice described, with nobody named to speak it": {
+  "sent": [],
+  "reserved": [],
+  "refused": "yes",
+  "price": "pva_synthesize_speech: would be refused"
+ },
+ "a picture from others, with nobody named to draw it": {
+  "sent": [],
+  "reserved": [],
+  "refused": "yes",
+  "price": "pva_generate_image: would be refused"
+ },
+ "words timed": {
+  "sent": [
+   {
+    "to": "POST http://voices.test/align",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"audio_path\":\"<library>/words-timed/series/basics/episodes/one/artifacts/narration/line.wav\",\"text\":\"Good morning and welcome.\",\"language\":\"en\"}"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_align_take: nothing: it runs on this machine and calls no paid service"
+ },
+ "words timed by ElevenLabs": {
+  "sent": [
+   {
+    "to": "POST https://api.elevenlabs.io/v1/forced-alignment",
+    "body": [
+     [
+      "file",
+      "line.wav",
+      "",
+      "df5d0e24484926619062200f7f31211b1661955a73be6226018bc4109417cad0"
+     ],
+     [
+      "text",
+      "Good morning and welcome."
+     ]
+    ]
+   }
+  ],
+  "reserved": [
+   {
+    "capability": "speech.align",
+    "provider": "elevenlabs",
+    "profile": "elevenlabs-forced-alignment",
+    "purpose": "align line",
+    "estimate": {
+     "currency": "USD",
+     "micros": 670
+    }
+   }
+  ],
+  "price": "pva_align_take: not known: ElevenLabs is paid by the minute of the take, which the tool measures when it aligns it. The other providers are free"
+ },
+ "a voice cleaned": {
+  "sent": [
+   {
+    "to": "POST http://comfy.test:8188/upload/image",
+    "body": [
+     [
+      "image",
+      "df5d0e24484926619062200f7f31211b.wav",
+      "",
+      "df5d0e24484926619062200f7f31211b1661955a73be6226018bc4109417cad0"
+     ],
+     [
+      "type",
+      "input"
+     ],
+     [
+      "overwrite",
+      "true"
+     ],
+     [
+      "subfolder",
+      "studio-speech"
+     ]
+    ]
+   },
+   {
+    "to": "POST http://comfy.test:8188/prompt",
+    "headers": {
+     "content-type": "application/json"
+    },
+    "body": "{\"prompt\":{\"1\":{\"class_type\":\"LoadAudio\",\"inputs\":{\"audio\":\"studio-speech/df5d0e24484926619062200f7f31211b.wav\"}},\"3\":{\"class_type\":\"AudioSeparation\",\"inputs\":{\"audio\":[\"1\",0],\"chunk_fade_shape\":\"linear\",\"chunk_length\":10,\"chunk_overlap\":0.1}},\"4\":{\"class_type\":\"SaveAudio\",\"inputs\":{\"audio\":[\"3\",3],\"filename_prefix\":\"studio-speech/<id>-voice\"}}}}"
+   },
+   {
+    "to": "GET http://comfy.test:8188/history/p10"
+   },
+   {
+    "to": "GET http://comfy.test:8188/view?filename=<id>-voice_00001_.flac&subfolder=studio-speech&type=output"
+   }
+  ],
+  "reserved": [],
+  "price": "pva_clean_voice: nothing: it runs on this machine and calls no paid service"
+ }
+}

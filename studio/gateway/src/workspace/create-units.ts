@@ -29,7 +29,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
-import { PipelineDeclarationError, pipelineDeclaredIn } from "@studio/runtime";
+import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
 import { listedEntry, listedProject, listedSeries } from "./listed.js";
 
 /** Why a unit was not made; `details` says which field, what holds the name, or what is not there. */
@@ -110,8 +110,12 @@ export function text(label: string, field: string, value: unknown, max: number, 
   return trimmed;
 }
 
-/** The pipeline.yaml to write, read as the runtime will read it: a text that would make every unit under it fail is refused. */
-export function pipelineText(value: unknown): string | undefined {
+/**
+ * The pipeline.yaml to write, read as the runtime will read it: a text that
+ * would make every unit under it fail is refused, and so is a model that is
+ * not there, or does other work than it is said for (ADR-0096).
+ */
+export async function pipelineText(value: unknown, root: string, channel?: string): Promise<string | undefined> {
   if (value === undefined || value === null) return undefined;
   const refuse = (why: string) => new UnitCreationError(`the pipeline ${why}`, "bad-input", { field: "pipeline" });
   if (typeof value !== "string") throw refuse("must be the text of a pipeline.yaml");
@@ -121,6 +125,11 @@ export function pipelineText(value: unknown): string | undefined {
     if (error instanceof PipelineDeclarationError) throw refuse(`is not one the runtime reads: ${error.message}`);
     throw error;
   }
+  const { models, problems } = modelsDeclaredIn(value, "pipeline.yaml");
+  // The models there are, loaded only for a text that names one.
+  const bad = problems.length > 0 ? problems.map(({ message }) => message)
+    : Object.keys(models).length > 0 ? (await import("@studio/agent/mcp/model-choice.mjs")).badModels(root, models, channel) : [];
+  if (bad.length > 0) throw refuse(`names models that cannot be used: ${bad.join("; ")}`);
   return `${value.trim()}\n`;
 }
 
@@ -355,7 +364,7 @@ async function makeChannel(root: string, input: UnitInput, beforeWrite?: BeforeW
   const limits = UNIT_LIMITS.channel;
   const title = text("The channel's title", "title", input.title, limits.title, true);
   const description = text("The channel's description", "description", input.description, limits.description, false);
-  const pipeline = pipelineText(input.pipeline);
+  const pipeline = await pipelineText(input.pipeline, root);
 
   const dir = channelPath(root, name);
   const holder = projectHolder(root, name);
@@ -389,7 +398,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
   const limits = UNIT_LIMITS.series;
   const title = text("The series' title", "title", input.title, limits.title, true);
   const description = text("The series' description", "description", input.description, limits.description, false);
-  const pipeline = pipelineText(input.pipeline);
+  const pipeline = await pipelineText(input.pipeline, root, channel);
 
   const listed = listedProject(root, channel);
   if (listed !== "channel") {

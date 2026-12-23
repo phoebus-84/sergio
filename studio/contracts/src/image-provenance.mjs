@@ -5,13 +5,14 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/image-provenance.schema.json" with { type: "json" };
+import { addModelSchemas } from "./model-profile.mjs";
 
 export const IMAGE_PROVENANCE_SUFFIX = ".provenance.json";
 export const IMAGE_PROVENANCE_DIR = "assets/images";
 
 const ajv = new Ajv2020({ allErrors: true, strict: false, ownProperties: true });
 addFormats(ajv);
-ajv.addSchema(schema);
+addModelSchemas(ajv).addSchema(schema);
 
 /** Problems of a picture's <sceneId>.provenance.json, as `{code, path, message}`; none when it is an ImageProvenance. */
 export function validateImageProvenance(doc) {

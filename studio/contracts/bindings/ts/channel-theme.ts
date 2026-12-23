@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Slug, ContentHash, PortableRelativePath } from "./identity";
+import type { Slug, ContentHash, PortableRelativePath } from "./identity.js";
 
 export type Color = string;
 

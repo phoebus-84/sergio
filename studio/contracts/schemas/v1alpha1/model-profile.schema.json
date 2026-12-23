@@ -976,6 +976,10 @@
           "items": {
             "$ref": "#/$defs/UnusableModel"
           }
+        },
+        "choice": {
+          "$ref": "#/$defs/ModelChoice",
+          "description": "Only when a channel or a film and a role are asked for: which model would be chosen there now."
         }
       }
     },
@@ -1003,7 +1007,26 @@
         "role": {
           "$ref": "#/$defs/RoleId",
           "description": "Only those that satisfy this kind of work."
+        },
+        "series": {
+          "type": "string",
+          "pattern": "^(_|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*)$",
+          "description": "With channel and role: the series, or the film's scene, whose choice is asked. _ for the film itself."
+        },
+        "episode": {
+          "type": "string",
+          "pattern": "^(_|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*)$",
+          "description": "With series: the episode, or the film's shot. _ for the scene, or the film, itself."
         }
+      },
+      "dependentRequired": {
+        "series": [
+          "channel",
+          "role"
+        ],
+        "episode": [
+          "series"
+        ]
       }
     },
     "Place": {
@@ -1142,6 +1165,274 @@
             "$ref": "#/$defs/RoleAsked"
           },
           "description": "Only in the list: the tools that ask for it. No declaration of a role has it."
+        }
+      }
+    },
+    "ModelRule": {
+      "type": "string",
+      "enum": [
+        "call",
+        "tool",
+        "unit",
+        "pipeline",
+        "default"
+      ],
+      "description": "Why this model, the first of these that says one. call: the call names it. tool: the tool is that model's. unit: the unit says so, or what it belongs to. pipeline: its pipeline does. default: the studio's own for that kind of work."
+    },
+    "ModelBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "rule",
+        "provider",
+        "declared"
+      ],
+      "description": "Which model did a piece of work, or is to do it, and by which rule it was chosen (ADR-0096). Kept beside what was made, and in the run's record.",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/RoleId",
+          "description": "What was asked for."
+        },
+        "rule": {
+          "$ref": "#/$defs/ModelRule"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where it is said: the call's parameter, the file by its path in the library, the pipeline's id, the tool."
+        },
+        "provider": {
+          "$ref": "#/$defs/ModelProvider"
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The profile's id. Of a model no profile declares, its provider and the name it was asked by. Absent when it is not known."
+        },
+        "declared": {
+          "type": "boolean",
+          "description": "Whether model is a profile of the list."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What is not known of it, or does not agree, and why."
+        },
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "description": "Where it ran; before it has, where it can."
+        }
+      },
+      "if": {
+        "properties": {
+          "declared": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "model": true
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "else": {
+        "properties": {
+          "note": true
+        },
+        "required": [
+          "note"
+        ]
+      }
+    },
+    "ModelRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "reason"
+      ],
+      "description": "Why no model is chosen: nothing is taken in its place.",
+      "properties": {
+        "code": {
+          "enum": [
+            "none",
+            "unreadable",
+            "not-found",
+            "does-not-fit",
+            "not-this-tool",
+            "not-here"
+          ],
+          "description": "none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule": {
+          "$ref": "#/$defs/ModelRule"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelHere": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "usable"
+      ],
+      "description": "A model that would do, and whether it can be used here now.",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "usable": {
+          "enum": [
+            true,
+            false,
+            null
+          ],
+          "description": "null: not known, as nothing was asked to find out."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ModelChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "unit",
+        "binding",
+        "refused",
+        "wouldDo",
+        "tools"
+      ],
+      "description": "For a unit and a kind of work: the model that would be chosen now and why, what else would do, and which tools follow the choice (ADR-0096).",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/RoleId"
+        },
+        "unit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "channel"
+          ],
+          "properties": {
+            "channel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "series": {
+              "type": "string",
+              "minLength": 1
+            },
+            "episode": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null when it is refused."
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usable": {
+          "enum": [
+            true,
+            false,
+            null
+          ],
+          "description": "Whether the model chosen can be used here now; null when it is not known. Absent when none is chosen."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why it cannot, or why it is not known."
+        },
+        "wouldDo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelHere"
+          },
+          "description": "The others whose types fit the work. No advice to use one: that it fits does not say that it was tried."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChoiceTool"
+          },
+          "description": "The tools that ask for this work, and what each makes of the choice."
+        }
+      }
+    },
+    "ChoiceTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "when",
+        "uses",
+        "said"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "pattern": "^pva_[a-z0-9_]+$"
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uses": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether a call of it that names no model uses the one chosen; null when that depends on what else the call says, which `said` names: it is refused otherwise."
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What it does with the choice, in a sentence."
         }
       }
     }

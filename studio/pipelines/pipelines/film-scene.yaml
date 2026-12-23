@@ -2,7 +2,7 @@
 # A person approves the direction and the cut. film-scene-auto asks nobody.
 pipeline:
   id: film-scene
-  version: "1.0.0"
+  version: "1.1.0"
   description: "One scene of a film: its direction, its shots, its dialogue and sound, its cut and its render. A person approves the direction and the cut."
   capabilities:
     - id: video.compose
@@ -48,6 +48,7 @@ pipeline:
       name: "Scene Sound"
       type: editorial
       description: "The scene's dialogue, recorded or synthesised and checked against its lines; its effects and its ambience, recorded, licensed or generated."
+      asks: [speech-from-text, speech-like-a-transcribed-sample, music-from-words]
       inputs:
         - contract: scene-direction.md
           version: "1.0.0"

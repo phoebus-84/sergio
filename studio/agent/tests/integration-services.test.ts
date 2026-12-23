@@ -69,6 +69,23 @@ const unitCall = (params: Record<string, unknown> = { channel: CHANNEL, series: 
   callFor(integration, tool, params, { toolCallId: "c", signal: undefined, onUpdate: undefined }, root).call as UnitToolCall;
 const request = { capability: "video.generate", provider: "fal", model: "some/model@v1", purpose: "clip a", estimate: { amount: 0.075, currency: "USD" } };
 
+describe("services.models", () => {
+  const asks = { "from a picture": { role: "clip-from-first-frame", files: { imagePath: "first-frame" } } };
+  const own = (model: string, when = "from a picture") => unitCall(undefined, { ...paidTool, modelRoles: { asks } } as typeof paidTool).services.models.own(when, model);
+
+  it("says, for a tool's record, the work asked, the model, and that the tool is that model's, whatever the unit chose", () => {
+    writeFileSync(join(root, CHANNEL, "pipeline.yaml"), "models:\n  clip-from-first-frame: comfyui:wan22-ti2v-5b\n");
+    expect(own("fal:wan/v2.2-a14b/image-to-video/turbo@v1")).toEqual({
+      role: "clip-from-first-frame", rule: "tool", from: "pva_paid", provider: "fal", model: "fal:wan/v2.2-a14b/image-to-video/turbo@v1", declared: true, where: ["cloud"],
+    });
+  });
+  it("refuses a time the tool does not say it asks, a model nobody declares, and one of other work", () => {
+    expect(() => own("fal:wan/v2.2-a14b/image-to-video/turbo@v1", "from nothing")).toThrow(/does not say that it asks a model "from nothing"/);
+    expect(() => own("fal:nobody/declares-it@v1")).toThrow(/there is no such model/);
+    expect(() => own("fal:fal-ai/flux/dev@v1")).toThrow(/it does other work/);
+  });
+});
+
 describe("services.money", () => {
   it("reserves on the unit's ledger before perform, and settles at the cost the provider reports, in the ledger's micros", async () => {
     budget(1_000_000);

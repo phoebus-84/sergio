@@ -25,6 +25,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
+import { nameable } from "@studio/contracts/src/nameable.mjs";
+import { lineOf, onLine, whyNotYaml } from "./yaml-text.js";
 import { channelPath, episodePath, seriesPath, unitLevel } from "@studio/contracts/src/layout.mjs";
 
 export interface DeclaredPipeline {
@@ -46,12 +48,6 @@ export class PipelineDeclarationError extends Error {
 }
 
 const PIPELINE_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-/** A value as an error names it: briefly, since it may be a whole manifest. */
-function brief(value: unknown): string {
-  const text = JSON.stringify(value) ?? String(value);
-  return text.length > 60 ? `${text.slice(0, 57)}...` : text;
-}
 
 /** The pipeline an episode runs when nothing declares one. */
 export const DEFAULT_EPISODE_PIPELINE = "narrated-illustrated-video";
@@ -111,7 +107,7 @@ export function pipelineDeclaredIn(raw: string, key: string, file: string): stri
   try {
     doc = loadYaml(raw);
   } catch (e) {
-    throw new PipelineDeclarationError("bad-declaration", `${file} does not parse: ${e instanceof Error ? e.message : String(e)}`, file);
+    throw new PipelineDeclarationError("bad-declaration", `${file} does not parse: ${whyNotYaml(e)}`, file);
   }
   if (doc === null || doc === undefined) return null;
   if (typeof doc !== "object" || Array.isArray(doc)) {
@@ -123,7 +119,9 @@ export function pipelineDeclaredIn(raw: string, key: string, file: string): stri
   // from the library too: the episode runs it, by its id.
   const name = typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>).id : value;
   if (typeof name !== "string" || !PIPELINE_ID.test(name)) {
-    throw new PipelineDeclarationError("bad-name", `${file} declares ${key === "pipeline" ? "pipeline" : `${key}' pipeline`} ${brief(name)}, which is not a pipeline id`, file);
+    throw new PipelineDeclarationError("bad-name", nameable(name)
+      ? `${file} declares ${key === "pipeline" ? "pipeline" : `${key}' pipeline`} "${String(name)}", which is not a pipeline id`
+      : `${file} declares ${key === "pipeline" ? "pipeline" : `${key}' pipeline`}${onLine(lineOf(raw, [key]))} by what is not a pipeline id`, file);
   }
   return name;
 }

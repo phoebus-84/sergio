@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, forcedAlignment } from "@av/elevenlabs";
+import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences, type RawWord } from "./speech-align.js";
@@ -48,6 +49,8 @@ export interface SynthesisRecord {
   wavSha256: string;
   /** The words the provider timed, in seconds of that audio. */
   words?: RawWord[];
+  /** The model that spoke and why it (ADR-0096); none in a record made before. */
+  binding?: unknown;
 }
 
 /** The synthesis record of this audio, by the audio's hash; null when no speech tool here made it. */
@@ -84,6 +87,8 @@ export interface AlignTakeOptions {
   language?: string;
   /** The local voice worker; required for qwen-local. */
   workerUrl?: string;
+  /** Which model was chosen to align and why, for the timing's record, given the name the aligner answers with (ADR-0096). */
+  binding?: (model: string) => ModelBinding;
   elevenlabs?: {
     apiKey: string;
     baseUrl?: string;
@@ -242,7 +247,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     ...(take.spokenText ? { spokenText: take.spokenText } : {}),
     language,
     // A synthesis is named by what spoke: its timestamps are that model's, placed against the text it was given.
-    alignment: { provider: fromSynthesis ? fromSynthesis.provider : provider === "derived" ? "audio-edit" : provider, model: aligned.model, method: provider === "derived" ? "derived" : "forced", createdAt: new Date().toISOString() },
+    alignment: { provider: fromSynthesis ? fromSynthesis.provider : provider === "derived" ? "audio-edit" : provider, model: aligned.model, method: provider === "derived" ? "derived" : "forced", ...(options.binding && !fromSynthesis && provider !== "derived" ? { binding: options.binding(aligned.model) } : {}), createdAt: new Date().toISOString() },
     words: timed,
     speech: measured.speech,
     energy,

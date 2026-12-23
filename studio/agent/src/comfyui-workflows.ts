@@ -36,14 +36,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import {
-  BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, listWorkflows, probeWorkflow, requiredModels, runWorkflow, serverInfo,
-  withDefaults,
+  BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, probeWorkflow, requiredModels, runWorkflow, serverInfo,
   type DeclaredWorkflow, type InputDeclaration, type NodeInfoCache, type WorkflowEntry, type WorkflowFile, type WorkflowProbe, type WorkflowRun,
 } from "@av/comfyui";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import {
-  comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
+  comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
+import { COMFYUI_CONFIG_RELATIVE, LIBRARY_WORKFLOWS_RELATIVE, PROJECT_WORKFLOWS_RELATIVE, comfyUiWorkflows, posix, workflowDefaults, workflowFolders, type WorkflowReading } from "./comfyui-library.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
 import { answeringFor, owe } from "./paid-work.js";
 import { readCheckedFile } from "./trust-guards.js";
@@ -54,13 +54,11 @@ import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
 import type { ToolRoles } from "./tool-roles.js";
 
+export { LIBRARY_WORKFLOWS_RELATIVE, PROJECT_WORKFLOWS_RELATIVE, comfyUiWorkflows, workflowDefaults, workflowFolders, type WorkflowReading };
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
-/** Under the library's .render/: the operator's workflows. */
-export const LIBRARY_WORKFLOWS_RELATIVE = join(".render", "comfyui", "workflows");
-/** Under a channel or a film: its own workflows. */
-export const PROJECT_WORKFLOWS_RELATIVE = join("comfyui", "workflows");
 export const RECEIPT_SUFFIX = ".comfyui.json";
 /** How long a workflow may take, queue included, unless comfyui.json says (workflowTimeoutSeconds). */
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 1800;
@@ -78,6 +76,7 @@ export const COMFYUI_RUN_ROLES: ToolRoles = {
     "with a workflow of kind music": { role: "music-from-words" },
   },
   besides: { inputs: "the workflow's inputs, files among them, by the names it gives them", folder: "where the outputs go" },
+  picks: { how: "call", by: "workflow" },
 };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -88,58 +87,6 @@ export function defaultFolder(workflow: DeclaredWorkflow, role: string): string 
   if (role === "image") return "assets/images";
   if (role === "video") return "assets/video/comfyui";
   return "assets/audio";
-}
-
-const posix = (p: string) => p.split("\\").join("/");
-
-/** The folders a library and a channel or film add to the built-in workflows, in order. */
-export function workflowFolders(libraryRoot: string, project?: string): { dir: string; origin: string }[] {
-  return [
-    { dir: join(libraryRoot, LIBRARY_WORKFLOWS_RELATIVE), origin: "library" },
-    ...(project ? [{ dir: join(libraryRoot, project, PROJECT_WORKFLOWS_RELATIVE), origin: project }] : []),
-  ];
-}
-
-/** The library's defaults for its server, by workflow: comfyui.json's workflowDefaults. */
-export function workflowDefaults(libraryRoot: string): Record<string, Record<string, unknown>> {
-  let config: Record<string, unknown>;
-  try {
-    config = comfyUiConfig(libraryRoot) as Record<string, unknown>;
-  } catch {
-    return {}; // the file's own error is reported where the server is needed
-  }
-  const value = config.workflowDefaults;
-  if (value === undefined) return {};
-  const where = `${posix(COMFYUI_CONFIG_RELATIVE)}: workflowDefaults`;
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where} is { "<workflow>": { "<input>": value } }`);
-  for (const [name, inputs] of Object.entries(value)) {
-    if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) throw new Error(`${where}.${name} is { "<input>": value }`);
-  }
-  return value as Record<string, Record<string, unknown>>;
-}
-
-export interface WorkflowReading {
-  /** The library's defaults for its server; read from comfyui.json when not given. */
-  defaults?: Record<string, Record<string, unknown>>;
-  /** Do not read a file a link places outside the library: its entry says so. */
-  insideOnly?: boolean;
-}
-
-/** Every workflow the library and the channel or film have, with the library's defaults for its server applied. */
-export function comfyUiWorkflows(libraryRoot: string, project?: string, reading: WorkflowReading = {}): WorkflowEntry[] {
-  if (project !== undefined && (!/^[a-z0-9][a-z0-9._-]*$/i.test(project) || project.includes(".."))) throw new Error(`"${project}" is not a slug`);
-  const defaults = reading.defaults ?? workflowDefaults(libraryRoot);
-  const folders = workflowFolders(libraryRoot, project).map((folder) => (reading.insideOnly ? { ...folder, within: libraryRoot } : folder));
-  return listWorkflows(folders).map((entry) => {
-    const own = defaults[entry.name];
-    if (!entry.workflow || !own) return entry;
-    try {
-      return { ...entry, workflow: withDefaults(entry.workflow, own), defaulted: Object.keys(own) };
-    } catch (e) {
-      const { workflow: _unusable, ...rest } = entry;
-      return { ...rest, problems: [...entry.problems, { level: "error" as const, message: `${posix(COMFYUI_CONFIG_RELATIVE)} workflowDefaults: ${e instanceof Error ? e.message : String(e)}` }] };
-    }
-  });
 }
 
 /** Where a workflow's file is, as a receipt names it: relative to the library, or built-in:<name>. */
@@ -416,6 +363,22 @@ export function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: Ran
   });
 }
 
+/**
+ * The kind of work a run is, by its workflow's kind and what it was given,
+ * and the workflow as the model the call named for it. One whose inputs are
+ * not that work's runs all the same, as it always did, and the record says
+ * what does not agree. Null for a kind of workflow that no kind of work is.
+ */
+function workflowBinding(r: RunRequest, workflow: DeclaredWorkflow, files: PreparedRun["files"], where: "own-server" | "rented"): ModelBinding | null {
+  const model = `comfyui:${r.workflow}`;
+  const { asks } = COMFYUI_RUN_ROLES;
+  const framed = workflow.kind === "video" && Object.keys(files).some((input) => workflow.inputs[input]?.type === "image");
+  const role = asks[`with a workflow of kind ${workflow.kind}${framed ? ", and a first frame" : ""}`]?.role;
+  if (!role) return null;
+  const { binding } = modelFor(r.libraryRoot, { role, unit: { channel: r.ws.channel }, call: { from: "workflow", model, asItIs: true } });
+  return ranOn(binding, where);
+}
+
 async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
   const { request: r, entry, workflow, files, folders } = prepared;
   const written: RunResult["files"] = [];
@@ -425,8 +388,10 @@ async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn):
     return { output, path };
   });
   const createdAt = new Date().toISOString();
+  const binding = workflowBinding(r, workflow, files, on.rented ? "rented" : "own-server");
   const common = {
     provider: COMFYUI_WORKFLOW_PROVIDER,
+    ...(binding ? { binding } : {}),
     workflow: {
       name: entry.name, kind: workflow.kind, origin: entry.origin, file: whereFrom(r.libraryRoot, entry), sha256: entry.sha256,
       graphSha256: sha256(JSON.stringify(run.prompt)), verifiedOn: workflow.verifiedOn ?? null,

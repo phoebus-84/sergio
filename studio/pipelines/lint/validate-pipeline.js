@@ -21,13 +21,23 @@
  *      - Orphan / unresolvable prior-stage sources
  *      - Circular dependencies (AP-015)
  *      - Invalid depends_on references
+ *      - Roles a stage asks and models a pipeline says (ADR-0096): a kind of
+ *        work there is, asked for where a model does the stage's work, and no
+ *        model named in a stage's words
+ *
+ * With the built-in folder, model-defaults.json beside it is checked too: the
+ * studio's model for each kind of work. That each model is there and does the
+ * work is held where the models are (tools/check-model-choices.mjs).
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import yaml from 'js-yaml';
+import { MODEL_ROLES, modelRole } from '@studio/contracts/src/model-roles.mjs';
+import { modelsIn } from '@studio/contracts/src/model-choice.mjs';
+import MODEL_NAMES from './model-names.json' with { type: 'json' };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -139,6 +149,7 @@ function validatePass2(filePath) {
   diags = diags.concat(checkOrphanContracts(stages, file));
   diags = diags.concat(checkCircularDeps(stages, file));
   diags = diags.concat(checkDependsOnValidity(stages, pipeline, file));
+  diags = diags.concat(checkModels(pipeline, stages, file));
   return diags;
 }
 
@@ -307,6 +318,45 @@ function checkDependsOnValidity(stages, pipeline, file) {
   return diags;
 }
 
+/** Capabilities a model may do, by the kinds of work that refine them. */
+const MODEL_CAPABILITIES = new Set(MODEL_ROLES.map((role) => role.capability));
+const MODEL_NAME = new RegExp([...MODEL_NAMES.names, ...MODEL_NAMES.others, ...MODEL_NAMES.shapes, '\\bh3\\b'].join('|'), 'i');
+
+function checkModels(pipeline, stages, file) {
+  const diags = [];
+  for (const { role, message } of modelsIn(pipeline).problems) {
+    diags.push(error(role !== null && !modelRole(role) ? 'unknown-role' : 'bad-model', `Pipeline ${message}`, file));
+  }
+  for (const stage of stages) {
+    const asks = Array.isArray(stage.asks) ? stage.asks : [];
+    for (const role of asks) {
+      if (!modelRole(role)) diags.push(error('unknown-role', `Stage "${stage.id}" asks "${role}", which is no kind of work: ${MODEL_ROLES.map((r) => r.id).join(', ')}`, file));
+    }
+    if (stage.capability && MODEL_CAPABILITIES.has(stage.capability) && !asks.some((role) => modelRole(role)?.capability === stage.capability)) {
+      diags.push(error('stage-asks-no-role',
+        `Stage "${stage.id}" needs ${stage.capability}, which a model does, and asks no kind of work of it: say one in asks (${MODEL_ROLES.filter((r) => r.capability === stage.capability).map((r) => r.id).join(', ')})`, file));
+    }
+  }
+  for (const [what, text] of [['Pipeline', pipeline.description], ...stages.flatMap((s) => [[`Stage "${s.id}"`, s.name], [`Stage "${s.id}"`, s.description]])]) {
+    const named = typeof text === 'string' ? MODEL_NAME.exec(text) : null;
+    if (named) diags.push(error('names-a-model', `${what} names a model ("${named[0]}"): say the kind of work in asks, and the model, when this pipeline has one of its own, in models`, file));
+  }
+  return diags;
+}
+
+/** The studio's model for each kind of work: every kind is there, with an id or null. */
+export function checkDefaults(file) {
+  let doc;
+  try { doc = JSON.parse(readFileSync(file, 'utf-8')); }
+  catch (e) { return [error('file-read', `Cannot read the default models: ${e.message}`, file)]; }
+  const { problems } = modelsIn({ models: Object.fromEntries(Object.entries(doc).filter(([, id]) => id !== null)) });
+  return [
+    ...problems.map(({ message }) => error('bad-model', message, file)),
+    ...Object.keys(doc).filter((role) => doc[role] === null && !modelRole(role)).map((role) => error('unknown-role', `"${role}" is no kind of work`, file)),
+    ...MODEL_ROLES.filter(({ id }) => !Object.hasOwn(doc, id)).map(({ id }) => error('missing-default', `No default is said for ${id}: a model's id, or null where nothing is chosen until somebody does`, file)),
+  ];
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 function lintPipeline(filePath) {
@@ -349,6 +399,10 @@ function main() {
   for (const filePath of expandInputs(args)) {
     const diags = lintPipeline(filePath);
     allDiags = allDiags.concat(diags);
+  }
+  for (const input of args) {
+    const defaults = join(resolve(input), '..', 'model-defaults.json');
+    if (existsSync(resolve(input)) && statSync(resolve(input)).isDirectory() && existsSync(defaults)) allDiags = allDiags.concat(checkDefaults(defaults));
   }
 
   if (allDiags.length === 0) {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +39,18 @@ async function tool(params: Record<string, unknown>) {
 }
 
 describe("pva_register_take", () => {
+  it("keeps how the model that spoke was chosen, when the synthesis record says it, and is as it was when it does not", async () => {
+    const binding = { role: "speech-from-text", rule: "unit", from: "a-channel/pipeline.yaml", provider: "elevenlabs", model: "elevenlabs:text-to-speech", declared: true, where: ["cloud"] };
+    const receipt = (name: string, more: object) => writeFileSync(join(dir(), "artifacts", "narration", `${name}.synthesis.json`), JSON.stringify({
+      provider: "elevenlabs", wavSha256: createHash("sha256").update(readFileSync(join(dir(), "artifacts", "narration", `${name}.wav`))).digest("hex"), ...more,
+    }));
+    receipt("titolo", { binding });
+    receipt("recita", { binding: { rule: "luck" } });
+    for (const take of ["titolo", "recita"]) expect((await tool({ take, audio: `artifacts/narration/${take}.wav`, text: "A line.", language: "en", provider: "elevenlabs" })).isError).toBeUndefined();
+    const { takes } = JSON.parse(readFileSync(join(dir(), "artifacts", "narration", "takes.json"), "utf-8"));
+    expect(takes.map((take: { voice: unknown }) => take.voice)).toEqual([{ provider: "elevenlabs", binding }, { provider: "elevenlabs" }]);
+  });
+
   it("registers the short's two takes in its recital unit", async () => {
     const first = await tool({ take: "titolo", audio: "artifacts/narration/titolo.wav", text: "Il lampo, di Giovanni Pascoli.", language: "it", provider: "qwen3-tts-local", voiceId: "Serena", unit: "recital" });
     expect(first.isError).toBeUndefined();

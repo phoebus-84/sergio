@@ -15,7 +15,7 @@ import type { Integration } from "@av/integration";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
-import { noteToolNames, registerIntegrations } from "../src/integration-host.js";
+import { libraryRootNow, noteToolNames, registerIntegrations } from "../src/integration-host.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
@@ -50,7 +50,10 @@ import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { registerFaceTools } from "../src/face-tools.js";
 import { registerLocationTools } from "../src/location-tools.js";
 import { registerSkillTools } from "../src/skill-tools.js";
-import { noteDefinitions, registerCostTools } from "../src/cost-tools.js";
+import { ESTIMATE_COST_TOOL, noteDefinitions, registerCostTools } from "../src/cost-tools.js";
+import { passedOver } from "../src/model-choice.js";
+import { sayingPassedOver } from "../src/models-asked.js";
+import { TOOL_ROLES } from "../src/tool-roles.js";
 import { registerIssueTools } from "../src/issue-report.js";
 import { registerProducerGuard } from "../src/producer-guard.js";
 import { registerSlashCommands } from "../src/slash-commands.js";
@@ -150,7 +153,10 @@ export default function (api: ExtensionAPI): void {
   // And the names of its unit are held before the tool is asked (ADR-0097).
   // Then, its names being a unit's, no tool is given a picture kept as a reference only (ADR-0095):
   // the last around a tool is the first asked, so a name that leads out is refused before any file is looked for by it.
-  const pi = refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name)));
+  // Within them all, one that asks a model says what its unit's files hold of it that is passed over (ADR-0096):
+  // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
+  const pi = sayingPassedOver(refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name))),
+    { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);
   const diagnostics = buildDiagnostics();

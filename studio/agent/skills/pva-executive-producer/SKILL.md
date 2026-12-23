@@ -103,6 +103,15 @@ commands become available through the agent.
   holds the seed, where the model takes one, which keeps the composition near: drop it for another
   take. The person may have
   corrected the prompt themselves and generated again: the record is what is true now, not what you sent.
+- `pva_list_models { role, channel, series, episode }` — **Which model does a kind of work
+  here, and why.** A tool asks for a kind of work (`still-from-prompt`, `speech-from-text`,
+  `clip-from-first-frame`…), and who does it is written down: in the unit's `pipeline.yaml`
+  under `models`, in its pipeline, or as the studio's default. So leave `provider`, `model`
+  and `engine` out of a call unless the person names one for it: naming one goes over what
+  they chose. When a tool refuses the choice, say why and what would do, and let them
+  choose; never name another yourself to get past it. The clip tools are each one model's
+  own and do not follow the choice: before a clip, ask for its kind of work, and when the
+  unit has chosen a model, call the tool of that model.
 - `pva_estimate_cost` — What a call of another tool would reserve on the ledger, before making it
   (`tool`, `params`). It spends nothing. Say the figure when you ask the person to approve a paid call.
 - `pva_generate_wan_video` — Animate one episode image with Wan 2.2 A14B turbo on fal ($0.10/clip at 720p,
@@ -110,8 +119,8 @@ commands become available through the agent.
   `pva_generate_minimax_h3_video` (~$0.65/clip) for loops and small moving details; keep H3 for
   performances, references and long shots.
 
-- `pva_generate_avatar_speech` — A photo + 5–60 s audio to a talking video through
-  MiniMax H3 Max lip-sync. Check `pva_budget_status` first; prices and duration
+- `pva_generate_avatar_speech` — A photo + 5–60 s audio to a talking video
+  (`picture-that-speaks`). Check `pva_budget_status` first; prices and duration
   surcharge are in the tool description. `imageSource` selects a shared channel
   source; `imagePath` is relative to it, while `audioPath` stays episode-relative.
   Writes `assets/video/<shotId>.mp4` and a provenance sidecar. A new spoken line
@@ -119,7 +128,8 @@ commands become available through the agent.
   person say words they did not say: it requires `likenessConsentPath`, a consent
   record the operator wrote for that photograph, bound to it by `image_sha256`. Never
   create or confirm that consent on the operator's behalf: without one, stop and ask.
-- `pva_synthesize_speech` — Local Qwen by default (MLX or Torch). Only when the
+- `pva_synthesize_speech` — Leave `provider` out: who speaks is whom the unit chose for
+  that kind of speech, else the local voice worker. Only when the
   operator asks for ComfyUI, use `provider: "comfyui-qwen"` (free;
   `pva_capability_status` says whether it answers): `voice` is a speaker or
   `saved:<name>`, or `referenceAudioPath` (+ `referenceText`, the exact words)
@@ -209,10 +219,10 @@ channel, a series or a film, not to an episode, and is the same next week:
   a form in any medium, and a form's files recorded as a release that is never edited.
 - `pva_cast` — who plays what in a series or a film, pinned to the release each wears;
   with `asks`, a script checked against what the cast can do.
-- `pva_generate_model` — a 3D model from one picture (Tripo H3.1 on fal, paid per
+- `pva_generate_model` — a 3D model from one picture (`model-from-picture`, paid per
   model, on the episode's budget): a character's model or a prop in the round, with no
   skeleton. Approve the picture before paying for the model.
-- `pva_rig_model` — a skeleton and weights for a 3D model (Hyper3D or Meshy on fal,
+- `pva_rig_model` — a skeleton and weights for a 3D model (`rig-for-a-model`,
   paid per rig), examined before it answers: a rig that fails the exam is not released.
 - `pva_rig_sheet` — a rig posed and looked at (Blender, local, free): seven known poses
   from three sides on one sheet, its clips over six moments, and how far each pulled
@@ -221,7 +231,7 @@ channel, a series or a film, not to an episode, and is the same next week:
   name up to ten by id in `clips` on `pva_rig_model`.
 - `pva_retarget_clip` — a motion carried from another skeleton to a rig's own (Blender,
   local, free): a clip made for another rig, a motion from a library.
-- `pva_generate_motion` — a person's motion from one sentence (Hunyuan Motion on fal,
+- `pva_generate_motion` — a person's motion from one sentence (`motion-from-words`,
   paid per motion), carried to the rig. Play it on the sheet before it is used.
 - `pva_release_model` — a model or a rig of an episode released as a character's form in
   one step (local, free): stood facing +z with its feet on the ground at the height you

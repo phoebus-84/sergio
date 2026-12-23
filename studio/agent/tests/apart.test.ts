@@ -195,6 +195,27 @@ describe("what else is said of a tool that runs apart", () => {
     expect(seen.map((tool) => [tool.name, tool.apart])).toEqual(["pva_one", "pva_two"].map((name) => [name, { ...apart, keys: ["FAL_KEY"] }]));
   }, 120_000);
 
+  it("says of its models what the unit's file holds and nobody follows, as in this process, and holds no money for it (ADR-0096)", async () => {
+    const { ref, at } = unit();
+    writeFileSync(join(library, ref.channel, "pipeline.yaml"), "models:\n  still-prompt: codex:gpt\n");
+    const over = /⚠️ u\d+\/pipeline\.yaml: models \(line 2\): there is no kind of work "still-prompt": it is one of .*\nThis call uses fal:[^ ]+ for still-from-prompt: the studio's default/s;
+    const all = async (here: boolean) => {
+      await open({ here });
+      const { told, ended } = run(ref, "asks");
+      const answer = await ended;
+      const updates = told.updates.map((update) => (update as { text: string }).text).join("\n");
+      for (const words of [wordsOf(answer), updates]) expect(words).toMatch(over);
+      await tools!.close();
+      return [wordsOf(answer), updates];
+    };
+    expect(await all(false)).toEqual(await all(true));
+    await open();
+    const refused = await run(ref, "asks", { text: "pays" }).ended;
+    expect([refused.isError, wordsOf(refused)]).toEqual([true, expect.stringMatching(/a tool that runs in a process of its own cannot pay/)]);
+    expect(wordsOf(refused)).toMatch(over);
+    expect(journal(at)).toEqual([]);
+  }, 60_000);
+
   it("cannot pay, however its code asks: what it would reserve is refused, and nothing is on the ledger", async () => {
     await open();
     const { ref, at } = unit();

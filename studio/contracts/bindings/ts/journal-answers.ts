@@ -4,9 +4,9 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { UnitKey, UnitLevel } from "./agent-session";
-import type { JournalEvent } from "./journal-event";
-import type { GatewayError } from "./gateway-error";
+import type { UnitKey, UnitLevel } from "./agent-session.js";
+import type { JournalEvent } from "./journal-event.js";
+import type { GatewayError } from "./gateway-error.js";
 
 export type EventId = string;
 

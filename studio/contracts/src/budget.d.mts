@@ -3,6 +3,7 @@
 // gateway, Pi's tools — get the same contract it relies on at runtime.
 
 import type { JournalActor, JournalEvent } from "./journal.mjs";
+import type { ModelBinding } from "../bindings/ts/model-profile.ts";
 
 /** Money as the contracts count it: integer millionths of an ISO currency. */
 export interface Money {
@@ -128,6 +129,9 @@ export declare function deriveBudget(
 ): BudgetState;
 export declare function readBudget(episodeDir: string, opts?: { envelope?: BudgetEnvelope | null }): Promise<BudgetState>;
 
+/** A spend's ModelBinding: the model chosen for the call, and why it (ADR-0096). */
+type Bound = ModelBinding | Readonly<Record<string, unknown>>;
+
 export interface ReserveInput {
   episode: EpisodeRef;
   actor?: JournalActor;
@@ -146,6 +150,11 @@ export interface ReserveInput {
   detail?: Record<string, unknown>;
 }
 
+/** withSpend's: a reservation, and the model it is for, which the line that closes it says. */
+export interface SpendInput extends ReserveInput {
+  binding?: Bound | undefined;
+}
+
 interface CloseInput {
   episode: EpisodeRef;
   actor?: JournalActor;
@@ -153,6 +162,8 @@ interface CloseInput {
   correlationId?: string;
   reserveId: string;
   now?: () => number;
+  /** The model the call was for, and why it: said by the line, whether the call worked or not. */
+  binding?: Bound | undefined;
 }
 
 /** What the line of a spend says of undoing what it paid for (ADR-0088). */
@@ -183,7 +194,7 @@ export interface SpendCall {
 
 export declare function withSpend<T>(
   episodeDir: string,
-  reservation: ReserveInput,
+  reservation: SpendInput,
   perform: (call: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string; detail?: Record<string, unknown> }>,
   opts?: { onLedgerError?: (error: Error) => void },
 ): Promise<T>;
