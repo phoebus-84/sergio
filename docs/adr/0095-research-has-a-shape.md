@@ -129,6 +129,13 @@ model, not a guard. A gateway that should have neither names its own list.
   file they would take 6.7 s.
 - A Blender scene, a rented job and FFmpeg run by hand are not looked into. What they make is
   a new file.
-- A channel's and a series' own files have no journal, so a record there keeps its earlier
-  versions and has no line in a history. An episode's and every level of a film's has both.
 - A voice given a text with a citation in it reads it: the skills keep them out of spoken words.
+
+**Not there yet:**
+
+- **A record kept at a channel's or a series' own level is in no history.** Those folders are no
+  unit and have no journal, so what a record replaced is kept in `.revisions/` and can be put back
+  by its level's file routes, while the History of the application says nothing of it. An episode's
+  record, and one at any level of a film, has its line and its undo.
+- **An episode or a shot cannot name, as guidance, a still kept at a level above it**: a picture
+  tool reads files of its own unit. It is kept at the level that uses it.
