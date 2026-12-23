@@ -170,7 +170,7 @@ function planCodex(model: string, binding: ModelBinding, choice: ImageChoice): I
 function namedByCall(libraryRoot: string, { role, unit }: ModelAsk, choice: ImageChoice): CallModel | undefined {
   if (choice.provider === undefined && choice.model === undefined) return undefined;
   const bare: ImageProvider = { kind: "fal", model: DEFAULT_FAL_MODEL };
-  const chosen = choice.provider !== undefined && choice.model !== undefined ? undefined : saidFor(role, unit ? { libraryRoot, ...unit } : undefined)[0];
+  const chosen = choice.provider !== undefined && choice.model !== undefined ? undefined : saidFor(role, unit ? { libraryRoot, ...unit } : undefined).choices[0];
   const unread = chosen?.problem !== undefined;
   const kind = chosen?.model?.startsWith("codex:") ? "codex" as const : "fal" as const;
   // A file that cannot be read may say this provider's model. Only fal's names have an owner, so one that has is told without it.

@@ -57,7 +57,7 @@ function said({ picks = { how: "own" } }: ToolRoles, model: Model | null): { use
 /** For a unit and a kind of work: the model that would be chosen now and why, what else would do, and which tools follow it. */
 export async function modelChoice(libraryRoot: string, unit: ModelUnit, role: string): Promise<ModelChoice> {
   const { models, unusable } = gatherModels(libraryRoot, { channel: unit.channel });
-  const { binding = null, profile, refused = null } = chooseModel({ role, choices: saidFor(role, { libraryRoot, ...unit }), models, unusable });
+  const { binding = null, profile, refused = null } = chooseModel({ role, ...saidFor(role, { libraryRoot, ...unit }), models, unusable });
   const here = await hereNow(libraryRoot);
   const chosen: Model | null = binding ? profile ?? WORKERS.find((w) => w.id === (binding.model ?? "local:worker")) ?? null : null;
   const at: Here | null = binding ? here(chosen ?? ({ provider: binding.provider } as Model)) : null;

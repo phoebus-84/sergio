@@ -227,6 +227,13 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect([made.failed, made.sent, made.reserved], made.said).toEqual([true, [], []]);
     expect(made.said).toContain("pipelines/ours.yaml");
   });
+  it("a pipeline that is not there, or is no pipeline's name, leaves the default, and the record says it", async () => {
+    for (const [name, file] of [["an unknown pipeline", "pipeline: gone\n"], ["a bad pipeline name", "pipeline: Not An Id\n"]]) {
+      const made = await make(name!, ASKS["a picture"]!, { [CHANNEL]: file! });
+      expect(made.failed, made.said).toBe(false);
+      expect(bindingsIn(made.dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, declared: true, note: expect.stringMatching(/gone|Not An Id/) });
+    }
+  });
   it("a role said well beside one misspelt still counts; the one it may be is refused", async () => {
     const file = says({ "still-from-promt": flux, "speech-from-text": "elevenlabs:text-to-speech" });
     expect((await make("a line beside a misspelling", but("a line by ElevenLabs", { provider: undefined }), { [CHANNEL]: file })).failed).toBe(false);

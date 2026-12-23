@@ -14,7 +14,7 @@ const put = (path: string, body: string, at = root) => { mkdirSync(dirname(join(
 const models = (said: Record<string, string>) => `models:\n${Object.entries(said).map(([role, id]) => `  ${role}: ${id}\n`).join("")}`;
 /** Where a role's model is said, nearest first: the rule, the place and the id. */
 const said = (unit: { channel: string; series?: string; episode?: string }, role = PICTURE) =>
-  modelsSaidFor(root, unit, role, { builtin }).map((s) => [s.rule, s.from, "model" in s ? s.model : s.problem]);
+  modelsSaidFor(root, unit, role, { builtin }).said.map((s) => [s.rule, s.from, "model" in s ? s.model : s.problem]);
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "said-models-"));
@@ -64,15 +64,28 @@ describe("what a library says of a unit's models", () => {
     expect(said(EPISODE)).toEqual([["pipeline", "ours", "fal:ours@v1"], ["pipeline", "narrated-illustrated-video", "fal:base@v1"]]);
     expect(said(EPISODE, SPEECH)).toEqual([["pipeline", "narrated-illustrated-video", "local:worker"]]);
     // A run may be of another pipeline than the library declares for the unit.
-    expect(modelsSaidFor(root, EPISODE, PICTURE, { builtin, pipeline: "narrated-illustrated-video" }).map((s) => s.model)).toEqual(["fal:base@v1"]);
-    // A pipeline that is not there says nothing: its stages fail, saying it, and no picture is stopped for it.
+    expect(modelsSaidFor(root, EPISODE, PICTURE, { builtin, pipeline: "narrated-illustrated-video" }).said.map((s) => s.model)).toEqual(["fal:base@v1"]);
+  });
+
+  it("stops nothing for a pipeline that is not there, or a name that is none, and says it", () => {
+    const note = (unit = EPISODE) => modelsSaidFor(root, unit, PICTURE, { builtin }).note;
+    put("narrated-illustrated-video.yaml", "pipeline:\n  id: narrated-illustrated-video\n  stages: []\n", builtin);
+    expect(note()).toBeUndefined();
     put("tides/pipeline.yaml", "pipeline: gone\n");
-    expect(said(EPISODE)).toEqual([]);
+    expect([said(EPISODE), note()]).toEqual([[], expect.stringMatching(/there is no pipeline "gone"/)]);
+    put("tides/pipeline.yaml", "pipeline: Not An Id\n");
+    expect([said(EPISODE), note()]).toEqual([[], expect.stringMatching(/^tides\/pipeline\.yaml declares pipeline "Not An Id", which is not a pipeline id/)]);
+    // The one it extends may be the one that is not there.
+    put("tides/pipelines/ours.yaml", "pipeline:\n  id: ours\n  extends: { pipeline: gone }\n  stages: []\n");
+    put("tides/pipeline.yaml", "pipeline: ours\n");
+    expect(note()).toMatch(/there is no pipeline "gone", which ours extends/);
+    put("tides/pipeline.yaml", `pipeline: gone\n${models({ [PICTURE]: "fal:own@v1" })}`);
+    expect(note()).toBeUndefined();
   });
 
   it("takes what a series or a channel says under an older key, where the same file says no model for it", () => {
     const older = (doc: Record<string, unknown>, from: string) => (typeof doc.old === "string" ? { rule: "unit" as const, from: `${from} (old)`, model: doc.old } : null);
-    const ids = () => modelsSaidFor(root, EPISODE, PICTURE, { builtin, older }).map((s) => s.model);
+    const ids = () => modelsSaidFor(root, EPISODE, PICTURE, { builtin, older }).said.map((s) => s.model);
     put("tides/pipeline.yaml", `old: fal:old-far@v1\n${models({ [PICTURE]: "fal:far@v1" })}`);
     put("tides/series/basics/episodes/one/pipeline.yaml", "old: fal:never-read@v1\n");
     expect(ids()).toEqual(["fal:far@v1"]);

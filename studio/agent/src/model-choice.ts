@@ -56,13 +56,13 @@ export class ModelRefused extends Error {
   }
 }
 
-/** What is said of the model for a kind of work, but by a call: the unit's, its pipeline's, the default. */
-export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit, pipeline?: string): SaidModel[] {
-  const said = unit ? modelsSaidFor(unit.libraryRoot, unit, role, {
+/** What is said of the model for a kind of work, but by a call: the unit's, its pipeline's, the default. `note`: what of its pipeline is not known. */
+export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit, pipeline?: string): { choices: SaidModel[]; note?: string } {
+  const { said, ...not }: ReturnType<typeof modelsSaidFor> = unit ? modelsSaidFor(unit.libraryRoot, unit, role, {
     builtin: process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES, older: (doc, file) => olderPictureChoice(role, doc, file), ...(pipeline ? { pipeline } : {}),
-  }) : [];
+  }) : { said: [] };
   const byDefault = MODEL_DEFAULTS[role];
-  return byDefault ? [...said, { rule: "default", model: byDefault }] : said;
+  return { choices: byDefault ? [...said, { rule: "default", model: byDefault }] : said, ...not };
 }
 
 /** The unit a tool's parameters name, as a model is chosen for it: a source's work is its channel's. */
@@ -73,15 +73,16 @@ const providerOf = (id: string) => id.slice(0, id.indexOf(":")) as ModelProvider
 
 /** The model for a kind of work. Throws ModelRefused: what was chosen is never replaced by another. */
 export function modelFor(libraryRoot: string, { role, unit, call, own, runs }: ModelAsk): Chosen {
+  // Who asks by its call, or is one model's, reads nothing else.
+  const { choices: said, note } = call || own ? { choices: [] } : saidFor(role, unit ? { libraryRoot, ...unit } : undefined);
   const choices: SaidModel[] = [
     ...(call ? [{ ...call, rule: "call" as const }] : []),
     ...(own ? [{ rule: "tool" as const, from: own.tool, model: own.model }] : []),
-    // Who asks by its call, or is one model's, reads nothing else.
-    ...(call || own ? [] : saidFor(role, unit ? { libraryRoot, ...unit } : undefined)),
+    ...said,
   ];
   const named = choices[0]?.model;
   const channel = unit ? { channel: unit.channel } : {};
-  const ask = (provider?: ModelProvider) => chooseModel({ role, choices, ...gatherModels(libraryRoot, { ...channel, ...(provider ? { provider } : {}) }), ...(runs ? { runs } : {}) });
+  const ask = (provider?: ModelProvider) => chooseModel({ role, choices, note, ...gatherModels(libraryRoot, { ...channel, ...(provider ? { provider } : {}) }), ...(runs ? { runs } : {}) });
   let answer = ask(named ? providerOf(named) : undefined);
   // Only a refusal names what would do, whoever runs it.
   if (answer.refused && named) answer = ask();
@@ -93,7 +94,7 @@ export function modelFor(libraryRoot: string, { role, unit, call, own, runs }: M
 export function chooseModels(libraryRoot: string, unit: ModelUnit, roles: readonly string[], pipeline?: string): { role: string; binding?: ModelBinding; refused?: ModelRefusal & { role: string } }[] {
   const { models, unusable } = gatherModels(libraryRoot, { channel: unit.channel });
   return roles.map((role) => {
-    const { binding, refused } = chooseModel({ role, choices: saidFor(role, { libraryRoot, ...unit }, pipeline), models, unusable });
+    const { binding, refused } = chooseModel({ role, ...saidFor(role, { libraryRoot, ...unit }, pipeline), models, unusable });
     return { role, ...(binding ? { binding } : {}), ...(refused ? { refused: { role, ...refused } } : {}) };
   });
 }

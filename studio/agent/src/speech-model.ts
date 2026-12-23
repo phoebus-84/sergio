@@ -63,7 +63,7 @@ export interface Speaker {
  * is another's, or there is none: the call is then for whom it names.
  */
 function chosenOf(libraryRoot: string, { role, unit, runs }: ModelAsk, provider: string): Chosen | null {
-  const [said] = saidFor(role, unit ? { libraryRoot, ...unit } : undefined);
+  const [said] = saidFor(role, unit ? { libraryRoot, ...unit } : undefined).choices;
   if (!said || said.rule === "default" || (said.model !== undefined && NAMES[said.model.slice(0, said.model.indexOf(":"))] !== provider)) return null;
   return modelFor(libraryRoot, { role, unit, runs });
 }
@@ -76,7 +76,7 @@ export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: 
     // A workflow of the ComfyUI server's is told by the line's voice: whoever names the server has the one its voice needs.
     return { provider: p.provider, chosen: chosen?.binding.provider === "comfyui" && chosen.binding.model !== speechModelId(speechWorkflow(p)) ? null : chosen };
   }
-  if (saidFor(role, unit ? { libraryRoot, ...unit } : undefined).length === 0) return { provider: WORKER_PROVIDER, chosen: null };
+  if (saidFor(role, unit ? { libraryRoot, ...unit } : undefined).choices.length === 0) return { provider: WORKER_PROVIDER, chosen: null };
   const chosen = modelFor(libraryRoot, { role, unit, runs: speaksHere });
   const needed = speechModelId(speechWorkflow(p));
   if (chosen.binding.provider === "comfyui" && chosen.binding.model !== needed) {

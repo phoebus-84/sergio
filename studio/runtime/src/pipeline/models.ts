@@ -145,12 +145,13 @@ function manifests(folders: readonly string[], named: (file: string) => string):
  * one the library declares for it) and those it extends. `builtin` is the
  * folder of the studio's own pipelines. `older` reads what a series' or a
  * channel's file says under a key from before `models`, when it says no model
- * for this work there.
+ * for this work there. `note`: that the unit's pipeline is not there, or is no
+ * pipeline's name, and so says nothing: no work is stopped for it.
  */
 export function modelsSaidFor(
   libraryRoot: string, unit: ModelUnit, role: string,
   { builtin, older, pipeline }: { builtin?: string; pipeline?: string; older?: (doc: Record<string, unknown>, file: string) => SaidModel | null } = {},
-): SaidModel[] {
+): { said: SaidModel[]; note?: string } {
   const said: SaidModel[] = [];
   const own = unit.series !== undefined && unit.episode !== undefined && unit.episode !== SELF ? episodePath(libraryRoot, unit.channel, unit.series, unit.episode) : null;
   for (const dir of unitFolders(libraryRoot, unit)) {
@@ -164,22 +165,27 @@ export function modelsSaidFor(
     said.push(...here, ...(before ? [before] : []));
   }
   // The unit's own goes before its pipeline's: the manifests are read only when it says none.
-  if (said.length > 0) return said;
+  if (said.length > 0) return { said };
+  let note: string | undefined;
   let name = pipeline;
   try {
     name ??= unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
-  } catch { /* what it declares is no pipeline: said by whoever runs its stages, and by the unit's own files above */ }
+  } catch (e) {
+    note = plainly(e);
+  }
   if (name !== undefined) {
     const named = (file: string) => { const inside = path.relative(path.resolve(libraryRoot), file); return inside.startsWith("..") ? path.basename(file) : inside.split(path.sep).join("/"); };
     const { found: all, nobody } = manifests([...(builtin ? [path.resolve(builtin)] : []), ...libraryPipelineFolders(libraryRoot, { channel: unit.channel, series: unit.series ?? SELF })], named);
     // One that does not say whose it is may be this unit's, and nearer than any that does.
-    if (nobody.length > 0) return [{ rule: "pipeline", from: name, problem: nobody.join("; ") }];
+    if (nobody.length > 0) return { said: [{ rule: "pipeline", from: name, problem: nobody.join("; ") }] };
     const seen = new Set<string>();
-    for (let at: string | undefined = name; at !== undefined && !seen.has(at); at = all.get(at)?.parent) {
+    let under: string | undefined;
+    for (let at: string | undefined = name; at !== undefined && !seen.has(at); under = at, at = all.get(at)?.parent) {
       seen.add(at);
       const manifest = all.get(at);
       if (manifest) said.push(...saidIn(manifest.models, role, "pipeline", at));
+      else note = `there is no pipeline "${at}"${under ? `, which ${under} extends` : ""}`;
     }
   }
-  return said;
+  return { said, ...(note !== undefined ? { note: `${note}: the models it may say are not known` } : {}) };
 }

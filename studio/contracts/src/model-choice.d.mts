@@ -37,6 +37,8 @@ export interface ModelQuestion {
   choices: readonly SaidModel[];
   models: readonly ModelProfile[];
   unusable?: readonly UnusableModel[];
+  /** What of the unit could not be known, though it stops nothing: said when the default is taken, or nothing is. */
+  note?: string | undefined;
   /** Why the tool that asks cannot use a model, or null. */
   runs?: Why;
   /** Why a model cannot be used on this machine, or null. */

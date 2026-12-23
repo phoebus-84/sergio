@@ -57,10 +57,12 @@ export function wouldDo({ role, models, runs = () => null, here = () => null, bu
  *   same, and `asItIs` that one whose types do not fit may: both are for what
  *   a call could always do, and the binding says it.
  * - `models`: the profiles there are; `unusable`: declarations with an error.
+ * - `note`: what of the unit could not be known, though it stops nothing (its
+ *   pipeline is not there): said when the default is taken, or nothing is.
  * - `runs(model)`: why the tool that asks cannot use it, or null.
  * - `here(model)`: why it cannot be used on this machine, or null.
  */
-export function chooseModel({ role, choices, models, unusable = [], runs = () => null, here = () => null }) {
+export function chooseModel({ role, choices, models, unusable = [], note, runs = () => null, here = () => null }) {
   const work = modelRole(role);
   if (!work) throw new Error(`there is no kind of work "${role}": it is one of ${MODEL_ROLES.map(({ id }) => id).join(", ")}`);
   const choice = MODEL_RULES.flatMap((rule) => choices.filter((c) => c.rule === rule))[0];
@@ -74,11 +76,14 @@ export function chooseModel({ role, choices, models, unusable = [], runs = () =>
       },
     };
   };
-  if (!choice) return refuse("none", `no model is chosen for ${role}`);
+  if (!choice) return refuse("none", `no model is chosen for ${role}${note ? ` (${note})` : ""}`);
   const { rule, model: id, from } = choice;
   if (choice.problem !== undefined) return refuse("unreadable", `${from ?? rule} cannot be read for the model of ${role}: ${choice.problem}`);
   const says = `${from ?? { call: "the call", tool: "the tool", unit: "the unit", pipeline: "the pipeline", default: "the studio's default" }[rule]} says ${id} for ${role}`;
-  const bind = (more) => ({ role, rule, ...(from ? { from } : {}), provider: providerOf(id), ...more });
+  const bind = ({ note: of, ...more }) => {
+    const notes = [of, rule === "default" ? note : undefined].filter(Boolean).join("; ");
+    return { role, rule, ...(from ? { from } : {}), provider: providerOf(id), ...more, ...(notes ? { note: notes } : {}) };
+  };
 
   const worker = WORKERS.find((w) => w.id === id);
   if (worker) {
