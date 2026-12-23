@@ -198,9 +198,9 @@ describe("a unit named to a tool", () => {
     for (const [name, params] of [
       ["pva_film", { film: "tide" }], ["pva_film", { film: "tide", scene: "010-shore" }],
       ["pva_music", { channel: "tide", series: "010-shore", episode: "_" }], ["pva_film", { film: "tide", scene: "" }],
-      ["pva_music", { channel: "kitchen", source: "walked" }], ["pva_sources", { channel: "Vol. 2" }], ["pva_list_models", { channel: "Vol. 2" }],
+      ["pva_music", { channel: "kitchen", source: "walked" }], ["pva_music", { channel: "Vol.2", series: "S.1", episode: "Ep.One" }],
     ] as const) {
-      mkdirSync(join(library, "Vol. 2"), { recursive: true });
+      mkdirSync(join(library, "Vol.2", "series", "S.1", "episodes", "Ep.One"), { recursive: true });
       const result = await runHostedTool(host, name, params);
       expect(result.thrown, `${name} ${JSON.stringify(params)}`).not.toBeInstanceOf(UnitNameError);
       expect(result.isError, `${name} ${JSON.stringify(params)}: ${JSON.stringify(result.content)}`).toBe(false);
