@@ -7,8 +7,9 @@
 // whose shape moves away from it does not compile here, and
 // tests/model-profiles.test.ts holds every value to the schema.
 //
-// A profile says what a model is. What a stage should use it for, and whether
-// it was ever tried in a pipeline, are not said here (ADR-0091).
+// A profile says what a model is. Which kinds of work its types fit is
+// computed here (`satisfies`, ADR-0092), and is no leave to use it for them:
+// whether it was ever tried in a pipeline is not said here.
 //
 // It reads files and nothing else: no provider is asked, no key is needed.
 // ---------------------------------------------------------------------------
@@ -22,10 +23,12 @@ import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
 import { modelProfiles as falModels } from "@av/fal-media";
 import { modelProfiles as atlasModels } from "@av/worldlabs-atlas";
 import { validateModelProfile, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
+import { MODEL_ROLES, modelRole, rolesOf } from "@studio/contracts/src/model-roles.mjs";
 import { COMFYUI_CONFIG_RELATIVE } from "./comfyui-speech.js";
 import { comfyUiWorkflows, workflowDefaults } from "./comfyui-workflows.js";
 import { readAtlasSettings } from "./location-tools.js";
 import { VOICE_MODELS } from "./qwen-rented.js";
+import { rolesAsked } from "./tool-roles.js";
 
 // ── The local voice ────────────────────────────────────────────────────────
 // Its package is Python, so what it exports is data: a catalogue of
@@ -104,7 +107,7 @@ function comfyUiEntry(libraryRoot: string, entry: WorkflowEntry): { model: Model
 }
 
 /** The workflows as models, and those that are not usable, each with why: none is left out in silence. */
-function comfyUiModels(libraryRoot: string, channel?: string): ModelList {
+function comfyUiModels(libraryRoot: string, channel?: string): Omit<ModelList, "roles"> {
   const models: ModelProfile[] = [];
   const unusable: UnusableModel[] = [];
   let defaults: Record<string, Record<string, unknown>> = {};
@@ -123,9 +126,10 @@ function comfyUiModels(libraryRoot: string, channel?: string): ModelList {
 
 // ── The one read ───────────────────────────────────────────────────────────
 
-/** Every model there is, by the question asked. Throws only on a channel or film that is not there. */
+/** Every model there is, by the question asked. Throws only on a channel or film, or a kind of work, that is not there. */
 export function listModels(libraryRoot: string, question: ModelQuery = {}): ModelList {
-  const { channel, provider, input, output } = question;
+  const { channel, provider, input, output, role } = question;
+  if (role !== undefined && !modelRole(role)) throw new Error(`there is no kind of work "${role}": it is one of ${MODEL_ROLES.map(({ id }) => id).join(", ")}`);
   if (channel !== undefined) {
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(channel) || channel.includes("..")) throw new Error(`"${channel}" is not a slug`);
     if (!existsSync(join(libraryRoot, channel))) throw new Error(`there is no channel or film ${channel} in the library`);
@@ -141,8 +145,10 @@ export function listModels(libraryRoot: string, question: ModelQuery = {}): Mode
     ...(asked("atlas") ? atlasModels(readAtlasSettings(libraryRoot).credits) : []),
   ];
   return {
-    models: all.filter((model) =>
-      (input === undefined || model.inputs.some((i) => i.kind === input)) && (output === undefined || model.outputs.some((o) => o.kind === output))),
+    models: all.map((model) => ({ ...model, roles: rolesOf(model) })).filter((model) =>
+      (role === undefined || model.roles.includes(role)) && (input === undefined || model.inputs.some((i) => i.kind === input)) && (output === undefined || model.outputs.some((o) => o.kind === output))),
+    // Whatever was asked: a window draws what can be made from one answer.
+    roles: rolesAsked(),
     unusable: comfyUi.unusable,
   };
 }

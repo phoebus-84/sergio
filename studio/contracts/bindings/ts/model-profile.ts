@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Capability } from "./vocabulary";
+
 export type ModelProvider = "fal" | "comfyui" | "codex" | "local" | "elevenlabs" | "atlas";
 
 export type MediaKind = "text" | "image" | "video" | "audio" | "model3d" | "motion" | "splat" | "posed-frames" | "word-timing";
@@ -31,8 +33,7 @@ export interface ModelInput {
   name: string;
   kind: MediaKind;
   required: boolean;
-  /** What it is for, where the declaration says so. source: what is changed, or made into something else. speech: a sound a person is made to say. voice-sample: a recording a voice is learned from. */
-  role?: "first-frame" | "last-frame" | "reference" | "source" | "mask" | "speech" | "voice-sample";
+  role?: InputRole;
   /** Of a text, what is sent when none is given. */
   default?: string;
   /** How many of them, for an input that is a list. */
@@ -226,6 +227,8 @@ export interface ModelProfile {
     on: string;
     message: string;
   };
+  /** Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them. */
+  roles?: RoleId[];
 }
 
 export interface UnusableModel {
@@ -238,6 +241,8 @@ export interface UnusableModel {
 
 export interface ModelList {
   models: ModelProfile[];
+  /** Every kind of work a tool asks a model for, whatever the question was. */
+  roles: ModelRole[];
   unusable: UnusableModel[];
 }
 
@@ -249,6 +254,43 @@ export interface ModelQuery {
   input?: MediaKind;
   /** Only those that make this. */
   output?: MediaKind;
+  /** Only those that satisfy this kind of work. */
+  role?: RoleId;
 }
 
 export type Place = "cloud" | "this-machine" | "own-server" | "rented";
+
+export type InputRole = "first-frame" | "last-frame" | "reference" | "source" | "mask" | "speech" | "voice-sample" | "transcript" | "voice-description" | "manner";
+
+export type RoleId = string;
+
+export interface RoleGiven {
+  kind: MediaKind;
+  /** What it is for. Absent: the one text, or medium, the work is about. */
+  role?: InputRole;
+  /** true: it is always given. false: it may be, and a model that cannot take it does the work without it. */
+  required: boolean;
+  /** How many are always given at once. Absent: one. */
+  atLeast?: number;
+}
+
+export interface RoleMade {
+  kind: MediaKind;
+  /** What it is among what a model makes: speech, music, rig. */
+  role?: string;
+}
+
+export interface RoleAsked {
+  tool: string;
+  when: string;
+}
+
+export interface ModelRole {
+  id: RoleId;
+  capability: Capability;
+  description: string;
+  gives: RoleGiven[];
+  makes: RoleMade[];
+  /** Only in the list: the tools that ask for it. No declaration of a role has it. */
+  askedBy?: RoleAsked[];
+}

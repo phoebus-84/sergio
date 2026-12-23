@@ -112,8 +112,9 @@ the list is `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, and
   gateway** (`AVG_GATEWAY_URL`, with `AVG_GATEWAY_TOKEN` or `.gateway-token`):
   with no gateway running they fail, while every other tool works without one.
 - **Models:** `pva_list_models`: the models there are, whoever runs them, by
-  provider, by what they take and by what they make
-  ([ADR-0091](adr/0091-a-model-is-a-profile.md)).
+  provider, by what they take, by what they make and by the kind of work they fit
+  ([ADR-0091](adr/0091-a-model-is-a-profile.md),
+  [ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)).
 - **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
   before it is made. See [Budget](#budget).
 - **Kept versions:** `pva_kept_versions`: what a unit, a film with its scenes and

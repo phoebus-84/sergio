@@ -40,9 +40,12 @@ import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
 import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 export const MODEL_TOOL = "pva_generate_model";
 export const MODEL_PROFILE = tripoH31ImageTo3d;
+/** What the tool asks a model for (ADR-0092). */
+export const MODEL_TOOL_ROLES: ToolRoles = { asks: { "from a picture": { role: "model-from-picture", files: { imagePath: "source" } } } };
 export const MODEL_TEXTURES = Object.keys(TRIPO_H31.pricesUsd) as [TripoTexture, ...TripoTexture[]];
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

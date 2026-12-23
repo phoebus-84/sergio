@@ -24,5 +24,5 @@ test("every invalid fixture is refused by the rule it names, at a place in the d
 });
 
 test("refuses to hold a document to a definition there is not", () => {
-  assert.throws(() => validateModelProfile("ModelRole", {}), /not a definition of a model/);
+  assert.throws(() => validateModelProfile("ModelRun", {}), /not a definition of a model/);
 });

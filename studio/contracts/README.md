@@ -54,7 +54,7 @@ ADR-0090).
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
-| `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; and the list of them, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
+| `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
@@ -183,7 +183,13 @@ move with the engine:
 (`model-profile.schema.json`; [below](#what-a-model-is)). It only adds: no journal
 line and no event changes.
 
-**0.21.0** (ADR-0094) lets a person free the space of what is kept
+**0.21.0** (ADR-0092) adds the kinds of work a model is asked for
+(`src/model-roles.mjs`; [below](#a-kind-of-work-a-model-is-asked-for)), and two
+capabilities, `music.generate` and `speech.isolate`. **What breaks for a client:**
+`ModelList` has `roles`, which is required, and each model's `roles`; the schema is
+closed, so a reader at 0.20.0 refuses the answer.
+
+**0.22.0** (ADR-0094) lets a person free the space of what is kept
 (`unit-space.schema.json`; [below](#the-space-a-unit-takes)), and says what is no
 longer kept wherever a history is read:
 
@@ -378,6 +384,18 @@ reports no cost; `notFound`, the day the provider answered that there is no such
 model. A declaration in `unusable` that is a file of the library's is named by
 its path there (`file`). The providers' packages declare the models
 and know nothing of this; `studio/agent/src/model-profiles.ts` gathers them.
+
+## A kind of work a model is asked for
+
+`src/model-roles.mjs` (ADR-0092, contracts 0.21.0) has the roles, declared once in
+`src/model-roles.json` (`MODEL_ROLES`, `modelRole(id)`): a capability refined by
+what the work gives a model and what it must have from it. `satisfies(profile,
+role)` computes whether a model's types fit one, with the `reasons` when they do
+not and what the model goes `without`; `rolesOf(profile)` is every role it fits.
+**It is a filter and no leave to use the model**: types say that a call can be
+made, not that what comes back is good. `ModelRole` is held with
+`validateModelProfile`. In a `ModelList`, a role has `askedBy`, the tools that ask
+for it, and a model the `roles` it fits; no declaration has either.
 
 ## The space a unit takes
 

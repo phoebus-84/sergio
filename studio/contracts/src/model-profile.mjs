@@ -11,15 +11,19 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/model-profile.schema.json" with { type: "json" };
+import vocabulary from "../schemas/v1alpha1/vocabulary.schema.json" with { type: "json" };
+import { modelRole } from "./model-roles.mjs";
 
 export const MODEL_PROVIDERS = Object.freeze([...schema.$defs.ModelProvider.enum]);
 export const MEDIA_KINDS = Object.freeze([...schema.$defs.MediaKind.enum]);
+export const INPUT_ROLES = Object.freeze([...schema.$defs.InputRole.enum]);
 
 /** Every definition a document can be held to. */
-export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery"]);
+export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(vocabulary);
 ajv.addSchema(schema);
 
 /** `/models/0/id` as `$.models[0].id`. */
@@ -60,11 +64,16 @@ export function validateModelProfile(definition, doc) {
       return { code: e.keyword, path: `${pathOf(e.instancePath)}${field ? `.${field}` : ""}`, message: e.message ?? e.keyword };
     });
   }
-  if (definition === "ModelQuery") return [];
+  if (definition === "ModelQuery") {
+    return doc.role === undefined || modelRole(doc.role) ? [] : [{ code: "no-role", path: "$.role", message: `"${doc.role}" is not a kind of work a tool asks for` }];
+  }
+  if (definition === "ModelRole") return [];
   if (definition === "ModelProfile") return disagreements(doc, "$");
   const ids = doc.models.map((model) => model.id);
+  const roles = new Set(doc.roles.map((role) => role.id));
   return doc.models.flatMap((model, i) => [
     ...disagreements(model, `$.models[${i}]`),
+    ...(model.roles ?? []).filter((id) => !roles.has(id)).map((id) => ({ code: "no-role", path: `$.models[${i}].roles`, message: `"${id}" is not among the list's roles` })),
     ...(ids.indexOf(model.id) === i ? [] : [{ code: "named-twice", path: `$.models[${i}].id`, message: `"${model.id}" is in the list already` }]),
   ]);
 }

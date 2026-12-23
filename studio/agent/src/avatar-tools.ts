@@ -48,9 +48,15 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
+/** What the tool asks a model for (ADR-0092). */
+export const AVATAR_ROLES: ToolRoles = {
+  asks: { "from a picture and a recording": { role: "picture-that-speaks", files: { imagePath: "source", audioPath: "speech" } } },
+  besides: { likenessConsentPath: "the record of the person's consent" },
+};
 export const AVATAR_RESOLUTIONS = Object.keys(H3_MAX_LIP_SYNC.pricesPerSecondUsd) as [H3MaxLipSyncResolution, ...H3MaxLipSyncResolution[]];
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

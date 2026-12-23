@@ -21,6 +21,16 @@
       "model": "mlx-community/Qwen3-ForcedAligner-0.6B-8bit"
     },
     {
+      "capability": "speech.isolate",
+      "provider": "comfyui",
+      "model": "speech/clean"
+    },
+    {
+      "capability": "music.generate",
+      "provider": "comfyui",
+      "model": "ace-step-v1-music"
+    },
+    {
       "capability": "graphics.render",
       "provider": "studio-graphics-renderer",
       "model": "v1"

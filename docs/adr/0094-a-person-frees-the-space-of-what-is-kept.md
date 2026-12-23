@@ -113,7 +113,7 @@ somebody does. The answer says how many stay, and why.
 
 ## Consequences
 
-- `@studio/contracts` is 0.21.0. `UnitJournal` and `FilmJournalEntry` require `noLongerKept`, and
+- `@studio/contracts` is 0.22.0. `UnitJournal` and `FilmJournalEntry` require `noLongerKept`, and
   `space-freed` is a new kind of line: both schemas are closed, so a client pinned to an earlier
   version moves with the engine.
 - `pva_kept_versions` answers for a film with its scenes and shots, where it was asked level by

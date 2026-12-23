@@ -331,6 +331,20 @@ export type ToolContent =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string };
 
+/** The kinds of work a tool asks a model for, in the names whoever hosts it gives them. */
+export interface ModelRoles {
+  /** By when it asks ("with a closing picture"). */
+  asks: Readonly<Record<string, {
+    role: string;
+    /** Which of the tool's parameters names a file it gives, and what that file is for ("first-frame"). */
+    files?: Readonly<Record<string, string>>;
+    /** Where the rest of what the work gives comes from, when no parameter names it. */
+    held?: string;
+  }>>;
+  /** Parameters that name a file and give the model nothing: each with what it is. */
+  besides?: Readonly<Record<string, string>>;
+}
+
 /**
  * What a tool returns: the work done, or an answer that is neither the work
  * nor a failure (an approval that is needed, a question, with what the agent
@@ -359,6 +373,8 @@ interface ToolBase {
    * would refuse. Omitted, the studio answers that the cost is not known.
    */
   price?(params: any): PriceRequest | null;
+  /** For a tool that asks a model: which kinds of work it asks for. It says it, and nothing is chosen by it. */
+  modelRoles?: ModelRoles;
 }
 
 /**
@@ -406,6 +422,11 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
+const areTexts = (value: unknown): boolean => value === undefined || (isObject(value) && Object.values(value).every(isText));
+const areModelRoles = (value: unknown): boolean =>
+  isObject(value) && isObject(value.asks) && Object.keys(value.asks).length > 0 && areTexts(value.besides) &&
+  Object.values(value.asks).every((ask) => isObject(ask) && isText(ask.role) && areTexts(ask.files) && (ask.held === undefined || isText(ask.held)));
+
 /** What is wrong with a description; empty when nothing is. */
 export function checkIntegration(value: unknown): string[] {
   if (!isObject(value)) return ["an integration is an object with id, version and tools"];
@@ -441,6 +462,7 @@ export function checkIntegration(value: unknown): string[] {
     }
     if (typeof tool.execute !== "function") problems.push(`${at}: execute must be a function`);
     if (tool.price !== undefined && typeof tool.price !== "function") problems.push(`${at}: price must be a function`);
+    if (tool.modelRoles !== undefined && !areModelRoles(tool.modelRoles)) problems.push(`${at}: modelRoles must say { asks: { "<when>": { role, files?, held? } }, besides? }`);
     if (tool.unit !== undefined && tool.unit !== false && !UNIT_KINDS.includes(tool.unit as UnitKind)) problems.push(`${at}: unit must be true, "budgeted" or false`);
   });
   return problems;

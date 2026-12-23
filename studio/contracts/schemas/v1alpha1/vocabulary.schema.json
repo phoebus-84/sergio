@@ -11,6 +11,8 @@
         "image.edit",
         "speech.synthesize",
         "speech.align",
+        "speech.isolate",
+        "music.generate",
         "graphics.render",
         "graphics.animate",
         "scene.create",
