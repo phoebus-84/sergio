@@ -10,6 +10,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { MEDIA_KINDS, MODEL_PROVIDERS, type MediaKind, type ModelList, type ModelPrice, type ModelProfile, type ModelProvider } from "@studio/contracts/src/model-profile.mjs";
+import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { libraryRootNow } from "./integration-host.js";
 import { listModels } from "./model-profiles.js";
 
@@ -35,16 +36,25 @@ function modelLines(model: ModelProfile): string {
     `- ${model.id}${origin && origin !== "built-in" ? ` (${origin}'s${hides ? `, in place of ${hides}'s` : ""})` : ""}${model.description ? `: ${model.description}` : ""}`,
     `    takes ${model.inputs.map(inputText).join(", ") || "no text or file"}; makes ${model.outputs.map(({ kind, role }) => `${kind}${role ? ` (${role})` : ""}`).join(", ")}`,
     `    ${priceText(model.price)}; runs on ${model.where.places.join(", ")}${model.verifiedOn ? `; last ran well: ${model.verifiedOn}` : ""}`,
+    `    fits: ${model.roles?.join(", ") || "no work a tool asks for"}`,
     ...(model.notFound ? [`    ⚠️ do not use it: ${model.notFound.message}, on ${model.notFound.on}`] : []),
     ...(model.deprecation ? [`    ⚠️ deprecated: ${model.deprecation.message}`] : []),
   ].join("\n");
 }
 
-export function describeModels({ models, unusable }: ModelList): string {
+/** The kinds of work, each with how many of the models listed fit it and who asks for it. */
+const roleLines = (roles: ModelList["roles"], models: ModelList["models"]): string[] => [
+  "", "The kinds of work a tool asks a model for (role):",
+  ...roles.map(({ id, description, askedBy = [] }) =>
+    `- ${id}: ${description} ${models.filter((m) => m.roles?.includes(id)).length} of these fit. Asked by ${[...new Set(askedBy.map(({ tool }) => tool))].join(", ") || "no tool"}.`),
+];
+
+export function describeModels({ models, roles, unusable }: ModelList): string {
   return [
     `${models.length} model${models.length === 1 ? "" : "s"}. ? marks what may be left out.`,
     ...models.map(modelLines),
     ...unusable.map(({ id, origin, file, problems }) => `- ${id} (${file ?? origin}): ❌ unusable — ${problems.join("; ")}`),
+    ...(roles.length > 0 ? roleLines(roles, models) : []),
   ].join("\n");
 }
 
@@ -54,7 +64,7 @@ export function registerModelProfileTools(pi: ExtensionAPI): void {
     label: "List Models",
     description:
       "List the models the studio knows, whoever runs them (fal.ai, ComfyUI, the ChatGPT plan, the local voice, ElevenLabs, World Labs Atlas): what each takes and makes, " +
-      "what it costs and where it runs. Filter by provider, by what it takes or by what it makes; give `id` for one in full, with its parameters, limits and files. " +
+      "what it costs and where it runs. Filter by provider, by what it takes, by what it makes, or by role: a kind of work a tool asks a model for, as clip-from-first-frame. That a model fits a role says that its types do, and is no advice to use it for that work. Give `id` for one in full, with its parameters, limits and files. " +
       "With `channel`, that channel's or film's own ComfyUI workflows too. It reads the studio's declarations and asks no provider: that a model is here does not say that its key or server " +
       "is (pva_capability_status), what a call costs (pva_estimate_cost), or that it was ever tried in this kind of production: the skills say which tool to use for what.",
     parameters: Type.Object({
@@ -62,14 +72,15 @@ export function registerModelProfileTools(pi: ExtensionAPI): void {
       provider: Type.Optional(StringEnum(MODEL_PROVIDERS as unknown as [ModelProvider, ...ModelProvider[]], { description: "Only this provider's" })),
       input: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that take this" })),
       output: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that make this" })),
+      role: Type.Optional(StringEnum(MODEL_ROLES.map(({ id }) => id) as [string, ...string[]], { description: "Only those whose types fit this kind of work" })),
       id: Type.Optional(Type.String({ description: "Only this one, in full, by the id the list gives" })),
     }),
-    async execute(_toolCallId, { id, channel, provider, input, output }) {
+    async execute(_toolCallId, { id, channel, provider, input, output, role }) {
       const found = listModels(libraryRootNow(), {
-        ...(channel !== undefined ? { channel } : {}), ...(provider !== undefined ? { provider } : {}), ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}),
+        ...(channel !== undefined ? { channel } : {}), ...(provider !== undefined ? { provider } : {}), ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...(role !== undefined ? { role } : {}),
       });
       if (id === undefined) return { content: [{ type: "text" as const, text: describeModels(found) }], details: found };
-      const one: ModelList = { models: found.models.filter((m) => m.id === id), unusable: found.unusable.filter((m) => m.id === id) };
+      const one: ModelList = { models: found.models.filter((m) => m.id === id), roles: [], unusable: found.unusable.filter((m) => m.id === id) };
       if (one.models.length + one.unusable.length === 0) throw new Error(`there is no model "${id}"${channel === undefined ? " (a channel's own workflows are listed with channel)" : ""}`);
       const full = one.models.map((model) => `\n${JSON.stringify(model, null, 2)}`).join("");
       return { content: [{ type: "text" as const, text: `${describeModels(one)}${full}` }], details: one };

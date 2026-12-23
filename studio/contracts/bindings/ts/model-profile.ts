@@ -227,6 +227,8 @@ export interface ModelProfile {
     on: string;
     message: string;
   };
+  /** Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them. */
+  roles?: RoleId[];
 }
 
 export interface UnusableModel {
@@ -239,6 +241,8 @@ export interface UnusableModel {
 
 export interface ModelList {
   models: ModelProfile[];
+  /** Every kind of work a tool asks a model for, whatever the question was. */
+  roles: ModelRole[];
   unusable: UnusableModel[];
 }
 
@@ -250,6 +254,8 @@ export interface ModelQuery {
   input?: MediaKind;
   /** Only those that make this. */
   output?: MediaKind;
+  /** Only those that satisfy this kind of work. */
+  role?: RoleId;
 }
 
 export type Place = "cloud" | "this-machine" | "own-server" | "rented";
@@ -274,10 +280,17 @@ export interface RoleMade {
   role?: string;
 }
 
+export interface RoleAsked {
+  tool: string;
+  when: string;
+}
+
 export interface ModelRole {
   id: RoleId;
   capability: Capability;
   description: string;
   gives: RoleGiven[];
   makes: RoleMade[];
+  /** Only in the list: the tools that ask for it. No declaration of a role has it. */
+  askedBy?: RoleAsked[];
 }

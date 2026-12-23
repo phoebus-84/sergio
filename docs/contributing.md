@@ -142,6 +142,10 @@ A model is declared as a profile in its provider's package, in one shape
 ([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else: tests in
 `studio/agent/tests/` hold both (`model-profiles.test.ts`, `model-names.test.ts`).
 No model goes in without having been tried in the pipeline that is to use it.
+Which kinds of work it fits is computed
+([ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)) and shows as
+a line in `tests/fixtures/model-roles.json`; a tool that asks a model says for which
+kind, beside itself.
 
 ## Adding a skill
 

@@ -61,6 +61,14 @@ describe("GET /api/models", () => {
     }
   });
 
+  it("narrows by a kind of work, and lists every kind with who asks for it", async () => {
+    const { models, roles } = await list("?role=clip-from-first-frame");
+    expect(models.length).toBeGreaterThan(0);
+    for (const model of models) expect(model.roles).toContain("clip-from-first-frame");
+    expect(roles.length).toBeGreaterThan(1);
+    expect(roles.every((role) => role.askedBy!.length > 0)).toBe(true);
+  });
+
   it("has a channel's own workflows with the channel, in place of the built-in ones", async () => {
     const of = ({ models }: ModelList) => models.find((m) => m.id === "comfyui:z-image-turbo")!.runs;
     expect(of(await list("?provider=comfyui"))).toMatchObject({ origin: "built-in" });
@@ -68,7 +76,7 @@ describe("GET /api/models", () => {
   });
 
   it("refuses a question it does not take, and a channel that is not there", async () => {
-    for (const query of ["?provider=someone", "?output=hologram", "?episode=e", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {
+    for (const query of ["?provider=someone", "?output=hologram", "?role=nothing", "?episode=e", "?channel=..%2Fa", "?channel=a..b", "?provider=fal&provider=atlas"]) {
       const answer = await get(query);
       expect(answer.statusCode, query).toBe(400);
       expect(answer.json()).toMatchObject({ error: "BAD_REQUEST" });

@@ -904,6 +904,14 @@
               "minLength": 1
             }
           }
+        },
+        "roles": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/RoleId"
+          },
+          "description": "Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them."
         }
       }
     },
@@ -945,6 +953,7 @@
       "additionalProperties": false,
       "required": [
         "models",
+        "roles",
         "unusable"
       ],
       "description": "What pva_list_models and GET /api/models answer.",
@@ -954,6 +963,13 @@
           "items": {
             "$ref": "#/$defs/ModelProfile"
           }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelRole"
+          },
+          "description": "Every kind of work a tool asks a model for, whatever the question was."
         },
         "unusable": {
           "type": "array",
@@ -983,6 +999,10 @@
         "output": {
           "$ref": "#/$defs/MediaKind",
           "description": "Only those that make this."
+        },
+        "role": {
+          "$ref": "#/$defs/RoleId",
+          "description": "Only those that satisfy this kind of work."
         }
       }
     },
@@ -1061,6 +1081,25 @@
         }
       }
     },
+    "RoleAsked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "when"
+      ],
+      "description": "A tool that asks for the work today, and when it does.",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "when": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "ModelRole": {
       "type": "object",
       "additionalProperties": false,
@@ -1096,6 +1135,13 @@
           "items": {
             "$ref": "#/$defs/RoleMade"
           }
+        },
+        "askedBy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoleAsked"
+          },
+          "description": "Only in the list: the tools that ask for it. No declaration of a role has it."
         }
       }
     }

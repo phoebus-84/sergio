@@ -749,7 +749,39 @@
               "kernel==1.0.6"
             ]
           },
-          "verifiedOn": "ComfyUI 0.45.0, 2026-11-20"
+          "verifiedOn": "ComfyUI 0.45.0, 2026-11-20",
+          "roles": [
+            "clip-from-first-frame"
+          ]
+        }
+      ],
+      "roles": [
+        {
+          "id": "clip-from-first-frame",
+          "capability": "video.generate",
+          "description": "A clip from words and the picture it opens on.",
+          "gives": [
+            {
+              "kind": "text",
+              "required": true
+            },
+            {
+              "kind": "image",
+              "role": "first-frame",
+              "required": true
+            }
+          ],
+          "makes": [
+            {
+              "kind": "video"
+            }
+          ],
+          "askedBy": [
+            {
+              "tool": "pva_a_tool",
+              "when": "with a picture"
+            }
+          ]
         }
       ],
       "unusable": [
@@ -765,6 +797,7 @@
     },
     {
       "models": [],
+      "roles": [],
       "unusable": []
     }
   ],
@@ -775,6 +808,9 @@
       "provider": "comfyui",
       "input": "image",
       "output": "video"
+    },
+    {
+      "role": "clip-from-first-frame"
     }
   ],
   "ModelRole": [

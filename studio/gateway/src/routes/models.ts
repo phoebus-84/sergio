@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // The models the studio can reach, whoever runs them (ADR-0091)
 // ---------------------------------------------------------------------------
-//   GET /api/models   ?channel=&provider=&input=&output=
+//   GET /api/models   ?channel=&provider=&input=&output=&role=
 //
 // What pva_list_models answers, by the same function: the providers'
 // declarations, and the library's ComfyUI workflows; with `channel`, that
@@ -22,14 +22,14 @@ import { channelNotFound } from "../workspace/service.js";
 export function registerModelRoutes(app: FastifyInstance, { root }: { root: string }): void {
   app.get("/api/models", {
     schema: {
-      description: "The models the studio can reach, whoever runs them: what each takes and makes, its parameters, its price and where it runs (ModelList in model-profile.schema.json). `provider`, `input` and `output` narrow it; `channel` adds a channel's or a film's own ComfyUI workflows. No provider is asked.",
+      description: "The models the studio can reach, whoever runs them: what each takes and makes, its parameters, its price and where it runs (ModelList in model-profile.schema.json). `provider`, `input`, `output` and `role` (a kind of work, by its id) narrow it, and `roles` lists every kind; `channel` adds a channel's or a film's own ComfyUI workflows. No provider is asked.",
       tags: ["models"],
     } as never,
   }, async (request, reply) => {
     const query = { ...(request.query as Record<string, unknown>) };
     const found = validateModelProfile("ModelQuery", query);
     if (found.length > 0) {
-      return refuse(reply, 400, "BAD_REQUEST", "The models are asked for by channel, provider, input and output, each once.", { problems: found.map(({ path, message }) => ({ path, message })) });
+      return refuse(reply, 400, "BAD_REQUEST", "The models are asked for by channel, provider, input, output and role, each once.", { problems: found.map(({ path, message }) => ({ path, message })) });
     }
     const { channel } = query as ModelQuery;
     if (channel !== undefined && !statSync(join(root, channel), { throwIfNoEntry: false })?.isDirectory()) {
