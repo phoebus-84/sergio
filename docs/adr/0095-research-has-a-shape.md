@@ -47,19 +47,28 @@ screenplay's `@NAME` forces a character, and an account's `@name` is one. Code, 
 front matter cite nothing. `pva_citations` answers for a text which of its sources are there,
 and for a source which texts cite it.
 
-**A `reference-only` picture never becomes material.** A file is one when a record beside it
-says so, or when its bytes are those of one recorded anywhere in the project, so that a copy
-among the assets is caught. A record that cannot be read lets nothing through. Refused, each
-in one sentence that says what the picture is:
+**A `reference-only` picture never becomes material.** A file is one when any record beside it
+says so, whatever another record says of the same file; when its bytes are those of one recorded
+anywhere in the project, so that a copy among the assets is caught; or when they are a still a
+provider ever gave the project. **While a record of the project cannot be read, no picture
+passes**, but one a person's record says is free: nothing says it is not the one that record is
+of, and the refusal says which record to mend. Refused, each in one sentence that says why:
 
 - footage brought in, by the tool and by the route;
 - the media a channel holds: not offered, not reused;
 - the check of where files come from, which names a copy among the assets;
 - a cut assembled, edited, written, checked, shown or rendered; an episode's timeline built,
   checked or rendered. A cut that names one already can be edited, to take it out;
-- a model given one as the content of what it makes: a first or last frame, the picture to
-  edit, the face that speaks, what a model or a place is made from. One door around every
-  tool reads which parameters those are from the tool's roles (`reference-door.ts`).
+- **every tool**, before it starts. One door (`reference-door.ts`) stands around every tool the
+  extension registers and is shut by default: each text of a call that names a file, or a folder
+  with one in it, is looked at, whatever its parameter is called and whether or not the tool
+  asks a model. What may name one all the same is a short list, each with why (`LET_THROUGH`). A
+  test reads the parameters from the tools' own definitions and tries them all, so a tool added
+  is held with no line written; another calls tools through the registration, and fails when the
+  door is taken from it;
+- a character's release, whose files a production shows;
+- a preview that would nest an older render, made before the record was: the shot's cut, and the
+  one that render was made of, are looked at too.
 
 **As guidance alone, for a style or a subject, it is allowed, for now**, by the owner's
 decision of 23 December. The two sides are told apart by the use the tool's role gives the
@@ -81,10 +90,17 @@ To take the decision back, `REFERENCE_AS_GUIDANCE` in `studio/agent/src/referenc
 becomes `"refused"`: one line, with its test. What was guided already is then found by those
 records; nothing marks a cut that uses it.
 
-**What a provider of stills gave is always `reference-only`**, whoever asks, and giving the
-file again does not free it. Of a file of a person's own the person says which, and the record
-says who did (`useSetBy`). Deleting or editing a record by hand is a person's to do, and is in
-the history.
+**Whether a picture may be used is a person's to say, and code holds it.** What Sergio saves is
+always `reference-only`; a record is valid as `free` only when a person set it (`useSetBy`). Only
+a person changes a record's `use`. The gateway's file routes refuse the agent's credential any
+change of a record, `403 operator`: written, made, uploaded, moved, deleted or restored, alone or
+in a folder. `replace` changes what a record says and never which picture it is of, and keeps
+what it is not given.
+
+**What a provider of stills gave stays `reference-only` for good**, whoever asks and whatever its
+record says later: the records a record was before are kept with every change (ADR-0084), and are
+read with it. So **whatever frees kept versions must leave those of `references/*.reference.json`**:
+removing them would make such a still forgotten once its record is changed or gone.
 
 **Stills are found by `@av/reference-stills`**, which knows nothing of the studio: a provider
 is searched by words, film, director, cinematographer, year or genre, and one still is saved
@@ -135,8 +151,12 @@ model, not a guard. A gateway that should have neither names its own list.
 - A door reads the project's records once for all it does. 500 clips brought in against 300
   records take 0.1 s, a fifth of the clips being the size of a record and so read; read per
   file they would take 6.7 s.
-- A Blender scene, a rented job and FFmpeg run by hand are not looked into. What they make is
-  a new file.
+- **This is a door, not a sandbox.** What a file a tool reads names in its turn (a Blender script,
+  a job's own declaration), and what a shell does, are not looked into: an agent with a shell can
+  write a record or run FFmpeg by hand. The turn's history says what it changed (ADR-0090).
+- An older render whose files were replaced since is known by neither the cut nor the files it
+  was made of: a preview may nest it, a final render never does.
+- One broken record stops a project's pictures until it is mended. That is the price of the rule.
 - A voice given a text with a citation in it reads it: the skills keep them out of spoken words.
 
 **Not there yet:**

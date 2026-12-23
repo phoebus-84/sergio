@@ -260,8 +260,11 @@ those of the levels above it; of two with one id, the nearest.
   subject, and that picture's record says which it was and which level has it.
   Name it by its id in `referenceIds`: the unit's own, or its series' or
   channel's, in a film its scene's or the film's, with no copy made. (A rig
-  takes one so too: `imageReferenceId`.) A still of a provider is always so; of a file
-  of one's own, the person says: `reference-only` or `free`. A copy encoded
+  takes one so too: `imageReferenceId`.) A still of a provider is always so, whatever
+  its record says later. What Sergio saves is so too: only a person, from the
+  application, says a picture of their own is `free`, and only a person changes
+  or deletes a record there. While a record cannot be read, no picture passes:
+  the refusal says which to mend. A copy encoded
   again or cropped is not recognised.
 - **Finding stills:** `pva_search_reference_pictures` asks the providers of
   `@av/reference-stills`. **None is ready yet:** film-grab.com waits for how it

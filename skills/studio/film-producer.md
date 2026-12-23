@@ -104,9 +104,10 @@ of date — but it cannot make a shot's media or a scene's sound for you.
 2. Put what the person gave you where it belongs before writing anything:
    a script or notes under `sources/`; a link, a book, an interview as a
    research source (`pva_add_research_source`, naming the file when it has
-   one); reference pictures with `pva_save_reference_picture`, asking the
-   person whether each is `reference-only` or theirs to use (a frame of
-   somebody's film is `reference-only`, with its title and credits); footage through `pva_ingest_footage` (the `footage-ingest` skill).
+   one); reference pictures with `pva_save_reference_picture`, a frame
+   of somebody's film with its title and credits (what you save is
+   `reference-only`; the person sets one of their own free, from the
+   application); footage through `pva_ingest_footage` (the `footage-ingest` skill).
 3. Read the film's own skills (`pva_list_skills`): a film can carry its own
    procedures under `skills/`, as can a scene.
 4. Run the film's pipeline: `pva_run_pipeline` on `<film>/_/_`.
