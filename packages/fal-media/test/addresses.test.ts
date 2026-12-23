@@ -6,10 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PublicFetchError } from "@av/public-fetch";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { FalClientImpl } from "../src/client.js";
+import { createFalClient, FalClientImpl } from "../src/client.js";
 import { ProfileContract } from "../src/contracts/v1.js";
 import { HttpDownloader } from "../src/downloader.js";
-import { fluxDevV1 } from "../src/profiles.js";
+import { fluxDevV1, HYPER3D_CLIPS_ENDPOINT } from "../src/profiles.js";
 import { NoopSleeper } from "../src/sleeper.js";
 import { FetchTransport, PublicTransport } from "../src/transport.js";
 import type { GenerationInput, HttpRequest, Transport } from "../src/types.js";
@@ -26,7 +26,7 @@ let server: MockServer;
 beforeAll(async () => { server = new MockServer(); await server.start(); });
 afterAll(() => server.stop());
 beforeEach(() => server.reset());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 const client = (transport?: Transport, more: { storageUrl?: string; queueUrl?: string; baseUrl?: string } = {}) => new FalClientImpl({
   config: { falKey: KEY, baseUrl: more.baseUrl ?? "https://fal.run", defaultTimeoutMs: 1000, maxRetries: 0 },
@@ -73,6 +73,22 @@ describe("fal's key", () => {
         expect(asked.every(({ url }) => url.startsWith(`${QUEUE}/`)), elsewhere).toBe(true);
       }
     }
+  });
+
+  it("a base address that is empty or not whole changes neither where the key goes nor what a refusal says", async () => {
+    for (const baseUrl of ["", "fal.run", "localhost:8080"]) {
+      for (const elsewhere of ["https://elsewhere.example/status", "data:application/json,{}"]) {
+        const asked: string[] = [];
+        const transport: Transport = { request: async (req) => { asked.push(req.url); return { status: 200, headers: {}, body: JSON.stringify({ request_id: "req-1", status_url: elsewhere }) }; } };
+        await expect(client(transport, { baseUrl }).submitAndWait(input), `${baseUrl} ${elsewhere}`).rejects.toMatchObject({ code: "FAL_HOST_REFUSED", requestId: "req-1", message: expect.stringContaining("fal has the job") });
+        expect(asked).toEqual([`${QUEUE}/fal-ai/flux/dev`]);
+      }
+    }
+    vi.stubEnv("FAL_BASE_URL", " ");
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => { urls.push(url); return new Response("{}"); });
+    await createFalClient("k").lookup(HYPER3D_CLIPS_ENDPOINT);
+    expect(urls).toEqual([`https://fal.run/${HYPER3D_CLIPS_ENDPOINT}`]);
   });
 
   it("does not follow a redirect", async () => {
@@ -129,6 +145,12 @@ describe("a file fal made", () => {
       expect(asked).toEqual(["https://fal.media/clip.mp4"]);
     }
     expect(existsSync(join(dir, "x"))).toBe(false);
+  });
+
+  it("may be 2 GiB and no more, unless another limit is said", async () => {
+    const saying = (bytes: number) => new HttpDownloader({ fetch: (async () => new Response("x", { headers: { "content-length": String(bytes) } })) as unknown as typeof fetch }).download("https://fal.media/clip.mp4", join(dir, "x"));
+    await expect(saying(2 * 1024 ** 3 + 1)).rejects.toMatchObject({ code: "FAL_DOWNLOAD_ERROR", message: expect.stringContaining("more than 2147483648 bytes") });
+    expect(await saying(2 * 1024 ** 3)).toMatchObject({ contentLength: 2 * 1024 ** 3 });
   });
 
   it("is written whole after a redirect to another public host, and not at all past the limit", async () => {

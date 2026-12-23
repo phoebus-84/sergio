@@ -33,7 +33,7 @@ export function createFalClient(apiKey?: string): FalClientImpl {
   return new FalClientImpl({
     config: {
       falKey: key,
-      baseUrl: process.env["FAL_BASE_URL"] ?? "https://fal.run",
+      baseUrl: process.env["FAL_BASE_URL"]?.trim() || "https://fal.run",
       defaultTimeoutMs: 600_000,
       maxRetries: 3,
     },
@@ -542,8 +542,10 @@ export class FalClientImpl implements FalClient {
    * An answer names the addresses a job is followed at, not who gets the key.
    */
   private holdKeyTo(url: string): void {
-    const asked = URL.canParse(url) ? new URL(url) : undefined;
-    if (asked && [this.queueUrl, this.config.baseUrl].some((own) => new URL(own).origin === asked.origin)) return;
+    // One that is no address of the web has no origin to compare.
+    const webAddress = (text: string) => (/^https?:/i.test(text) && URL.canParse(text) ? new URL(text) : undefined);
+    const asked = webAddress(url);
+    if (asked && [this.queueUrl, this.config.baseUrl].some((own) => webAddress(own)?.origin === asked.origin)) return;
     throw new FalHostRefusedError(
       `${asked ? `${asked.protocol}//${asked.host}` : "what fal named"} is not where fal's queue or API is: the key was not sent to it`,
     );
