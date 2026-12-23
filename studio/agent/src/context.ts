@@ -9,7 +9,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { channelPath, episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { readSource } from "./source-tools.js";
+import { readSource } from "@studio/episode";
 import { resolveConfig } from "../src/config.js";
 import type { SkillCatalog } from "../src/skills.js";
 
