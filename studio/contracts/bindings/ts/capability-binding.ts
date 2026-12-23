@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Capability } from "./vocabulary";
+
 export type AdapterTransport = "in-proc" | "http";
 
 export type BindingDecision = "pi" | "user" | "default";
@@ -11,7 +13,7 @@ export type BindingDecision = "pi" | "user" | "default";
 export interface CapabilityBinding {
   apiVersion: "studio.video/v1alpha1";
   kind: "CapabilityBinding";
-  capability: "image.generate" | "image.edit" | "speech.synthesize" | "speech.align" | "graphics.render" | "terminal.record" | "video.compose" | "media.probe";
+  capability: Capability;
   /** Provider identifier (e.g. 'fal-ai', 'qwen-tts', 'studio-graphics-renderer'). */
   provider: string;
   adapter: unknown;

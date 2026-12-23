@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Capability } from "./vocabulary";
+
 export type JobStatus = "submitted" | "polling" | "completed" | "failed" | "cancelled";
 
 export interface OutputAsset {
@@ -22,7 +24,7 @@ export interface ProviderJob {
   apiVersion: "studio.video/v1alpha1";
   kind: "ProviderJob";
   id: string;
-  capability: "image.generate" | "image.edit" | "speech.synthesize" | "speech.align" | "graphics.render" | "terminal.record" | "video.compose" | "media.probe";
+  capability: Capability;
   provider: string;
   profile: string;
   /** Provider-side request identifier. Persisted before polling so the job survives restarts. */

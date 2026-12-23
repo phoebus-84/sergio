@@ -31,8 +31,11 @@ describe("TypeScript bindings", () => {
   });
 
   it("knows speech.align wherever a capability is named (avg-8hs.2)", () => {
-    for (const name of ["vocabulary", "capability-binding", "provider-job"]) {
-      assert.ok(readBinding(name).includes('"speech.align"'), `${name}.ts should contain speech.align`);
+    assert.ok(readBinding("vocabulary").includes('"speech.align"'), "vocabulary.ts should contain speech.align");
+    // The others take the vocabulary's own type, so that no list of theirs falls behind it.
+    for (const name of ["capability-binding", "provider-job"]) {
+      assert.match(readBinding(name), /import type \{ Capability \} from "\.\/vocabulary";/, name);
+      assert.match(readBinding(name), /^\s*capability: Capability;$/m, name);
     }
   });
 
