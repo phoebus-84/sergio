@@ -26,7 +26,7 @@ function natureItem(obs: any, photo: any): ArchiveItem | null {
   });
 }
 export const inaturalist: Provider = {
-  id: "inaturalist", label: "iNaturalist", mediaTypes: ["image"], downloadHosts: INAT_HOSTS,
+  id: "inaturalist", label: "iNaturalist", mediaTypes: ["image"], hosts: ["api.inaturalist.org"], downloadHosts: INAT_HOSTS,
   async search(q, { limit }, http) {
     const d: any = await http.json(`${INAT}?${new URLSearchParams({ q, photos: "true", per_page: String(limit) })}`);
     const items: ArchiveItem[] = [];
@@ -57,7 +57,7 @@ function jamendoItem(x: any): ArchiveItem | null {
   });
 }
 export const jamendo: Provider = {
-  id: "jamendo", label: "Jamendo", keyEnv: "JAMENDO_CLIENT_ID", mediaTypes: ["audio"], downloadHosts: JAMENDO_HOSTS,
+  id: "jamendo", label: "Jamendo", keyEnv: "JAMENDO_CLIENT_ID", mediaTypes: ["audio"], hosts: ["api.jamendo.com"], downloadHosts: JAMENDO_HOSTS,
   async search(q, { limit }, http, key) {
     const d: any = await http.json(`https://api.jamendo.com/v3.0/tracks/?${new URLSearchParams({ client_id: requiredKey(key, "jamendo"), format: "json", audioformat: "mp32", include: "licenses", search: q, limit: String(limit) })}`);
     if (d.headers?.status !== "success") throw new Error("Jamendo API error status");
@@ -82,7 +82,7 @@ function mixterItem(x: any): ArchiveItem | null {
   });
 }
 export const ccmixter: Provider = {
-  id: "ccmixter", label: "ccMixter", mediaTypes: ["audio"], downloadHosts: CCM_HOSTS,
+  id: "ccmixter", label: "ccMixter", mediaTypes: ["audio"], hosts: ["ccmixter.org"], downloadHosts: CCM_HOSTS,
   async search(q, { limit }, http) {
     const d: any = await http.json(`https://ccmixter.org/api/query?${new URLSearchParams({ f: "json", search: q, limit: String(Math.min(20, limit)), sort: "rank" })}`);
     return (Array.isArray(d) ? d : []).map(mixterItem).filter((x): x is ArchiveItem => x !== null);

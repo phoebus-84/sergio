@@ -47,6 +47,8 @@ export const freesound: Provider = {
   id: "freesound",
   label: "Freesound",
   mediaTypes: ["audio"],
+  hosts: ["freesound.org"],
+  downloadHosts: ["cdn.freesound.org", "freesound.org"],
   keyEnv: "FREESOUND_API_KEY",
   async search(query, { limit }, http: Http, key) {
     if (!key) throw new ArchiveError("provider-disabled", "Freesound needs FREESOUND_API_KEY");

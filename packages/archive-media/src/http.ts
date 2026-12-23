@@ -9,15 +9,16 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { Agent, fetch as undiciFetch } from "undici";
+import { checkAddress, fetchFrom, fetchPublic, guardedFetch, keyPattern, keysInHeaders, PublicFetchError } from "@av/public-fetch";
 import { ArchiveError } from "./errors.js";
-import type { Http } from "./types.js";
-import { safeUrl } from "./providers/stock-common.js";
+import type { Hosts, Http } from "./types.js";
 
+/** The address without what is asked in it, which may hold a key. */
 const publicUrl = (url: string) => { const u = new URL(url); return `${u.origin}${u.pathname}`; };
 
 export interface HttpOptions {
   userAgent: string;
+  /** Default `guardedFetch` of @av/public-fetch, which connects only to public addresses. One given instead has to hold that itself. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   /** JSON answers are cached here for `cacheTtlMs`. None: no cache. */
@@ -35,9 +36,45 @@ const RETRY = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const MAX_WAIT_MS = 30_000;
 const DAY = 24 * 3600 * 1000;
-// ccMixter echoes JSON in X-JSON; Node's default header limit rejects normal search pages.
-// Bound the exception to 1 MiB and reuse a short-lived connection pool.
-const archiveDispatcher = new Agent({ maxHeaderSize: 1024 * 1024, keepAliveTimeout: 1000, keepAliveMaxTimeout: 1000 });
+/**
+ * The most that is read of a JSON answer when whoever asks names no limit:
+ * 32 MiB. The longest known are whole catalogues (Poly Haven's, Fontsource's)
+ * and an Internet Archive item of thousands of files, a few MB each.
+ */
+export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+/** Headers a provider asks for that are no key. */
+const PLAIN_HEADERS = ["accept-version", "aic-user-agent"];
+const KEY_PARAMETER = /^(key|api_key|client_id|token|access_token)$/i;
+
+/** What a request must keep to itself: the key it is said to carry, those its address names, and every header that is not plain. */
+function keysOf(url: string, headers: Record<string, string> = {}, key?: string): string[] {
+  return [
+    ...(key ? [key] : []),
+    ...[...new URL(url).searchParams].filter(([name]) => KEY_PARAMETER.test(name)).map(([, value]) => value),
+    ...keysInHeaders(headers, PLAIN_HEADERS),
+  ].filter(Boolean);
+}
+/** A refusal of @av/public-fetch, in this package's own words for one. */
+const OWN = { "host-refused": "host-refused", "too-large": "too-large", "too-many-redirects": "http", unresolved: "http", "bad-status": "bad-response" } as const;
+const own = (error: unknown): unknown => (error instanceof PublicFetchError ? new ArchiveError(OWN[error.code], error.message) : error);
+/** A name that may resolve if it is asked again. */
+const mayPass = (error: unknown): boolean => error instanceof PublicFetchError && (error.cause as { code?: string } | undefined)?.code === "EAI_AGAIN";
+/** Its first address held to its hosts, before anything is asked or read from the cache. */
+function mayAsk(url: string, hosts?: Hosts): void {
+  try { checkAddress(url, hosts === "any-public" ? undefined : hosts); } catch (error) { throw own(error); }
+}
+/** An answer without the keys, wherever it says them back. Shorter than six characters is no key, and would be found everywhere. */
+function without(keys: string[], answer: unknown): unknown {
+  const long = keys.filter((key) => key.length >= 6);
+  const patterns = long.map(keyPattern);
+  const clean = (value: unknown): unknown => {
+    if (typeof value === "string") return patterns.reduce((text, key) => text.replace(key, "[redacted]"), value);
+    if (typeof value === "number") return long.includes(String(value)) ? "[redacted]" : value;
+    if (Array.isArray(value)) return value.map(clean);
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, inside]) => [clean(name), clean(inside)])) : value;
+  };
+  return patterns.length ? clean(answer) : answer;
+}
 
 export interface DownloadResult {
   sha256: string;
@@ -46,14 +83,12 @@ export interface DownloadResult {
 }
 
 export interface ArchiveHttp extends Http {
-  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: string[] }): Promise<DownloadResult>;
+  /** `allowedHosts`, checked at every redirect: left out, only the host of `url`. `key`, as for `json`. */
+  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts; key?: string }): Promise<DownloadResult>;
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
-  const doFetch = options.fetch ?? ((url: string, init?: RequestInit) => undiciFetch(url, {
-    method: init?.method, headers: init?.headers as Record<string, string> | undefined,
-    body: init?.body as never, signal: init?.signal, redirect: init?.redirect, dispatcher: archiveDispatcher,
-  }) as unknown as Promise<Response>);
+  const doFetch = options.fetch ?? guardedFetch;
   const sleep = options.sleep ?? ((ms: number) => delay(ms, undefined, { signal: options.signal }));
   const now = options.now ?? Date.now;
   const minInterval = options.minIntervalMs ?? 250;
@@ -75,10 +110,14 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
   }
 
   /**
-   * The response, its headers within `timeoutMs`. Its body is the caller's to
-   * read; `abort` stops it (a download aborts when bytes stop coming).
+   * The response, from one of `allowedHosts` over https, whatever redirects
+   * lead to it (left out, only the host of `url`), its headers within `timeoutMs`. Its body is the caller's to
+   * read; `abort` stops it (a download aborts when bytes stop coming). None of
+   * `keys` is sent to a host that is not `url`'s, in an address or a header.
    */
-  async function request(url: string, headers: Record<string, string> = {}, allowedHosts?: string[], method: "GET" | "POST" = "GET", body?: string): Promise<{ response: Response; abort: () => void }> {
+  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes }: {
+    headers?: Record<string, string>; allowedHosts?: Hosts; method?: "GET" | "POST"; body?: string; keys?: string[]; maxBytes: number;
+  }): Promise<{ response: Response; abort: () => void }> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
       await turn(url);
@@ -87,20 +126,16 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`no answer from ${new URL(url).host} within ${timeoutMs} ms`)), timeoutMs);
       try {
-        let target = url;
-        for (let redirects = 0; ; redirects++) {
-          if (allowedHosts && !safeUrl(target, allowedHosts)) throw new ArchiveError("http", "Download URL outside provider CDN allowlist");
-          response = await doFetch(target, { method, body, headers: { "User-Agent": options.userAgent, ...headers }, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal, redirect: allowedHosts ? "manual" : "follow" });
-          if (!allowedHosts || ![301, 302, 303, 307, 308].includes(response.status)) break;
-          const location = response.headers.get("location");
-          await response.body?.cancel().catch(() => undefined);
-          if (!location || redirects >= 5) throw new ArchiveError("http", "Invalid or excessive download redirects");
-          target = new URL(location, target).href;
-        }
-      } catch (error) {
+        const asking = {
+          method, headers: { "User-Agent": options.userAgent, ...headers }, ...(body === undefined ? {} : { body }), keys, plainHeaders: PLAIN_HEADERS, maxBytes, fetch: doFetch,
+          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+        };
+        response = await (allowedHosts === "any-public" ? fetchPublic(url, asking) : fetchFrom(allowedHosts, url, asking));
+      } catch (failed) {
+        const error = own(failed);
         clearTimeout(timer);
         options.signal?.throwIfAborted();
-        if (error instanceof ArchiveError) throw error;
+        if (error instanceof ArchiveError && !(mayPass(failed) && attempt < MAX_RETRIES)) throw error;
         if (attempt < MAX_RETRIES) {
           await sleep(1000 * 2 ** attempt);
           continue;
@@ -127,8 +162,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
 
   return {
     userAgent: options.userAgent,
-    async json(url, { headers, cache = true, method = "GET", body } = {}) {
+    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes = MAX_ANSWER_BYTES, key } = {}) {
       options.signal?.throwIfAborted();
+      if (allowedHosts) mayAsk(url, allowedHosts); // Before the cache: what may not be asked is not answered.
       const file = cache ? cacheFile(url, headers, body) : undefined;
       if (file) {
         try {
@@ -136,18 +172,15 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
           if (now() - hit.at < ttl) return hit.body;
         } catch { /* a miss */ }
       }
+      const keys = keysOf(url, headers, key);
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, undefined, method, payload);
+      const { response, abort } = await request(url, { headers: { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, body: payload, keys, maxBytes });
       const timer = setTimeout(abort, timeoutMs);
-      const text = await response.text().finally(() => clearTimeout(timer));
+      const text = await response.text().catch((error: unknown) => { throw own(error); }).finally(() => clearTimeout(timer));
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.
-        const secrets = [...new URL(url).searchParams].filter(([name]) => /^(key|api_key|client_id|token|access_token)$/i.test(name)).map(([, value]) => value);
-        for (const [name, value] of Object.entries(headers ?? {})) if (name.toLowerCase() === "authorization") secrets.push(value.replace(/^(Bearer|Client-ID)\s+/i, ""));
-        let clean = text;
-        for (const secret of secrets.filter((s) => s.length >= 6)) clean = clean.split(secret).join("[redacted]").split(encodeURIComponent(secret)).join("[redacted]");
-        parsed = JSON.parse(clean);
+        parsed = without(keys, JSON.parse(text));
       } catch {
         throw new ArchiveError("bad-response", `${new URL(url).host} did not answer JSON for ${publicUrl(url)}`);
       }
@@ -157,23 +190,19 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       }
       return parsed;
     },
-    async notify(url, { method, headers }) {
+    async notify(url, { method, headers, allowedHosts }) {
       options.signal?.throwIfAborted();
+      mayAsk(url, allowedHosts ?? [new URL(url).hostname]);
       await turn(url);
       options.signal?.throwIfAborted();
       const response = await doFetch(url, { method, headers: { "User-Agent": options.userAgent, ...headers }, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
-        .catch(() => { throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
+        .catch((error: unknown) => { throw error instanceof PublicFetchError ? own(error) : new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
-    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts } = {}) {
-      const { response, abort } = await request(url, headers, allowedHosts);
-      const declared = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new ArchiveError("too-large", `${url} is ${declared} bytes, more than ${maxBytes}`);
-      }
-      if (!response.body) throw new ArchiveError("bad-response", `${url} sent no body`);
+    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts, key } = {}) {
+      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes, keys: keysOf(url, headers, key) });
+      if (!response.body) throw new ArchiveError("bad-response", `${publicUrl(url)} sent no body`);
       mkdirSync(dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
       const hash = createHash("sha256");
@@ -189,14 +218,14 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
         clearTimeout(idle);
         idle = setTimeout(stall, timeoutMs);
         bytes += chunk.length;
-        if (bytes > maxBytes) throw new ArchiveError("too-large", `${url} is more than ${maxBytes} bytes`);
         hash.update(chunk);
         return chunk;
       });
       try {
         await pipeline(counted, createWriteStream(partial));
         renameSync(partial, file);
-      } catch (error) {
+      } catch (failed) {
+        const error = own(failed);
         rmSync(partial, { force: true });
         if (error instanceof ArchiveError) throw error;
         throw new ArchiveError("http", `${new URL(url).host}: ${(error as Error).message}`);

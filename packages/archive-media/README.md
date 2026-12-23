@@ -76,7 +76,6 @@ the filter. The download still measures the actual bytes. IDs returned by
 search must be copied verbatim: Pexels/Pixabay use `image/<id>` or `video/<id>`;
 iNaturalist uses `<observation>.<photo>`.
 
-New providers have CDN allowlists, enforced at every download redirect.
 Unsplash and Coverr download accounting runs only after policy and metadata
 quality checks. A failed accounting call aborts the download. API query keys
 are omitted from HTTP error URLs; echoed keys are redacted from JSON evidence
@@ -192,6 +191,29 @@ video.
   page is never saved as one. Their height and length come from the
   caller's `probe` (the studio uses ffprobe). Openverse
 serves Flickr images at about 1024 px, below that bar.
+
+## Where it asks
+
+What the package asks goes only where its provider says.
+
+- **Hosts:** every provider names the hosts it is asked at (`hosts`) and those
+  its files are on (`downloadHosts`); `createArchive` refuses one that does
+  not. `openverse` and `illustrations` say `any-public`: they link to files on
+  other sites' own hosts.
+- **https**, and at most five redirects, each checked before it is asked.
+- **Public addresses:** a name is resolved, and the address connected to is the
+  one that was checked. A private, loopback, link-local or otherwise reserved
+  one is refused. This is `@av/public-fetch`'s `guardedFetch`; a `fetch` given in
+  the options replaces it, and the check with it.
+- **Keys:** a provider's key is sent to its own host alone. On a redirect to
+  another, headers that may be keys are dropped, and a request with the key in
+  its address is refused.
+- **Size:** a JSON answer is read up to 32 MiB (`maxBytes`), a file up to 2 GiB.
+
+What is refused so is an `ArchiveError` of code `host-refused`, naming the host.
+
+To add a provider, write its two lists from what its API really answers: a
+redirect or a file elsewhere is refused.
 
 ## Being a good client
 

@@ -36,7 +36,7 @@ const item = (id: string, licence: string): ArchiveItem => ({
 const ITEMS = [item("pd", "pdm"), item("nc", "CC BY-NC 4.0")];
 
 function tools() {
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], search: async () => ITEMS, item: async (id) => ITEMS.find((i) => i.id === id)! };
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => ITEMS, item: async (id) => ITEMS.find((i) => i.id === id)! };
   const fake = (async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
   const registered = new Map<string, any>();

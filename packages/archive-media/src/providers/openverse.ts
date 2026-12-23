@@ -47,6 +47,9 @@ export const openverse: Provider = {
   id: "openverse",
   label: "Openverse",
   mediaTypes: ["image", "audio"],
+  hosts: ["api.openverse.org"],
+  // It gathers what many sites keep, and links to the file on each one's own host.
+  downloadHosts: "any-public",
   async search(query, { mediaType, limit }, http: Http) {
     const endpoint = ENDPOINT[mediaType];
     if (!endpoint) return [];

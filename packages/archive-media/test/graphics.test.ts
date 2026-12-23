@@ -63,7 +63,7 @@ describe("SVG never reaches disk as active XML", () => {
   it("rasterizes a fetched provider SVG to an inert PNG before it is saved", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48"><script>globalThis.pwned=true</script><rect width="64" height="48" fill="#f00"/></svg>`;
     const provider = {
-      id: "svgset", label: "SVG Set", mediaTypes: ["image" as const],
+      id: "svgset", label: "SVG Set", mediaTypes: ["image" as const], hosts: ["svgset.example"], downloadHosts: ["cdn.example"],
       search: async () => [],
       item: async () => ({
         provider: "svgset", id: "x", mediaType: "image" as const, title: "x", landingUrl: "https://svgset.example/x",

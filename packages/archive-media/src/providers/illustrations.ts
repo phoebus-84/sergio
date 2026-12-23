@@ -20,6 +20,7 @@ function asIllustration(item: ArchiveItem, from: "openverse" | "commons"): Archi
 
 export const illustrations: Provider = {
   id: "illustrations", label: "Illustrations (Openverse, Wikimedia Commons)", mediaTypes: ["image"],
+  hosts: ["api.openverse.org", "commons.wikimedia.org"], downloadHosts: "any-public", // as Openverse, whose items it lists
   async search(q, { limit }, http) {
     const [ov, wc]: any[] = await Promise.all([
       http.json(`${OPENVERSE}?${new URLSearchParams({ q, category: "illustration", page_size: String(limit) })}`),

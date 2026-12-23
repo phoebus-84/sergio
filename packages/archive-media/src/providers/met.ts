@@ -43,6 +43,8 @@ export const met: Provider = {
   id: "met",
   label: "The Metropolitan Museum of Art",
   mediaTypes: ["image"],
+  hosts: ["collectionapi.metmuseum.org"],
+  downloadHosts: ["images.metmuseum.org"],
   async search(query, { limit }, http: Http) {
     const body: any = await http.json(`${API}/v1.1/search?${new URLSearchParams({ q: query, hasImages: "true", isPublicDomain: "true" })}`);
     const ids: number[] = (body?.objectIDs ?? []).slice(0, limit);

@@ -51,6 +51,10 @@ export const internetArchive: Provider = {
   id: "internet-archive",
   label: "Internet Archive",
   mediaTypes: ["video", "audio", "image"],
+  hosts: ["archive.org"],
+  // A file is asked at archive.org, which sends to the machine that keeps it (ia800100.us.archive.org).
+  // Not all of archive.org: web.archive.org keeps anyone's pages.
+  downloadHosts: ["archive.org", ".us.archive.org", ".ca.archive.org"],
   async search(query, { mediaType, limit }, http: Http) {
     const params = new URLSearchParams({ q: `(${query}) AND mediatype:${MEDIATYPE[mediaType]!} AND licenseurl:*`, rows: String(limit), output: "json" });
     for (const f of ["identifier", "title", "creator", "date", "licenseurl"]) params.append("fl[]", f);
