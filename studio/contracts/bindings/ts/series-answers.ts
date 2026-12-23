@@ -33,7 +33,7 @@ export interface EpisodeCreated {
 }
 
 export type EpisodeCreationRefusal = GatewayError & {
-  error?: "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
   details?: {
     /** With `bad-slug` and `bad-input`: what of the request is refused. */
     field?: string;

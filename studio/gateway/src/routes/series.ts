@@ -16,6 +16,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest } from "@studio/episode";
 import { syncStylePin } from "@studio/style";
+import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
 import type {
@@ -23,15 +24,15 @@ import type {
 } from "@studio/contracts/bindings/ts/series-answers.ts";
 import { ErrorCode, refuse, refuseCarried } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { journalEdit, originOf, stepOf } from "../journal/edits.js";
 import { JournalReader } from "../journal/reader.js";
 import { makeExecutionService } from "../runtime/service.js";
 import { seriesWaiting } from "../runtime/series-waiting.js";
-import { createEpisode, listedSeriesOf, type EpisodeInput } from "../workspace/create-episode.js";
+import { createEpisode, type EpisodeInput } from "../workspace/create-episode.js";
 import { UnitCreationError } from "../workspace/create-units.js";
-import { FileSystemWorkspaceService } from "../workspace/filesystem-service.js";
-import { listedEpisode, listedEpisodes } from "../workspace/listed.js";
+import { FileSystemWorkspaceService, missingIn } from "../workspace/filesystem-service.js";
+import { listedEpisodes } from "../workspace/listed.js";
 import { mergedJournal, problems, queryOf } from "./journal.js";
 
 export interface SeriesRouteOptions {
@@ -104,14 +105,19 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
 
   // ── An episode's own record ─────────────────────────────────────────────
 
-  /** The episode the route names; null once it was refused. */
-  const episodeOf = (request: FastifyRequest<{ Params: EpisodeParams }>, reply: FastifyReply): UnitRef | null => {
-    const { channel, series, episode } = request.params;
-    listedSeriesOf(root, channel, series);
-    const ref = { channel, series, episode };
-    if (isName(episode) && listedEpisode(root, channel, series, episode) && unitFolder(root, ref)) return ref;
-    refuse(reply, 404, ErrorCode.EPISODE_NOT_FOUND, `There is no episode ${episode} in the series ${channel}/${series}.`, { level: "episode", unit: `${channel}/${series}/${episode}` });
-    return null;
+  /**
+   * Whether what the route names is there, and a channel's: refused as the
+   * listing refuses what is not, and so is a film. A series or an episode its
+   * owner keeps elsewhere, through a link, is one (ADR-0097).
+   */
+  const isThere = async (ref: SeriesParams & { episode?: string }, reply: FastifyReply): Promise<boolean> => {
+    if (projectKind(root, ref.channel) === "film") {
+      refuse(reply, 404, ErrorCode.CHANNEL_NOT_FOUND, `${ref.channel} is a film, not a channel: it has scenes and shots, by the film's routes`, { level: "channel", unit: ref.channel });
+      return false;
+    }
+    const missing = await missingIn([root], ref);
+    if (missing) refuse(reply, missing.statusCode, missing.code, missing.message, missing.details);
+    return missing === null;
   };
 
   app.get<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
@@ -121,8 +127,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     } as never,
   }, async (request, reply) => {
     try {
-      const ref = episodeOf(request, reply);
-      if (!ref) return reply;
+      const ref: UnitRef = { ...request.params };
+      if (!(await isThere(ref, reply))) return reply;
       return (await readEpisodeManifest(root, ref)) satisfies EpisodeManifestAnswer;
     } catch (error) {
       return sendError(reply, error, root);
@@ -136,8 +142,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     } as never,
   }, async (request, reply) => {
     try {
-      const ref = episodeOf(request, reply);
-      if (!ref) return reply;
+      const ref: UnitRef = { ...request.params };
+      if (!(await isThere(ref, reply))) return reply;
       const body = request.body ?? {};
       const found = validateSeriesAnswer("EpisodeManifestChange", body);
       if (found.length > 0) {
@@ -163,8 +169,8 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
   // ── What a series says of its episodes, in one call each ────────────────
 
   /** The query a read of the series takes; null once the series or the query was refused. */
-  const asked = <T>(request: FastifyRequest<{ Params: SeriesParams }>, reply: FastifyReply, definition: SeriesDefinition): T | null => {
-    listedSeriesOf(root, request.params.channel, request.params.series);
+  const asked = async <T>(request: FastifyRequest<{ Params: SeriesParams }>, reply: FastifyReply, definition: SeriesDefinition): Promise<T | null> => {
+    if (!(await isThere(request.params, reply))) return null;
     const query = queryOf((request.query ?? {}) as Record<string, unknown>);
     const found = validateSeriesAnswer(definition, query);
     if (found.length === 0) return query as T;
@@ -179,7 +185,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     } as never,
   }, async (request, reply) => {
     try {
-      const query = asked<SeriesWaitingQuery>(request, reply, "SeriesWaitingQuery");
+      const query = await asked<SeriesWaitingQuery>(request, reply, "SeriesWaitingQuery");
       if (!query) return reply;
       const service = makeExecutionService((message) => request.log.info(message), root, operatorKey);
       const answer: SeriesWaiting = await seriesWaiting({ root, ...request.params, service, principal: request.principal ?? "agent", ...query });
@@ -196,7 +202,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
     } as never,
   }, async (request, reply) => {
     try {
-      const query = asked<SeriesJournalQuery>(request, reply, "SeriesJournalQuery");
+      const query = await asked<SeriesJournalQuery>(request, reply, "SeriesJournalQuery");
       if (!query) return reply;
       const { channel, series } = request.params;
       const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query;

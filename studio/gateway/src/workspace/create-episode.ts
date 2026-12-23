@@ -44,7 +44,7 @@ export interface MadeEpisode {
 }
 
 /** The series the listing shows, refused as the listing refuses one it does not. A film's scene is none. */
-export function listedSeriesOf(root: string, channel: string, series: string): void {
+function listedSeriesOf(root: string, channel: string, series: string): void {
   const listed = isName(channel) ? listedProject(root, channel) : null;
   if (listed !== "channel") {
     throw new UnitCreationError(

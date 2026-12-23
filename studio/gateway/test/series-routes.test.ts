@@ -3,8 +3,8 @@
 // gateway over a scratch library; every answer and every refusal is held to
 // series-answers.schema.json.
 
-import { afterEach, describe, expect, it } from "vitest";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -172,14 +172,13 @@ describe("POST …/series/:series/episodes", () => {
     expect(readdirSync(join(s.series, "episodes"))).toEqual([]);
   });
 
-  it("refuses a channel or a series that is not there, a film, and a name that is a path", async () => {
+  it("refuses a channel or a series that is not there, and a film, on every route", async () => {
     const s = await studio();
     createFilm(s.root, { slug: "tide", title: "Tide" });
     createScene(s.root, { film: "tide", slug: "010-shore", title: "Shore" });
     const before = tree(s.root);
     for (const [channel, series, error] of [
       ["nowhere", "tides", "CHANNEL_NOT_FOUND"], ["harbour", "fog", "SERIES_NOT_FOUND"], ["tide", "010-shore", "CHANNEL_NOT_FOUND"],
-      ["harbour%2Fseries", "tides", "CHANNEL_NOT_FOUND"], ["harbour", "..%2F..%2Fharbour%2Fseries%2Ftides", "SERIES_NOT_FOUND"],
     ]) {
       const at = `/api/channels/${channel}/series/${series}`;
       expect(await s.ask("make", `${at}/episodes`, { body: { title: "Spring" }, status: 404 }), at).toMatchObject({ error });
@@ -318,7 +317,6 @@ describe("…/episodes/:episode/manifest", () => {
       expect(await s.ask("change", at("spring"), { body, status: 400 }), JSON.stringify(body)).toMatchObject({ error: "bad-input" });
     }
     expect(await s.ask("read", at("fog"), { status: 404 })).toMatchObject({ error: "EPISODE_NOT_FOUND" });
-    expect(await s.ask("read", at("..%2F..%2Ftides%2Fepisodes%2Fspring"), { status: 404 })).toMatchObject({ error: "EPISODE_NOT_FOUND" });
     createFilm(s.root, { slug: "tide", title: "Tide" });
     createScene(s.root, { film: "tide", slug: "010-shore", title: "Shore" });
     createShot(s.root, { film: "tide", scene: "010-shore", slug: "020-close", title: "Close", source: "generated" });
@@ -330,6 +328,59 @@ describe("…/episodes/:episode/manifest", () => {
     rmSync(join(s.dir("spring"), "episode.json"));
     symlinkSync(secret, join(s.dir("spring"), "episode.json"));
     expect(JSON.stringify(await s.ask("read", at("spring"), { status: 422 }))).not.toContain("secret");
+  });
+});
+
+// ── The names that address them (ADR-0097) ──────────────────────────────────
+
+describe("a name that is no unit's", () => {
+  it("is refused 400 UNIT_NAME on every route, to a person and to the agent, and by the agent's tool; nothing is made", { timeout: 60_000 }, async () => {
+    const s = await studio();
+    await s.make({ title: "Spring" });
+    const { createToolHost, runHostedTool } = await import("../../agent/mcp/host.js");
+    vi.stubEnv("AVG_LIBRARY_ROOT", s.root);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const host = createToolHost({ mode: "mcp", cwd: s.root, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify() {}, setStatus() {}, message() {} } as never);
+    const { default: extension } = await import("../../agent/extensions/index.js");
+    await (extension as unknown as (api: unknown) => void)(host.api);
+    const before = tree(s.root);
+    for (const bad of ["..", "a/b", ".x", "_x", ""]) {
+      for (const word of ["channel", "series", "episode"] as const) {
+        const names = { channel: "harbour", series: "tides", episode: "spring", [word]: bad };
+        // A lone `..`, even encoded, is taken away by `inject` before the gateway sees it: unit-address.test.ts sends it to
+        // every route over a socket. Here it is two, in one encoded name.
+        const [channel, series, episode] = [names.channel, names.series, names.episode].map((name) => (name === ".." ? "%2e%2e%2f%2e%2e" : encodeURIComponent(name)));
+        const at = `/api/channels/${channel}/series/${series}`;
+        for (const by of ["person", "agent"] as const) {
+          const asked = [
+            ["read", `${at}/episodes/${episode}/manifest`, undefined], ["change", `${at}/episodes/${episode}/manifest`, { set: { title: "Out" } }],
+            ...(word === "episode" ? [] : [["make", `${at}/episodes`, { title: "Out" }], ["waiting", `${at}/waiting`, undefined], ["journal", `${at}/journal`, undefined]]),
+          ] as [keyof typeof ROUTE, string, object | undefined][];
+          for (const [route, url, body] of asked) {
+            expect(await s.ask(route, url, { by, status: 400, ...(body ? { body } : {}) }), `${route} ${url}`).toMatchObject({ error: "BAD_REQUEST", details: { reason: "UNIT_NAME" } });
+          }
+        }
+        if (word === "episode") continue;
+        const call = { channel: names.channel, series: names.series, slug: "out", title: "Out", description: "Out." };
+        expect((await runHostedTool(host, "pva_create_episode", call)).thrown, `${word} ${JSON.stringify(bad)}`).toMatchObject({ code: "UNIT_NAME" });
+      }
+    }
+    expect(tree(s.root)).toEqual(before);
+  });
+
+  it("is not a link its owner made: a series and an episode kept on another disk are read, changed and asked", async () => {
+    const s = await studio();
+    await s.make({ title: "Spring" });
+    const disk = scratch();
+    cpSync(s.series, join(disk, "far"), { recursive: true });
+    symlinkSync(join(disk, "far"), join(s.root, "harbour", "series", "far"));
+    symlinkSync(join(disk, "far", "episodes", "spring"), s.dir("linked"));
+    const far = "/api/channels/harbour/series/far";
+    expect(await s.ask("journal", `${far}/journal`)).toMatchObject({ entries: [{ unit: "harbour/far/spring" }] });
+    expect(await s.ask("waiting", `${far}/waiting`)).toMatchObject({ episodesRead: 1 });
+    expect(await s.ask("read", `${far}/episodes/spring/manifest`)).toMatchObject({ title: "Spring" });
+    expect(await s.ask("change", `${EPISODES}/linked/manifest`, { body: { set: { title: "Far" } } })).toMatchObject({ title: "Far", problems: [] });
+    expect(JSON.parse(readFileSync(join(disk, "far", "episodes", "spring", "episode.json"), "utf-8"))).toMatchObject({ title: "Far" });
   });
 });
 

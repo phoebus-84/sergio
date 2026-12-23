@@ -475,7 +475,7 @@ describe("an address that names no unit of the library", () => {
     // A route that is in neither list is added here, by whoever has read what its body holds.
     const SAID: Record<string, Record<string, string>> = {
       ...Object.fromEntries([CHANNEL, SERIES, UNIT].flatMap((level) => [`PUT ${level}/files`, `POST ${level}/files`, `DELETE ${level}/files`, `POST ${level}/move`, `POST ${level}/upload`, `POST ${level}/revisions/restore`, `POST ${level}/music/check`, `POST ${level}/music/render`, ...(level === UNIT ? [] : [`PUT ${level}/file/*`])].map((route) => [route, {}]))),
-      "POST /api/channels": {}, [`POST ${CHANNEL}/series`]: {}, "POST /api/films": {}, "POST /api/films/:film/scenes": {}, "POST /api/films/:film/scenes/:scene/shots": {},
+      "POST /api/channels": {}, [`POST ${CHANNEL}/series`]: {}, [`POST ${SERIES}/episodes`]: {}, [`PUT ${UNIT}/manifest`]: {}, "POST /api/films": {}, "POST /api/films/:film/scenes": {}, "POST /api/films/:film/scenes/:scene/shots": {},
       "POST /api/films/:film/footage": {}, "PATCH /api/films/:film/footage/:clip": {},
       [`PUT ${FILM_UNIT}/manifest`]: {}, [`PUT ${FILM_UNIT}/control`]: {}, [`PUT ${FILM_UNIT}/cut`]: {}, [`POST ${FILM_UNIT}/cut/assemble`]: {}, [`POST ${FILM_UNIT}/cut/frame`]: {}, [`POST ${FILM_UNIT}/cut/render`]: {}, [`POST ${FILM_UNIT}/cut/accept`]: {}, "DELETE /api/films/:film/render": {},
       "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },

@@ -436,7 +436,8 @@ series keep no journal; their making is said on the event stream,
 What a person does with a series and its episodes from an application
 (ADR-0098). Only a channel's: a film's scenes and shots, which the unit
 routes spell the same way, are `404 CHANNEL_NOT_FOUND` here and have the
-film's routes. Bodies, queries, answers and refusals are
+film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
+(ADR-0097). Bodies, queries, answers and refusals are
 `series-answers.schema.json` in `@studio/contracts`
 (`src/series-answers.mjs`). `…` is `/api/channels/:channel/series/:series`.
 

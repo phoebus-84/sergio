@@ -60,6 +60,11 @@ Reading the code for this showed:
 - **What happened is the film's merged journal**, the same function over the series' episodes,
   with `type` beside `correlationId`. Its cursor names an event, its unit and its line.
 - **A film is refused on these routes**, 404: it has its own, and they do not change.
+- **Its names are held where every route's are** ([ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md)):
+  none of these routes asks it, and the agent's tool is held the same. A series or an episode its
+  owner keeps on another disk through a link is read, changed and asked; a file of the record that
+  leads out of its episode is not. What waits and what happened go over the episodes the listing
+  shows, which leaves out the linked ones.
 - **No new tool.** The agent makes an episode by its tool, and changes an episode's record by
   hand, writing the files. `changeEpisodeManifest` is there for a tool to call;
   `pva_update_unit` is a film's, and widening it is a change of what the agent is told.

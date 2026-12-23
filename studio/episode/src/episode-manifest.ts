@@ -144,11 +144,15 @@ function answerOf(ref: EpisodeRef, files: Files): EpisodeManifestAnswer {
   return { unit: { ...ref }, level: "episode", title, description, manifest, identity, problems, hash: stateOf(files) };
 }
 
-/** Refuse a file of the record whose real place is outside the library: neither what it holds is served, nor is it written through. */
-async function refuseOutside(root: string, dir: string): Promise<void> {
+/**
+ * Refuse a file of the record whose real place is outside the episode: neither
+ * what it holds is served, nor is it written through. The episode itself may be
+ * a link its owner made, to another disk (ADR-0097).
+ */
+async function refuseOutside(dir: string): Promise<void> {
   for (const file of FILES) {
-    if (!(await realPlaceWithin(root, placeOf(dir, file))).inside) {
-      throw new EpisodeManifestError(`${file} leads out of the library: it is neither read nor written`, "bad-manifest", { file });
+    if (!(await realPlaceWithin(dir, placeOf(dir, file))).inside) {
+      throw new EpisodeManifestError(`${file} leads out of the episode: it is neither read nor written`, "bad-manifest", { file });
     }
   }
 }
@@ -158,7 +162,7 @@ const folderOf = (root: string, ref: EpisodeRef) => episodePath(root, ref.channe
 /** An episode's record as its files hold it, with what is wrong with them. The episode's folder is there. */
 export async function readEpisodeManifest(root: string, ref: EpisodeRef): Promise<EpisodeManifestAnswer> {
   const dir = folderOf(root, ref);
-  await refuseOutside(root, dir);
+  await refuseOutside(dir);
   return answerOf(ref, readFiles(dir));
 }
 
@@ -251,7 +255,7 @@ export async function changeEpisodeManifest(
   root: string, ref: EpisodeRef, set: EpisodeManifestSet, options: { expectedHash?: string | null | undefined } = {},
 ): Promise<{ answer: EpisodeManifestAnswer; keys: string[]; written: boolean }> {
   const dir = folderOf(root, ref);
-  await refuseOutside(root, dir);
+  await refuseOutside(dir);
   // From here to the end nothing else of this process runs: the state compared is the one written over.
   const files = readFiles(dir);
   const { expectedHash } = options;
