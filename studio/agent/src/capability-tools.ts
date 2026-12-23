@@ -5,6 +5,7 @@
 // Each tool calls the underlying service directly — Pi is a trusted local process.
 // ---------------------------------------------------------------------------
 
+import { fetchFrom } from "@av/public-fetch";
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
@@ -187,6 +188,9 @@ function asDataUrl(filePath: string, bytes: Buffer): string {
   return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }
 
+/** The most fal's answer to a picture may be: addresses and a few numbers, or a picture written in it. */
+const MOST_FAL_ANSWER_BYTES = 64 * 1024 * 1024;
+
 /**
  * One picture from fal, as planned (image-request.ts). `signal` stops the
  * waiting, not fal: a call given up after it was sent keeps its price on the
@@ -212,8 +216,10 @@ async function generateImage(
   let refused = false;
   const cancelled = (cause: unknown) => new Error("cancelled: stopped waiting for fal and kept no picture. The request had been sent, so fal may have made the picture and billed it: its estimated price stays on the ledger", { cause });
   try {
-    const res = await fetch(`https://fal.run/${plan.model}`, {
+    // The key and the prompt are for this host: a redirect to another is refused.
+    const res = await fetchFrom(["fal.run"], `https://fal.run/${plan.model}`, {
       method: "POST",
+      maxBytes: MOST_FAL_ANSWER_BYTES,
       headers: {
         "Authorization": `Key ${apiKey}`,
         "Content-Type": "application/json",

@@ -109,6 +109,27 @@ describe("pva_generate_flux3_max_video", () => {
     expect(result.details).toMatchObject({ seed: 11 });
   });
 
+  it("asks the price with the key of api.fal.ai alone", async () => {
+    budget(1_000_000);
+    fetchMock.mockImplementation(async () => new Response(null, { status: 302, headers: { location: "https://elsewhere.example/pricing" } }));
+    await expect(generate()).rejects.toThrow(/elsewhere\.example/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ redirect: "manual" });
+    expect(journal()).toEqual([]);
+  });
+
+  it("a job fal has, followed at another host, is refused with the host, the request and the way to have it; its price stays on the ledger", async () => {
+    budget(1_000_000);
+    const whole = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: string | URL, init?: { method?: string; body?: string }) => (init?.method === "POST"
+      ? Response.json({ request_id: "req-flux", status_url: "https://elsewhere.example/status", response_url: "https://elsewhere.example/result" }) : whole(input, init)));
+    const error = await generate().then(() => undefined, (e: Error) => e);
+    expect(error!.message).toContain("https://elsewhere.example");
+    expect(error!.message).toMatch(/fal has the job: .*request req-flux of blackforestlabs\/flux-3-max\/text-to-video/);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("elsewhere.example"))).toBe(false);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+  });
+
   it("sends the opening image for image to video", async () => {
     budget(1_000_000);
     await generate({ imagePath: "assets/crops/start.png" });
