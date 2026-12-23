@@ -1,0 +1,31 @@
+// The records only the engine writes (#264): which a path is.
+// Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
+
+/** Which record a path is. */
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks";
+/** The folder of a level's earlier contents (file-revisions.mjs). */
+export declare const REVISIONS_DIR = ".revisions";
+/** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
+export declare const LOCKS_DIR = ".locks";
+/** The case a name is compared in: folded where the file system folds it. */
+export declare const foldName: (name: string, folds: boolean) => string;
+/**
+ * The record a path is, by its names (a level's path, or a whole one): null
+ * when it is none. With `folds`, names are compared as a file system that
+ * folds case compares them, so `Journal/Events.jsonl` is the journal there and
+ * another file where case is kept.
+ */
+export declare function engineRecordAt(parts: readonly string[], folds?: boolean): EngineRecord | null;
+/**
+ * The record a path is, and how many of its first names are the folder it
+ * belongs to: the unit whose journal it is, the series whose reference, the
+ * level whose store. A folder moved or deleted whole with that one in it
+ * takes the record with its owner, unchanged, as a unit renamed or deleted
+ * always has (ADR-0073: the cut and its record travel with their unit).
+ */
+export declare function engineRecordIn(parts: readonly string[], folds?: boolean): {
+  record: EngineRecord;
+  owner: number;
+} | null;
+/** Whether `dir/name` is a unit's record of its session with the agent. */
+export declare function isAgentSessionRecord(dir: string, name: string): boolean;

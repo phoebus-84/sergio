@@ -16,29 +16,23 @@
 // it (#251): a file of an episode written through the channel's routes used
 // to keep its history in the channel's store, apart from the episode's. Those
 // histories are read still, after the holder's, and never written again: a
-// file's store is a list of places (workspace/file-place.ts: FilePlace.store),
+// file's store is a list of places (file-place.mjs: FilePlace.store),
 // the first the one new snapshots go to.
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { TEXT_LIMIT } from "../lib/text-limit.js";
-import type { RevisionMeta } from "@studio/contracts/bindings/ts/level-files.ts";
-import type { StorePlace } from "../workspace/file-place.js";
-import { REVISIONS_DIR } from "../workspace/engine-records.js";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { REVISIONS_DIR } from "./engine-records.mjs";
+import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
-/** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
-export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
-
-/** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
-export type { RevisionMeta };
-
-/** Where one file's earlier contents are: the place new ones are kept first, then older places, read only. */
-export type FileStore = readonly StorePlace[];
-
-function hashOf(content: Buffer): string {
-  return createHash("sha256").update(content).digest("hex").slice(0, 16);
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+export async function revisionOfFile(file) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex").slice(0, 16);
 }
 
 /**
@@ -49,7 +43,7 @@ function hashOf(content: Buffer): string {
  * than joined: a `..` in it put a file's history among the level's own files
  * (#241).
  */
-function storeFor(levelDir: string, relPath: string): string {
+function storeFor(levelDir, relPath) {
   const store = path.resolve(levelDir, REVISIONS_DIR);
   const dir = path.resolve(store, relPath);
   if (!dir.startsWith(store + path.sep)) throw new RangeError(`Not a file's path inside the level: ${relPath}`);
@@ -57,62 +51,78 @@ function storeFor(levelDir: string, relPath: string): string {
 }
 
 /** A filename-safe, chronologically sortable revision id. */
-function makeId(when: Date, revision: string): string {
+function makeId(when, revision) {
   return `${when.toISOString().replace(/[:.]/g, "-")}__${revision}`;
 }
 
 /**
- * Snapshot a file's current content before it is overwritten or deleted.
+ * Snapshot a file's current content before it is overwritten or deleted,
+ * whatever its size and type (ADR-0084).
+ *
+ * Copied on disk, never read into memory: a reflink where the file system
+ * has one, which costs no space until one of the two changes, and a streamed
+ * copy where it does not. The copy is what is hashed, so an id says the bytes
+ * that were kept; it has its id only once whole, and a copy that fails
+ * throws, for the caller not to change a file it could not keep.
  *
  * Returns null when there is nothing to snapshot, which is the normal case for
  * a file being created for the first time.
  */
-export async function recordRevision(
-  places: FileStore,
-  absPath: string,
-  reason: RevisionMeta["reason"] = "edit",
-): Promise<RevisionMeta | null> {
-  const { levelDir, key: relPath } = places[0]!;
+export async function recordRevision(places, absPath, reason = "edit") {
+  const { levelDir, key: relPath } = places[0];
   let stat;
   try {
     stat = await fs.stat(absPath);
-  } catch {
-    return null; // New file — no prior version exists.
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; // New file — no prior version exists.
+    throw error;
   }
   if (!stat.isFile()) return null;
 
   const store = storeFor(levelDir, relPath);
   await fs.mkdir(store, { recursive: true });
 
-  const tooLarge = stat.size > MAX_SNAPSHOT_BYTES;
-  const content = tooLarge ? Buffer.alloc(0) : await fs.readFile(absPath);
-  const revision = tooLarge ? `size-${stat.size}` : hashOf(content);
-  const id = makeId(stat.mtime, revision);
-
-  const meta: RevisionMeta = {
-    id,
-    createdAt: stat.mtime.toISOString(),
-    size: stat.size,
-    revision,
-    contentAvailable: !tooLarge,
-    reason,
-  };
-
-  // An identical snapshot already present means the file has not changed.
+  const copy = temporaryFor(path.join(store, "keeping"));
   try {
-    await fs.access(path.join(store, `${id}.meta.json`));
+    await fs.copyFile(absPath, copy, fs.constants.COPYFILE_FICLONE);
+    const revision = await revisionOfFile(copy);
+    const id = makeId(stat.mtime, revision);
+    const meta = {
+      id,
+      createdAt: stat.mtime.toISOString(),
+      size: (await fs.stat(copy)).size,
+      revision,
+      contentAvailable: true,
+      reason,
+    };
+
+    // An identical snapshot already present means the file has not changed.
+    const known = await Promise.all([id, `${id}.meta.json`].map((name) => fs.access(path.join(store, name)).then(() => true, () => false)));
+    if (known.every(Boolean)) return meta;
+
+    await fs.rename(copy, path.join(store, id));
+    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
     return meta;
-  } catch { /* new snapshot */ }
+  } finally {
+    await fs.rm(copy, { force: true }).catch(() => undefined);
+  }
+}
 
-  if (!tooLarge) await fs.writeFile(path.join(store, id), content);
-  await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
-
-  return meta;
+/**
+ * Remove the copies that changes of a file left half made in its store when
+ * they were stopped: `gone` is asked before the first is. Under the file's
+ * lock, where any there is was left.
+ */
+export async function removeHalfKept(places, gone) {
+  const store = storeFor(places[0].levelDir, places[0].key);
+  const left = (await fs.readdir(store).catch(() => [])).filter(isWriteTemporary);
+  if (left.length > 0) await gone();
+  for (const name of left) await fs.rm(path.join(store, name), { force: true });
 }
 
 /** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
-export async function listRevisions(places: FileStore): Promise<RevisionMeta[]> {
-  const all = new Map<string, RevisionMeta>();
+export async function listRevisions(places) {
+  const all = new Map();
   for (const place of places) {
     for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.has(meta.id)) all.set(meta.id, meta);
   }
@@ -120,18 +130,18 @@ export async function listRevisions(places: FileStore): Promise<RevisionMeta[]> 
 }
 
 async function listRevisionsAt(
-  levelDir: string,
-  relPath: string,
-): Promise<RevisionMeta[]> {
+  levelDir,
+  relPath,
+) {
   const store = storeFor(levelDir, relPath);
-  let entries: string[];
+  let entries;
   try {
     entries = await fs.readdir(store);
   } catch {
     return [];
   }
 
-  const metas: RevisionMeta[] = [];
+  const metas = [];
   for (const entry of entries) {
     if (!entry.endsWith(".meta.json")) continue;
     try {
@@ -144,13 +154,13 @@ async function listRevisionsAt(
 
 /**
  * Where one snapshot's bytes are, with their size; null when there is no such
- * snapshot, or it was too large to keep. For a reader that streams them
- * rather than holding them (#234).
+ * snapshot, or only its record was kept (a file over 8 MiB, before ADR-0084).
+ * For a reader that streams them rather than holding them (#234).
  */
 export async function revisionFile(
-  places: FileStore,
-  id: string,
-): Promise<{ file: string; size: number } | null> {
+  places,
+  id,
+) {
   // `id` comes from a caller; keep it to a single path segment.
   if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
   for (const { levelDir, key } of places) {
@@ -159,32 +169,4 @@ export async function revisionFile(
     if (stat?.isFile()) return { file, size: stat.size };
   }
   return null;
-}
-
-/** The bytes of one snapshot, or null when it was too large to keep. */
-export async function readRevision(places: FileStore, id: string): Promise<Buffer | null> {
-  const found = await revisionFile(places, id);
-  return found && fs.readFile(found.file).catch(() => null);
-}
-
-/**
- * Restore a snapshot over the live file.
- *
- * The current content is snapshotted first, so restoring is undoable and no
- * version is ever lost.
- */
-export async function restoreRevision(
-  places: FileStore,
-  absPath: string,
-  id: string,
-): Promise<{ restored: RevisionMeta | null; previous: RevisionMeta | null } | null> {
-  const content = await readRevision(places, id);
-  if (content === null) return null;
-
-  const previous = await recordRevision(places, absPath, "restore");
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
-  await fs.writeFile(absPath, content);
-
-  const all = await listRevisions(places);
-  return { restored: all.find((r) => r.id === id) ?? null, previous };
 }

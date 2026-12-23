@@ -16,7 +16,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { computeRevision } from "../src/routes/workspace-files.js";
-import { isWriteTemporary } from "../src/lib/write-temporary.js";
+import { isWriteTemporary } from "@studio/contracts/src/write-temporary.mjs";
 import type { GatewayEvent } from "../src/events/bus.js";
 
 const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));

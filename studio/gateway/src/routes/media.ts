@@ -17,7 +17,7 @@ import { channelPath } from "@studio/contracts/src/layout.mjs";
 import type { MediaMeasure } from "@studio/contracts/bindings/ts/level-files.ts";
 import { ErrorCode, refuse } from "../errors/index.js";
 import type { FileLevel } from "../journal/edits.js";
-import { placeIn, realPathOf } from "../workspace/file-place.js";
+import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { MEASURES_DIR, MeasureRefusal, keptFile, type KeptMeasure, type MediaMeasures } from "../workspace/media-measures.js";
 import { refuseOutsideLevel, refuseRead } from "./editor.js";
 import { isTextFile, levelRoot, resolveInside } from "./workspace-files.js";

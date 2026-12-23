@@ -20,7 +20,7 @@
     "SnapshotId": {
       "type": "string",
       "minLength": 1,
-      "description": "A stored earlier state of a file: the time the file was last changed (an ISO time with `:` and `.` as `-`), `__`, and its content's revision, or `size-` and its size for a file too large to keep. Named in `…/revisions?id=` and `…/revisions/restore`."
+      "description": "A stored earlier state of a file: the time the file was last changed (an ISO time with `:` and `.` as `-`), `__`, and its content's revision (`size-` and its size for one over 8 MiB recorded before ADR-0084, whose content was not kept). Named in `…/revisions?id=` and `…/revisions/restore`."
     },
     "Presentation": {
       "type": "object",
@@ -136,8 +136,8 @@
         "id": { "$ref": "#/$defs/SnapshotId" },
         "createdAt": { "type": "string", "format": "date-time", "description": "When the file was last changed before this state was kept." },
         "size": { "type": "integer", "minimum": 0 },
-        "revision": { "type": "string", "minLength": 1, "description": "The state's content revision, or `size-` and its size when it was too large to keep." },
-        "contentAvailable": { "type": "boolean", "description": "False when the file was too large to keep: its record alone was." },
+        "revision": { "type": "string", "minLength": 1, "description": "The state's content revision; `size-` and its size where only its record was kept." },
+        "contentAvailable": { "type": "boolean", "description": "False when only its record was kept: a file over 8 MiB, before ADR-0084. Every state kept since is whole, whatever its size." },
         "reason": { "enum": ["edit", "restore", "delete"], "description": "What it was kept before." }
       }
     },
@@ -405,8 +405,8 @@
       }
     },
     "EngineRecord": {
-      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions"],
-      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents."
+      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions", "locks"],
+      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents; anything in a `.locks`, the lock files of a unit's writers (ADR-0084)."
     },
     "EngineRecordRefusal": {
       "type": "object",

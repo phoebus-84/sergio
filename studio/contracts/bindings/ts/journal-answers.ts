@@ -32,6 +32,8 @@ export interface UnitJournal {
   unit: UnitKey;
   /** The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first. */
   events: JournalEvent[];
+  /** For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084). */
+  undo: (Undo | null)[];
   /** This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event. */
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
@@ -60,6 +62,13 @@ export interface RestoreFile {
   };
 }
 
+export interface DeleteFile {
+  kind: "delete";
+  method: "DELETE";
+  path: string;
+  body: null;
+}
+
 export interface SelectTake {
   kind: "select";
   method: "POST";
@@ -70,13 +79,13 @@ export interface SelectTake {
   };
 }
 
-export type Undo = RestoreFile | SelectTake;
+export type Undo = RestoreFile | SelectTake | DeleteFile;
 
 export interface FilmJournalEntry {
   unit: UnitKey;
   level: UnitLevel;
   event: JournalEvent;
-  /** Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept. */
+  /** What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept. */
   undo: Undo | null;
 }
 

@@ -402,6 +402,17 @@ describe("the journal's lines for an edit through the gateway (ADR-0070)", () =>
     assert.equal(validate(constant), false);
   });
 
+  it("takes a file written over nothing, said apart from one whose earlier content was not kept (ADR-0084)", async () => {
+    const validate = await validator();
+    const line = (data) => buildJournalEvent({ type: "file-changed", actor: "human", episode: ref, data: { path: "still.png", kind: "file", revision: "0123456789abcdef", previous: null, origin: "human", ...data } });
+    for (const change of ["written", "uploaded", "restored"]) assert.equal(validate(line({ change, fromNothing: true })), true, JSON.stringify(validate.errors));
+    // As an older engine wrote it: a null `previous`, and nothing said of why.
+    assert.equal(validate(line({ change: "uploaded", revision: undefined })), true, JSON.stringify(validate.errors));
+    for (const wrong of [{ change: "deleted", fromNothing: true }, { change: "written", fromNothing: false }, { change: "written", fromNothing: true, previous: "kept" }]) {
+      assert.equal(validate(line(wrong)), false, JSON.stringify(wrong));
+    }
+  });
+
   it("takes a person keeping a cut changed outside the tools, with what it touched, and only a person's (ADR-0073)", async () => {
     const validate = await validator();
     const kept = buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "accept", revision: 3, previousRevision: 2, clips: 1, tracks: 1, touched: ['clip "c"'], origin: "human" } });

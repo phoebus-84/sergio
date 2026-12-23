@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -186,7 +187,7 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     const put = await app.inject({ method: "PUT", url: `${SHOT_LEVEL}/file/artifacts/shot-direction.md`, headers: OPERATOR, payload: { content: "# Direction\n" } });
     expect(put.statusCode, put.body).toBe(200);
     expect((await edits("shot")).map((line) => line.data)).toEqual([
-      { change: "written", path: "artifacts/shot-direction.md", kind: "file", revision: put.json().revision, previous: null, origin: "human" },
+      { change: "written", path: "artifacts/shot-direction.md", kind: "file", revision: put.json().revision, previous: null, fromNothing: true, origin: "human" },
     ]);
 
     const boundary = "----journal";
@@ -200,17 +201,17 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     const uploaded = await uploads.inject({ method: "POST", url: `${SHOT_LEVEL}/upload`, headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, payload: body });
     expect(uploaded.statusCode, uploaded.body).toBe(201);
     const shotJournal = (await readFile(join(root, "tide", "scenes", "010-shore", "shots", "010-sky", "journal", "events.jsonl"), "utf-8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Line);
-    expect(shotJournal.map((line) => line.data)).toEqual([{ change: "uploaded", path: "still.png", kind: "file", previous: null, origin: "agent" }]);
+    expect(shotJournal.map((line) => line.data)).toEqual([{ change: "uploaded", path: "still.png", kind: "file", revision: createHash("sha256").update("PNG").digest("hex").slice(0, 16), previous: null, fromNothing: true, origin: "agent" }]);
 
     const film = await app.inject({ method: "PUT", url: "/api/channels/tide/files", payload: { path: "treatment.md", content: "A film.\n" } });
     expect(film.statusCode, film.body).toBe(200);
     const scene = await app.inject({ method: "PUT", url: "/api/channels/tide/series/010-shore/file/notes.md", headers: OPERATOR, payload: { content: "A scene.\n" } });
     expect(scene.statusCode, scene.body).toBe(200);
     expect((await edits("film")).map((line) => line.data)).toEqual([
-      { change: "written", path: "treatment.md", kind: "file", revision: film.json().revision, previous: null, origin: "agent" },
+      { change: "written", path: "treatment.md", kind: "file", revision: film.json().revision, previous: null, fromNothing: true, origin: "agent" },
     ]);
     expect((await edits("scene")).map((line) => line.data)).toEqual([
-      { change: "written", path: "notes.md", kind: "file", revision: scene.json().revision, previous: null, origin: "human" },
+      { change: "written", path: "notes.md", kind: "file", revision: scene.json().revision, previous: null, fromNothing: true, origin: "human" },
     ]);
   });
 

@@ -1,15 +1,16 @@
 // ---------------------------------------------------------------------------
-// How large a text the gateway reads, keeps and writes
+// How large a text the gateway reads and writes
 // ---------------------------------------------------------------------------
 // One rule for a text's size (ADR-0065): 8 MiB of its bytes, decoded.
 // - A read through file/* sends a text whole up to it, and in ranges beyond.
 // - A write of a larger text is refused 413, and nothing is written.
-// - What a write replaces is kept as an earlier content up to it.
+// - What a change replaces is kept whatever its size (ADR-0084): it is copied
+//   on disk, never read as a text.
 // It used to be three numbers: a text between 8 and 16 MiB could be written
 // and not read back whole, and file/* took no text over 1 MiB.
 // ---------------------------------------------------------------------------
 
-/** The largest text, in bytes, that is read whole, written and kept. */
+/** The largest text, in bytes, that is read whole and written. */
 export const TEXT_LIMIT = 8 * 1024 * 1024;
 
 /**

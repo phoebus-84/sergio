@@ -35,7 +35,7 @@ file had several names, and the gateway decided by the name:
   case. That is asked of the disk, not guessed from the platform: an entry of
   the level's folder that has a letter is looked up in the other case (the
   folder's own name, or a file made for it, when it has none), once per
-  folder. One place says it, `studio/gateway/src/workspace/file-place.ts`
+  folder. One place says it, `studio/contracts/src/file-place.mjs`
   (`placeIn`); every route that changes a file goes through it.
 - **Every change of a file under the lock of its key.** A write, a restore,
   a create (of a file or a folder), an upload (every file it writes, at once),
@@ -52,7 +52,7 @@ file had several names, and the gateway decided by the name:
   first with the rest, and restored from; it is never written again and never
   moved, so nothing kept is lost.
 - **The records only the engine writes are listed in one place**
-  (`studio/gateway/src/workspace/engine-records.ts`) and refused to every
+  (`studio/contracts/src/engine-records.mjs`) and refused to every
   route of a level's files that changes something, 403 `ENGINE_RECORD`,
   judged by the same key, so neither a link nor a case gets around it. The
   watcher and the listings ask the same list. A reference's frozen snapshot
@@ -65,7 +65,7 @@ file had several names, and the gateway decided by the name:
 
 - A new route that changes a file of a level takes `placeIn`'s key and
   `withFileLocks`; one that keys by a path as sent reopens #239 and #251.
-- A new record the engine alone writes is added to `engine-records.ts`, and
+- A new record the engine alone writes is added to `engine-records.mjs`, and
   is refused to the routes from then on.
 - On a file system that folds case, the store of a file is reached by any
   spelling of it, as the file is. A history is not merged across two levels

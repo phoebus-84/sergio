@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { placeIn, realPathOf } from "../src/workspace/file-place.js";
+import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
 
 describe("a dangling link's `..`", () => {
   let scratch: string;

@@ -1,0 +1,36 @@
+// One file, one lock (#239, #251).
+// Kept alongside file-locks.mjs so TypeScript consumers get the same contract.
+
+/** Run `work` once no change asked before it holds one of `keys` or a folder of one; release them however it ends. */
+export declare function withFileLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T>;
+/** How many changes hold or wait for a lock now: none once every request has ended. */
+export declare function fileLocksAsked(): number;
+/** Whether a change asked in this process holds or waits for `key`, or for a folder of it or a file in it. */
+export declare function fileLockAsked(key: string): boolean;
+
+/** The folder of the library's lock files, at its root. */
+export declare const LIBRARY_LOCKS_DIR: ".locks";
+/** A file, or a folder of it, is held by another process and did not come free, or was taken by one while it was held here: nothing was changed. */
+export declare class FilesBusyError extends Error {
+  constructor(message?: string);
+  readonly code: "FILE_BUSY";
+}
+/** What a change holds while it is made. */
+export interface HeldLocks {
+  /** Throws FilesBusyError when the locks are no longer held, by the lock files or by this process's own clock: asked just before what changes a file. */
+  check(): Promise<void>;
+  /** Whether the locks are no longer held. */
+  lost(): Promise<boolean>;
+}
+export interface LibraryLockOptions {
+  /** How long to wait for a lock another process holds; a lease and 5 seconds by default. */
+  waitMs?: number;
+  /** How long a lock holds from when it was taken or last renewed; every process of a library has the default, and only a test another. */
+  ttlMs?: number;
+  /** The wall clock, which the lock files are compared by; a test's to give. */
+  now?: () => number;
+  /** This process's own clock, which never jumps; a test's to give. */
+  monotonic?: () => number;
+}
+/** Run `work` as the only change, in any process of this machine, of the files `keys` name in the library at `root`; throws FilesBusyError when one does not come free in `waitMs`, and when `work` meets a system's error after its locks were lost. */
+export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: (held: HeldLocks) => Promise<T>, options?: LibraryLockOptions): Promise<T>;
