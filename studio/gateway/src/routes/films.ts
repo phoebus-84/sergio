@@ -54,6 +54,8 @@ const UNIT = "/api/films/:film/units/:scene/:shot";
 
 const STATUS_OF: Record<string, number> = {
   "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
+  // A picture kept as a reference only, asked for as material (ADR-0095).
+  "reference-only": 409,
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
   "cut-busy": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,

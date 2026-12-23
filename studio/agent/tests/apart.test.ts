@@ -7,6 +7,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import { findChrome } from "@av/strudel";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { AT_ONCE, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
 import { askingTools, payingTools } from "./asking-tools.js";
 import { apartInside, apartOutside } from "./fixtures/made-up-tools.js";
@@ -124,6 +126,45 @@ describe("what comes back", () => {
     expect(JSON.stringify(here.answers)).toMatch(/the wind did not blow.*it broke after\. What it had already changed in the unit stays.*req-1.*is kept at/s);
     // And each ran in a process of its own.
     expect(new Set(said("loaded")).size).toBe(1 + calls.length);
+  }, 120_000);
+});
+
+describe("a picture kept as a reference only (ADR-0095)", () => {
+  it("is refused to each of the studio's tools that run apart, in the words it is refused in this process, and nothing is made", async () => {
+    const { ref, at } = unit();
+    const still = Buffer.from("a frame of somebody's film");
+    mkdirSync(join(at, "references"), { recursive: true });
+    writeFileSync(join(at, "references/x1.png"), still);
+    writeFileSync(join(at, referenceRecordPath("x1")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "x1", use: "reference-only", useSetBy: "human",
+      file: { path: "references/x1.png", hash: `sha256:${createHash("sha256").update(still).digest("hex")}`, bytes: still.length, mime: "image/png", width: 2, height: 2 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    }));
+    writeFileSync(join(at, "clips.txt"), "file 'references/x1.png'\n");
+    const named = "references/x1.png";
+    const calls: [string, Record<string, unknown>][] = [
+      ["pva_stitch_video_clips", { clipPaths: [named] }], ["pva_stitch_video_clips", { clipPaths: ["clips.txt"] }], ["pva_music_render", { path: named }],
+      ["pva_render_graphics", { contentKind: "title-card", text: named }], ["pva_synthesize_sound", { soundId: named, kind: "whoosh", durationSeconds: 1 }],
+    ];
+    // Each that runs apart is tried: one added is added here.
+    expect([...new Set(calls.map(([name]) => name))].sort()).toEqual((await registered()).filter((tool) => tool.apart).map(({ name }) => name).sort());
+    const before = files(at);
+    const answers = async (here: boolean): Promise<OperatorResult[]> => {
+      await tools?.close();
+      tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library }, ...(here ? { here: true } : {}) });
+      const said: OperatorResult[] = [];
+      for (const [name, params] of calls) {
+        said.push(await tools.run(name, { ...ref, ...params }, { signal: new AbortController().signal, onUpdate: () => {}, context: { origin: "human", actor: "human", correlationId: `run_${ulid()}` } }));
+      }
+      return said;
+    };
+    const apart = await answers(false);
+    for (const [index, result] of apart.entries()) {
+      expect(result.isError, calls[index]![0]).toBe(true);
+      expect(wordsOf(result), calls[index]![0]).toMatch(/x1\.png.* is kept as a reference only/);
+    }
+    expect(apart).toEqual(await answers(true));
+    expect(files(at)).toEqual(before);
   }, 120_000);
 });
 

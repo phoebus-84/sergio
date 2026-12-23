@@ -16,6 +16,11 @@
 // change of a cut's record, and a change of a settings.yaml whose result
 // changes the mode (one that leaves the mode as it was is the agent's to make,
 // so it can still edit other settings). A person's credential is not refused.
+// The same door holds a reference picture's record (ADR-0095): it says whether
+// the picture may be used, which only a person says, so the agent's credential
+// neither makes, changes, moves, deletes nor restores one. A series, an episode,
+// a scene or a shot renamed takes its own with it, as they were: that is no
+// change of them.
 // A shell is still not held: this is the gateway's door, not a sandbox.
 // ---------------------------------------------------------------------------
 
@@ -24,7 +29,9 @@ import { promises as fs, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
-import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { REVISIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
@@ -102,6 +109,29 @@ export function isCutRecord(root: string, absolute: string): boolean {
   }
 }
 
+const namesReference = (name: string): boolean => fold(name).endsWith(REFERENCE_SUFFIX);
+
+/**
+ * Which level's folder `absolute` is, by where it is, whether or not it is
+ * there: a series', an episode's, a scene's, a shot's. Null for any other
+ * folder, and for a name no level has (one kept aside, "_old", or hidden).
+ */
+function levelAt(root: string, absolute: string): string | null {
+  const parts = partsOf(root, absolute);
+  if (!parts || (parts.length !== 3 && parts.length !== 5) || parts.some((part) => /^[._]/.test(part))) return null;
+  const film = projectKind(onDisk(root), parts[0]!) === "film";
+  if (parts[1] !== (film ? SCENES_CONTAINER : SERIES_CONTAINER)) return null;
+  if (parts.length === 3) return film ? "scene" : "series";
+  if (parts[3] !== (film ? SHOTS_CONTAINER : EPISODES_CONTAINER)) return null;
+  return film ? "shot" : "episode";
+}
+
+/** Whether `absolute` is where a reference picture's record is, at any level. */
+export function isReferenceRecord(root: string, absolute: string): boolean {
+  const parts = partsOf(root, absolute);
+  return parts !== null && parts.length > 2 && namesReference(parts.at(-1)!) && fold(parts.at(-2)!) === REFERENCES_DIR;
+}
+
 /**
  * The settings files the mode is read from when `absolute` is one of them,
  * nearest first, `absolute` first; null when it is not: a channel's or a
@@ -140,8 +170,8 @@ function modeWith(files: string[], file: string | null, text: string | null): st
 
 /**
  * Whether the request's credential may make `changes`: a person's may make
- * any; the agent's is refused a change of a cut's record, and one of a
- * settings.yaml that changes the operator's mode. Asked before anything is
+ * any; the agent's is refused a change of a cut's record, of a reference
+ * picture's, and one of a settings.yaml that changes the operator's mode. Asked before anything is
  * changed. The one place the file routes and `PUT …/file/*` ask it.
  */
 export function refusedToAgent(
@@ -154,6 +184,12 @@ export function refusedToAgent(
       return {
         path: named,
         message: `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
+      };
+    }
+    if (isReferenceRecord(root, change.absolute)) {
+      return {
+        path: named,
+        message: `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
       };
     }
     const files = modeSettingsAt(root, change.absolute);
@@ -178,7 +214,7 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
 
 /**
  * The changes a move or a delete of a folder makes to the files that matter
- * here: each cut record and settings.yaml under `from` is gone, and, for a
+ * here: each cut record, reference picture's record and settings.yaml under `from` is gone, and, for a
  * move, is at its place under `to` with the same text. A file that is not a
  * folder is itself.
  *
@@ -188,8 +224,14 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * `artifacts` folder alone, or the record alone, is still a change: taken
  * away, it leaves a cut with nothing to compare; brought into another unit,
  * a cut with a record the agent chose.
+ *
+ * A reference picture's record is no change only when its level is renamed:
+ * `from` and `to` are both the folder of a series, or of an episode, a scene
+ * or a shot, and the record is that level's or one's inside it. It is read
+ * there as it was, with the versions kept of it. Gone with its level, or taken
+ * where no level is, it is a change: nothing would say what the picture is.
  */
-export async function changesOfTree(from: string, to: string | null): Promise<FileChange[]> {
+export async function changesOfTree(root: string, from: string, to: string | null): Promise<FileChange[]> {
   const changes: FileChange[] = [];
   const add = async (file: string): Promise<void> => {
     changes.push({ absolute: file, after: null });
@@ -207,6 +249,13 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
     const inside = path.relative(path.resolve(from), unit);
     return !inside.startsWith("..") && !path.isAbsolute(inside);
   };
+  const renamed = to !== null && levelAt(root, from) !== null && levelAt(root, from) === levelAt(root, to);
+  /** Whether `file` is a reference picture's record of a level that is renamed, or of one inside it. */
+  const travelsWithItsLevel = (file: string): boolean => {
+    if (!renamed || !isReferenceRecord(root, file)) return false;
+    const holder = path.dirname(path.dirname(file));
+    return levelAt(root, path.basename(holder) === REVISIONS_DIR ? path.dirname(holder) : holder) !== null;
+  };
   const stat = await fs.lstat(from).catch(() => null);
   if (!stat) return changes;
   if (!stat.isDirectory()) {
@@ -216,8 +265,14 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const file = path.join(dir, entry.name);
-      if (entry.isDirectory()) await walk(file);
+      // What a record said before is kept in a folder of its name, that of one deleted since too: it goes as the record does.
+      if (entry.isDirectory() && namesReference(entry.name)) {
+        if (!travelsWithItsLevel(file)) changes.push({ absolute: file, after: null });
+      } else if (entry.isDirectory()) await walk(file);
       else if (fold(entry.name) === SETTINGS) await add(file);
+      else if (namesReference(entry.name)) {
+        if (!travelsWithItsLevel(file)) await add(file);
+      }
       else if (fold(entry.name) === fold(path.basename(CUT_RECORD_PATH)) && !travelsWithItsUnit(file)) await add(file);
     }
   };

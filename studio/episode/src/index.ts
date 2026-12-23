@@ -23,6 +23,7 @@ export * from "./kit-code.js";
 export * from "./archive-media.js";
 export { checkPictures } from "./picture-provenance.js";
 export * from "./render-provenance.js";
+export { checkReferences } from "./reference-pictures.js";
 export * from "./local-media.js";
 export * from "./media-derivatives.js";
 export type { MediaRules } from "./media-integrity.js";

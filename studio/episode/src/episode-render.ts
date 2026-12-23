@@ -31,6 +31,7 @@ import {
 import { checkEpisode, compileEpisode, isSpecDriven, libraryKitsOf, sharedRootsOf, type SeriesFinding } from "./series-compile.js";
 import { requireSheetReview } from "./sheet-review.js";
 import { provenanceBeforeRender } from "./render-provenance.js";
+import { referencesInTimeline } from "./reference-pictures.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -191,6 +192,12 @@ function validate(episodeDir: string, options: BuildOptions, timeline: EditTimel
   return { validator: checked.validator, findings: checked.findings };
 }
 
+/** Refuse a timeline that shows a picture kept as a reference only (ADR-0095). */
+function refuseReferences(episodeDir: string, timeline: EditTimelineDoc): void {
+  const problems = referencesInTimeline(episodeDir, sharedRootsOf(episodeDir), timeline);
+  if (problems.length > 0) throw new TimelineBuildError(problems, "the edit timeline cannot be used");
+}
+
 /**
  * Build the timeline and write it to artifacts/edit-timeline.json — unless
  * it breaks its series' rules, in which case nothing is written.
@@ -198,6 +205,7 @@ function validate(episodeDir: string, options: BuildOptions, timeline: EditTimel
 export function writeEditTimeline(episodeDir: string, options: BuildOptions): WrittenTimeline {
   const built = produceTimeline(episodeDir, options);
   if (!built.ok) throw new TimelineBuildError(built.problems);
+  refuseReferences(episodeDir, built.timeline);
   const validation = validate(episodeDir, options, built.timeline);
   const errors = errorsOf(validation);
   if (errors.length > 0) throw new SeriesRulesError(validation!.validator, errors, hintFor(errors, false));
@@ -224,9 +232,16 @@ export interface TimelineDecision {
  * The timeline to render: the one on disk when it still describes the
  * episode's material and the profile asked for, otherwise a fresh one.
  * Reads only. For a spec-driven episode the decision carries the series
- * rules' findings on that timeline.
+ * rules' findings on that timeline. One that shows a picture kept as a
+ * reference only is refused, stored or fresh (ADR-0095).
  */
 export function decideEditTimeline(episodeDir: string, options: BuildOptions): TimelineDecision {
+  const decision = timelineOf(episodeDir, options);
+  refuseReferences(episodeDir, decision.timeline);
+  return decision;
+}
+
+function timelineOf(episodeDir: string, options: BuildOptions): TimelineDecision {
   const path = join(episodeDir, EDIT_TIMELINE_PATH);
   let stored: { text: string; doc: any } | null = null;
   if (existsSync(path)) {

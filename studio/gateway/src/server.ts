@@ -26,6 +26,7 @@ import { registerFootageRoutes } from "./routes/footage.js";
 import { registerSourceRoutes } from "./routes/sources.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
+import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
@@ -465,6 +466,9 @@ export async function createGateway(
     // Music written as code, at the same levels (ADR-0053).
     registerMusicRoutes(app, { root: libraryRoot, level, prefix });
   }
+
+  // The sources and the reference pictures a level sees (ADR-0095).
+  registerResearchRoutes(app, { root: libraryRoot });
 
   // Films: the tree, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });

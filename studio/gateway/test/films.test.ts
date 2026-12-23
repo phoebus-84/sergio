@@ -4,14 +4,17 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleCut, createFilm, createScene, createShot, cutPath, editCut, filmUnit, readCut, sceneUnit, shotUnit } from "@studio/film";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
+import { registerFootageRoutes } from "../src/routes/footage.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
@@ -40,9 +43,33 @@ async function film() {
     request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent";
   });
   registerFilmRoutes(app, { root, bus });
+  registerFootageRoutes(app, { root });
   await app.ready();
   return { app, root, events };
 }
+
+describe("a picture kept as a reference only (ADR-0095)", () => {
+  it("is refused as footage and in a cut, 409 reference-only with the sentence, and nothing is written", async () => {
+    const { app, root } = await film();
+    const still = Buffer.from("a frame");
+    const picture = join(root, "tide", "references", "ferry.png");
+    await mkdir(join(root, "tide", "references"), { recursive: true });
+    await writeFile(picture, still);
+    await writeFile(join(root, "tide", referenceRecordPath("ferry")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "human",
+      file: { path: "references/ferry.png", hash: `sha256:${createHash("sha256").update(still).digest("hex")}`, bytes: still.length, mime: "image/png", width: 2, height: 2 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    }));
+    const refused = { error: "reference-only", message: expect.stringMatching(/is kept as a reference only: it is a frame of «A made-up film»/) };
+    // Nothing a body says takes the place of the look.
+    const footage = await app.inject({ method: "POST", url: "/api/films/tide/footage", payload: { files: [picture], references: null } });
+    expect([footage.statusCode, footage.json()]).toEqual([409, expect.objectContaining(refused)]);
+    expect((await app.inject("/api/films/tide/footage")).json()).toEqual([]);
+    const assembled = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/assemble", headers: { "x-test-principal": "operator" }, payload: { media: "project:references/ferry.png" } });
+    expect([assembled.statusCode, assembled.json()]).toEqual([409, expect.objectContaining(refused)]);
+    expect(readCut(root, shotUnit("tide", "010-shore", "010-sky")).exists).toBe(false);
+  });
+});
 
 describe("nothing a request asks goes through a link of a unit's own folders", () => {
   const cut = (root: string) => editCut(root, shotUnit("tide", "010-shore", "010-sky"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 12 } }]);

@@ -1423,6 +1423,32 @@ query are in `model-profile.schema.json`, held with `validateModelProfile`.
 Refused: `400 BAD_REQUEST` for a query it does not take (with
 `details.problems`), `404 CHANNEL_NOT_FOUND`.
 
+### What a level's research holds (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/research/sources` | `200 ResearchSources`: `{ sources, problems }` |
+| `GET {level}/research/references` | `200 ResearchReferences`: `{ references, unrecorded, problems }` |
+
+`{level}` is `/api/channels/:channel`, with `/series/:series`, with
+`/episodes/:episode`; a film, a scene and a shot by the same three. What informs a
+production and does not end up in it (ADR-0095): the answer has the level's own
+records, then those of the levels above it, the nearest of each id. Each says the
+level that holds it (`at`), its `path` there and its `revision`, by which that
+level's file routes change or delete it. `unrecorded` are the pictures of
+`references/` with no record; `problems`, the records that cannot be read and those
+a nearer one hides. A reference's picture is `reference.file.path`, relative to
+`at`. In `research.schema.json`, held with `validateResearch`.
+
+A record is made by a run of `pva_add_research_source` or
+`pva_save_reference_picture`; what a text cites is a run of `pva_citations`, which
+only reads. A picture whose `use` is `reference-only` is refused as material: footage
+and a cut answer `409 reference-only` with the sentence to show.
+A picture's record says whether it may be used, so only a person changes one: with the
+agent's credential every file route refuses it, `403 operator`, alone or in a folder.
+Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or the unit's own code,
+`400 BAD_REQUEST` for a shot named without its scene.
+
 ### A tool the operator runs (authenticated)
 
 From a client the operator does what the agent does, by the same tools: the

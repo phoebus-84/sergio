@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { ArchiveError, createArchive, DEFAULT_POLICY, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
-import { checkPictures, checkProvenance, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
+import { checkPictures, checkProvenance, checkReferences, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
@@ -249,7 +249,8 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
     name: "pva_check_provenance",
     label: "Check Media Provenance",
     description: "Check an episode's or a source's archive media: every file still the one fetched, its record valid, its evidence kept, ATTRIBUTIONS.md current. " +
-      "And its generated pictures: every <sceneId>.provenance.json valid, and the picture beside it still the one it describes. A picture with no record is not a problem.",
+      "And its generated pictures: every <sceneId>.provenance.json valid, and the picture beside it still the one it describes. A picture with no record is not a problem; " +
+      "a copy among the assets of one kept as a reference only is.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
     }),
@@ -258,7 +259,7 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
         const { dir } = workspaceOf(libraryRoot(), params);
         const archive = checkProvenance(dir);
         const made = checkPictures(dir);
-        const problems = [...archive.problems, ...made.problems];
+        const problems = [...archive.problems, ...made.problems, ...checkReferences(dir).problems];
         const checked = { ok: problems.length === 0, files: archive.files, pictures: made.pictures, problems };
         const text = checked.ok
           ? `✅ ${checked.files} archive files, every one as fetched, with its licence and evidence; ATTRIBUTIONS.md current` +

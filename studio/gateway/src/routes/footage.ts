@@ -14,7 +14,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { validateFootage, type FootageDefinition } from "@studio/contracts/src/footage-answers.mjs";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
-import { annotateFootage, ingestFootage, readFootage, type FootageOwner } from "@studio/film";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
+import { annotateFootage, ingestFootage, projectOfLog, readFootage, type FootageOwner } from "@studio/film";
 import { refuse } from "../errors/index.js";
 import { sendError } from "./films.js";
 
@@ -79,7 +80,10 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
         const refusal = refused(reply, "FootageIngest", body);
         if (refusal) return refusal;
         const results = [];
-        for (const file of files as string[]) results.push(await ingestFootage(root, ownerOf(paramsOf(request)), file, rest as Parameters<typeof ingestFootage>[3]));
+        const owner = ownerOf(paramsOf(request));
+        // One for all the files, after what the body says: the project's reference pictures are read once (ADR-0095).
+        const options = { ...rest, references: referenceLook(root, projectOfLog(owner)) } as Parameters<typeof ingestFootage>[3];
+        for (const file of files as string[]) results.push(await ingestFootage(root, owner, file, options));
         return reply.status(201).send({ results });
       } catch (error) {
         return sendError(reply, error, root);

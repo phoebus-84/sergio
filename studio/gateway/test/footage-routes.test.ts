@@ -6,10 +6,12 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FOOTAGE_ROUTES, validateFootage } from "@studio/contracts/src/footage-answers.mjs";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { createFilm, createScene } from "@studio/film";
 import { loadConfig } from "../src/config/index.js";
@@ -119,6 +121,26 @@ describe.skipIf(!hasFfmpeg)("the footage log", () => {
       expect((await s.ask("GET", `${base}/footage`)).body).toMatchObject([clip]);
       const said = { tags: ["sea"], notes: "the good one", licence: "the studio's", origin: "stock", scene: "INT. KITCHEN / DAY", shot: "3/4" };
       expect((await s.ask("PATCH", `${base}/footage/${clip.id}`, said)).body).toEqual({ ...clip, ...said });
+    });
+  }
+
+  for (const [whose, { base, folder }] of Object.entries(OF)) {
+    it(`of ${whose}: a picture its project keeps as a reference only is no footage, by either name (ADR-0095)`, async () => {
+      const s = await studio();
+      const still = Buffer.from("a frame");
+      const project = join(s.root, folder.split("/")[0]!);
+      mkdirSync(join(project, "references"), { recursive: true });
+      writeFileSync(join(project, "references/ferry.png"), still);
+      writeFileSync(join(project, referenceRecordPath("ferry")), JSON.stringify({
+        apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "human",
+        file: { path: "references/ferry.png", hash: `sha256:${createHash("sha256").update(still).digest("hex")}`, bytes: still.length, mime: "image/png", width: 2, height: 2 },
+        from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+      }));
+      writeFileSync(join(s.card, "copy.png"), still);
+      for (const file of [join(project, "references/ferry.png"), join(s.card, "copy.png")]) {
+        expect(await s.ask("POST", `${base}/footage`, { files: [file] }), file).toMatchObject({ status: 409, body: { error: "reference-only" } });
+      }
+      expect((await s.ask("GET", `${base}/footage`)).body).toEqual([]);
     });
   }
 

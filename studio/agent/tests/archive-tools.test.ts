@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, DEFAULT_POLICY, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { archiveSettings, registerArchiveTools } from "../src/archive-tools.js";
 
 /** Pi's archive tools (avg-fe8.2), on a fake museum: the channel's policy decides what may be fetched. */
@@ -43,6 +45,23 @@ function tools() {
 }
 
 describe("archive tools", () => {
+  it("the check of where files come from names a copy of a picture kept as a reference only", async () => {
+    const run = tools();
+    const still = png(1920, 1080);
+    mkdirSync(join(root, "sample", "references"), { recursive: true });
+    writeFileSync(join(root, "sample", "references", "ferry.png"), still);
+    writeFileSync(join(root, "sample", referenceRecordPath("ferry")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "agent",
+      file: { path: "references/ferry.png", hash: `sha256:${createHash("sha256").update(still).digest("hex")}`, bytes: still.length, mime: "image/png", width: 1920, height: 1080 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "agent",
+    }));
+    mkdirSync(join(EP(), "assets", "images"), { recursive: true });
+    writeFileSync(join(EP(), "assets", "images", "scene-1.png"), still);
+    const checked = await run("pva_check_provenance", { channel: "sample", series: "poetry", episode: "morning" });
+    expect(checked).toMatchObject({ isError: true, details: { ok: false } });
+    expect(checked.content[0].text).toMatch(/assets\/images\/scene-1\.png: scene-1\.png is kept as a reference only: it is a frame of «A made-up film»/);
+  });
+
   it("search shows what the policy allows, and says how many it left out", async () => {
     const run = tools();
     const result = await run("pva_search_media", { channel: "sample", query: "storm" });

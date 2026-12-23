@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// What the producer may not edit: Sergio's own code
+// What the producer may not edit by hand: Sergio's own code, and research's records
 // ---------------------------------------------------------------------------
 // Claude Code permission rules, used by `sergio init` for a studio folder's
 // settings and by the gateway for the Claude sessions it starts (which read
@@ -34,6 +34,25 @@ export function codeDenials(root, library) {
       return rules(isDirectory(path) ? `${path}/**` : path);
     });
   return around(root);
+}
+
+/**
+ * The records of research, at any level of a library (ADR-0095): whether a
+ * picture may be used, what a source is, and what such a record said before.
+ * The studio's tools write them; whether a picture is free is a person's.
+ */
+const RESEARCH_RECORDS = ["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"];
+
+/** Permission rules that keep the host's own edit tools off research's records. A shell is not held by them. */
+export function recordDenials(library) {
+  return RESEARCH_RECORDS.map((record) => `Edit(/${library}/**/${record})`);
+}
+
+const RECORD = new RegExp(`(^|/)(${RESEARCH_RECORDS.map((record) => record.replace(/\./g, "\\.").replace(/\*\*/g, ".+").replace(/(^|[^.])\*/g, "$1[^/]*")).join("|")})$`, "i");
+
+/** Whether a path relative to a library is one of those records: the same rule, for a host that asks before it writes. */
+export function isResearchRecord(path) {
+  return RECORD.test(path.replaceAll("\\", "/"));
 }
 
 function isDirectory(path) {

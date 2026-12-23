@@ -21,6 +21,7 @@ import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
+import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
@@ -84,6 +85,9 @@ function filmDir(root: string, film: string): string {
   return filmPath(root, film);
 }
 
+/** The channel or the film a log is in: whose records say which pictures are kept as references only (ADR-0095). */
+export const projectOfLog = (owner: FootageOwner): string => (typeof owner === "string" ? owner : owner.channel);
+
 const isName = (part: unknown): part is string => typeof part === "string" && part.length > 0 && part !== "." && part !== ".." && !/[/\\\0]/.test(part);
 
 /** The folder a log is in, how a sentence names whose it is, and of what kind that is. */
@@ -144,6 +148,8 @@ export interface IngestOptions {
   proxy?: boolean;
   /** A stop before the file is copied brings nothing in (`cancelled`); one after it keeps the clip, and says in `missing` what was not made. */
   signal?: AbortSignal;
+  /** What says a file is kept as a reference only (ADR-0095). Whoever brings in several hands the same to each, so that its project's records are read once; made for this file by default. */
+  references?: ReferenceLook;
 }
 
 export interface IngestResult {
@@ -170,6 +176,9 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
     throw new FilmError(`${source} is not there`, "missing-file");
   }
   if (!info.isFile()) throw new FilmError(`${source} is not a file`, "missing-file");
+  // Never footage, whatever else is true of it: said before anything is read or copied.
+  const kept = (options.references ?? referenceLook(root, projectOfLog(owner))).refusal(source);
+  if (kept) throw new FilmError(kept, "reference-only");
   const refuseIfStopped = (): void => {
     if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
   };

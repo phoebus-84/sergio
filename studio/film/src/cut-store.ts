@@ -23,6 +23,8 @@ import {
   CUT_TIMELINE_PATH, clipEnd, cutDuration, emptyCut, hasCutErrors, validateCutTimeline,
   type CutClip, type CutFormat, type CutMarker, type CutMaster, type CutProblem, type CutTimeline, type CutTrack,
 } from "@studio/contracts/src/cut-timeline.mjs";
+import { filmPath } from "@studio/contracts/src/layout.mjs";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
@@ -148,6 +150,31 @@ export function refuseLockedToAgent(before: CutTimeline | null, after: CutTimeli
   throw new FilmError(`the agent's cut was not written: ${said.join("; ")}`, "bad-edit");
 }
 
+/** The files a cut names, as its sources do: each once, with its place on disk. */
+function filesOf(root: string, ref: UnitRef, cut: CutTimeline | null): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const { source } of (cut?.tracks ?? []).flatMap((track) => (Array.isArray(track?.clips) ? track.clips : []))) {
+    if (typeof source?.path === "string") files.set(source.path, join(unitDir(root, ref), source.path));
+    else if (typeof source?.project === "string") files.set(`the film's ${source.project}`, join(filmPath(root, ref.channel), source.project));
+  }
+  return files;
+}
+
+/**
+ * Refuse a cut that comes to use a picture kept as a reference only
+ * (ADR-0095), whoever writes it. One that names it already, by a file changed
+ * outside the tools or a record made since, can still be edited: its check
+ * and its render refuse it until the clip is taken out.
+ */
+function refuseReferences(root: string, ref: UnitRef, before: CutTimeline | null, after: CutTimeline): void {
+  const had = filesOf(root, ref, before);
+  const look = referenceLook(root, ref.channel);
+  for (const [named, file] of filesOf(root, ref, after)) {
+    const kept = had.has(named) ? null : look.refusal(file, named);
+    if (kept) throw new FilmError(kept, "reference-only");
+  }
+}
+
 /** Check and write a cut, and record what was written. The caller holds the cut's lock. */
 function storeCut(
   root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter,
@@ -155,6 +182,7 @@ function storeCut(
   const stored = readCut(root, ref);
   refuseHeld(ref, stored, by);
   if (by === "agent") refuseLockedToAgent(stored.cut, cut);
+  refuseReferences(root, ref, stored.cut, cut);
   const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(

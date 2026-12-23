@@ -6,6 +6,7 @@ import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs
 import { readProvenance } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, hashingAsItReads, hashingAtOnce, verifiedMedia, verifyingMedia, type MediaRules } from "./media-integrity.js";
 import { newMediaName, publishMedia } from "./media-output.js";
+import { lookOf } from "./reference-pictures.js";
 
 export interface LocalMediaHit { workspace: string; recordPath: string; record: MediaProvenance }
 /** Search canonical records, never following symlinks or advertising broken provenance. */
@@ -18,6 +19,8 @@ export function findLocalMediaAsItReads(channelDir: string, query = "", limit = 
 }
 function* findingLocalMedia(channelDir: string, query: string, limit: number): Generator<string | undefined, LocalMediaHit[], string> {
   const root = realpathSync(channelDir), wanted = query.toLowerCase().split(/\s+/).filter(Boolean), out: LocalMediaHit[] = [];
+  // A file kept as a reference only is not offered, whatever record is beside it (ADR-0095).
+  const references = lookOf(root);
   let seen = 0;
   function* walk(dir: string, depth: number): Generator<string | undefined, void, string> {
     if (depth > 7 || out.length >= limit || seen++ > 20_000) return;
@@ -31,6 +34,7 @@ function* findingLocalMedia(channelDir: string, query: string, limit: number): G
       try {
         const workspace = dirname(dirname(dirname(path)));
         const { record } = yield* verifyingMedia(workspace, relative(workspace, path).replaceAll("\\", "/"));
+        if (references.refusal(join(workspace, record.file.path))) continue;
         const hay = `${record.item.title} ${record.item.creator ?? ""} ${record.attribution} ${record.provider.id}`.toLowerCase();
         if (wanted.every((word) => hay.includes(word))) out.push({ workspace: relative(root, workspace).replaceAll("\\", "/"), recordPath: relative(root, path).replaceAll("\\", "/"), record });
       } catch { /* broken records belong in provenance checks, not reuse results */ }
@@ -47,6 +51,8 @@ export async function reuseLocalMedia(channelDir: string, sourceRecordPath: stri
   const sourceWorkspace = dirname(dirname(dirname(sourceRecord)));
   const parent = verifiedMedia(sourceWorkspace, relative(sourceWorkspace, sourceRecord).replaceAll("\\", "/"));
   const record = parent.record;
+  const kept = lookOf(root).refusal(mediaPath(sourceWorkspace, record.file.path), record.file.path);
+  if (kept) throw new Error(kept);
   assertMediaAllowed(record.licence, rules); assertMediaQuality(record, rules);
   // Matching bytes alone do not imply matching rights/evidence. Verify the
   // existing destination too before reporting a successful deduplication.
