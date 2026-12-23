@@ -21,16 +21,16 @@
 // ---------------------------------------------------------------------------
 
 import { constants, existsSync, lstatSync } from "node:fs";
-import { mkdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
-  channelPath, seriesContainerPath, seriesPath,
+  channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
-import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
+import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, pipelineDeclaredIn } from "@studio/runtime";
-import { listedProject, listedSeries } from "./listed.js";
+import { listedEntry, listedProject, listedSeries } from "./listed.js";
 
 /** Why a unit was not made; `details` says which field, what holds the name, or what is not there. */
 export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "no-series" | "outside-library" | "write-failed";
@@ -296,6 +296,34 @@ export async function makeUnit(
   written.files.push(...made.files.map(inPlace));
   written.folders.push(...made.folders.map(inPlace));
   return written;
+}
+
+/** How old a unit still being built is before it is one that a kill left: a making takes milliseconds. */
+const LEFT_AFTER_MS = 60 * 60_000;
+
+/**
+ * Remove what a gateway killed while it made a unit left beside its place
+ * (makeUnit): folders by the name only makeUnit gives one, untouched for an
+ * hour. By their age and not by the process in their name, which is another
+ * one, or none, in another container. Answers how many it removed.
+ */
+export async function sweepUnfinished(root: string, now = Date.now()): Promise<number> {
+  let swept = 0;
+  const foldersOf = (dir: string) => readdir(dir, { withFileTypes: true }).then((all) => all.filter((entry) => entry.isDirectory()).map(({ name }) => name), () => []);
+  const sweep = async (container: string): Promise<string[]> => {
+    const names = await foldersOf(container);
+    for (const name of names.filter((each) => temporaryOf(each)?.what === "write")) {
+      const left = path.join(container, name);
+      const age = await lstat(left).then((stat) => now - stat.mtimeMs, () => 0);
+      if (age > LEFT_AFTER_MS) await rm(left, { recursive: true, force: true }).then(() => { swept += 1; }, () => undefined);
+    }
+    return names.filter((name) => listedEntry(name, true));
+  };
+  for (const project of await sweep(root)) {
+    if (listedProject(root, project) !== "channel") continue;
+    for (const series of await sweep(seriesContainerPath(root, project))) await sweep(episodesContainerPath(root, project, series));
+  }
+  return swept;
 }
 
 /** Something else has the name. */

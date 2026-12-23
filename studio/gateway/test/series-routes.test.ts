@@ -412,6 +412,24 @@ describe("a name that is no unit's", () => {
   });
 });
 
+// ── Beside research (ADR-0095) ──────────────────────────────────────────────
+
+it("a level's research changes nothing of an episode's making, of its record, nor of what waits", async () => {
+  const s = await studio();
+  await s.make({ title: "Spring" });
+  const [{ createdFiles }, record, waits] = [await s.make({ title: "Neap" }) as EpisodeCreated, await s.ask("read", `${EPISODES}/spring/manifest`), await s.ask("waiting", `${SERIES}/waiting`)];
+  for (const level of [s.series, s.dir("spring")]) {
+    for (const [folder, name] of [["research/sources", "a-book.json"], ["references", "a-still.reference.json"]] as const) {
+      mkdirSync(join(level, folder), { recursive: true });
+      writeFileSync(join(level, folder, name), "{}\n");
+    }
+  }
+  expect(await s.ask("read", `${EPISODES}/spring/manifest`)).toEqual(record);
+  expect(await s.ask("waiting", `${SERIES}/waiting`)).toEqual(waits);
+  const again = await s.make({ title: "Ebb" }) as EpisodeCreated;
+  expect(again.createdFiles.map((file) => file.replace("/ebb/", "/neap/"))).toEqual(createdFiles);
+});
+
 // ── What waits for a person ─────────────────────────────────────────────────
 
 const PIPELINE = `pipeline:

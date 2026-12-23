@@ -4,7 +4,7 @@
 // here so that a test can make one fail, or let another writer in between.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as loadYaml } from "yaml";
@@ -32,7 +32,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const { UnitCreationError, createChannel, createSeries } = await import("../src/workspace/create-units.js");
+const { UnitCreationError, createChannel, createSeries, sweepUnfinished } = await import("../src/workspace/create-units.js");
 type UnitCreationErrorType = InstanceType<typeof UnitCreationError>;
 
 const roots: string[] = [];
@@ -271,5 +271,31 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons" }]);
     expect(error.message).toMatch(/EIO at lessons.README\.md\): nothing of it was kept/);
     expect(snapshot(root)).toEqual({ "lessons/": "", "lessons/notes.md": "someone else's\n" });
+  });
+});
+
+describe("a unit left half made by a gateway that was killed (ADR-0098)", () => {
+  it("is removed at every level once it is an hour old, and nothing else is", async () => {
+    const root = library();
+    await createChannel(root, { slug: "lessons", title: "Lessons" });
+    await createSeries(root, "lessons", { slug: "physics", title: "Physics" });
+    const levels = [root, join(root, "lessons", "series"), join(root, "lessons", "series", "physics", "episodes")];
+    const before = snapshot(root);
+    const old = new Date(Date.now() - 2 * 60 * 60_000);
+    for (const level of levels) {
+      for (const [name, at] of [[".tide.77.1.sergio-write", old], [".tide.77.2.sergio-write", new Date()], [".tide.77.3.sergio-removing", old], [".notes", old]] as const) {
+        mkdirSync(join(level, name, "brand"), { recursive: true });
+        utimesSync(join(level, name), at, at);
+      }
+      writeFileSync(join(level, ".tide.77.4.sergio-write"), "a save's, not a unit's\n");
+      utimesSync(join(level, ".tide.77.4.sergio-write"), old, old);
+    }
+    expect(await sweepUnfinished(root)).toBe(3);
+    for (const level of levels) {
+      expect(readdirSync(level).filter((name) => name.startsWith(".")).sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
+      for (const name of readdirSync(level).filter((each) => each.startsWith("."))) rmSync(join(level, name), { recursive: true });
+    }
+    expect(snapshot(root)).toEqual(before);
+    expect(await sweepUnfinished(join(root, "nowhere"))).toBe(0);
   });
 });

@@ -25,6 +25,7 @@ import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerSeriesRoutes } from "./routes/series.js";
+import { sweepUnfinished } from "./workspace/create-units.js";
 import { JournalReader } from "./journal/reader.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
@@ -403,6 +404,13 @@ export async function createGateway(
   // what the agent had written until then is recorded now (ADR-0090).
   void turnFiles.recover(unitsOf(libraryRoot)).catch((error: unknown) => {
     app.log.warn(`the turns left unfinished could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
+  });
+
+  // A unit a killed gateway was making is still hidden beside its place (ADR-0098).
+  void sweepUnfinished(libraryRoot).then((swept) => {
+    if (swept > 0) app.log.info(`${swept} unit(s) left half made by a gateway that was killed were removed`);
+  }).catch((error: unknown) => {
+    app.log.warn(`units left half made could not be looked for: ${error instanceof Error ? error.message : String(error)}`);
   });
 
   // A library made before #253 may keep a pipeline where none is read any
