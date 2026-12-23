@@ -412,7 +412,7 @@ function saysStopped(result: HostedToolResult & { isError: boolean; thrown?: unk
   }
   const code = (result.details as { code?: unknown } | null | undefined)?.code;
   if (typeof code === "string") return STOP_CODES.has(code);
-  return (result.content ?? []).some((part) => part.type === "text" && typeof part.text === "string" && STOP_WORDS.test(part.text));
+  return (result.content ?? []).some((part) => part?.type === "text" && typeof part.text === "string" && STOP_WORDS.test(part.text));
 }
 
 export interface OperatorTools {

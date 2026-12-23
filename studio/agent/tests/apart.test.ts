@@ -20,6 +20,7 @@ import { AT_ONCE, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
 import { askingTools, payingTools } from "./asking-tools.js";
 import { apartInside, apartOutside } from "./fixtures/made-up-tools.js";
 import { registerIntegrations } from "../src/integration-host.js";
+import { withoutLibraryPlace } from "../mcp/answer-size.mjs";
 import { createToolHost, type HostedTool } from "../mcp/host.js";
 import { endTree } from "../mcp/process-tree.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorResult, type OperatorTools } from "../mcp/operator-tools.js";
@@ -110,7 +111,8 @@ describe("what comes back", () => {
       await tools!.close();
       // What differs between any two runs: their unit, their ids, their moments.
       const mine = ids.slice(-calls.length);
-      return JSON.parse(JSON.stringify(at_).replaceAll(ref.channel, "UNIT").replace(/run_[0-9A-Z]{26}/g, (id) => `RUN${mine.indexOf(id)}`)
+      // The library's place is taken out there by the gateway, and here before it is sent.
+      return JSON.parse(JSON.stringify(withoutLibraryPlace(at_, library)).replaceAll(ref.channel, "UNIT").replace(/run_[0-9A-Z]{26}/g, (id) => `RUN${mine.indexOf(id)}`)
         .replace(/\d{4}-\d\d-\d\dT[\d:.-]+Z/g, "WHEN")) as typeof at_;
     };
     const here = await all(true);
@@ -190,7 +192,7 @@ describe("its environment", () => {
     const look = async (tool: string) => (await run(ref, "tells", { tool }).ended).details as { environment: Record<string, string>; names: string[]; read: Record<string, string> };
 
     const bare = await look(SOUND);
-    expect(bare.environment).toMatchObject({ PATH: process.env.PATH, AVG_LIBRARY_ROOT: library });
+    expect(bare.environment).toMatchObject({ PATH: process.env.PATH, AVG_LIBRARY_ROOT: "the library" }); // its place is taken out of what is said
     for (const names of [Object.keys(bare.environment), bare.names]) for (const name of Object.keys(secret)) if (name !== "SERGIO_ENV_FILE") expect(names).not.toContain(name);
     expect(JSON.stringify(bare)).not.toMatch(/the-token|operator-key|a-voice-key|a-fal-key|from-the-file/);
 
@@ -276,11 +278,11 @@ describe("its end", () => {
     for (const result of [grew!, died!, gaveUp!]) expect(result).toMatchObject({ isError: true, stopped: false });
     expect(wordsOf(grew!)).toBe("pva_synthesize_sound ran out of memory, of the 128 MiB it may take, and was ended");
     expect(wordsOf(died!)).toMatch(/ended by SIGKILL before it answered: .*short of memory/);
-    expect(wordsOf(gaveUp!)).toBe("pva_synthesize_sound ended (code 3) before it answered: a library gave up");
+    expect(wordsOf(gaveUp!)).toBe("pva_synthesize_sound ended (code 3) before it answered: what it printed is in the log");
     expect(await run(ref, "makes").ended).toMatchObject({ isError: false });
   }, 60_000);
 
-  it("an error nobody caught is said in its own words, and one the process could not tell is read in what it printed, without Node's lines", async () => {
+  it("an error nobody caught is said in its own words, and of one that only ends, its code: what it printed is in no record", async () => {
     await open();
     const { ref } = unit();
     const words = [];
@@ -292,7 +294,7 @@ describe("its end", () => {
     expect(words).toEqual([
       "pva_synthesize_sound broke before it answered: the tide table has no rows",
       "pva_synthesize_sound broke before it answered: the mast was not stepped",
-      "pva_synthesize_sound ended (code 1) before it answered: Error: the sheet parted",
+      "pva_synthesize_sound ended (code 1) before it answered: what it printed is in the log",
     ]);
   }, 60_000);
 

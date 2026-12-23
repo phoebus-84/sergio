@@ -118,6 +118,17 @@ export default function (api: never): void {
       const left = spawn(NODE, ["-e", STAYS, join(said, "pids")], { stdio: "ignore" });
       return { content: text("left"), details: { pid: left.pid } };
     },
+    /** Says so many lines, each a place in the library as this machine has it. */
+    async lists({ micros: lines = 1 }, _unit, _signal, onUpdate) {
+      const list = (n: number) => `${join(library, "a")}\n`.repeat(n);
+      onUpdate({ content: text(list(Math.ceil(lines / 256))), details: { list: list(Math.ceil(lines / 64)) } });
+      return { content: text(list(lines)), details: { list: list(lines) } };
+    },
+    /** Answers what is no answer: parts that are none, and details JSON does not carry. */
+    async garbles({ text: how }) {
+      if (how === "no list") return { content: "words", details: { n: 1n } };
+      return { content: [null, 7, undefined, { text: "no type" }, ...text("the rest")], details: { n: 1n }, ...(how === "fails" ? { isError: true } : {}) };
+    },
     async grows() {
       const kept: number[][] = [];
       for (;;) kept.push(Array.from({ length: 50_000 }, (_, i) => i + Math.random()));

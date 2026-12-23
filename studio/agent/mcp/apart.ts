@@ -39,7 +39,7 @@ export const STOP_PLACING_MS = 8_000;
 const ASK_MS = 250;
 /** How old its answer may be: a loaded machine answers late, and one that holds its process does not answer. */
 const ANSWER_MS = 1_000;
-/** What is kept of what the process printed, to say why it ended. */
+/** What is kept of what the process printed, to tell whether it ran out of memory: it is said nowhere. */
 const MOST_SAID = 4 * 1024;
 
 const CHILD = fileURLToPath(new URL("./apart-child.mjs", import.meta.url));
@@ -93,9 +93,8 @@ export interface ApartRunner {
 function deathOf(name: string, { code, signal, said, memoryMb }: { code: number | null; signal: NodeJS.Signals | null; said: string; memoryMb: number | undefined }): string {
   if (/JavaScript heap out of memory/.test(said)) return `${name} ran out of memory${memoryMb ? `, of the ${memoryMb} MiB it may take` : ""}, and was ended`;
   if (signal) return `${name} was ended by ${signal} before it answered${signal === "SIGKILL" ? ": the system does so when the machine is short of memory, or somebody did" : ""}`;
-  // What Node prints of an error is the error, then where it was, what it carried and its own version: the error is the last line that is none of these.
-  const last = said.split("\n").filter((line) => /^[^\s}]/.test(line) && !/^Node\.js v\d/.test(line)).at(-1)?.trim();
-  return `${name} ended (code ${code}) before it answered${last ? `: ${last}` : ""}`;
+  // Not what it printed: a run's error is kept, in the journal too, and a tool may print what is not to be.
+  return `${name} ended (code ${code}) before it answered: what it printed is in the log`;
 }
 
 export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): ApartRunner {

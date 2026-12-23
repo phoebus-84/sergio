@@ -8,12 +8,11 @@
 // this process is ended, the gateway knows what stays.
 // ---------------------------------------------------------------------------
 
-import { realpathSync } from "node:fs";
 import { reserveNothingHere } from "@studio/contracts/src/budget.mjs";
 import { fileLocksAsked } from "@studio/contracts/src/file-locks.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import type { LostFile, RunContext } from "../src/run-context.js";
-import { boundedAnswer, boundedUpdate } from "./answer-size.mjs";
+import { asJson, boundedAnswer, boundedUpdate, partsOf, withoutLibraryPlace } from "./answer-size.mjs";
 import type { NoticeLevel } from "./host.js";
 import { openOperatorTools, type OperatorResult } from "./operator-tools.js";
 
@@ -41,16 +40,6 @@ export type FromRun =
   | { placing: boolean }
   | { answer: OperatorResult };
 
-/** A value as the gateway keeps it: what JSON does not carry is left out, and one it cannot carry is null. */
-function plain<T>(value: T): T {
-  try {
-    const text = JSON.stringify(value);
-    return (text === undefined ? null : JSON.parse(text)) as T;
-  } catch {
-    return null as T;
-  }
-}
-
 /** Take the gateway's messages, and answer by `send`. */
 export function openRun(send: (message: FromRun) => void): (message: ToRun) => void {
   const controller = new AbortController();
@@ -60,8 +49,8 @@ export function openRun(send: (message: FromRun) => void): (message: ToRun) => v
   const perform = async ({ extension, cwd, name, params, context }: Extract<ToRun, { run: unknown }>["run"]) => {
     // Whatever a tool's code looks like, it pays by a reservation: this process makes none.
     reserveNothingHere("a tool that runs in a process of its own cannot pay (ADR-0093): it can be ended at any moment, and what it had reserved would stay open. Nothing was asked of the provider");
-    // The library's place, which the gateway takes out of what a tool says: not to be cut through.
-    const places = [cwd, realpathSync(cwd)];
+    // As the gateway does with a tool it runs itself, in the same order.
+    const said = <T>(value: T): T => withoutLibraryPlace(value, cwd);
     const tools = await openOperatorTools({
       ...(extension ? { extension } : {}), cwd, here: true,
       // A login of the machine's user is a key as another is, and this run was given those it declared.
@@ -78,11 +67,11 @@ export function openRun(send: (message: FromRun) => void): (message: ToRun) => v
         recovered: (path) => send({ recovered: path }),
         lost: (file) => send({ lost: file }),
       },
-      onUpdate: ({ text, details }) => send({ update: boundedUpdate({ text, ...(details !== undefined ? { details: plain(details) } : {}) }, places) }),
+      onUpdate: ({ text, details }) => send({ update: boundedUpdate({ text: said(text), ...(details !== undefined ? { details: said(asJson(details)) } : {}) }) }),
     });
     await tools.close();
-    const { content, details, cut } = boundedAnswer({ content: (answer.content ?? []).map((part) => (part.type === "text" ? part : plain(part))).filter(Boolean), details: plain(answer.details) }, places);
-    send({ answer: { ...answer, content: plain(content) ?? [], ...(answer.details === undefined ? {} : { details }), ...(cut.length > 0 ? { cut } : {}) } });
+    const { content, details, cut } = boundedAnswer({ content: said(partsOf(answer.content)), details: said(asJson(answer.details)) });
+    send({ answer: { ...answer, content, ...(answer.details === undefined ? {} : { details }), ...(cut.length > 0 ? { cut } : {}) } });
   };
 
   return (message) => {

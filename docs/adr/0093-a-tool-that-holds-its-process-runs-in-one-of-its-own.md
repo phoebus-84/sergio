@@ -41,6 +41,8 @@ run commands, or a script, that would inherit the gateway's environment, its tok
   kept versions were already safe between processes: the agent's is another. What it says is
   cut in its own process to what the gateway keeps (`mcp/answer-size.mjs`, one function for
   both), since reading a hundred megabytes would hold the gateway for most of a second.
+  The library's place on the machine is taken out first, and a part of an answer that is no
+  part is said in its place, there as in the gateway: a run is the same, byte for byte.
   Details that JSON does not carry (a BigInt, a cycle) come as null, as they do from a tool
   run in the gateway.
 - **Pi and the MCP server do not.** Each serves one agent, which waits for the very answer
@@ -70,8 +72,9 @@ run commands, or a script, that would inherit the gateway's environment, its tok
   it had put in the unit (`partial`). One that had not begun is ended at once.
 - **A process that dies is a run that failed**, which says how: out of memory (and of how
   much, when the tool declares it), ended by a signal, or, of an error
-  nobody caught, that error, which the process tells before it ends. Of one that could not
-  tell, it is read in what was printed, without the lines Node adds. The gateway goes on.
+  nobody caught, that error, which the process tells before it ends. Of one that only
+  ends, its code: what it printed is in the gateway's log and in no record, for a tool may
+  print what is not to be kept. The gateway goes on.
 - **A gateway that stops ends them all.** One that is killed cannot: a thread of each run
   looks twice a second whether the gateway is there, whatever the tool does, and ends its run
   when it is not.
@@ -127,9 +130,14 @@ minutes of `shimmer`, or for fifteen of music; FFmpeg's own time for the others)
 hold it for moments stay: `pva_synthesize_nonverbal_audio` (0.1 s for the 8 s it may last),
 and a program asked its version or a file's length.
 
-**Left open:** `POST {level}/music/render`, the gateway's own route, makes the same render in
-the gateway's process, and holds it for as long. It is no tool's run, and is to be moved on
-its own.
+### Left open
+
+- `POST {level}/music/render`, the gateway's own route, makes the same render in the
+  gateway's process: it holds it for 2.1 s for a minute of music and for 18.8 s for 890 s,
+  where the tool, apart, holds it for 22 to 48 ms.
+- Many short holds pass the ratio of the longest: 40 ms every 60 ms give 3.3 to 4.1, under 10.
+- The test that a run apart is the run it would be in the gateway has no case that spends,
+  since paying apart is refused. It gets them back when that is.
 
 ## Alternatives considered
 

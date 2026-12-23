@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyBaseLogger } from "fastify";
-import { MAX_SIZE, boundedAnswer, boundedUpdate, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
+import { MAX_SIZE, asJson, boundedAnswer, boundedUpdate, partsOf, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import type { LostFile } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -56,16 +56,6 @@ interface Held {
   size: number;
   /** Resolved once the run ended, its journal line written and its event said. */
   ended: Promise<void>;
-}
-
-/** `value` as JSON carries it: what a tool gives may hold what JSON does not. */
-function asJson(value: unknown): unknown {
-  try {
-    const text = JSON.stringify(value);
-    return text === undefined ? null : JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 /** Say of a run that something of it was too large to keep, in the order the contract names them. */
@@ -228,8 +218,7 @@ export class ToolRuns {
           }
         },
       });
-      const content = asJson(answer.content ?? []);
-      result = said({ content: Array.isArray(content) ? content : [], details: asJson(answer.details) } as ToolRunResult);
+      result = said({ content: partsOf(answer.content), details: asJson(answer.details) } as ToolRunResult);
       failed = answer.isError;
       stopped = answer.stopped;
       cut = answer.cut;

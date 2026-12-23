@@ -214,6 +214,27 @@ describe("a run apart", () => {
     expect(lineOf(SHOT, body.id).data).toMatchObject({ outcome: "cancelled", cancelRequestedAt: done.cancelRequestedAt, files: 1, partial: ["assets/first.txt"] });
   }, 30_000);
 
+  it("is the run it would be in this process, byte for byte: cut near the bound, garbled, or neither", async () => {
+    // The gateway keeps a mebibyte of an answer, with the library's place on the machine taken out: so many lines of 2 characters fit.
+    const fit = Math.floor((1024 * 1024 - 100) / 3);
+    const cases: [string, Record<string, unknown>][] = [
+      ["lists", { micros: 10 }], ["lists", { micros: fit }], ["lists", { micros: fit + 100 }],
+      ["garbles", {}], ["garbles", { text: "fails" }], ["garbles", { text: "no list" }],
+    ];
+    for (const [does, params] of cases) {
+      const kept = [];
+      for (const tool of ["pva_edit_audio", SOUND]) {
+        const { state, error, updates, cut, result } = await ended(EPISODE, (await run(EPISODE, does, params, tool)).body.id);
+        kept.push(JSON.stringify({ state, error, cut, updates: updates.map(({ at: _at, ...update }) => update), result }));
+      }
+      const what = `${does} ${JSON.stringify(params)}`;
+      expect(kept[1] === kept[0], `${what}: ${kept[0]!.length} and ${kept[1]!.length} characters: ${kept.map((each) => each.slice(0, 300)).join("\n")}`).toBe(true);
+      expect(kept[0], what).not.toContain(library);
+      if (does === "lists") expect(JSON.parse(kept[0]!).cut, what).toEqual(params.micros === 10 ? [] : params.micros === fit ? ["updates"] : ["updates", "content", "details"]);
+      else if (params.text !== "no list") expect(JSON.parse(kept[0]!).result.content, what).toEqual([...["null", "a number", "null", "an object of no type"].map((odd) => ({ type: "text", text: `(a part of the answer was left out: it is ${odd})` })), { type: "text", text: "the rest" }]);
+    }
+  }, 60_000);
+
   it("whose process dies is a run that failed, and the gateway goes on", async () => {
     const { body } = await run(EPISODE, "dies");
     expect(await ended(EPISODE, body.id)).toMatchObject({ state: "failed", error: expect.stringContaining("ended by SIGKILL before it answered") });
