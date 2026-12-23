@@ -121,19 +121,25 @@ async function removing(at, work) {
 /**
  * Remove what is at `at` by `work`, which takes none of this process's file
  * threads (it has a thread of its own) and may wait `waitMs` for a lock before it begins: so it takes no
- * place of the gate, and is waited for that much longer.
+ * place of the gate, and is waited for that much longer; `signal` ends the wait at once, and it may go all the same.
  */
-export const removeApart = (at, work, waitMs) => removing(at, () => new Promise((resolve, reject) => {
+export const removeApart = (at, work, waitMs, signal) => removing(at, () => new Promise((resolve, reject) => {
   const one = asking.getStore();
   if (!one) return void work().then(resolve, reject);
   if (one.failed) return void reject(one.failed);
+  if (signal?.aborted) return void reject(signal.reason);
   const ms = one.answerMs + waitMs;
   const timer = setTimeout(() => {
     const error = new NotAnswering(nameOf(one, at), ms, true);
     end(one, error);
     reject(error);
   }, ms);
-  work().then(resolve, reject).finally(() => clearTimeout(timer));
+  const stop = () => reject(signal.reason);
+  signal?.addEventListener("abort", stop, { once: true });
+  work().then(resolve, reject).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  });
 }));
 
 /** What the folder at `at` holds, to a callback: for the tens of thousands of a library, where a promise for each costs more than its listing. */

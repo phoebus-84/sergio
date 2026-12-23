@@ -140,7 +140,8 @@ within a plan or a run each of its functions goes through the gate, whichever mo
 reads the source of every module the two import, another notes who calls `node:fs` as they run. Apart
 are only the lock files in the library's `.locks/`, which must be renewed and let go whatever another
 disk does, and the media index, which its own package removes: on a thread of its own, waited for 40
-seconds, since it can wait 30 for a writer.
+seconds, since it can wait 30 for a writer. A gateway that stops does not wait for it: the run ends
+`stopped`, with the index `unconfirmed`.
 
 **A removal that is not answered may still happen.** It was asked, and nothing can take it back. The
 run ends, lets go of what it held, and writes its line then, not when the removal returns, which may be

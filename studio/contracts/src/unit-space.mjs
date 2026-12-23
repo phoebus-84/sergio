@@ -515,7 +515,7 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
     if (id && before.files > 0) {
       try {
         const at = path.join(scope.project, ...MEANING);
-        await fs.removeApart(at, () => removeMediaIndex(at), INDEX_WAIT_MS);
+        await fs.removeApart(at, () => removeMediaIndex(at), INDEX_WAIT_MS, signal);
         for (const { file } of (await indexOf(scope)).files) if (path.basename(path.dirname(file)) === "stills") await fs.rm(file, { force: true });
       } catch (error) {
         if (fs.failed()) {
@@ -523,7 +523,10 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
           throw error;
         }
         const busy = error?.code === "busy";
-        leave({ what: "mediaIndex" }, busy ? "busy" : "failed", busy ? null : error);
+        if (signal?.aborted && error === signal.reason) { // the gateway stops: not waited for, and it may go all the same
+          result.stopped = true;
+          result.unconfirmed = path.join(scope.project, ...MEANING);
+        } else leave({ what: "mediaIndex" }, busy ? "busy" : "failed", busy ? null : error);
       }
     }
     result.mediaIndex = id ? lessNow(before, measured((await indexOf(scope)).files)) : before;
@@ -596,7 +599,7 @@ async function dropAndSay(work) {
   }
   const { count, bytes } = asVersions(result.files);
   const ended = fs.failed();
-  const removing = ended?.removing;
+  const removing = ended ? ended.removing : result.unconfirmed;
   const unconfirmed = removing && !isWriteTemporary(removing) ? path.relative(scope.library, removing).split(path.sep).join("/") : undefined;
   const say = async () => {
     const { said, journaled } = await sayFreed(scope.dir, ref, {

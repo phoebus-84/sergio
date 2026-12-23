@@ -108,7 +108,7 @@ export interface SpaceFreedData {
   bytes: number;
   /** The run did not go through all it was asked: it was `stopped` with the gateway, or was `interrupted` (killed, or it broke, as when a disk does not answer). The counts are of what did go. Absent when it went through. */
   partial?: "stopped" | "interrupted";
-  /** What the run asked a disk that did not answer to remove, by its path in the library, and could not confirm: it may go when the disk answers, and is in none of the counts. A kept version's own record says that it was dropped once it is gone. Absent when there is none. */
+  /** What the run asked to be removed, by its path in the library, and could not confirm, since a disk did not answer or the gateway stopped: it may go all the same, and is in none of the counts. A kept version's own record says that it was dropped once it is gone. Absent when there is none. */
   unconfirmed?: string;
   /** That it cannot be undone, in a sentence a person reads. */
   note: string;

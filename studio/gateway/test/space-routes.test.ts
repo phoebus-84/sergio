@@ -8,7 +8,7 @@ import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rena
 import { request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import { MediaIndex } from "@av/media-index";
@@ -282,6 +282,22 @@ describe("the route that frees space", () => {
     await asked;
     await space.stop();
     expect((await answered).error).toBe("GATEWAY_NOT_READY");
+  });
+
+  it("a gateway that stops does not wait for a writer of the media index", async () => {
+    const { ask, space, dirs } = await ahead();
+    const dir = join(dirs[FILM]!, ".cache/media-index");
+    mkdirSync(join(dir, "writer.lock"), { recursive: true });
+    writeFileSync(join(dir, "index.json"), "{}");
+    writeFileSync(join(dir, "writer.lock/held.json"), JSON.stringify({ pid: process.pid, host: hostname() }));
+    const answered = ask("POST", `${FILM}/space/free`, { dryRun: false, keptVersions: false, mediaIndex: true });
+    // It waits once its own lock is made beside the writer's.
+    while (!readdirSync(dir).some((name) => name.startsWith("writer.lock."))) await new Promise((resolve) => setTimeout(resolve, 10));
+    const from = performance.now();
+    await space.stop();
+    expect(performance.now() - from).toBeLessThan(5_000);
+    expect(await answered).toMatchObject({ stopped: true, mediaIndex: { files: 0 } });
+    expect(existsSync(join(dir, "index.json"))).toBe(true);
   });
 
   it("a gateway that starts says what a run that was killed had dropped", async () => {

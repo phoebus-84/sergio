@@ -1166,3 +1166,17 @@ test("a removal that a disk does not answer ends the drop: the line says what we
   assert.equal(lines.reduce((sum, { data }) => sum + data.keptVersions.count, 0) + 1, 5, JSON.stringify(lines.map(({ data }) => data)));
   assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
 });
+
+test("stopped while the media index waits for its writer, a run gives up at once: the line says the index is not confirmed", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.root, "tide/.cache/media-index"), { recursive: true });
+  await writeFile(path.join(at.root, "tide/.cache/media-index/index.json"), "{}");
+  const stop = new AbortController();
+  const from = performance.now();
+  const freed = await at.free(FILM, { mediaIndex: true, keptVersions: false }, { signal: stop.signal, removeMediaIndex: () => { setImmediate(() => stop.abort()); return new Promise(() => {}); } });
+  assert.ok(performance.now() - from < 5_000);
+  assert.deepEqual([freed.stopped, freed.mediaIndex.files, freed.journaled], [true, 0, true]);
+  const line = parseJournal(await readFile(path.join(at.root, "tide/journal/events.jsonl"), "utf-8")).find(({ type }) => type === "space-freed");
+  assert.deepEqual([line.data.partial, line.data.unconfirmed], ["stopped", "tide/.cache/media-index"]);
+  assert.deepEqual(await readdir(path.join(at.root, ".locks/space")), []);
+});
