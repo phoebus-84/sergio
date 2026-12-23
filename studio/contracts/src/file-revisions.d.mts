@@ -50,5 +50,5 @@ export interface KeptVersions {
   bytes: number;
   files: KeptOfFile[];
 }
-/** Measure what a level's store holds; removes nothing, and follows no link. */
+/** Measure what a level's store holds; removes nothing, and follows no link. Throws EngineFolderRefused, as every use of a store does, when the store is one. */
 export declare function keptVersions(levelDir: string): Promise<KeptVersions>;

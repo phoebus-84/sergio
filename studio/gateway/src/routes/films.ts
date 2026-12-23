@@ -36,7 +36,7 @@ import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProg
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
-import { refuse, refuseCarried } from "../errors/index.js";
+import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -663,7 +663,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).catch((error: unknown) => {
       const e = error as { code?: string; message?: string; problems?: unknown[] };
       request.log.warn(`render of ${unitLabel(ref)} failed: ${e.message ?? String(error)}`);
-      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: e.message ?? String(error), problems: e.problems ?? [] });
+      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });

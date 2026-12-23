@@ -7,8 +7,9 @@ import fsp, { link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, 
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
-import { keptVersions } from "../src/file-revisions.mjs";
+import { deleteFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { keptVersions, listRevisions, recordRevision, removeHalfKept, revisionFile } from "../src/file-revisions.mjs";
+import { temporaryFor } from "../src/write-temporary.mjs";
 
 async function film(t) {
   const root = await mkdtemp(path.join(tmpdir(), "file-kept-"));
@@ -98,14 +99,67 @@ test("what a unit's kept versions take is said for all and for each file, larges
   assert.equal((await at.ids("a.md")).length, 2);
 });
 
-test("a store that is a link, or holds one, leads nowhere: another unit's versions are not this one's", async (t) => {
+/** A folder that is not the unit's, with a kept version of a.md in it as a store has them. */
+async function elsewhere(t, at) {
+  const outside = `${at.root}-outside`;
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await mkdir(path.join(outside, "a.md"), { recursive: true });
+  const id = `2026-01-01T00-00-00-000Z__${revisionOf("theirs")}`;
+  await writeFile(path.join(outside, "a.md", id), "theirs");
+  await writeFile(path.join(outside, "a.md", `${id}.meta.json`), JSON.stringify({ id, createdAt: "2026-01-01T00:00:00.000Z", size: 6, revision: revisionOf("theirs"), contentAvailable: true, reason: "edit" }));
+  await writeFile(path.join(outside, "a.md", path.basename(temporaryFor("keeping"))), "half");
+  const holds = async () => (await readdir(outside, { recursive: true })).sort();
+  return { outside, id, holds };
+}
+
+for (const [what, link] of [["a unit's .revisions", (dir, outside) => symlink(outside, path.join(dir, ".revisions"))], ["a file's folder in it", async (dir, outside) => {
+  await mkdir(path.join(dir, ".revisions"));
+  await symlink(path.join(outside, "a.md"), path.join(dir, ".revisions", "a.md"));
+}]]) {
+  test(`${what} that is a link is refused: nothing is kept, restored, listed or removed through it`, async (t) => {
+    const at = await film(t);
+    const { outside, id, holds } = await elsewhere(t, at);
+    const before = await holds();
+    await writeFile(path.join(at.dir, "a.md"), "mine");
+    await link(at.dir, outside);
+    const refused = { code: "ENGINE_FOLDER" };
+    await assert.rejects(at.write("a.md", "new"), refused);
+    await assert.rejects(deleteFile(at.history, { path: "a.md" }), refused);
+    await assert.rejects(restoreFile(at.history, { path: "a.md", id }), refused);
+    const places = [{ levelDir: at.dir, key: "a.md" }];
+    await assert.rejects(recordRevision(places, path.join(at.dir, "a.md")), refused);
+    await assert.rejects(removeHalfKept(places, async () => undefined), refused);
+    await assert.rejects(listRevisions(places), refused);
+    await assert.rejects(revisionFile(places, id), refused);
+    assert.equal(await readFile(path.join(at.dir, "a.md"), "utf-8"), "mine");
+    assert.deepEqual(await holds(), before);
+  });
+}
+
+test("a kept version that is itself a link is none: nothing is read through it", async (t) => {
+  const at = await film(t);
+  const { outside, id } = await elsewhere(t, at);
+  await at.write("a.md", "mine");
+  await mkdir(at.store("a.md"), { recursive: true });
+  for (const name of [id, `${id}.meta.json`]) await symlink(path.join(outside, "a.md", name), path.join(at.store("a.md"), name));
+  assert.deepEqual(await restoreFile(at.history, { path: "a.md", id }), { outcome: "unknown", path: "a.md" });
+  assert.deepEqual(await listRevisions([{ levelDir: at.dir, key: "a.md" }]), []);
+  // Nor is a record written through one, to a file that is not there yet.
+  const { mtime } = await stat(path.join(at.dir, "a.md"));
+  const next = `${mtime.toISOString().replace(/[:.]/g, "-")}__${revisionOf("mine")}`;
+  await symlink(path.join(outside, "made.json"), path.join(at.store("a.md"), `${next}.meta.json`));
+  await at.write("a.md", "new");
+  assert.equal((await readdir(outside)).includes("made.json"), false);
+});
+
+test("a store that is a link is not measured, and a link in one is not followed: another unit's versions are not this one's", async (t) => {
   const at = await film(t);
   await at.write("a.md", "one");
   await at.write("a.md", "two");
   const other = path.join(at.root, "other");
   await mkdir(other);
   await symlink(path.join(at.dir, ".revisions"), path.join(other, ".revisions"));
-  assert.deepEqual(await keptVersions(other), { count: 0, bytes: 0, files: [] });
+  await assert.rejects(keptVersions(other), { code: "ENGINE_FOLDER" });
   await rm(path.join(other, ".revisions"));
   await mkdir(path.join(other, ".revisions"));
   await symlink(at.store("a.md"), path.join(other, ".revisions", "a.md"));

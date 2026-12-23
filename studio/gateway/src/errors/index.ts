@@ -39,7 +39,7 @@ export const ErrorCode = {
   FILE_BUSY: "FILE_BUSY",
   /** A kept version whose bytes are no longer those its id says: never put back (ADR-0088). */
   REVISION_DAMAGED: "REVISION_DAMAGED",
-  /** One of the engine's own folders in a unit (`.making`, `.cache/…`) is a link: nothing is written or removed through it (ADR-0088). */
+  /** One of the engine's own folders in a unit (`.making`, `.revisions`, `.cut`, `.cache/…`) is a link: nothing is written or removed through it (ADR-0088). */
   ENGINE_FOLDER: "ENGINE_FOLDER",
 
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */

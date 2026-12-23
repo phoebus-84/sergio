@@ -71,6 +71,25 @@ describe("nothing a request asks goes through a link of a unit's own folders", (
     await app.close();
   });
 
+  it.skipIf(!hasFfmpeg)("a render whose cache is a link is refused, and draws nothing through it", async () => {
+    const { app, root, events } = await film();
+    cut(root);
+    const sky = join(root, "tide/scenes/010-shore/shots/010-sky");
+    const outside = await outsideOf(root);
+    for (const at of [".cut", ".cut/pieces", ".cut/scratch"]) {
+      await rm(join(sky, ".cut"), { recursive: true, force: true });
+      await mkdir(join(sky, at, ".."), { recursive: true });
+      await symlink(outside, join(sky, at));
+      const from = events.length;
+      await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/render", payload: { quality: "preview", force: true } });
+      await expect.poll(() => events.slice(from).some((e) => e.type === "render.failed" || e.type === "render.completed"), { timeout: 60_000, interval: 50 }).toBe(true);
+      expect(readdirSync(outside), at).toEqual(["precious.txt"]);
+      expect(events.slice(from).at(-1), at).toMatchObject({ type: "render.failed", data: { code: "ENGINE_FOLDER", message: expect.stringMatching(/^tide\/.*not a folder of its own/) } });
+    }
+    await rm(outside, { recursive: true });
+    await app.close();
+  });
+
   it.skipIf(!hasFfmpeg)("a render whose output leads out lands nowhere but the unit's recovered files, whatever id was sent", async () => {
     const { app, root, events } = await film();
     cut(root);

@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
 // A folder of a level the engine makes for itself (ADR-0088)
 // ---------------------------------------------------------------------------
-// `.making/`, `.cache/recovered/`, `.cache/previews/`: the engine makes them,
-// writes in them and removes what is in them, and no person has a reason to
-// point one elsewhere. A link at any of their names leads a tool's working
-// files, or the removal of a dead one's, into a folder that is not the
-// level's. So unlike a file a person names (path-guard.mjs, #280), which may
-// go through a link that stays inside, each name from the level down is
-// looked at itself, every time the folder is used, and a link is refused
-// wherever it leads.
+// `.making/`, `.revisions/`, `.cut/`, `.cache/recovered/`, `.cache/previews/`:
+// the engine makes them, writes in them and removes what is in them, and no
+// person has a reason to point one elsewhere. A link at any of their names
+// leads a tool's working files, a kept version, or the removal of a dead
+// tool's, into a folder that is not the level's. So unlike a file a person
+// names (path-guard.mjs, #280), which may go through a link that stays
+// inside, each name from the level down is looked at itself, every time the
+// folder is used, and a link is refused wherever it leads.
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";

@@ -32,6 +32,7 @@ import { withRenderLease } from "./render-lease.js";
 import {
   FilmError, childUnit, existingUnitDir, filmUnit, levelOf, libraryRelative, readManifest, unitDir, unitLabel, type UnitRef,
 } from "./units.js";
+import { makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { cacheOutput, newStepId, OutputRefused, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 
 export type { RenderQuality };
@@ -475,6 +476,8 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
     const output = join(outputDir, `${renderId}.mp4`);
     const made = join(staging, `${renderId}.mp4`);
     let result: RenderCutResult;
+    // The renderer makes, writes and clears its pieces there: never through a link.
+    for (const folder of ["pieces", "scratch"]) await makeEngineFolder(dir, WORK_DIR, folder);
     try {
       result = await renderCut(resolved.cut, {
         output: made,

@@ -25,6 +25,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
@@ -42,12 +43,17 @@ export async function revisionOfFile(file) {
  * routes pass `storeKey`). One that would leave the store is refused rather
  * than joined: a `..` in it put a file's history among the level's own files
  * (#241).
+ *
+ * Looked at each time it is used, every name of it from the level down: null
+ * when it is not there, unless `make` asks for it, and EngineFolderRefused
+ * when one is a link, wherever it leads (engine-folder.mjs).
  */
-function storeFor(levelDir, relPath) {
+async function storeFor(levelDir, relPath, { make = false } = {}) {
   const store = path.resolve(levelDir, REVISIONS_DIR);
   const dir = path.resolve(store, relPath);
   if (!dir.startsWith(store + path.sep)) throw new RangeError(`Not a file's path inside the level: ${relPath}`);
-  return dir;
+  const names = [REVISIONS_DIR, ...path.relative(store, dir).split(path.sep)];
+  return make ? makeEngineFolder(levelDir, ...names) : engineFolder(levelDir, ...names);
 }
 
 /** A filename-safe, chronologically sortable revision id. */
@@ -81,8 +87,7 @@ export async function recordRevision(places, absPath, reason = "edit") {
   }
   if (!stat.isFile()) return null;
 
-  const store = storeFor(levelDir, relPath);
-  await fs.mkdir(store, { recursive: true });
+  const store = await storeFor(levelDir, relPath, { make: true });
 
   const copy = temporaryFor(path.join(store, "keeping"));
   try {
@@ -100,8 +105,10 @@ export async function recordRevision(places, absPath, reason = "edit") {
 
     // One of this id there already holds the same bytes, or is damaged and is mended.
     await fs.rename(copy, path.join(store, id));
-    if (await fs.access(path.join(store, `${id}.meta.json`)).then(() => true, () => false)) return meta;
-    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
+    // Its record is made where nothing is, a link to nothing among them: never written through one.
+    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2), { flag: "wx" }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
     return meta;
   } finally {
     await fs.rm(copy, { force: true }).catch(() => undefined);
@@ -114,7 +121,8 @@ export async function recordRevision(places, absPath, reason = "edit") {
  * lock, where any there is was left.
  */
 export async function removeHalfKept(places, gone) {
-  const store = storeFor(places[0].levelDir, places[0].key);
+  const store = await storeFor(places[0].levelDir, places[0].key);
+  if (!store) return;
   const left = (await fs.readdir(store).catch(() => [])).filter(isWriteTemporary);
   if (left.length > 0) await gone();
   for (const name of left) await fs.rm(path.join(store, name), { force: true });
@@ -133,13 +141,9 @@ async function listRevisionsAt(
   levelDir,
   relPath,
 ) {
-  const store = storeFor(levelDir, relPath);
-  let entries;
-  try {
-    entries = await fs.readdir(store);
-  } catch {
-    return [];
-  }
+  const store = await storeFor(levelDir, relPath);
+  if (!store) return [];
+  const entries = (await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name);
 
   const metas = [];
   for (const entry of entries) {
@@ -164,8 +168,10 @@ export async function revisionFile(
   // `id` comes from a caller; keep it to a single path segment.
   if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
   for (const { levelDir, key } of places) {
-    const file = path.join(storeFor(levelDir, key), id);
-    const stat = await fs.stat(file).catch(() => null);
+    const store = await storeFor(levelDir, key);
+    if (!store) continue;
+    const file = path.join(store, id);
+    const stat = await fs.lstat(file).catch(() => null);
     if (stat?.isFile()) return { file, size: stat.size };
   }
   return null;
@@ -192,11 +198,11 @@ const META = ".meta.json";
  * (when each was written, as its id says), not when each was replaced. Bytes
  * are the contents' sizes: a file system that shares blocks between copies
  * may have less on disk. A content whose record alone was kept is not counted.
- * No link is followed, the store's own included: what it leads to is not the
- * level's.
+ * No link in the store is followed, and a store that is one is refused
+ * (EngineFolderRefused): what it leads to is not the level's.
  */
 export async function keptVersions(levelDir) {
-  const store = path.join(path.resolve(levelDir), REVISIONS_DIR);
+  const store = await engineFolder(levelDir, REVISIONS_DIR);
   const files = [];
   const walk = async (dir, names) => {
     const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
@@ -217,7 +223,7 @@ export async function keptVersions(levelDir) {
     const dates = kept.map((one) => one.at).sort();
     files.push({ path: names.join("/"), count: kept.length, bytes: kept.reduce((sum, one) => sum + one.bytes, 0), oldest: dates[0], newest: dates.at(-1) });
   };
-  if ((await fs.lstat(store).catch(() => null))?.isDirectory()) await walk(store, []);
+  if (store) await walk(store, []);
   files.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
   return { count: files.reduce((sum, one) => sum + one.count, 0), bytes: files.reduce((sum, one) => sum + one.bytes, 0), files };
 }

@@ -70,10 +70,10 @@ id.**
   shows it. The answer and the `tool-run` line (`recovered`) say where; `pva_kept_versions`
   says how much there is and of when, for a person to put back what is wanted and clear the
   rest. A clip fal has made and that could not be downloaded is said with its address there.
-- **The engine's own folders are its own.** `.making/`, `.cache/recovered/` and
-  `.cache/previews/` are made by the engine, and every name of them from the unit down is
+- **The engine's own folders are its own.** `.making/`, `.revisions/`, `.cut/`,
+  `.cache/recovered/` and `.cache/previews/` are made by the engine, and every name of them from the unit down is
   looked at each time they are used: a link is refused wherever it leads (`409
-  ENGINE_FOLDER`), and nothing is written, taken or removed through it. A file a person names
+  ENGINE_FOLDER`), and nothing is written, read, taken or removed through it. A file a person names
   may still go through a link that stays in its unit (#280).
 - **Nothing a client sends is a name on the disk.** What is made there is named by the engine:
   a random id under `.making/`, and under `recovered/` the run's own id, which the engine made
