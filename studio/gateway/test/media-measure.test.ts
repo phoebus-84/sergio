@@ -535,7 +535,9 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(running(`sleep ${marker}`)).toHaveLength(2);
     second.abort();
     await asked;
-    expect(await until(() => running(`sleep ${marker}`).length === 0, 10_000)).toBe(true);
+    // An asker that left is told so at once. The measures have ended when none runs: what each made is removed by then, some time after its FFprobe is gone.
+    expect(await until(() => measures.load.running === 0, 10_000)).toBe(true);
+    expect(running(`sleep ${marker}`)).toEqual([]);
     expect(await kept()).toEqual([]);
   });
 
