@@ -44,7 +44,7 @@ describe("the media a channel holds", () => {
   beforeEach(async () => {
     mkdirSync(dir("first"), { recursive: true });
     mkdirSync(dir("second"), { recursive: true });
-    const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], search: async () => [ITEM], item: async () => ITEM };
+    const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [ITEM], item: async () => ITEM };
     const fetcher = (async () => new Response(PNG, { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
     await fetchIntoWorkspace(dir("first"), { archive: createArchive({ userAgent: "test", registry: [provider], fetch: fetcher, minIntervalMs: 0 }), provider: "museum", id: "1", name: "wave" });
   });
@@ -65,7 +65,7 @@ it("a channel with no series yet holds and reuses none either", async () => {
   mkdirSync(join(source, "assets", "images"), { recursive: true });
   const PNG = (() => { const b = Buffer.alloc(64); b.writeUInt32BE(0x89504e47, 0); b.write("IHDR", 12, "ascii"); b.writeUInt32BE(3000, 16); b.writeUInt32BE(2000, 20); return b; })();
   const item: ArchiveItem = { provider: "museum", id: "1", mediaType: "image", title: "Wave", landingUrl: "https://museum.example/1", fileUrl: "https://files.example/wave.png", licence: licenceFromName("pdm")!, attribution: "Wave. Public domain", raw: { id: 1 } };
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], search: async () => [item], item: async () => item };
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [item], item: async () => item };
   const fetcher = (async () => new Response(PNG, { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   await fetchIntoWorkspace(source, { archive: createArchive({ userAgent: "test", registry: [provider], fetch: fetcher, minIntervalMs: 0 }), provider: "museum", id: "1", name: "wave" });
   keep(young, PNG);

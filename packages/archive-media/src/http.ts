@@ -5,15 +5,16 @@
 
 import { createHash } from "node:crypto";
 import { createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { ArchiveError } from "./errors.js";
-import { publicFetch } from "./public-address.js";
-import type { Http } from "./types.js";
-import { safeUrl } from "./providers/stock-common.js";
+import { isPublicAddress, notPublic, publicFetch } from "./public-address.js";
+import type { Hosts, Http } from "./types.js";
 
+/** The address without what is asked in it, which may hold a key. */
 const publicUrl = (url: string) => { const u = new URL(url); return `${u.origin}${u.pathname}`; };
 
 export interface HttpOptions {
@@ -42,6 +43,26 @@ const DAY = 24 * 3600 * 1000;
  * and an Internet Archive item of thousands of files, a few MB each.
  */
 export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
+const REDIRECT = new Set([301, 302, 303, 307, 308]);
+const MAX_HOPS = 5;
+
+/**
+ * An address held to what may be asked: https, and one of the hosts. One
+ * written as numbers that is not public is refused here too; a name is held
+ * where it is connected to. What is refused is said by its host alone.
+ */
+function mayAsk(address: string, hosts: Hosts): URL {
+  let url: URL;
+  try { url = new URL(address); } catch { throw new ArchiveError("host-refused", "what was to be asked is not an address"); }
+  const refuse = (why: string): never => { throw new ArchiveError("host-refused", `${url.hostname || url.protocol} ${why}${hosts === "any-public" ? "" : ": outside the provider's allowlist"}`); };
+  if (url.protocol !== "https:") refuse("is not asked over https");
+  if (url.username || url.password) refuse("comes with a name and a password in its address");
+  if (hosts !== "any-public" && (url.port || !hosts.some((host) => url.hostname === host || (host.startsWith(".") && url.hostname.endsWith(host))))) refuse("is not one of its hosts");
+  const literal = url.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(literal) && !isPublicAddress(literal)) throw notPublic(literal);
+  return url;
+}
+
 export interface DownloadResult {
   sha256: string;
   bytes: number;
@@ -49,7 +70,8 @@ export interface DownloadResult {
 }
 
 export interface ArchiveHttp extends Http {
-  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: string[] }): Promise<DownloadResult>;
+  /** `allowedHosts`, checked at every redirect: left out, only the host of `url`. */
+  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts }): Promise<DownloadResult>;
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
@@ -75,10 +97,11 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
   }
 
   /**
-   * The response, its headers within `timeoutMs`. Its body is the caller's to
+   * The response, from one of `allowedHosts` over https, whatever redirects
+   * lead to it (left out, only the host of `url`), its headers within `timeoutMs`. Its body is the caller's to
    * read; `abort` stops it (a download aborts when bytes stop coming).
    */
-  async function request(url: string, headers: Record<string, string> = {}, allowedHosts?: string[], method: "GET" | "POST" = "GET", body?: string): Promise<{ response: Response; abort: () => void }> {
+  async function request(url: string, headers: Record<string, string> = {}, allowedHosts: Hosts = [new URL(url).hostname], method: "GET" | "POST" = "GET", body?: string): Promise<{ response: Response; abort: () => void }> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
       await turn(url);
@@ -87,15 +110,20 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`no answer from ${new URL(url).host} within ${timeoutMs} ms`)), timeoutMs);
       try {
-        let target = url;
-        for (let redirects = 0; ; redirects++) {
-          if (allowedHosts && !safeUrl(target, allowedHosts)) throw new ArchiveError("http", "URL outside the provider's allowlist");
-          response = await doFetch(target, { method, body, headers: { "User-Agent": options.userAgent, ...headers }, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal, redirect: allowedHosts ? "manual" : "follow" });
-          if (!allowedHosts || ![301, 302, 303, 307, 308].includes(response.status)) break;
+        let target = mayAsk(url, allowedHosts);
+        let sent: { method: "GET" | "POST"; body?: string; headers: Record<string, string> } = { method, body, headers: { "User-Agent": options.userAgent, ...headers } };
+        for (let hops = 0; ; hops++) {
+          response = await doFetch(target.href, { ...sent, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal, redirect: "manual" });
+          if (!REDIRECT.has(response.status)) break;
           const location = response.headers.get("location");
           await response.body?.cancel().catch(() => undefined);
-          if (!location || redirects >= 5) throw new ArchiveError("http", "Invalid or excessive download redirects");
-          target = new URL(location, target).href;
+          if (!location || hops >= MAX_HOPS) throw new ArchiveError("http", `${target.host}: a redirect to nowhere, or more than ${MAX_HOPS}`);
+          target = mayAsk(URL.canParse(location, target.href) ? new URL(location, target.href).href : location, allowedHosts);
+          // As fetch does: a POST sent on by any but a 307 or a 308 is asked again as a GET.
+          if (sent.method === "POST" && response.status < 307) {
+            const { "Content-Type": _type, ...rest } = sent.headers;
+            sent = { method: "GET", headers: rest };
+          }
         }
       } catch (error) {
         clearTimeout(timer);
@@ -129,6 +157,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
     userAgent: options.userAgent,
     async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes = MAX_ANSWER_BYTES } = {}) {
       options.signal?.throwIfAborted();
+      if (allowedHosts) mayAsk(url, allowedHosts); // Before the cache: what may not be asked is not answered.
       const file = cache ? cacheFile(url, headers, body) : undefined;
       if (file) {
         try {
@@ -157,12 +186,13 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       }
       return parsed;
     },
-    async notify(url, { method, headers }) {
+    async notify(url, { method, headers, allowedHosts }) {
       options.signal?.throwIfAborted();
+      mayAsk(url, allowedHosts ?? [new URL(url).hostname]);
       await turn(url);
       options.signal?.throwIfAborted();
       const response = await doFetch(url, { method, headers: { "User-Agent": options.userAgent, ...headers }, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
-        .catch(() => { throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
+        .catch((error: unknown) => { throw error instanceof ArchiveError ? error : new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
@@ -171,9 +201,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       const declared = Number(response.headers.get("content-length"));
       if (Number.isFinite(declared) && declared > maxBytes) {
         await response.body?.cancel().catch(() => undefined);
-        throw new ArchiveError("too-large", `${url} is ${declared} bytes, more than ${maxBytes}`);
+        throw new ArchiveError("too-large", `${publicUrl(url)} is ${declared} bytes, more than ${maxBytes}`);
       }
-      if (!response.body) throw new ArchiveError("bad-response", `${url} sent no body`);
+      if (!response.body) throw new ArchiveError("bad-response", `${publicUrl(url)} sent no body`);
       mkdirSync(dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
       const hash = createHash("sha256");
@@ -189,7 +219,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
         clearTimeout(idle);
         idle = setTimeout(stall, timeoutMs);
         bytes += chunk.length;
-        if (bytes > maxBytes) throw new ArchiveError("too-large", `${url} is more than ${maxBytes} bytes`);
+        if (bytes > maxBytes) throw new ArchiveError("too-large", `${publicUrl(url)} is more than ${maxBytes} bytes`);
         hash.update(chunk);
         return chunk;
       });

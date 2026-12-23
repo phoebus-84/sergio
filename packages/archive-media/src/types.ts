@@ -78,16 +78,24 @@ export interface SearchOptions {
   limit?: number;
 }
 
+/**
+ * The hosts an address may be at (one that begins with a dot: any under it), or
+ * `any-public`: any at a public address. Over https either way, and checked at
+ * every redirect.
+ */
+export type Hosts = readonly string[] | "any-public";
+
 /** The HTTP a provider is given: polite, retried, cached. */
 export interface Http {
   /**
-   * `allowedHosts`: the only hosts asked, over https, checked at every redirect. `maxBytes`: the most
-   * that is read of an answer, `MAX_ANSWER_BYTES` when left out. With no hosts a redirect is followed wherever it goes.
+   * `allowedHosts`: the only hosts asked, over https, checked at every redirect (a provider is always held
+   * to its `hosts`); left out, only the host of `url`. `maxBytes`: the most that is read of an answer,
+   * `MAX_ANSWER_BYTES` when left out.
    */
-  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: string[]; maxBytes?: number }): Promise<unknown>;
+  json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: Hosts; maxBytes?: number }): Promise<unknown>;
   userAgent: string;
   /** Provider-required download accounting, never cached or automatically retried. */
-  notify?(url: string, options: { method: "PATCH"; headers?: Record<string, string> }): Promise<void>;
+  notify?(url: string, options: { method: "PATCH"; headers?: Record<string, string>; allowedHosts?: Hosts }): Promise<void>;
 }
 
 export interface Provider {
@@ -96,8 +104,10 @@ export interface Provider {
   mediaTypes: MediaType[];
   /** The environment variable holding its key; absent for providers with none. */
   keyEnv?: string;
-  /** Optional strict CDN allowlist, checked at every download redirect. */
-  downloadHosts?: string[];
+  /** The only hosts it is asked at, over https, at every redirect. */
+  hosts: readonly string[];
+  /** The only hosts its files are downloaded from; `any-public` for one that gathers what others keep on theirs. */
+  downloadHosts: Hosts;
   /** Called only after policy/quality checks, immediately before download. */
   beforeDownload?(item: ArchiveItem, http: Http, key?: string): Promise<void>;
   search(query: string, options: Required<SearchOptions>, http: Http, key?: string): Promise<ArchiveItem[]>;

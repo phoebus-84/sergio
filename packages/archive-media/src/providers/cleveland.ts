@@ -47,6 +47,8 @@ export const cleveland: Provider = {
   id: "cleveland",
   label: "Cleveland Museum of Art",
   mediaTypes: ["image"],
+  hosts: ["openaccess-api.clevelandart.org"],
+  downloadHosts: ["openaccess-cdn.clevelandart.org"],
   async search(query, { limit }, http: Http) {
     const body: any = await http.json(`${API}/?${new URLSearchParams({ q: query, has_image: "1", cc0: "1", limit: String(limit) })}`);
     return (body?.data ?? []).map(toItem).filter((i: ArchiveItem | null): i is ArchiveItem => i !== null);

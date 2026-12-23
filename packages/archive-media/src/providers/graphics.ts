@@ -44,7 +44,7 @@ async function iconSearch(provider: "iconify" | "emoji", query: string, limit: n
   return out;
 }
 export const iconify: Provider = {
-  id: "iconify", label: "Iconify", mediaTypes: ["image"], downloadHosts: ICON_HOSTS,
+  id: "iconify", label: "Iconify", mediaTypes: ["image"], hosts: ICON_HOSTS, downloadHosts: ICON_HOSTS,
   search: async (q, { limit }, http) => iconSearch("iconify", q, limit, http),
   async item(id, http) {
     const m = /^([a-z0-9-]+):([a-z0-9-]+)$/.exec(id);
@@ -73,7 +73,7 @@ function notoAnimated(x: any): ArchiveItem | null {
   });
 }
 export const emoji: Provider = {
-  id: "emoji", label: "Fluent, Noto and OpenMoji", mediaTypes: ["image"], downloadHosts: [...ICON_HOSTS, ...NOTO_HOSTS],
+  id: "emoji", label: "Fluent, Noto and OpenMoji", mediaTypes: ["image"], hosts: [...ICON_HOSTS, "googlefonts.github.io"], downloadHosts: [...ICON_HOSTS, ...NOTO_HOSTS],
   async search(q, { limit }, http) {
     const staticItems = await iconSearch("emoji", q, limit, http);
     const index: any = await http.json(NOTO);
@@ -131,7 +131,7 @@ async function gql(http: Parameters<Provider["item"]>[1], query: string, variabl
   return d?.data ?? {};
 }
 export const lottie: Provider = {
-  id: "lottie", label: "LottieFiles", mediaTypes: ["video", "animation"], downloadHosts: LOTTIE_HOSTS,
+  id: "lottie", label: "LottieFiles", mediaTypes: ["video", "animation"], hosts: ["graphql.lottiefiles.com"], downloadHosts: LOTTIE_HOSTS,
   async search(q, { limit, mediaType }, http) {
     const d = await gql(http, `query($q:String!,$n:Int){searchPublicAnimations(query:$q,first:$n){edges{node{${fields}}}}}`, { q, n: Math.min(60, limit * 3) });
     const make = mediaType === "animation" ? lottieJsonItem : lottieItem;

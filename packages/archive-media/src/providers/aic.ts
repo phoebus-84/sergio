@@ -53,6 +53,8 @@ export const aic: Provider = {
   id: "aic",
   label: "Art Institute of Chicago",
   mediaTypes: ["image"],
+  hosts: ["api.artic.edu"],
+  downloadHosts: ["www.artic.edu"],
   async search(query, { limit }, http: Http) {
     const params = new URLSearchParams({ q: query, limit: String(limit), fields: FIELDS, "query[term][is_public_domain]": "true" });
     const body: any = await http.json(`${API}/search?${params}`, { headers: { "AIC-User-Agent": http.userAgent } });

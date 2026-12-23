@@ -14,7 +14,7 @@ import { sanitizeLottie } from "./lottie.js";
 import { extractZipEntry } from "./zip.js";
 import { DEFAULT_POLICY, licenceAllowed, type LicencePolicy } from "./licence.js";
 import { PROVIDERS } from "./providers/index.js";
-import type { ArchiveItem, MediaType, Provider } from "./types.js";
+import type { ArchiveItem, Http, MediaType, Provider } from "./types.js";
 
 export interface ArchiveOptions extends Omit<HttpOptions, "userAgent"> {
   /** Who is asking, with a contact: Wikimedia requires it. */
@@ -107,14 +107,26 @@ export function tooSmall(item: Pick<ArchiveItem, "mediaType" | "width" | "height
 export function createArchive(options: ArchiveOptions) {
   const env = options.env ?? process.env;
   const registry = options.registry ?? PROVIDERS;
+  for (const p of registry) {
+    const named = (hosts: unknown) => Array.isArray(hosts) && hosts.length > 0;
+    if (!named(p.hosts) || !(named(p.downloadHosts) || p.downloadHosts === "any-public")) {
+      throw new Error(`${p.label} does not say the hosts it is asked at, or those its files are on (hosts, downloadHosts)`);
+    }
+  }
   const http: ArchiveHttp = createHttp(options);
+  /** What a provider asks with: its own hosts and no other, wherever an answer sends it. */
+  const reach = (p: Provider): Http => ({
+    userAgent: http.userAgent,
+    json: (url, more) => http.json(url, { ...more, allowedHosts: p.hosts }),
+    notify: (url, more) => http.notify!(url, { ...more, allowedHosts: p.hosts }),
+  });
 
   const status = registry.map((p) => {
     const key = p.keyEnv ? env[p.keyEnv] : undefined;
     const wanted = !options.providers || options.providers.includes(p.id);
     const enabled = wanted && (!p.keyEnv || !!key);
     const reason = !wanted ? "not selected" : !enabled ? `needs ${p.keyEnv}` : undefined;
-    return { provider: p, key, enabled, ...(reason ? { reason } : {}) };
+    return { provider: p, http: reach(p), key, enabled, ...(reason ? { reason } : {}) };
   });
 
   function provider(id: string) {
@@ -140,7 +152,7 @@ export function createArchive(options: ArchiveOptions) {
       const errors: SearchResult["errors"] = [];
       const lists = await Promise.all(chosen.map(async (s) => {
         try {
-          return await s.provider.search(query, { mediaType, limit }, http, s.key);
+          return await s.provider.search(query, { mediaType, limit }, s.http, s.key);
         } catch (error) {
           errors.push({ provider: s.provider.id, message: (error as Error).message });
           return [];
@@ -171,7 +183,7 @@ export function createArchive(options: ArchiveOptions) {
     /** The provider's current record for one item. */
     async item(providerId: string, id: string): Promise<ArchiveItem> {
       const s = provider(providerId);
-      return s.provider.item(id, http, s.key);
+      return s.provider.item(id, s.http, s.key);
     },
 
     /**
@@ -188,7 +200,7 @@ export function createArchive(options: ArchiveOptions) {
     }): Promise<FetchResult> {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.name)) throw new ArchiveError("bad-response", `"${opts.name}" is not a file name (letters, digits, . _ -)`);
       const s = provider(providerId);
-      let item = await s.provider.item(id, http, s.key);
+      let item = await s.provider.item(id, s.http, s.key);
       if (opts.rendition) {
         const selected = item.renditions?.find((r) => r.id === opts.rendition);
         if (!selected) throw new ArchiveError("not-found", `${s.provider.label} ${id} has no rendition "${opts.rendition}" (available: ${item.renditions?.map((r) => r.id).join(", ") || "none"})`);
@@ -202,10 +214,10 @@ export function createArchive(options: ArchiveOptions) {
       const small = tooSmall(item, quality);
       if (small) throw new ArchiveError("too-small", `${s.provider.label} ${id}: ${small}`);
       if (!item.fileUrl) throw new ArchiveError("no-file", `${s.provider.label} ${id} names no file`);
-      await s.provider.beforeDownload?.(item, http, s.key);
+      await s.provider.beforeDownload?.(item, s.http, s.key);
       const retrievedAt = new Date().toISOString();
       const staging = join(opts.dir, `.${opts.name}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.download`);
-      let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), ...(s.provider.downloadHosts ? { allowedHosts: s.provider.downloadHosts } : {}) });
+      let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), allowedHosts: s.provider.downloadHosts });
       if (item.zipEntry) {
         // Only the one file named is kept; the rest of the archive is never written.
         try {

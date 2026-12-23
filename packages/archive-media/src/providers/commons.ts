@@ -67,6 +67,8 @@ export const commons: Provider = {
   id: "commons",
   label: "Wikimedia Commons",
   mediaTypes: ["image", "audio", "video"],
+  hosts: ["commons.wikimedia.org"],
+  downloadHosts: ["upload.wikimedia.org"],
   async search(query, { mediaType, limit }, http: Http) {
     const body: any = await http.json(commonsQuery({ generator: "search", gsrsearch: `${query} filetype:${FILETYPE[mediaType]!}`, gsrnamespace: "6", gsrlimit: String(limit) }));
     const pages: any[] = body?.query?.pages ?? [];

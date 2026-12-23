@@ -37,7 +37,7 @@ const item = (over: Partial<ArchiveItem> = {}): ArchiveItem => ({
   licence: licenceFromName("CC0")!, attribution: "«Storm». CC0-1.0", raw: { id: 1 }, ...over,
 });
 const provider = (record: ArchiveItem, search: ArchiveItem[] = [record]): Provider => ({
-  id: "fake", label: "Fake Museum", mediaTypes: ["image", "video"],
+  id: "fake", label: "Fake Museum", mediaTypes: ["image", "video"], hosts: ["fake.example"], downloadHosts: ["files.example"],
   search: async () => search, item: async () => record,
 });
 const noSleep = async () => undefined;
@@ -89,7 +89,7 @@ describe("search", () => {
     const free = item({ id: "free", width: 4000, height: 3000 });
     const nc = item({ id: "nc", licence: licenceFromName("CC BY-NC 4.0")!, width: 4000, height: 3000 });
     const small = item({ id: "small", width: 800, height: 600 });
-    const broken: Provider = { id: "broken", label: "Broken", mediaTypes: ["image"], search: async () => { throw new Error("down"); }, item: async () => { throw new Error("down"); } };
+    const broken: Provider = { id: "broken", label: "Broken", mediaTypes: ["image"], hosts: ["broken.example"], downloadHosts: ["broken.example"], search: async () => { throw new Error("down"); }, item: async () => { throw new Error("down"); } };
     const archive = createArchive({ userAgent: "ua", registry: [provider(free, [free, nc, small]), broken], fetch: web({}).fake, sleep: noSleep });
     const result = await archive.search("storm");
     expect(result.candidates.map((c) => [c.id, c.allowed])).toEqual([["free", true], ["nc", false], ["small", false]]);
