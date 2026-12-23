@@ -190,6 +190,7 @@ export async function generateFlux3MaxVideo(
           provider: "fal",
           model: profile.profileId,
           purpose: `clip ${params.name}`,
+          binding: chosen.binding,
           estimate: {
             estimate: { currency: livePrice.currency, micros: toMicros(estimatedCost) },
             priced: true,

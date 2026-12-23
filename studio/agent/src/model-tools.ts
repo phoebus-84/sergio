@@ -331,6 +331,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
           {
             ...price,
             purpose: `model ${params.modelId}`,
+            binding: chosen.binding,
           },
           async (spend) => {
             try {

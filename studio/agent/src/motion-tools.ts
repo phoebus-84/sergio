@@ -334,7 +334,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            ...motionPrice(), purpose: `motion ${params.name}`,
+            ...motionPrice(), purpose: `motion ${params.name}`, binding: chosen.binding,
           },
           async (spend) => {
             try {

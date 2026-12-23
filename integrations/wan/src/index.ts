@@ -229,6 +229,7 @@ export default defineIntegration({
             {
               ...price,
               purpose: `clip ${params.name}`,
+              binding,
             },
             async (spend) => {
               spend.sending();

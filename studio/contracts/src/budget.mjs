@@ -499,7 +499,7 @@ export async function reserveSpend(episodeDir, input) {
 }
 
 async function close(episodeDir, type, input, data) {
-  const { episode, actor = "pi", correlationId, reserveId, now = () => Date.now() } = input;
+  const { episode, actor = "pi", correlationId, reserveId, binding, now = () => Date.now() } = input;
   if (typeof reserveId !== "string" || !RESERVE_ID.test(reserveId)) {
     return refuse("BUDGET_INVALID", `"${reserveId}" is not a reservation id`);
   }
@@ -513,7 +513,7 @@ async function close(episodeDir, type, input, data) {
           ? `Reservation ${reserveId} is already settled or released`
           : `There is no reservation ${reserveId} in this episode`);
       }
-      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: { reserveId, ...data } });
+      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: { reserveId, ...data, ...(isDetail(binding) ? { binding } : {}) } });
       return written ? { ok: true } : refuse("BUDGET_UNRECORDED", `The ${type} record could not be written to the journal`);
     });
   } catch (e) {
@@ -567,6 +567,10 @@ export class SpendRefused extends Error {
  * a failed download of a finished result — settles at the estimate: the
  * provider may well have done, and billed, the work.
  *
+ * `reservation.binding` is the model chosen for the call and why (ADR-0096):
+ * the line that closes it says it, whether the call worked or not, so that
+ * which model failed is known where nothing was made to say it.
+ *
  * `perform` returns `{ value, cost?, providerRequestId? }`. A `cost` (Money)
  * is what the provider said it charged; without one the estimate stands, and
  * the settlement says so.
@@ -578,7 +582,7 @@ export class SpendRefused extends Error {
 export async function withSpend(episodeDir, reservation, perform, { onLedgerError } = {}) {
   const reserved = await reserveSpend(episodeDir, reservation);
   if (!reserved.ok) throw new SpendRefused(reserved.reason, reserved.code);
-  const base = { episode: reservation.episode, actor: reservation.actor, correlationId: reservation.correlationId, reserveId: reserved.reserveId, now: reservation.now };
+  const base = { episode: reservation.episode, actor: reservation.actor, correlationId: reservation.correlationId, reserveId: reserved.reserveId, now: reservation.now, binding: reservation.binding };
   const report = (result) => {
     if (!result.ok) onLedgerError?.(new Error(`${reserved.reserveId}: ${result.reason}`));
   };

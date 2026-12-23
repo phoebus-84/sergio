@@ -19,7 +19,7 @@ import { describeModels } from "../src/model-profile-tools.js";
 import { readModels } from "../src/model-profiles.js";
 import { heldBy } from "../src/speech-model.js";
 import { TOOL_ROLES } from "../src/tool-roles.js";
-import { ASKS, bindingsIn, canAsk, closeStudio, make, openStudio, type Ask } from "./fixtures/every-ask.js";
+import { ASKS, bindingsIn, canAsk, closeStudio, make, openStudio, withFailing, type Ask } from "./fixtures/every-ask.js";
 
 const H3 = "pva_generate_minimax_h3_video", FLUX = "pva_generate_flux3_max_video", WAN = "pva_generate_wan_video";
 const [flux, plan, worker] = ["fal:fal-ai/flux/dev@v1", "codex:gpt-6.1-sol", undefined];
@@ -245,6 +245,21 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
   it("another model asked of ElevenLabs is what the record says", async () => {
     const { dir } = await make("flash", ASKS["a line by ElevenLabs, another model"]!);
     expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "call", from: "model", provider: "elevenlabs", model: "elevenlabs:eleven_flash_v2_5", declared: false, note: expect.stringContaining("eleven_v3") });
+  });
+
+  const PAID = Object.keys(SAID).filter((name) => !ASKS[name]!.film && /^(pva_generate_(image|minimax|flux3|wan|avatar|model|motion)|pva_rig_model)/.test(ASKS[name]!.tool) && ASKS[name]!.tool !== "pva_generate_images").concat("a line by ElevenLabs", "words timed by ElevenLabs", "a place, posed");
+  it.each(PAID)("%s, refused by its provider: the line that closes its money says which model failed", async (name) => {
+    const made = await withFailing(async () => Response.json({ detail: "no" }, { status: 422 }), () => make(`${name} failing`, ASKS[name]!));
+    expect(made.failed, made.said).toBe(true);
+    const [role, rule] = SAID[name]!;
+    expect(made.closed.length).toBeGreaterThan(0);
+    for (const line of made.closed) expect(line.binding, JSON.stringify(line)).toMatchObject({ role, rule });
+  }, 60_000);
+  it("so does the line of a call given up while it ran", async () => {
+    const stop = new AbortController();
+    const made = await withFailing((_url, init) => new Promise((_resolve, reject) => { init!.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))); setTimeout(() => stop.abort(), 20); }), () => make("a picture given up", ASKS["a picture"]!, {}, stop.signal));
+    expect(made.failed).toBe(true);
+    expect(made.closed).toMatchObject([{ type: "spend-settled", binding: { role: still, model: flux } }]);
   });
 
   it("a film that chose a refined splat still waits for the operator", async () => {

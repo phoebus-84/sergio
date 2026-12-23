@@ -80,6 +80,7 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     {
       ...elevenLabsSpeechPrice(r.text, r.model),
       purpose: `speech ${r.sceneId}`,
+      binding: r.binding,
     },
     async (spend) => {
       spend.sending();

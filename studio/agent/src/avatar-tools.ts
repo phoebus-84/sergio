@@ -360,6 +360,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
           {
             ...price,
             purpose: `avatar ${params.shotId}`,
+            binding: chosen.binding,
           },
           async (spend) => {
             try {

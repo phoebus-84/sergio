@@ -46,12 +46,14 @@ export interface PaidRequest {
   model: string;
   /** What the call is for, in a few words: "clip shot-2". */
   purpose: string;
+  /** What `services.models.own` said of the model: the line that closes the spend says it, whether the call worked or not. */
+  binding?: Readonly<Record<string, unknown>>;
   /** What it is expected to cost: reserved on the unit's budget before the request leaves, and refused over it. */
   estimate: Amount;
 }
 
 /** A paid call and its price, before anyone says what it is for. */
-export type PriceRequest = Omit<PaidRequest, "purpose">;
+export type PriceRequest = Omit<PaidRequest, "purpose" | "binding">;
 
 /** How far a paid call got: said by the integration while it performs it. */
 export interface Spend {

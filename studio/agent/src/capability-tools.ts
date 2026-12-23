@@ -807,7 +807,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ? {
             ...await paidCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
-              { ...plan.call, purpose },
+              { ...plan.call, purpose, binding },
               async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
             ),
             model, provider, extension: "jpg",
@@ -819,7 +819,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             if (workspace.kind !== "episode") return madeFor(workspace.dir, purpose, draw);
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
-              { capability: plan.call.capability, provider, model, purpose },
+              { capability: plan.call.capability, provider, model, purpose, binding },
               draw,
             );
           })();
@@ -1126,7 +1126,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            ...call, purpose: `clip ${params.shotId}`,
+            ...call, purpose: `clip ${params.shotId}`, binding: chosen.binding,
           },
           async (spend) => {
             spend.sending();
@@ -2273,7 +2273,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               pay: <T>(minutes: number, call: () => Promise<T>) => paidCall(
                 { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "alignment with ElevenLabs") },
                 {
-                  capability: "speech.align", provider: "elevenlabs", model: "forced-alignment", purpose: `align ${params.take}`,
+                  capability: "speech.align", provider: "elevenlabs", model: "forced-alignment", purpose: `align ${params.take}`, binding: binding ?? undefined,
                   estimate: {
                     estimate: { currency: "USD", micros: toMicros(elevenLabsAlignmentUsd(minutes)) },
                     priced: true,

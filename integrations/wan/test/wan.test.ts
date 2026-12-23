@@ -161,7 +161,7 @@ describe("pva_generate_wan_video", () => {
     assert.deepEqual(ledger.map((e) => e.type), ["reserved", "settled"]);
     assert.deepEqual(ledger[0]!.request, {
       capability: "video.generate", provider: "fal", model: "wan/v2.2-a14b/image-to-video/turbo@v1",
-      purpose: "clip fuoco", estimate: { amount: 0.075, currency: "USD" },
+      purpose: "clip fuoco", estimate: { amount: 0.075, currency: "USD" }, binding: { when: "from the opening picture", model: `fal:${WAN_PROFILE_ID}` },
     });
     assert.partialDeepStrictEqual(ledger[1], { cost: { amount: 0.075, currency: "USD" }, basis: "estimate" });
   });

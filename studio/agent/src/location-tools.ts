@@ -416,7 +416,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     const close = async (failed: boolean) => {
       if (!job.reserveId) return;
       const cost = failed && freeWhenFailed ? { currency: "USD", micros: 0 } : { currency: "USD", micros: toMicros(job.price.usd) };
-      await settleLeftOpen(target, job.reserveId, cost, failed && freeWhenFailed ? "provider" : "estimate", job.operationId).catch(() => false);
+      await settleLeftOpen(target, job.reserveId, cost, failed && freeWhenFailed ? "provider" : "estimate", job.operationId, ctx.chosen.binding).catch(() => false);
     };
     try {
       const run = await ctx.client().resume(job.task, job.operationId, wait);
@@ -435,7 +435,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     const run = await paidCall<TaskRun>(
       target,
       {
-        capability: step.capability, provider: ATLAS_PROVIDER, model: `${ATLAS_PROVIDER}/${step.price.key}`, purpose: step.purpose,
+        capability: step.capability, provider: ATLAS_PROVIDER, model: `${ATLAS_PROVIDER}/${step.price.key}`, purpose: step.purpose, binding: ctx.chosen.binding,
         estimate: { estimate: estimated, priced: step.price.priced, profile: `${ATLAS_PROVIDER}/${step.price.key}` },
       },
       async (spend) => {

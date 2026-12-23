@@ -347,6 +347,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
           {
             ...rigPrice(engine),
             purpose: `rig ${params.rigId}`,
+            binding: chosen.binding,
           },
           async (spend) => {
             try {

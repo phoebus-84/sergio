@@ -255,7 +255,7 @@ export async function make(name: string, ask: Ask, says: Record<string, string> 
   const { failed, said } = await run(ask);
   const mine = sent;
   const priced = await tools.get("pva_estimate_cost")!.execute("call-2", { tool: ask.tool, params: { ...where, ...ask.params } }, undefined, undefined, undefined);
-  return { dir, failed, said, sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }) => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
+  return { dir, failed, said, sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }): Record<string, unknown> => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
 }
 
 /** What is kept of an ask: its requests, its reservations and its price. */
