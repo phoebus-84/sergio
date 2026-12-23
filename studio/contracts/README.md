@@ -319,7 +319,7 @@ relative to the project, the film's or the channel's folder; `unit` is who asked
 
 ## What a model is
 
-`src/model-profile.mjs` (ADR-0091, contracts 0.19.0) holds a model to one shape
+`src/model-profile.mjs` (ADR-0091, contracts 0.20.0) holds a model to one shape
 whoever runs it (`ModelProfile`), the answer of `pva_list_models` and
 `GET /api/models` (`ModelList`: the models, and the declarations that cannot be
 used, with why) and what they are asked (`ModelQuery`).
