@@ -194,9 +194,12 @@ network disk is slower, and was not measured.
   takes up just after a turn ended) is noted when the gateway hears of it, not before. A file
   written before the baseline is whole is not recorded.
 - **While a tool a person runs is at work** (`tool-runs`, ADR-0085), or a snapshot is made, what
-  the agent changes is of unknown origin too: neither is said to have done it.
+  the agent changes is of unknown origin too: neither is said to have done it. For a tool this is
+  accepted only until tools and renders place their outputs through the history function, with
+  the origin of who asked; then `unknown` stays for the snapshot alone.
 - What a person's request leaves half made, because it failed as another program was writing it,
-  is said to be the agent's.
+  is said to be the agent's. Accepted only until the same change, after which a render that
+  fails leaves nothing in the unit.
 - What the agent writes to a file in the instant between a report's look and the write, a few
   system calls of one process, is taken as the request's.
 - **An agent's shell that means to deceive** can rewrite a whole baseline so that it holds, as
