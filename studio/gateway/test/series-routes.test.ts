@@ -468,6 +468,33 @@ it("an episode made here has its space measured and freed, what a killed making 
   expect([undo, noLongerKept]).toEqual([null, { id: (second.undo as { body: { id: string } }).body.id, droppedAt: expect.any(String) }]);
 });
 
+// ── The models an episode asks for (ADR-0096) ───────────────────────────────
+
+it("an episode made here has its models chosen by its own pipeline.yaml, else its series', and one that cannot be used is refused before it is made", async () => {
+  const s = await studio();
+  const ROLE = "still-from-prompt";
+  const choiceOf = async (episode: string) => {
+    const response = await s.gateway.app.inject({ method: "GET", url: `/api/models?channel=harbour&series=tides&episode=${episode}&role=${ROLE}`, headers: { authorization: `Bearer ${s.operator}` } });
+    expect(response.statusCode, response.body).toBe(200);
+    return (response.json() as { choice: { binding: object | null; refused: object | null } }).choice;
+  };
+  const said = (model: string) => `models:\n  ${ROLE}: ${model}\n`;
+  await s.make({ title: "Plain" });
+  // None says a model: the rule below answers, and nothing the making wrote is refused.
+  expect((await choiceOf("plain")).binding).not.toHaveProperty("from");
+  writeFileSync(join(s.series, "pipeline.yaml"), said("comfyui:z-image-turbo"));
+  await s.make({ title: "Under" });
+  for (const episode of ["plain", "under"]) {
+    expect(await choiceOf(episode), episode).toMatchObject({ refused: null, binding: { rule: "unit", from: "harbour/series/tides/pipeline.yaml", model: "comfyui:z-image-turbo" } });
+  }
+  const { model } = (await choiceOf("under")).binding as { model: string };
+  const other = ((await choiceOf("under")) as unknown as { wouldDo: { model: string }[] }).wouldDo.map((each) => each.model).find((id) => id !== model)!;
+  await s.make({ title: "Own", pipeline: said(other) });
+  expect(await choiceOf("own")).toMatchObject({ refused: null, binding: { rule: "unit", from: "harbour/series/tides/episodes/own/pipeline.yaml", model: other } });
+  expect(await s.make({ title: "Out", pipeline: said("fal:someone/gone@v1") }, { status: 400 })).toMatchObject({ error: "bad-input", details: { field: "pipeline" } });
+  expect(existsSync(s.dir("out"))).toBe(false);
+}, 60_000);
+
 // ── What waits for a person ─────────────────────────────────────────────────
 
 const PIPELINE = `pipeline:
