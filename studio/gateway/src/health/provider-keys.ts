@@ -123,6 +123,7 @@ async function askFal(key: string, fetcher: typeof fetch): Promise<Asked> {
       method: "POST",
       headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
       body: "{}",
+      redirect: "manual", // the key is for fal alone
       signal: AbortSignal.timeout(FAL_TIMEOUT_MS),
     });
   } catch (err) {

@@ -338,6 +338,8 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
       rented: fakeRented(unit, options, ledger, libraryLedger, machines, room, options.signal),
       money: {
         async fetch(address: string, signal?: AbortSignal): Promise<Buffer> {
+          // The studio's asks only over https, and at a public address.
+          if (!/^https:\/\//i.test(address)) throw new Error(`${address.split("?")[0]} is not asked over https`);
           const answer = await fetch(address, signal ? { signal } : {});
           if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
           return Buffer.from(await answer.arrayBuffer());

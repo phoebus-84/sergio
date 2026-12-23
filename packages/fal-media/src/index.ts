@@ -41,6 +41,7 @@ export {
   FalUnavailableError,
   FalHttpError,
   FalNetworkError,
+  FalHostRefusedError,
   FalCancelledError,
   FalTimeoutError,
   FalContractError,
@@ -57,7 +58,7 @@ export { createLogger, redactRecord, redactHeaders } from "./logger.js";
 export type { Logger, LogEntry, LogLevel } from "./logger.js";
 
 // Transport
-export { FetchTransport } from "./transport.js";
+export { FetchTransport, PublicTransport } from "./transport.js";
 
 // Clock
 export { SystemClock, ManualClock } from "./clock.js";
@@ -66,7 +67,7 @@ export { SystemClock, ManualClock } from "./clock.js";
 export { SystemSleeper, NoopSleeper } from "./sleeper.js";
 
 // Downloader
-export { HttpDownloader } from "./downloader.js";
+export { HttpDownloader, MAX_DOWNLOAD_BYTES } from "./downloader.js";
 
 // Contracts
 export type { EndpointContract } from "./contracts/v1.js";

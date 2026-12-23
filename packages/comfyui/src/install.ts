@@ -157,6 +157,10 @@ export function launchArgsOf(value: string | readonly string[] | undefined): str
   return args;
 }
 
+/** As a job's download (`@av/jobs`): https at every hop, five of them, and 100 GiB, said to curl and held by the shell where it can. */
+const MAX_MODEL_GIB = 100;
+const HOLD_CURL = `--proto '=https' --proto-redir '=https' --max-redirs 5 --max-filesize ${MAX_MODEL_GIB * 1024 ** 3}`;
+
 /**
  * The bash script that installs the plan and starts the server on
  * 127.0.0.1:<port>: run with `bash -s` on the machine, its output on stderr,
@@ -201,7 +205,7 @@ export function installScript(plan: InstallPlan, options: InstallOptions = {}): 
     '    say "model there but its sha256 differs, downloading again: $1/$2"; rm -f "$dest"',
     "  fi",
     // A stalled download fails (under 1 MB/s for a minute) instead of billing the GPU until someone notices.
-    '  curl -sfL --retry 3 --retry-delay 5 --speed-limit 1000000 --speed-time 60 -o "$dest.part" "$3" || { say "MODEL FAILED: $1/$2"; rm -f "$dest.part"; return 1; }',
+    `  ( ulimit -f ${MAX_MODEL_GIB * 1024 ** 2} 2>/dev/null; curl -sfL --retry 3 --retry-delay 5 --speed-limit 1000000 --speed-time 60 -o "$dest.part" ${HOLD_CURL} "$3" ) || { say "MODEL FAILED: $1/$2"; rm -f "$dest.part"; return 1; }`,
     '  if [ -n "$4" ] && ! echo "$4  $dest.part" | sha256sum -c --quiet - >/dev/null 2>&1; then say "MODEL SHA256 DIFFERS: $1/$2"; rm -f "$dest.part"; return 1; fi',
     '  mv "$dest.part" "$dest" && say "model ok: $1/$2 ($(du -h "$dest" | cut -f1))"',
     "}",

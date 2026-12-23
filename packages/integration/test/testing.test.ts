@@ -32,6 +32,10 @@ test("the fake money refuses over the budget without performing, releases what w
   assert.equal(call.ledger.length, 6);
 });
 
+test("the fake fetch asks nothing that is not over https, as the studio's", async () => {
+  await assert.rejects(fakeUnitCall({ dir: "/u", label: "u" }).services.money.fetch("http://127.0.0.1:1/a.mp4?sig=secret"), (error: Error) => /127\.0\.0\.1:1\/a\.mp4 is not asked over https/.test(error.message) && !error.message.includes("secret"));
+});
+
 test("the fake paths stay inside the unit", async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fake-unit-")));
   try {

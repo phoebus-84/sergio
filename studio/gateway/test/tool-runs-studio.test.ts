@@ -22,11 +22,6 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 
-// What is asked of a public site is asked by a fetch of its own, not the process's: here it is the fake below too.
-vi.mock("@av/public-fetch", async (original) => ({
-  ...(await original<typeof import("@av/public-fetch")>()), guardedFetch: ((url, init) => fetch(url, init)) satisfies typeof fetch,
-}));
-
 const EPISODE = "/api/channels/kitchen/series/basics/episodes/ep-one";
 const FILM = "/api/channels/tide/series/_/episodes/_";
 /** A 1×1 PNG. */

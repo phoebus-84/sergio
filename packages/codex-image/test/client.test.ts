@@ -51,6 +51,14 @@ describe("CodexImageClient", () => {
     });
   });
 
+  it("follows no redirect with a credential, by either transport", async () => {
+    for (const transport of [{ kind: "subscription", token: TOKEN }, { kind: "api", apiKey: "sk-test" }] as const) {
+      const { impl, calls } = recorder([new Response(null, { status: 307, headers: { location: "https://elsewhere.example/" } })]);
+      await assert.rejects(new CodexImageClient({ transport, fetchImpl: impl }).generate({ prompt: "a fox" }), (err: unknown) => (err as CodexImageError).code === "HTTP" && (err as CodexImageError).status === 307);
+      assert.deepEqual(calls.map(({ init }) => init.redirect), ["manual"]);
+    }
+  });
+
   describe("subscription transport", () => {
     it("returns decoded bytes with provenance", async () => {
       const { impl, calls } = recorder([sseResponse([imageEvent("PIXELS")])]);

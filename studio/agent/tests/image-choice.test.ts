@@ -92,6 +92,16 @@ const record = (name = "s1") => JSON.parse(readFileSync(join(dir, "assets", "ima
 const journal = () => existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : [];
 const configure = (provider: string) => writeFileSync(join(root, REF.channel, "pipeline.yaml"), `image:\n  provider: ${provider}\n`);
 
+it("fal's key and the prompt are not sent on to where fal.run redirects", async () => {
+  const asked: { url: string; redirect?: string }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    asked.push({ url, redirect: init?.redirect });
+    return new Response(null, { status: 307, headers: { location: "https://elsewhere.example/fal-ai/flux/dev" } });
+  });
+  await expect(draw()).rejects.toThrow(/elsewhere\.example/);
+  expect(asked).toEqual([{ url: "https://fal.run/fal-ai/flux/dev", redirect: "manual" }]);
+});
+
 describe("with no new input, a picture is asked for as it always was", () => {
   it("fal: FLUX dev, 16:9, 28 steps, and nothing else", async () => {
     await draw();
