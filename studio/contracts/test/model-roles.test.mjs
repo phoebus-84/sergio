@@ -58,8 +58,29 @@ test("as many as are always given must fit at once, and no more than those be ne
 });
 
 test("one text does not fill two that are needed", () => {
-  assert.deepEqual(satisfies(model([text(), text({ name: "lyrics" })]), work([always("text")])).reasons, ["it needs another of a text (lyrics)"]);
+  assert.deepEqual(satisfies(model([text(), text({ name: "lyrics" })]), work([always("text")])).reasons, ["it needs at least 2 of a text, and the work may give 1"]);
   assert.equal(satisfies(model([text(), text({ name: "lyrics", required: false })]), work([always("text")])).satisfied, true);
+});
+
+test("two inputs it needs are two things given, whether one is a list or both are", () => {
+  const list = (name, min) => image("reference", { name, count: { min, max: 9 } });
+  const one = work([always("text"), always("image", "reference")]);
+  const two = work([always("text"), always("image", "reference", { atLeast: 2 })]);
+  for (const inputs of [[image("reference"), list("more", 1)], [list("some", 1), list("more", 1)], [list("some", 0), list("more", 0)]]) {
+    assert.deepEqual(satisfies(model([text(), ...inputs]), one).reasons, ["it needs at least 2 of a picture (reference), and the work may give 1"]);
+    assert.equal(satisfies(model([text(), ...inputs]), two).satisfied, true);
+  }
+  // Two single places take two between them.
+  assert.equal(satisfies(model([text(), image("reference"), image("reference", { name: "other" })]), two).satisfied, true);
+  // A list it may do without still takes no fewer than it says.
+  assert.deepEqual(satisfies(model([text(), image("reference", { required: false, count: { min: 3 } })]), two).reasons, ["it takes no fewer than 3 of a picture (reference), and the work may give 2"]);
+});
+
+test("a text it may do without, and says no use of, is not the prompt", () => {
+  const avoid = text({ name: "negative_prompt", required: false });
+  assert.deepEqual(satisfies(model([avoid]), work([always("text")])).reasons, ["it can do without a text, and does not say what the one it may take is for"]);
+  assert.equal(satisfies(model([text(), avoid]), work([always("text")])).satisfied, true);
+  assert.equal(satisfies(model([image("source"), avoid]), work([always("image", "source"), maybe("text")])).satisfied, true);
 });
 
 test("the other limits and the parameters are a call's, not the work's", () => {

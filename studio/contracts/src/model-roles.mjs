@@ -35,8 +35,11 @@ const holds = (input) => (input.count ? { min: input.count.min ?? 0, max: input.
  * place for.
  *
  * - What the work always gives, the model must take, for the same use, and as
- *   many at once as are always given.
- * - What the model cannot be called without, the work must always give.
+ *   many at once as are always given. A text, or a medium, that it may do
+ *   without and says no use of is not the one the work is about: it may be what
+ *   to avoid.
+ * - What the model cannot be called without, the work must always give: one
+ *   for each input it needs, and as many as a list of it needs.
  * - What the work may give, the model may lack.
  * - What the work is to have, the model must make. It may make more.
  *
@@ -48,28 +51,29 @@ export function satisfies(profile, role) {
   const reasons = [];
   const without = [];
   for (const given of role.gives) {
+    const always = given.required ? given.atLeast ?? 1 : 0;
     const places = profile.inputs.filter((input) => same(input, given));
     if (places.length === 0) {
       if (given.required) reasons.push(`it does not take ${said(given)}`);
       else without.push(said(given));
       continue;
     }
-    const always = given.atLeast ?? 1;
-    const most = Math.max(...places.map((input) => holds(input).max));
-    if (given.required && most < always) reasons.push(`it takes ${most} of ${said(given)} at once, and the work gives at least ${always}`);
+    const needed = places.filter((input) => input.required);
+    // Each input it needs is filled by something of its own, lists too.
+    const least = needed.reduce((sum, input) => sum + Math.max(1, holds(input).min), 0);
+    if (least > 0 && !given.required) reasons.push(`it needs ${said(given)}, which the work only may give`);
+    else if (least > always) reasons.push(`it needs at least ${least} of ${said(given)}, and the work may give ${always}`);
+    if (!given.required) continue;
+    const most = places.reduce((sum, input) => sum + holds(input).max, 0);
+    if (most < always) reasons.push(`it takes ${most} of ${said(given)} at once, and the work gives at least ${always}`);
+    if (needed.length > 0) continue;
+    // Only places that may be left empty: one must take as many as are given, and be known to be for this.
+    if (given.role === undefined) reasons.push(`it can do without ${said(given)}, and does not say what the one it may take is for`);
+    else if (Math.min(...places.map((input) => holds(input).min)) > always) reasons.push(`it takes no fewer than ${Math.min(...places.map((input) => holds(input).min))} of ${said(given)}, and the work may give ${always}`);
   }
-  for (const input of profile.inputs.filter((i) => i.required)) {
-    const given = role.gives.find((g) => same(g, input));
-    if (!given) reasons.push(`it needs ${said(input)}, which the work does not give`);
-    else if (!given.required) reasons.push(`it needs ${said(input)}, which the work only may give`);
-    else if (holds(input).min > (given.atLeast ?? 1)) reasons.push(`it needs at least ${holds(input).min} of ${said(input)}, and the work may give ${given.atLeast ?? 1}`);
+  for (const input of profile.inputs) {
+    if (input.required && !role.gives.some((given) => same(given, input))) reasons.push(`it needs ${said(input)}, which the work does not give`);
   }
-  // Two inputs it needs, of one kind and use, are not both filled by the one that is given.
-  profile.inputs.forEach((input, i) => {
-    if (input.required && !input.count && profile.inputs.findIndex((other) => other.required && !other.count && same(other, input)) < i && role.gives.some((g) => same(g, input))) {
-      reasons.push(`it needs another of ${said(input)} (${input.name})`);
-    }
-  });
   for (const made of role.makes) if (!profile.outputs.some((output) => same(output, made))) reasons.push(`it does not make ${said(made)}`);
   return { satisfied: reasons.length === 0, reasons, without };
 }
