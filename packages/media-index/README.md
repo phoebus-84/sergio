@@ -63,7 +63,9 @@ Xeon, 50 000 vectors of 768 numbers in 5 000 clips: 155 MB on disk, opened in
 
 SigLIP 2, ViT-B/16 at 224 px (Google, Apache-2.0), exported to ONNX and run by
 ONNX Runtime's Node binding: no Python, no provider, no network. Neither is a
-dependency: both are fetched on request. FFmpeg, on
+dependency: both are fetched on request. It runs in a child process that is
+started at the first need and killed when idle, late or left without its
+parent: nothing native is loaded in the process that asks. FFmpeg, on
 the PATH or at `FFMPEG_PATH`, reads the pictures. Why this one:
 [ADR-0087](https://github.com/phoebus-84/sergio/blob/main/docs/adr/0087-a-films-media-are-found-by-what-they-show.md).
 
@@ -76,7 +78,7 @@ host gives. Each is put in place in one rename, in `~/.cache/sergio/models/` or
 `SERGIO_MODELS_DIR`.
 
 `SERGIO_ONNXRUNTIME=<the runtime's folder> npm test` runs the embedder's tests
-on the real runtime too.
+on the real runtime too. CI has none: run it when the runtime's version changes.
 
 Any other model fits behind the `Embedder` interface: `pictures(files)` and
 `text(texts)` to vectors, and a `model` name that changes when the weights do.

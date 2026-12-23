@@ -17,13 +17,18 @@ export function atOnce<T>(work: Generator<void, T>): T {
   }
 }
 
+/** Give the thread back if it has been kept long enough: between the steps of work that waits for other things too. */
+export async function giveWay(signal?: AbortSignal): Promise<void> {
+  if (performance.now() - since < AT_A_TIME_MS) return;
+  await others();
+  throwIfAborted(signal);
+  since = performance.now();
+}
+
 export async function withPauses<T>(work: Generator<void, T>, signal?: AbortSignal): Promise<T> {
   for (;;) {
     const { value, done } = work.next();
     if (done) return value as T;
-    if (performance.now() - since < AT_A_TIME_MS) continue;
-    await others();
-    throwIfAborted(signal);
-    since = performance.now();
+    if (performance.now() - since >= AT_A_TIME_MS) await giveWay(signal);
   }
 }

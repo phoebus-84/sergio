@@ -6,13 +6,13 @@
 // the model instead, by the same explicit step: the version and the hash are
 // the repository's (`runtime-pins.json`), as a lockfile would hold them, and
 // only this system's build is unpacked. It is loaded from there at its first
-// use.
+// use, in the model's own process.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
@@ -66,7 +66,10 @@ export function runtimeWhole(dir: string): boolean {
   }
 }
 
-/** The runtime installed in `dir`, in this thread. */
+/**
+ * The runtime installed in `dir`, loaded in this process: for one whose work
+ * it is (siglip-process.ts), or that checks that it loads and ends.
+ */
 export function loadRuntime(dir: string): Ort {
   try {
     return createRequire(join(dir, SAYS))("onnxruntime-node") as Ort;
@@ -75,33 +78,6 @@ export function loadRuntime(dir: string): Ort {
       `ONNX Runtime does not load on this machine (${process.platform} ${process.arch}): ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`,
       runtimeWhole(dir) ? "runtime-failed" : "runtime-missing");
   }
-}
-
-let held = "";
-
-/**
- * Keep the runtime's native module loaded for as long as this thread lives,
- * so that threads that come and go can each load it.
- *
- * The module registers itself in the old way, from a constructor that runs
- * when its library is loaded (all six builds of 1.23.2 do). Node closes the
- * libraries of a Worker with it; one that is not really unloaded then runs no
- * constructor the next time, and Node refuses it: "Module did not
- * self-register". While one thread holds the library, Node finds what it
- * registered by the library's handle and gives it to the others, and it never
- * closes the main thread's (`GlobalHandleMap` and `Environment::~Environment`
- * in Node's src/node_binding.cc and src/env.cc, the same code on Linux, macOS
- * and Windows). It takes some 10 ms, once, and loads no weights.
- */
-export function holdRuntime(dir: string): void {
-  // One installed again in the same place is another library.
-  const now = statSync(join(dir, SAYS), { throwIfNoEntry: false });
-  const id = `${dir}\n${now?.ino}\n${now?.mtimeMs}`;
-  if (held === id) return;
-  const cache = createRequire(join(dir, SAYS)).cache;
-  for (const file of Object.keys(cache)) if (file.includes(`${basename(dir)}${sep}`)) delete cache[file];
-  loadRuntime(dir);
-  held = id;
 }
 
 const failed = (message: string): MediaIndexError => new MediaIndexError(message, "install-failed");

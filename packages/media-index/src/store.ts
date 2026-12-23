@@ -28,7 +28,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
-import { atOnce, withPauses } from "./pauses.js";
+import { atOnce, giveWay, withPauses } from "./pauses.js";
 
 const FORMAT = 3;
 const HEAD = "index.json";
@@ -227,6 +227,8 @@ export class Store {
 
   /** Everything in `change`, or nothing of it. */
   async commit(change: Change): Promise<void> {
+    // Many small writes one after another hold a thread as one long one does.
+    await giveWay();
     mkdirSync(this.dir, { recursive: true });
     await locked(this.dir, async (stillHeld) => {
       const now = readHead(this.dir);

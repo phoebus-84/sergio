@@ -1,5 +1,6 @@
 // One half of SigLIP 2, open: what it is given (squares of RGB, or texts) to
-// one vector each. The same in the caller's thread and in one of its own.
+// one vector each. It runs in the model's own process, and in the caller's
+// only where the caller handed it a runtime.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,11 +13,10 @@ export type Half = "vision" | "text";
 export interface OpenHalf {
   run(given: Uint8Array[] | string[]): Promise<Float32Array[]>;
   release(): Promise<void>;
-  /** It ended without being released, and answers no more. */
-  readonly gone?: boolean;
 }
 
-export async function openHalf(half: Half, dir: string, model: InstalledModel, ort: Ort): Promise<OpenHalf> {
+export async function openHalf(half: Half, dir: string, model: InstalledModel, runtime: () => Ort): Promise<OpenHalf> {
+  const ort = runtime();
   const encode = half === "text" ? await tokens(dir, model) : null;
   const session = await ort.InferenceSession.create(join(dir, model.files[half].name), { executionProviders: ["cpu"], logSeverityLevel: 3 });
 

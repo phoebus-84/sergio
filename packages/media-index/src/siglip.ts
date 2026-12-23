@@ -4,11 +4,8 @@
 // The embedder the index is used with. It reads a folder `install.ts` filled
 // (the weights, the tokenizer, model.json saying what they are) and nothing
 // else but the runtime beside it: no provider, no key, no network. The picture and the text halves are
-// loaded apart, each at its first use, and let go when they have been idle.
-//
-// ONNX Runtime loads and runs without giving the thread back, a second at a
-// time, so each half works in a thread of its own (siglip-thread.ts): a
-// server that embeds goes on answering.
+// loaded apart, each at its first use, in a process of the model's own that is
+// ended when it has been idle (siglip-process.ts).
 // ---------------------------------------------------------------------------
 
 import { execFile } from "node:child_process";
@@ -19,7 +16,7 @@ import type { Embedder, EmbedOptions } from "./embedder.js";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
 import { openHalf, type Half, type OpenHalf } from "./siglip-half.js";
 import { runtimeDir, runtimeInstalled, type Ort } from "./runtime.js";
-import { openInThread } from "./siglip-thread.js";
+import { modelProcess, type ModelProcess } from "./siglip-process.js";
 
 export const MODEL_NAME = "siglip2-base-patch16-224";
 export const MODEL_FILE = "model.json";
@@ -63,20 +60,22 @@ export function installedModel(dir: string = modelDir()): InstalledModel | null 
 
 export interface SiglipOptions {
   dir?: string;
-  /** The runtime, for a caller that has one: it is used in this thread. Default: the one installed beside the model, in threads of its own. */
+  /** The runtime, for a caller that has one: it is used in this process. Default: the one installed beside the model, in a process of its own. */
   runtime?: () => Ort;
   ffmpegPath?: string;
   /** Pictures given to the model together. Default 4. */
   batch?: number;
-  /** Let the weights go after this long without use. Default five minutes. */
+  /** End the model's process after this long without use. Default five minutes. */
   idleMs?: number;
-  /** End a thread of the model that has not answered for this long. Default two minutes. */
+  /** Kill the model's process when it has not answered for this long. Default two minutes. */
   runMs?: number;
 }
 
 export interface SiglipEmbedder extends Embedder {
-  /** Let the weights go now. The next use loads them again. */
+  /** Let the weights go now, unless they are in use. The next use loads them again. */
   release(): Promise<void>;
+  /** The number of the model's process, while there is one. */
+  readonly pid: number | null;
 }
 
 /** One picture as the model takes it: a square of RGB, its proportions given up as in its training. */
@@ -95,45 +94,6 @@ function pixels(file: string, side: number, ffmpegPath: string, signal?: AbortSi
   });
 }
 
-/** Something loaded at its first use, shared by those who ask meanwhile, and let go after a while of nobody using it. */
-class Kept<T extends { readonly gone?: boolean }> {
-  private loading: Promise<T> | undefined;
-  private value: T | undefined;
-  private users = 0;
-  private timer: NodeJS.Timeout | undefined;
-
-  constructor(private readonly load: () => Promise<T>, private readonly free: (value: T) => Promise<void>, private readonly idleMs: number) {}
-
-  async use<R>(work: (value: T) => Promise<R>): Promise<R> {
-    clearTimeout(this.timer);
-    this.users++;
-    try {
-      // A thread that ended on its own is replaced.
-      if (this.value?.gone) this.loading = this.value = undefined;
-      this.loading ??= this.load();
-      const loading = this.loading;
-      const value = await loading.catch((error: unknown) => {
-        // A load that failed is tried again by the next.
-        if (this.loading === loading) this.loading = undefined;
-        throw error;
-      });
-      this.value = value;
-      return await work(value);
-    } finally {
-      this.users--;
-      if (this.users === 0) this.timer = setTimeout(() => void this.release(), this.idleMs).unref();
-    }
-  }
-
-  async release(): Promise<void> {
-    if (this.users > 0) return;
-    clearTimeout(this.timer);
-    const loaded = this.loading;
-    this.loading = this.value = undefined;
-    if (loaded) await loaded.then(this.free, () => undefined);
-  }
-}
-
 /**
  * The embedder of the model installed in `dir`. Refused as `model-missing`
  * when it is not: nothing is ever fetched from here.
@@ -145,14 +105,10 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
   const beside = runtimeDir(dirname(dir));
   if (!options.runtime && !runtimeInstalled(beside)) throw new MediaIndexError("ONNX Runtime, which runs the picture and text model, is not installed on this machine", "model-missing");
   const batch = Math.max(1, options.batch ?? 4);
-  const idleMs = options.idleMs ?? 5 * 60_000;
   const ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_PATH ?? "ffmpeg";
 
-  // Where a runtime was handed over, here; else each half in a thread of its own.
-  const half = (name: Half) => new Kept<OpenHalf>(
-    () => (options.runtime ? openHalf(name, dir, model, options.runtime()) : openInThread(name, dir, model, beside, options.runMs ?? 2 * 60_000)), (open) => open.release(), idleMs);
-  const vision = half("vision");
-  const text = half("text");
+  const work = options.runtime ? inThisProcess(dir, model, options.runtime)
+    : modelProcess({ dir, model, runtime: beside }, { idleMs: options.idleMs ?? 5 * 60_000, runMs: options.runMs ?? 2 * 60_000 });
 
   return {
     model: model.id,
@@ -160,28 +116,40 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
 
     async pictures(files: readonly string[], { signal }: EmbedOptions = {}) {
       if (files.length === 0) return [];
-      return vision.use(async (open) => {
-        const out: Float32Array[] = [];
-        for (let from = 0; from < files.length; from += batch) {
-          throwIfAborted(signal);
-          const some = await Promise.all(files.slice(from, from + batch).map((file) => pixels(file, model.side, ffmpegPath, signal)));
-          throwIfAborted(signal);
-          out.push(...await open.run(some));
-        }
-        return out;
-      });
+      const out: Float32Array[] = [];
+      for (let from = 0; from < files.length; from += batch) {
+        throwIfAborted(signal);
+        const some = await Promise.all(files.slice(from, from + batch).map((file) => pixels(file, model.side, ffmpegPath, signal)));
+        throwIfAborted(signal);
+        out.push(...await work.run("vision", some));
+      }
+      return out;
     },
 
     async text(texts: readonly string[], { signal }: EmbedOptions = {}) {
       if (texts.length === 0) return [];
-      return text.use(async (open) => {
-        throwIfAborted(signal);
-        return open.run([...texts]);
-      });
+      throwIfAborted(signal);
+      return work.run("text", [...texts]);
     },
 
+    get pid() { return work.pid; },
+    release: () => work.release(),
+  };
+}
+
+/** With a runtime that was handed over: each half opened at its first use, until it is let go. */
+function inThisProcess(dir: string, model: InstalledModel, runtime: () => Ort): ModelProcess {
+  const open = new Map<Half, Promise<OpenHalf>>();
+  return {
+    pid: null,
+    async run(half, given) {
+      if (!open.has(half)) open.set(half, openHalf(half, dir, model, runtime));
+      return (await open.get(half)!).run(given);
+    },
     async release() {
-      await Promise.all([vision.release(), text.release()]);
+      const halves = [...open.values()];
+      open.clear();
+      for (const half of halves) await half.then((opened) => opened.release(), () => undefined);
     },
   };
 }

@@ -4,7 +4,7 @@
 // model does; with SERGIO_ONNXRUNTIME naming an installed one (what `sergio
 // meaning install` leaves in the models' folder), the same tests run on it too.
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -165,120 +165,222 @@ describe.each(RUNTIMES)("the model on this machine, on %s", (_, runtime) => {
   });
 });
 
-describe("in threads of its own", () => {
-  // As it is installed and run: the built package, and beside the model a runtime that is a module on disk.
-  // It loads and runs as ONNX Runtime does, without giving its thread back.
-  const RUNTIME = `
-    const hold = (ms) => { const until = Date.now() + ms; while (Date.now() < until); };
-    exports.Tensor = class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } };
-    exports.InferenceSession = { create: async (file) => { hold(150); return {
-      inputNames: ["input_ids"], release: async () => {},
-      run: async (feeds) => { hold(150); const { data, dims } = Object.values(feeds)[0];
-        if (Number(data[0]) === 6) process.exit(3);
-        if (Number(data[0]) === 5) throw new Error("it broke");
-        if (Number(data[0]) === 2) hold(4000);
-        return { pooler_output: { data: Float32Array.from({ length: dims[0] * 3 }, (_, k) => Number(data[Math.floor(k / 3) * dims[1]]) + 1) } }; },
-    }; } };`;
-  const threaded = async (options: { runMs?: number } = {}) => {
-    const dir = await tinyModel();
-    const { runtimeDir, siglipEmbedder: built } = await import("../dist/index.js");
-    const beside = runtimeDir(join(dir, ".."));
-    mkdirSync(join(beside, "node_modules", "onnxruntime-node"), { recursive: true });
-    const file = join(beside, "node_modules", "onnxruntime-node", "index.js");
-    /** The runtime with this code, whole: as it was installed. */
-    const put = (code: string): void => {
-      writeFileSync(file, code);
-      writeFileSync(join(beside, "runtime.json"), JSON.stringify({ files: { "node_modules/onnxruntime-node/index.js": sha256(Buffer.from(code)) } }));
-    };
-    put(RUNTIME);
-    return { dir, file, put, embedder: built({ dir, ...options }) };
-  };
+/** The text half again, its run taking some seconds of native work when a text says "blu": a loop of products of matrices. */
+const SLOW_RUN = "CAk6zwYKGQoBdwoJaW5wdXRfaWRzEgFlIgZHYXRoZXIKJgoBZQoCYXgSAXMiCVJlZHVjZVN1bSoPCghrZWVwZGltcxgAoAECCjUKCWlucHV0X2lkcxICYW0iBkFyZ01heCoLCgRheGlzGAGgAQIqDwoIa2VlcGRpbXMYAKABAgorCglpbnB1dF9pZHMSAm14IglSZWR1Y2VNYXgqDwoIa2VlcGRpbXMYAKABAgoUCgJteAoDc2l4EgJlcSIFRXF1YWwKGgoCZXESA2VxaSIEQ2FzdCoJCgJ0bxgHoAECChUKA2VxaQoGcm91bmRzEgFuIgNNdWwKNwoFc2hhcGUSAm0wIg9Db25zdGFudE9mU2hhcGUqGQoFdmFsdWUqDQgBEAEiBG8SgzpCAXagAQQKrAEKAW4KAAoCbTASAm1tIgRMb29wKpYBCgRib2R5MooBChEKAWMSAmMyIghJZGVudGl0eQoSCgFtCgJtMBIBcCIGTWF0TXVsChMKAXAKBXNtYWxsEgJtMiIDTXVsEgFiWgsKAWkSBgoECAcSAFoLCgFjEgYKBAgJEgBaDwoBbRIKCggIARIECgAKAGIMCgJjMhIGCgQICRIAYhAKAm0yEgoKCAgBEgQKAAoAoAEFCiMKAm1tEgF6IglSZWR1Y2VTdW0qDwoIa2VlcGRpbXMYAKABAgoSCgF6CgR6ZXJvEgJ6MCIDTXVsChsKAXMKAnowEg1wb29sZXJfb3V0cHV0IgNBZGQSAWcqXwgHCAMQAUIBd0pUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgL8AAIC/AAAAQAAAAMAAAADAAAAAQAAAAMAAAADAAAAAwAAAAEAAAADAAAAAwAAAAMAAAABAKhIIARAHQgJheEoIAQAAAAAAAAAqERAHQgNzaXhKCAYAAAAAAAAAKhQQB0IGcm91bmRzSgiQAQAAAAAAACodCAIQB0IFc2hhcGVKELAEAAAAAAAAsAQAAAAAAAAqDxABQgVzbWFsbEoEzcxMPyoOEAFCBHplcm9KBAAAAABaHAoJaW5wdXRfaWRzEg8KDQgHEgkKAxIBYgoCCARiIAoNcG9vbGVyX291dHB1dBIPCg0IARIJCgMSAWIKAggDQgQKABAU";
+/** And its opening some seconds, whatever is asked: products of matrices that the runtime works out as it loads. */
+const SLOW_OPEN = "CAk65wcKGQoBdwoJaW5wdXRfaWRzEgFlIgZHYXRoZXIKJgoBZQoCYXgSAXMiCVJlZHVjZVN1bSoPCghrZWVwZGltcxgAoAECCjcKBXNoYXBlEgJrMCIPQ29uc3RhbnRPZlNoYXBlKhkKBXZhbHVlKg0IARABIgQPUO45QgF2oAEEChQKAmswCgJrMBICazEiBk1hdE11bAoUCgJrMQoCazASAmsyIgZNYXRNdWwKFAoCazIKAmswEgJrMyIGTWF0TXVsChQKAmszCgJrMBICazQiBk1hdE11bAoUCgJrNAoCazASAms1IgZNYXRNdWwKFAoCazUKAmswEgJrNiIGTWF0TXVsChQKAms2CgJrMBICazciBk1hdE11bAoUCgJrNwoCazASAms4IgZNYXRNdWwKFAoCazgKAmswEgJrOSIGTWF0TXVsChUKAms5CgJrMBIDazEwIgZNYXRNdWwKFgoDazEwCgJrMBIDazExIgZNYXRNdWwKFgoDazExCgJrMBIDazEyIgZNYXRNdWwKFgoDazEyCgJrMBIDazEzIgZNYXRNdWwKFgoDazEzCgJrMBIDazE0IgZNYXRNdWwKFgoDazE0CgJrMBIDazE1IgZNYXRNdWwKFgoDazE1CgJrMBIDazE2IgZNYXRNdWwKFgoDazE2CgJrMBIDazE3IgZNYXRNdWwKFgoDazE3CgJrMBIDazE4IgZNYXRNdWwKFgoDazE4CgJrMBIDazE5IgZNYXRNdWwKFgoDazE5CgJrMBIDazIwIgZNYXRNdWwKFgoDazIwCgJrMBIDazIxIgZNYXRNdWwKFgoDazIxCgJrMBIDazIyIgZNYXRNdWwKFgoDazIyCgJrMBIDazIzIgZNYXRNdWwKFgoDazIzCgJrMBIDazI0IgZNYXRNdWwKJAoDazI0EgF6IglSZWR1Y2VTdW0qDwoIa2VlcGRpbXMYAKABAgoSCgF6CgR6ZXJvEgJ6MCIDTXVsChsKAXMKAnowEg1wb29sZXJfb3V0cHV0IgNBZGQSAWcqXwgHCAMQAUIBd0pUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAvwAAgL8AAIC/AAAAQAAAAMAAAADAAAAAQAAAAMAAAADAAAAAwAAAAEAAAADAAAAAwAAAAMAAAABAKhIIARAHQgJheEoIAQAAAAAAAAAqHQgCEAdCBXNoYXBlShCYCAAAAAAAAJgIAAAAAAAAKg4QAUIEemVyb0oEAAAAAFocCglpbnB1dF9pZHMSDwoNCAcSCQoDEgFiCgIIBGIgCg1wb29sZXJfb3V0cHV0Eg8KDQgBEgkKAxIBYgoCCANCBAoAEBQ=";
 
+/**
+ * A runtime on disk, in JavaScript, that does as ONNX Runtime does: it opens
+ * and runs without giving its thread back, for as long with the two above.
+ */
+const STAND_IN = `
+  const hold = (ms) => { const until = Date.now() + ms; while (Date.now() < until); };
+  const words = [[0, 0, 0], [0, 0, 0], [-1, -1, -1], [2, -2, -2], [2, -2, -2], [-2, 2, -2], [-2, -2, 2]];
+  exports.Tensor = class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } };
+  exports.InferenceSession = { create: async (file) => {
+    const size = require("fs").statSync(file).size;
+    hold(size === ${Buffer.from(SLOW_OPEN, "base64").length} ? 3000 : 50);
+    return { inputNames: ["input_ids"], release: async () => {}, run: async (feeds) => {
+      const { data, dims } = Object.values(feeds)[0], ids = Array.from(data, Number), out = new Float32Array(dims[0] * 3);
+      hold(size === ${Buffer.from(SLOW_RUN, "base64").length} && ids.includes(6) ? 2500 : 50);
+      if (ids[0] === 2) { console.error("it fell over"); process.exit(3); }
+      if (ids[0] === 5) throw new Error("it broke");
+      ids.forEach((id, k) => words[id].forEach((n, i) => { out[Math.floor(k / dims[1]) * 3 + i] += n; }));
+      return { pooler_output: { data: out } };
+    } };
+  } };`;
+
+const later = (ms: number): Promise<void> => new Promise((on) => { setTimeout(on, ms); });
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    // One that ended and that nobody has asked about yet.
+    return process.platform !== "linux" || !/^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf-8"));
+  } catch {
+    return false;
+  }
+}
+async function ends(pid: number, withinMs: number): Promise<boolean> {
+  for (const until = Date.now() + withinMs; Date.now() < until; await later(25)) if (!alive(pid)) return true;
+  return false;
+}
+
+/** The built package, as it is installed and run, and beside its model a runtime on disk. */
+async function installedAs(kind: "a stand-in" | "ONNX Runtime", { text, ...options }: { text?: string; runMs?: number; idleMs?: number } = {}) {
+  const dir = await tinyModel();
+  const { runtimeDir, siglipEmbedder: built } = await import("../dist/index.js");
+  const beside = runtimeDir(join(dir, ".."));
+  if (text) {
+    const file = join(dir, "model.json");
+    const model = JSON.parse(readFileSync(file, "utf-8"));
+    writeFileSync(join(dir, model.files.text.name), Buffer.from(text, "base64"));
+    writeFileSync(file, JSON.stringify({ ...model, files: { ...model.files, text: { ...model.files.text, bytes: Buffer.from(text, "base64").length } } }));
+  }
+  const file = join(beside, "node_modules", "onnxruntime-node", "index.js");
+  /** The runtime with this code, whole: as it was installed. */
+  const put = (code: string): void => {
+    writeFileSync(file, code);
+    writeFileSync(join(beside, "runtime.json"), JSON.stringify({ files: { "node_modules/onnxruntime-node/index.js": sha256(Buffer.from(code)) } }));
+  };
+  if (kind === "ONNX Runtime") symlinkSync(installed!, beside, "junction");
+  else {
+    mkdirSync(join(beside, "node_modules", "onnxruntime-node"), { recursive: true });
+    put(STAND_IN);
+  }
+  /** A process of its own that asks, as a gateway does: it says its child's number, and then what the code says. */
+  const parent = (code: string): ChildProcess & { said: () => Promise<string> } => {
+    const one = spawn(process.execPath, ["--input-type=module", "-e", `
+      import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
+      const e = siglipEmbedder(${JSON.stringify({ dir, ...options })});
+      const later = (ms) => new Promise((on) => setTimeout(on, ms));
+      ${code}`], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    one.stdout!.setEncoding("utf-8").on("data", (some: string) => { out += some; });
+    return Object.assign(one, { said: async () => { while (!out.includes("\n")) await later(10); return out.trim(); } });
+  };
+  return { file, put, parent, embedder: built({ dir, ...options }) };
+}
+
+describe("in a process of its own", () => {
   it("leaves the caller's thread free while it loads and works", async () => {
-    const { embedder } = await threaded();
+    const { embedder } = await installedAs("a stand-in", { text: SLOW_OPEN });
     let last = performance.now(), longest = 0;
     const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 5);
-    const [texts, more] = await Promise.all([embedder.text(["rosso", "red"]), embedder.text(["verd"])]);
+    const [texts, more] = await Promise.all([embedder.text(["rosso", "blu"]), embedder.text(["red"])]);
     clearInterval(beat);
-    expect(texts.map((vector) => [...vector])).toEqual([[4, 4, 4], [5, 5, 5]]);
+    expect(texts.map((vector) => [...vector])).toEqual([[2, -2, -2], [-2, -2, 2]]);
     expect(more).toHaveLength(1);
-    // Some 450 ms of work, of which this thread was held for none.
-    expect(longest).toBeLessThan(140);
+    // Some 3 s of work, of which this thread was held for none.
+    expect(longest).toBeLessThan(500);
     await embedder.release();
-    expect(await embedder.text(["rosso"])).toHaveLength(1);
-    await embedder.release();
+    expect(embedder.pid).toBeNull();
   });
 
-  it("passes a failure on, and is opened again after it dies", async () => {
-    const { embedder } = await threaded();
+  it("is one for pictures and texts", async () => {
+    const { embedder } = await installedAs("a stand-in");
+    const folder = pictures();
+    await embedder.text(["rosso"]);
+    const { pid } = embedder;
+    // The stand-in reads whatever it is given as texts: only that it is asked the same child counts here.
+    await embedder.pictures([join(folder, "red.jpg")]).catch(() => undefined);
+    expect(embedder.pid).toBe(pid);
+    await embedder.release();
+    expect(await ends(pid!, 1000)).toBe(true);
+  });
+
+  it("passes a failure on, and says why it ended when it dies", async () => {
+    const { embedder } = await installedAs("a stand-in");
     await expect(embedder.text(["verde"])).rejects.toThrow("it broke");
-    await expect(embedder.text(["blu"])).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("stopped") });
+    await expect(embedder.text(["xyz"])).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringMatching(/stopped: its process ended \(3\): it fell over/) });
     expect(await embedder.text(["rosso"])).toHaveLength(1);
     await embedder.release();
   });
 
   it("tells a runtime that is damaged from one that is whole and does not load", async () => {
-    const { file, put, embedder } = await threaded();
+    const { file, put, embedder } = await installedAs("a stand-in");
     writeFileSync(file, "throw new Error('cut short')");
     await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("cut short") });
     put("throw new Error('no such library')");
     await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("no such library") });
-    put(RUNTIME);
+    put(STAND_IN);
     expect(await embedder.text(["rosso"])).toHaveLength(1);
     await embedder.release();
   });
 
-  it("ends a thread that hangs, says so to all who wait, and opens another", async () => {
-    const { embedder } = await threaded({ runMs: 700 });
-    expect(await embedder.text(["rosso"])).toHaveLength(1);
-    const start = performance.now();
-    const waiting = await Promise.allSettled([embedder.text(["xyz"]), embedder.text(["rosso"])]);
-    expect(performance.now() - start).toBeLessThan(2500);
-    for (const one of waiting) expect(one).toMatchObject({ status: "rejected", reason: { code: "runtime-failed", message: expect.stringContaining("did not answer within 0.7 s") } });
-    expect(await embedder.text(["rosso"])).toHaveLength(1);
-    await embedder.release();
-  });
-
-  it("does not keep a process that has nothing more to do", async () => {
-    const { dir } = await threaded();
-    const start = performance.now();
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e",
-      `import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)}; console.log((await siglipEmbedder({ dir: ${JSON.stringify(dir)} }).text(["rosso"])).length);`], { encoding: "utf-8", timeout: 20_000 });
-    expect(out.trim()).toBe("1");
-    expect(performance.now() - start).toBeLessThan(10_000);
+  it("is handed none of the caller's keys", async () => {
+    const { put, embedder } = await installedAs("a stand-in");
+    process.env.A_KEY_FOR_TESTS = "secret";
+    try {
+      put("throw new Error(`key ${process.env.A_KEY_FOR_TESTS}, path ${typeof process.env.PATH}`)");
+      await expect(embedder.text(["rosso"])).rejects.toThrow("key undefined, path string");
+    } finally {
+      delete process.env.A_KEY_FOR_TESTS;
+      await embedder.release();
+    }
   });
 });
 
 /**
- * What a stand-in in JavaScript cannot show: a native module that is loaded,
- * let go with its thread, and loaded again. On the real runtime only, with
- * the tiny weights of this file.
+ * What a kill does, on each: the stand-in holds the mechanism wherever the
+ * tests run; that native code can be killed in the middle of its work only
+ * the real one shows.
  */
-describe.skipIf(!installed)(`on the real runtime, in threads${installed ? "" : " (skipped: SERGIO_ONNXRUNTIME names no installed runtime)"}`, () => {
-  // Each in a process of its own: a module held by another test would hide what is tested.
-  const alone = async (code: string): Promise<string[]> => {
-    const dir = await tinyModel();
-    const { runtimeDir } = await import("../dist/index.js");
-    symlinkSync(installed!, runtimeDir(join(dir, "..")));
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
-      import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
-      const open = (options) => siglipEmbedder({ dir: ${JSON.stringify(dir)}, ...options });
-      const find = (embedder, texts = ["rosso"]) => embedder.text(texts).then((v) => console.log(v.length === 1 ? [...v[0]].join() : v.length), (e) => console.log(e.code + ": " + e.message));
-      const later = (ms) => new Promise((on) => setTimeout(on, ms));
-      ${code}`], { encoding: "utf-8", timeout: 60_000 });
-    return out.trim().split("\n");
-  };
+describe.each([["a stand-in", true], ["ONNX Runtime", !!installed]] as const)(`its process, on %s${installed ? "" : " (on ONNX Runtime only where SERGIO_ONNXRUNTIME names an installed one)"}`, (kind, there) => {
+  const on = it.skipIf(!there);
+  const SLOW = [["a run", SLOW_RUN, "blu"], ["its opening", SLOW_OPEN, "rosso"]] as const;
 
-  it("finds again after its thread ended for being idle, as often as that happens", async () => {
-    expect(await alone(`const e = open({ idleMs: 30 }); for (let k = 0; k < 4; k++) { await find(e); await later(300); }`)).toEqual(Array(4).fill("2,-2,-2"));
-  });
+  for (const [when, text, word] of SLOW) {
+    on(`killed during ${when}: who waits is told, and the next is served`, async () => {
+      const { embedder } = await installedAs(kind, { text });
+      if (when === "a run") await embedder.text(["rosso"]);
+      const waiting = Promise.allSettled([embedder.text([word]), embedder.text(["red"])]);
+      await later(700);
+      process.kill(embedder.pid!, "SIGKILL");
+      for (const one of await waiting) expect(one).toMatchObject({ status: "rejected", reason: { code: "runtime-failed", message: expect.stringContaining("SIGKILL") } });
+      expect((await embedder.text(["rosso"])).map((vector) => [...vector])).toEqual([[2, -2, -2]]);
+      await embedder.release();
+    }, 40_000);
 
-  it("finds again after its thread was killed in the middle of a run", async () => {
-    const [killed, ...after] = await alone(`const e = open({ runMs: 400 });
-      await find(e, Array(400_000).fill("verdeverdeverde")); await find(e); await e.release(); await find(e); await e.release();`);
-    expect(killed).toMatch(/^runtime-failed: .*did not answer within 0\.4 s/);
-    expect(after).toEqual(["2,-2,-2", "2,-2,-2"]);
-  });
+    on(`past its time during ${when}: it is killed at once, and this process lives`, async () => {
+      const { embedder } = await installedAs(kind, { text, runMs: 1500 });
+      if (when === "a run") await embedder.text(["rosso"]);
+      const start = performance.now();
+      const waiting = Promise.allSettled([embedder.text([word]), embedder.text(["red"])]);
+      const { pid } = embedder;
+      for (const one of await waiting) expect(one).toMatchObject({ status: "rejected", reason: { code: "runtime-failed", message: expect.stringContaining("did not answer within 1.5 s") } });
+      expect(performance.now() - start).toBeLessThan(2400);
+      expect(await ends(pid!, 1000)).toBe(true);
+      if (when === "a run") expect(await embedder.text(["rosso"])).toHaveLength(1);
+      await embedder.release();
+    }, 40_000);
+
+    on(`goes with a parent that is killed during ${when}`, async () => {
+      const { parent } = await installedAs(kind, { text });
+      const asks = parent(`${when === "a run" ? 'await e.text(["rosso"]);' : ""} e.text(["${word}"]); console.log(e.pid); await later(60000);`);
+      const pid = Number(await asks.said());
+      await later(700);
+      expect(alive(pid)).toBe(true);
+      asks.kill("SIGKILL");
+      expect(await ends(pid, 1500)).toBe(true);
+    }, 40_000);
+  }
+
+  on("goes with a parent that exits in the middle of a run, whose exit it does not change", async () => {
+    const { parent } = await installedAs(kind, { text: SLOW_RUN });
+    const asks = parent(`await e.text(["rosso"]); e.text(["blu"]).catch(() => {}); console.log(e.pid); await later(500); process.exit(7);`);
+    const code = new Promise((on) => { asks.once("exit", on); });
+    const pid = Number(await asks.said());
+    expect(await code).toBe(7);
+    expect(await ends(pid, 1500)).toBe(true);
+  }, 40_000);
+
+  on("does not keep a parent that has nothing more to do, and goes with it", async () => {
+    const { parent } = await installedAs(kind);
+    const asks = parent(`await e.text(["rosso"]); console.log(e.pid);`);
+    const code = new Promise((on) => { asks.once("exit", on); });
+    const pid = Number(await asks.said());
+    expect(await Promise.race([code, later(5000).then(() => "still there")])).toBe(0);
+    expect(await ends(pid, 1500)).toBe(true);
+  }, 40_000);
+
+  on("ends when it is idle, and another serves the next, forty times over with this process no larger", async () => {
+    const { parent } = await installedAs(kind, { idleMs: 20 });
+    const asks = parent(`
+      const seen = new Set(), sizes = [];
+      for (let k = 0; k < 40; k++) {
+        const [vector] = await e.text(["rosso"]);
+        if ([...vector].join() !== "2,-2,-2") throw new Error("answered " + vector);
+        seen.add(e.pid);
+        while (e.pid !== null) await later(5);
+        sizes.push(process.memoryUsage().rss / 1e6);
+      }
+      console.log(JSON.stringify({ children: seen.size, first: sizes[9], last: sizes[39] }));`);
+    const { children, first, last } = JSON.parse(await asks.said());
+    expect(children).toBe(40);
+    // From the tenth on, when what the parent keeps for itself is there: a runtime left behind would add tens of MB each time.
+    expect(last - first).toBeLessThan(25);
+  }, 60_000);
 });
 
 describe("installing it", () => {
