@@ -91,6 +91,8 @@ export interface FilePlace {
   key: string;
   /** The one key of the file, for its lock: the real path, case folded where the file system folds it. */
   lock: string;
+  /** Whether the file system folds case there. */
+  folds: boolean;
   /**
    * Where its earlier contents are, newest place first: the store of the
    * level that holds the file, where new ones are kept, then the stores of

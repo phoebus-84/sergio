@@ -278,7 +278,11 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "outside": return refuseOutside(reply, refusal.path);
     case "stale": return refuseStale(reply, refusal.path, expected, refusal.stale);
     case "not-a-file": return notAFile(reply, refusal.path);
-    case "busy": return refuse(reply, 409, ErrorCode.FILE_BUSY, `${refusal.path} is being changed by another process and did not come free: nothing was changed, try again`, { path: refusal.path });
+    case "busy": {
+      const written = refusal.written?.map((file) => file.path) ?? [];
+      const made = written.length > 0 ? `${written.join(", ")} was written before it, and nothing else was changed` : "nothing was changed";
+      return refuse(reply, 409, ErrorCode.FILE_BUSY, `${refusal.path} is being changed by another process and did not come free: ${made}, try again`, { path: refusal.path, ...(written.length > 0 ? { written } : {}) });
+    }
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
@@ -461,8 +465,9 @@ export function registerWorkspaceFileRoutes(
     if (body.kind === "directory") {
       const where = await placeIn(root, levelDir, target);
       if (!where) return refuseOutside(reply, body.path);
-      const madeNow = await withLibraryLocks(root, [where.lock], async () => {
+      const madeNow = await withLibraryLocks(root, [where.lock], async (held) => {
         if (await fs.lstat(where.real).then(() => true, () => false)) return false;
+        await held.check();
         await fs.mkdir(where.real, { recursive: true });
         return true;
       });
@@ -534,7 +539,13 @@ export function registerWorkspaceFileRoutes(
       path: abs, named: rel, content: buffer, change: "uploaded",
     })));
     if (result.outcome === "exists" || result.outcome === "too-large") return notAFile(reply, result.path);
-    if (result.outcome !== "written") return refuseChange(reply, result);
+    if (result.outcome !== "written") {
+      if (result.outcome === "busy" && result.written) {
+        const written = result.written.map((file) => file.path);
+        noteCutWrites(root, request, files.filter(({ rel }) => written.includes(rel)).map(({ abs }) => abs), request.log);
+      }
+      return refuseChange(reply, result);
+    }
     noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
     const answer: FilesUploaded = { level, uploaded: result.files.map(({ path: file, size }) => ({ path: file, size })) };
     return reply.status(201).send(answer);
@@ -563,7 +574,7 @@ export function registerWorkspaceFileRoutes(
     // write waits on, or onto a path being made, waits its turn. A move takes
     // the entry, so a link moved is locked as the link.
     const locks = [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)];
-    const moved = await withLibraryLocks(root, locks, async (): Promise<{ directory: boolean } | null> => {
+    const moved = await withLibraryLocks(root, locks, async (held): Promise<{ directory: boolean } | null> => {
       let moving;
       try {
         moving = await fs.lstat(from);
@@ -592,6 +603,7 @@ export function registerWorkspaceFileRoutes(
       }
 
       await fs.mkdir(path.dirname(to), { recursive: true });
+      await held.check(); // asked last: a lock lost since is another process's
       await fs.rename(from, to);
       return { directory: moving.isDirectory() };
     });

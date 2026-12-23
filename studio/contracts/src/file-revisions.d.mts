@@ -19,6 +19,8 @@ export type FileStore = readonly StorePlace[];
  * a file being created for the first time.
  */
 export declare function recordRevision(places: FileStore, absPath: string, reason?: RevisionMeta["reason"]): Promise<RevisionMeta | null>;
+/** Remove the copies that changes of a file left half made in its store when they were stopped, under its lock; `gone` is asked before the first is. */
+export declare function removeHalfKept(places: FileStore, gone: () => Promise<void>): Promise<void>;
 /** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
 export declare function listRevisions(places: FileStore): Promise<RevisionMeta[]>;
 /**

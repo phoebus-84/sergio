@@ -4,6 +4,7 @@
 import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
+import type { LibraryLockOptions } from "./file-locks.mjs";
 import type { RecordHit } from "./file-place.mjs";
 
 /** Whose history a change goes into, and who asked for it. */
@@ -22,6 +23,8 @@ export interface FileHistory {
   correlationId?: string;
   /** How long to wait for a file another process is changing, in milliseconds; longer than a lock left by a crash lasts, by default. */
   waitMs?: number;
+  /** The lock's lease and clocks: a test's to give. */
+  lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */
   warn?: (message: string) => void;
 }
@@ -44,8 +47,11 @@ export type FileRefusal =
   | { outcome: "outside"; path: string }
   /** The path names a folder, or goes through a file. */
   | { outcome: "not-a-file"; path: string }
-  /** Another process is changing the file, or a folder of it, and it did not come free: the same change may pass later. */
-  | { outcome: "busy"; path: string }
+  /**
+   * Another process is changing the file, or a folder of it, and it did not come free, or took it while this one
+   * changed it: the same change may pass later. `written`, of several files: those written, and journaled, before it.
+   */
+  | { outcome: "busy"; path: string; written?: WrittenFile[] }
   /** The file is not at the state expected. */
   | { outcome: "stale"; path: string; stale: Stale };
 

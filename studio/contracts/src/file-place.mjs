@@ -290,7 +290,7 @@ export async function placeIn(root, levelDir, target, options = {}) {
   const own = { levelDir: level.dir, key };
   const library = { dir: await realPathOf(path.resolve(root)), folds: level.folds };
   const inLibrary = namesIn(library, real);
-  if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, store: [own] };
+  if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, folds: level.folds, store: [own] };
   const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
   const depths = levelsHolding(library.dir, inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
   const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
@@ -298,9 +298,9 @@ export async function placeIn(root, levelDir, target, options = {}) {
   // reached through a link from elsewhere): its own store first, as before.
   const levelDepth = namesIn(library, level.dir)?.length;
   if (levelDepth === undefined || depths[0] === undefined || depths[0] < levelDepth) {
-    return { real, key, lock, store: [own, ...store.filter((place) => place.levelDir !== level.dir)] };
+    return { real, key, lock, folds: level.folds, store: [own, ...store.filter((place) => place.levelDir !== level.dir)] };
   }
-  return { real, key, lock, store };
+  return { real, key, lock, folds: level.folds, store };
 }
 
 /**

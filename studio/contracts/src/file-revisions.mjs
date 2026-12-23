@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { REVISIONS_DIR } from "./engine-records.mjs";
-import { temporaryFor } from "./write-temporary.mjs";
+import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 
 /** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
 export async function revisionOfFile(file) {
@@ -106,6 +106,18 @@ export async function recordRevision(places, absPath, reason = "edit") {
   } finally {
     await fs.rm(copy, { force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * Remove the copies that changes of a file left half made in its store when
+ * they were stopped: `gone` is asked before the first is. Under the file's
+ * lock, where any there is was left.
+ */
+export async function removeHalfKept(places, gone) {
+  const store = storeFor(places[0].levelDir, places[0].key);
+  const left = (await fs.readdir(store).catch(() => [])).filter(isWriteTemporary);
+  if (left.length > 0) await gone();
+  for (const name of left) await fs.rm(path.join(store, name), { force: true });
 }
 
 /** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */

@@ -246,8 +246,10 @@ describe("a file another process is changing (ADR-0084)", () => {
     apps.push(app);
     registerErrorHandler(app);
     app.get("/write", (_request, reply) => refuseChange(reply, { outcome: "busy", path: "notes.md" }));
+    const before = { path: "a.md", key: "a.md", revision: "0123456789abcdef", previous: null, size: 1, mtime: new Date(0) };
+    app.get("/upload", (_request, reply) => refuseChange(reply, { outcome: "busy", path: "notes.md", written: [before] }));
     app.get("/move", async () => { throw new FilesBusyError(); });
-    for (const [url, details] of [["/write", { path: "notes.md" }], ["/move", undefined]] as const) {
+    for (const [url, details] of [["/write", { path: "notes.md" }], ["/upload", { path: "notes.md", written: ["a.md"] }], ["/move", undefined]] as const) {
       const res = await app.inject({ url });
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ error: "FILE_BUSY", retryable: true, ...(details ? { details } : {}) });
