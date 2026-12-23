@@ -167,7 +167,7 @@ describe("a location's set", () => {
     writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), JSON.stringify(value));
   };
   const journal = () => (existsSync(join(filmDir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(filmDir, JOURNAL_RELATIVE_PATH), "utf-8")) : []);
-  const ledger = () => journal().map((event) => event.type);
+  const ledger = () => journal().map((event) => event.type).filter((type) => type.startsWith("spend-"));
   const reserved = () => journal().filter((event) => event.type === "spend-reserved").map((event) => event.data as { capability: string; provider: string; profile: string; purpose: string; estimate: { micros: number }; priced?: boolean });
   const settled = () => journal().filter((event) => event.type === "spend-settled").map((event) => event.data as { cost: { micros: number }; basis: string; providerRequestId?: string });
   const record = () => JSON.parse(readFileSync(join(setDir, "set.json"), "utf-8"));

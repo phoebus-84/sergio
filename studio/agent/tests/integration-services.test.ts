@@ -74,12 +74,12 @@ describe("services.money", () => {
     budget(1_000_000);
     const services: UnitServices = unitCall().services;
     const value = await services.money.paid(request, async (spend): Promise<PaidOutcome<string>> => {
-      expect(journal().map((e) => e.type)).toEqual(["spend-reserved"]);
+      expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved"]);
       spend.sending();
       return { value: "made", cost: { amount: 0.0123, currency: "USD" }, providerRequestId: "r-1" };
     });
     expect(value).toBe("made");
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({ capability: "video.generate", provider: "fal", profile: "some/model@v1", purpose: "clip a", estimate: { currency: "USD", micros: 75_000 } });
     expect(events[1]!.data).toMatchObject({ cost: { currency: "USD", micros: 12_300 }, basis: "provider", providerRequestId: "r-1" });
@@ -101,7 +101,7 @@ describe("services.money", () => {
 
   it("releases what the provider refused, and charges only the unit the call names", async () => {
     await expect(unitCall().services.money.paid(request, async (spend) => { spend.sending(); spend.refused(); throw new Error("422"); })).rejects.toThrow("422");
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     // Another episode's ledger is untouched: the integration cannot name it.
     expect(existsSync(join(root, CHANNEL, "series", SERIES, "episodes", "other"))).toBe(false);
   });
@@ -225,7 +225,7 @@ describe("pva_generate_wan_video, with the studio's services", () => {
     setEnv("FAL_KEY", "fal-key-for-tests");
     await generate({ resolution: "580p" });
     expect(reservedWhenSent).toEqual(["spend-reserved"]);
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({ capability: "video.generate", provider: "fal", profile: "wan/v2.2-a14b/image-to-video/turbo@v1", purpose: "clip fuoco", estimate: { currency: "USD", micros: 75_000 } });
     expect(events[1]!.data).toMatchObject({ cost: { micros: 75_000 } });

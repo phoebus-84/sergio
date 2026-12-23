@@ -31,7 +31,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { execFile } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import {
   createFalClient,
@@ -46,6 +46,7 @@ import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
@@ -379,8 +380,6 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       if (!download.ok) throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
       const data = Buffer.from(await download.arrayBuffer());
 
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
       const provenance = {
         version: 1,
         provider: "fal.ai",
@@ -408,7 +407,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         outputSha256: createHash("sha256").update(data).digest("hex"),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: outputPath, content: data }, { path: provenancePath, content: jsonText(provenance) }]);
 
       return {
         content: [{

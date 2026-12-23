@@ -30,7 +30,7 @@ import {
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
-import { runActor } from "./run-context.js";
+import { runActor, runBy } from "./run-context.js";
 import { styleAfterCreate, styleFilmFormat } from "./style-tools.js";
 
 const UNIT_PARAMS = {
@@ -677,6 +677,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const render = await renderUnit(library, ref, {
             quality: (params.quality as "final" | "preview" | undefined) ?? "final",
             actor: runActor(),
+            by: runBy(),
             ...(range ? { range } : {}),
             ...(params.cascade === false ? { cascade: false } : {}),
             ...(params.force ? { force: true } : {}),
@@ -718,7 +719,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const ref = unit(params);
         const fps = readCut(library, ref).cut?.format.fps ?? 24;
         const frame = params.frame ?? Math.round((params.seconds ?? 0) * fps);
-        const result = await renderUnitFrame(library, ref, frame, params.width ? { width: params.width } : {});
+        const result = await renderUnitFrame(library, ref, frame, { ...(params.width ? { width: params.width } : {}), by: runBy() });
         return ok(`✅ frame ${result.frame} (${timecode(result.frame, fps)}) of ${unitLabel(ref)} → ${result.path}`, { ...result });
       } catch (error) {
         return fail(error);

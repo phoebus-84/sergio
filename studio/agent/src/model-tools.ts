@@ -22,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
@@ -38,6 +38,7 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
+import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
 
 export const MODEL_TOOL = "pva_generate_model";
 export const MODEL_PROFILE = tripoH31ImageTo3d;
@@ -359,12 +360,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const extension = summary.format === "glb" ? ".glb" : summary.format === "fbx" ? ".fbx" : [".glb", ".fbx", ".obj", ".usdz"].includes(named) ? named : ".glb";
       const modelFile = `${params.modelId}${extension}`;
 
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
-      // A retake may come back as another kind of file (a quad mesh is an FBX): what the name held before goes.
-      for (const entry of readdirSync(modelDir)) {
-        if (entry.startsWith(`${params.modelId}.`)) rmSync(join(modelDir, entry), { force: true });
-      }
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, modelFile)), data);
+      const files: Output[] = [{ path: join(modelDir, modelFile), content: data }];
 
       // The preview render is a convenience: a model without one is still a model.
       let previewFile: string | null = null;
@@ -376,7 +372,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
             const pictureBytes = Buffer.from(await picture.arrayBuffer());
             const pictureType = pictureExtension(pictureBytes) ?? PREVIEW_EXTENSIONS[preview.contentType] ?? (extname(preview.fileName ?? "").toLowerCase() || ".webp");
             previewFile = `${params.modelId}.preview${pictureType}`;
-            writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, previewFile)), pictureBytes);
+            files.push({ path: join(modelDir, previewFile), content: pictureBytes });
           }
         } catch { /* no preview */ }
       }
@@ -408,7 +404,9 @@ export function registerModelTools(pi: ExtensionAPI): void {
         holds: summary,
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
+      files.push({ path: provenancePath, content: jsonText(provenance) });
+      // A retake may come back as another kind of file (a quad mesh is an FBX): what the name held before goes, kept.
+      await putInUnit(LIBRARY_ROOT, dir, files, { remove: othersNamed(modelDir, `${params.modelId}.`, files) });
 
       return {
         content: [{

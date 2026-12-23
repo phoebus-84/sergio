@@ -316,6 +316,10 @@ function imageMagick(): string {
   );
 }
 
+/** Where the frames of a render to `outputPath` are drawn, and stay when they are kept. */
+export const vectorFramesDir = (outputPath: string): string =>
+  path.join(path.dirname(outputPath), `.vector-frames-${path.basename(outputPath, path.extname(outputPath))}`);
+
 export async function renderVectorAnimation(options: {
   spec: VectorAnimationSpec;
   outputPath: string;
@@ -329,7 +333,7 @@ export async function renderVectorAnimation(options: {
   if (!Number.isFinite(renderScale) || renderScale < 0.1 || renderScale > 1) throw new Error("renderScale must be from 0.1 to 1");
 
   const outputPath = path.resolve(options.outputPath);
-  const frameDir = path.join(path.dirname(outputPath), `.vector-frames-${path.basename(outputPath, path.extname(outputPath))}`);
+  const frameDir = vectorFramesDir(outputPath);
   // Not reachable through a link (#280): rm removes a link itself, not where it leads, and the folder made here holds only this call's frames.
   await rm(frameDir, { recursive: true, force: true });
   await mkdir(frameDir, { recursive: true });

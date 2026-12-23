@@ -105,7 +105,7 @@ describe("pva_generate_image on the ledger", () => {
     expect(result.isError).toBeFalsy();
     expect(existsSync(join(dir, "assets", "images", "s1.jpg"))).toBe(true);
 
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({
       capability: "image.generate", provider: "fal", profile: "fal-ai/flux/dev@v1",
@@ -188,7 +188,7 @@ describe("pva_generate_image on the ledger", () => {
     budget(1_000_000);
     fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ detail: "bad prompt" }), { status: 422 }));
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
   });
 
   it("keeps a call whose result could not be downloaded: fal did the work", async () => {
@@ -197,7 +197,7 @@ describe("pva_generate_image on the ledger", () => {
       ? new Response(JSON.stringify({ images: [{ url: "https://cdn.example/s1.jpg" }] }), { status: 200 })
       : new Response("gone", { status: 404 }));
     await expect(generate()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 
   it("refuses before spending when the image's name, or the MiniMax clip's folder, leads out of the episode through a link (#280)", async () => {
@@ -226,6 +226,6 @@ describe("pva_generate_image on the ledger", () => {
   it("records every call, uncapped, on an episode with no budget", async () => {
     const result = await generate();
     expect(result.isError).toBeFalsy();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 });

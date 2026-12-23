@@ -1,0 +1,460 @@
+/**
+ * What a tool makes is in the history like a hand's edit (ADR-0088): every
+ * making tool a person may run is run here, on a series' episode and on a
+ * film's unit, against fakes, and the unit's folder is compared before and
+ * after. A file that changed has its line in the unit's journal, all of one
+ * run under its id; what it replaced is kept; and the lines undone, newest
+ * first, leave the unit as it was.
+ *
+ * This is the inventory: a tool added to the list with no case here, or one
+ * that writes otherwise, fails, unless WRITES_UNJOURNALED says why.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, relative } from "node:path";
+import { FAKE_API_ROOT } from "@av/worldlabs-atlas";
+import { editSpec, specEpisode } from "@studio/episode/testing";
+import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
+import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
+import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
+import { writeFace, writeTake } from "./fixtures/face-episode.js";
+import { walkerGlb } from "./fixtures/walker.js";
+
+// The two renderers that draw in a browser: their own tests render for real.
+vi.mock("@av/remotion-composer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@av/remotion-composer")>();
+  const hash = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+  return {
+    ...actual,
+    auditRender: async () => ({ passed: true, checks: ["decode"], findings: [] }),
+    renderTimeline: async ({ outputPath, timeline, onProgress }: { outputPath: string; timeline: any; onProgress?: (p: number) => void }) => {
+      writeFileSync(outputPath, `a render, take ${process.env.FAKE_TAKE}`);
+      onProgress?.(0.5);
+      return { path: outputPath, durationSeconds: timeline.durationInFrames / timeline.fps, sizeBytes: 8, hash: hash("a render"), kits: [], profile: timeline.profile.id, loudness: null };
+    },
+    renderLayoutSheet: async ({ outDir, picks, timeline }: { outDir: string; picks: { frame: number; label: string }[]; timeline: any }) => {
+      mkdirSync(join(outDir, "frames"), { recursive: true });
+      const still = `still, take ${process.env.FAKE_TAKE}`;
+      const frames = picks.map(({ frame, label }, index) => {
+        const path = join(outDir, "frames", `${String(index).padStart(3, "0")}.jpg`);
+        writeFileSync(path, still);
+        return { index, frame, seconds: frame / timeline.fps, label, path, hash: hash(still) };
+      });
+      const path = join(outDir, "sheet.jpg");
+      writeFileSync(path, still);
+      return { frames, sheet: { path, hash: hash(still), columns: 8, rows: 3, width: 10, height: 10 }, kits: [] };
+    },
+  };
+});
+vi.mock("@av/strudel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@av/strudel")>();
+  const renderer = {
+    render: async (_code: string, options: { only?: string[] }) => {
+      const sampleRate = 48_000;
+      const wave = () => Float32Array.from({ length: sampleRate }, (_, i) => 0.3 * Math.sin((i / sampleRate) * 2 * Math.PI * (200 + 10 * Number(process.env.FAKE_TAKE))));
+      return {
+        channels: [wave(), wave()], sampleRate, seconds: 1, cps: 0.5, from: 0, to: 1, bodySeconds: 1, loop: false, events: 4,
+        parts: ["drums", "bass"].map((name) => ({ name, muted: false, selected: !options.only || options.only.includes(name), solo: false })), problems: [], requests: [],
+      };
+    },
+    close: async () => undefined,
+  };
+  return { ...actual, StrudelRenderer: { launch: async () => renderer } };
+});
+
+type On = "episode" | "shot" | "film";
+interface Case {
+  /** Where it works. A film's level itself is `film`. */
+  on: On[];
+  /** What must be in the unit before. */
+  seed?(dir: string, root: string, ref: Ref): void;
+  params: Record<string, unknown>;
+  /** Run again, over what it made: its parameters when they differ, or null for a tool that never replaces a file it made. */
+  again?: { params?: Record<string, unknown>; seed?(dir: string, ref: Ref): void } | null;
+  /** It holds more than the unit's own lines: the units a render went through. */
+  names?(ref: Ref): Record<string, unknown>;
+}
+interface Ref { channel: string; series: string; episode: string }
+
+const ffmpeg = (process.env.PATH ?? "").split(delimiter).map((dir) => join(dir, "ffmpeg")).find((file) => existsSync(file)) ?? null;
+const make = (...args: string[]) => execFileSync(ffmpeg!, ["-loglevel", "error", "-y", ...args]);
+
+const put = (dir: string, name: string, body: string | Uint8Array) => {
+  mkdirSync(dirname(join(dir, name)), { recursive: true });
+  writeFileSync(join(dir, name), body);
+};
+let media: string;
+const bring = (name: string, as: string) => (dir: string) => { mkdirSync(dirname(join(dir, as)), { recursive: true }); cpSync(join(media, name), join(dir, as)); };
+const all = (...seeds: NonNullable<Case["seed"]>[]): NonNullable<Case["seed"]> => (dir, root, ref) => { for (const seed of seeds) seed(dir, root, ref); };
+const rig = (dir: string) => put(dir, "assets/models/guide.glb", walkerGlb());
+
+const VECTOR = { version: 1, name: "worm", width: 320, height: 320, fps: 24, durationInFrames: 3, background: "#000000", nodes: [{ id: "a", x: 1, y: 1, shape: { type: "ellipse", cx: 0, cy: 0, rx: 2, ry: 2, fill: "#ffffff" } }], tracks: [] };
+const SET = { location: "yard", set: "a" };
+const posed: NonNullable<Case["seed"]> = (dir) => {
+  for (const name of ["gate", "wall", "lamp"]) cpSync(join(media, "picture.png"), join(mkdirAt(dir, "locations/yard/photos"), `${name}.png`));
+  for (const [i, name] of ["gate", "wall", "lamp"].entries()) writeFileSync(join(dir, "locations/yard/photos", `${name}.png`), Buffer.concat([readFileSync(join(media, "picture.png")), Buffer.from(String(i))]));
+};
+const mkdirAt = (dir: string, name: string) => { mkdirSync(join(dir, name), { recursive: true }); return join(dir, name); };
+const PICTURES = ["gate", "wall", "lamp"].map((name) => `locations/yard/photos/${name}.png`);
+/** A step of a set that follows others: they are run first, as runs of their own. */
+const before: Record<string, [string, Record<string, unknown>][]> = {
+  pva_location_views: [["pva_location_set", { ...SET, pictures: PICTURES }]],
+  pva_location_splat: [["pva_location_set", { ...SET, pictures: PICTURES }]],
+  pva_location_mesh: [["pva_location_set", { ...SET, pictures: PICTURES }], ["pva_location_splat", SET]],
+};
+/** The unit's cut: one clip of the film's footage. */
+const cut: NonNullable<Case["seed"]> = (_dir, root, ref) => {
+  bring("clip.mp4", "footage/media/clip.mp4")(join(root, ref.channel));
+  editCut(root, unitOf(ref.channel, ref.series, ref.episode), [{ op: "add-clip", track: "v1", clip: { id: "a", source: { project: "footage/media/clip.mp4" }, duration: 12 } }]);
+};
+const recut = (_dir: string, ref: Ref) => { editCut(library, unitOf(ref.channel, ref.series, ref.episode), [{ op: "set-clip", clip: "a", set: { opacity: 0.5 } }]); };
+const EVERY: On[] = ["episode", "shot"];
+
+const CASES: Record<string, Case> = {
+  pva_generate_image: { on: EVERY, params: { sceneId: "s1", prompt: "a lighthouse" }, again: { params: { sceneId: "s1", prompt: "a lighthouse at dusk" } } },
+  pva_generate_images: { on: EVERY, params: { images: [{ sceneId: "s1", prompt: "one" }, { sceneId: "s2", prompt: "two" }] }, again: {} },
+  pva_cut_frame: { on: ["shot"], seed: cut, params: { frame: 2 }, again: { seed: recut } },
+  pva_layout_sheet: {
+    on: ["episode"], seed: (dir, _root, ref) => specEpisode(dir, ref), params: {},
+    again: { seed: (dir) => editSpec(dir, (spec) => { spec.data.title = `${spec.data.title} (revised)`; spec.revision += 1; }) },
+  },
+  pva_location_set: { on: ["film"], seed: posed, params: { ...SET, pictures: PICTURES }, again: null },
+  pva_location_views: { on: ["film"], seed: posed, params: { ...SET, viewsId: "around", path: "orbit", count: 3, plate: true }, again: { params: { ...SET, viewsId: "closer", path: "orbit", count: 2 } } },
+  pva_location_splat: { on: ["film"], seed: posed, params: SET, again: null },
+  pva_location_mesh: { on: ["film"], seed: posed, params: SET, again: null },
+
+  pva_generate_minimax_h3_video: { on: EVERY, seed: bring("picture.png", "assets/images/s1.png"), params: { shotId: "c1", prompt: "it moves", firstFramePath: "assets/images/s1.png", durationSeconds: 5 }, again: {} },
+  pva_generate_flux3_max_video: { on: EVERY, params: { name: "c1", prompt: "a storm", durationSeconds: 5 }, again: null },
+  pva_generate_wan_video: { on: EVERY, seed: bring("picture.png", "assets/images/s1.png"), params: { name: "c1", prompt: "it moves", imagePath: "assets/images/s1.png" }, again: { params: { name: "c1", prompt: "it moves", imagePath: "assets/images/s1.png", overwrite: true } } },
+  pva_generate_avatar_speech: {
+    on: EVERY, seed: (dir) => {
+      bring("picture.png", "assets/images/look.png")(dir);
+      bring("line.wav", "assets/line.wav")(dir);
+      put(dir, "assets/consent.json", JSON.stringify({ confirmed: true, source: "licensed", statement: "The presenter agreed to be shown speaking.", license_or_terms: "Written release", recorded_at: "2026-11-01T10:00:00Z", image_sha256: createHash("sha256").update(readFileSync(join(dir, "assets/images/look.png"))).digest("hex") }));
+    },
+    params: { shotId: "talk", imagePath: "assets/images/look.png", audioPath: "assets/line.wav", likenessConsentPath: "assets/consent.json", overwrite: true }, again: {},
+  },
+  pva_render_vector_animation: {
+    on: EVERY, seed: (dir) => put(dir, "artifacts/vector-animation.json", JSON.stringify(VECTOR)), params: { keepFrames: true },
+    again: { seed: (dir) => put(dir, "artifacts/vector-animation.json", JSON.stringify({ ...VECTOR, durationInFrames: 2 })) },
+  },
+  pva_compose_video: {
+    on: ["episode"], seed: (dir) => { put(dir, "assets/images/s1.png", "red"); put(dir, "artifacts/timing.json", JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 2 }] })); }, params: {},
+    again: { seed: (dir) => put(dir, "assets/images/s1.png", "blue") },
+  },
+  pva_compose_multitrack_video: {
+    on: ["episode"], seed: all(bring("clip.mp4", "assets/animation/visuals.mp4"), bring("line.wav", "assets/audio/idea.wav"), (dir) => put(dir, "artifacts/sound-cues.json", JSON.stringify({
+      version: 1, episode: "test", fps: 24, cues: [{ id: "idea", kind: "buzz", startFrame: 1, durationFrames: 8, gain: 0.7, purpose: "a cue", assetPath: "assets/audio/idea.wav" }],
+    }))), params: {}, again: {},
+  },
+  pva_extend_episode: { on: ["episode"], seed: all(bring("clip.mp4", "master.mp4"), bring("music.wav", "assets/music/a.wav"), bring("music.wav", "assets/music/b.wav")), params: { master: "master.mp4", durationSeconds: 60, music: ["assets/music/a.wav", "assets/music/b.wav"] }, again: {} },
+  pva_render_cut: { on: ["shot"], seed: cut, params: {}, again: { seed: recut } },
+  pva_rig_shot: {
+    on: EVERY, seed: (dir) => { rig(dir); writeTake(dir); writeFace(dir, "guide", readFileSync(join(dir, "assets/models/guide.glb"))); },
+    params: { shotId: "walk", rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", says: "line", overwrite: true }, again: { params: { shotId: "walk", rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", says: "line", feels: "happy@0", overwrite: true } },
+  },
+  pva_stage_shot: {
+    on: EVERY, seed: (dir) => { rig(dir); writeTake(dir); writeFace(dir, "guide", readFileSync(join(dir, "assets/models/guide.glb"))); },
+    params: { shotId: "meet", players: [{ rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", does: [{ says: "line" }] }], overwrite: true }, again: {},
+  },
+  pva_comfyui_run: { on: EVERY, params: { workflow: "z-image-turbo", name: "s1", inputs: { prompt: "a lighthouse" } }, again: null },
+
+  pva_synthesize_speech: { on: EVERY, params: { sceneId: "s1", text: "Il lampo.", voice: "ryan" }, again: {} },
+  pva_clean_voice: { on: EVERY, seed: bring("line.wav", "assets/raw.wav"), params: { inputPath: "assets/raw.wav", outputPath: "assets/sounds/clean.wav" }, again: null },
+  pva_synthesize_nonverbal_audio: { on: EVERY, params: { cueId: "hm", emotion: "idea", durationSeconds: 0.2 }, again: { params: { cueId: "hm", emotion: "idea", durationSeconds: 0.4 } } },
+  pva_music_render: { on: EVERY, seed: (dir) => put(dir, "music/theme.strudel", "drums: s('bd*2')"), params: { path: "music/theme.strudel", cycles: 1, stems: true }, again: {} },
+
+  pva_generate_model: { on: EVERY, seed: all(bring("picture.png", "assets/images/deer.png"), (dir) => put(dir, "assets/models/deer.fbx", "an earlier attempt")), params: { modelId: "deer", imagePath: "assets/images/deer.png", overwrite: true }, again: {} },
+  pva_rig_model: { on: EVERY, seed: rig, params: { rigId: "rigged", modelPath: "assets/models/guide.glb", overwrite: true }, again: {} },
+  pva_rig_sheet: { on: EVERY, seed: (dir) => { rig(dir); put(dir, "assets/models/guide.clip.walk.glb", "a clip"); put(dir, "assets/models/guide.clip.gone.sheet.png", "of a clip that is gone"); }, params: { rigPath: "assets/models/guide.glb" }, again: {} },
+  pva_retarget_clip: {
+    on: EVERY, seed: (dir) => { rig(dir); put(dir, "assets/motion/wave.fbx", motion(1)); }, params: { rigPath: "assets/models/guide.glb", sourcePath: "assets/motion/wave.fbx", name: "wave", overwrite: true },
+    again: { seed: (dir) => put(dir, "assets/motion/wave.fbx", motion(3)) },
+  },
+  pva_generate_motion: { on: EVERY, seed: rig, params: { rigPath: "assets/models/guide.glb", name: "greet", prompt: "A person waves.", overwrite: true }, again: {} },
+  pva_make_face: { on: EVERY, seed: rig, params: { rigPath: "assets/models/guide.glb", machine: "local" }, again: null },
+  pva_blender_render: {
+    on: EVERY, seed: (dir) => put(dir, "artifacts/scene.blend", "BLENDER source"), again: null,
+    params: { mode: "animation", trustedInput: true, batch: [{ sceneId: "one", blendPath: "artifacts/scene.blend" }, { sceneId: "two", blendPath: "artifacts/scene.blend", mode: "preview" }], settings: { frameEnd: 3 } },
+  },
+  pva_edit_audio: {
+    on: EVERY, seed: bring("line.wav", "assets/sounds/tone.wav"), params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }] } },
+    again: { params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0.5 }] }] } } },
+  },
+};
+
+/** The machine's or the engine's own, in no history: caches, locks, the kept versions, the journal itself. */
+const OWN = new Set([".cache", ".cut", ".locks", ".revisions", "journal"]);
+const revisionOf = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+/** The unit's files by their revision; a film's or a scene's leave out the units in it. */
+function tree(dir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  const walk = (at: string) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const file = join(at, entry.name);
+      if (OWN.has(entry.name) || (at === dir && ["scenes", "shots"].includes(entry.name))) continue;
+      if (entry.isDirectory()) walk(file);
+      else files.set(relative(dir, file), revisionOf(readFileSync(file)));
+    }
+  };
+  walk(dir);
+  return files;
+}
+const changed = (a: Map<string, string>, b: Map<string, string>) => [...new Set([...a.keys(), ...b.keys()])].filter((name) => a.get(name) !== b.get(name)).sort();
+const journal = (dir: string): JournalEvent[] => parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true });
+const madeBy = (dir: string, run: string) => journal(dir).filter((event) => event.type === "file-changed" && event.correlationId === run);
+
+let library: string;
+let tools: OperatorTools;
+let network: FakeNetwork;
+const saved = { path: process.env.PATH, take: process.env.FAKE_TAKE };
+let runs = 0;
+
+async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal) {
+  network.next();
+  const id = `run_${(runs += 1)}`;
+  const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id }, onUpdate: () => undefined });
+  return { id, result, said: result.content?.map((part) => String(part.text)).join("\n") ?? "" };
+}
+
+/** The undo a client asks for each line of a step, newest first (undoOf in the gateway's journal route), under one new id. */
+async function undo(ref: Ref, dir: string, step: string): Promise<string> {
+  const id = `undo_of_${step}`;
+  const history = { root: library, unit: ref, origin: "human" as const, correlationId: id };
+  for (const { data } of madeBy(dir, step).reverse()) {
+    const { path, previous, revision, change, fromNothing } = data as { path: string; previous: string | null; revision?: string; change: string; fromNothing?: true };
+    const result = previous
+      ? await restoreFile(history, { path, id: previous, expected: change === "deleted" ? null : revision! })
+      : fromNothing ? await deleteFile(history, { path, expected: revision! }) : { outcome: `no undo of ${change} ${path}` };
+    expect(["restored", "deleted"], `${path}: ${result.outcome}`).toContain(result.outcome);
+  }
+  return id;
+}
+
+let units = 0;
+/** A unit of its own for each case: one library, since the tools are open on one. */
+function unitFor(on: On): { ref: Ref; dir: string } {
+  const slug = `u${(units += 1)}`;
+  if (on === "episode") {
+    const ref = { channel: slug, series: "basics", episode: "one" };
+    const dir = episodePath(library, ref.channel, ref.series, ref.episode);
+    mkdirSync(join(dir, "journal"), { recursive: true });
+    return { ref, dir };
+  }
+  createFilm(library, { slug, title: slug });
+  if (on === "film") return { ref: { channel: slug, series: "_", episode: "_" }, dir: join(library, slug) };
+  createScene(library, { film: slug, slug: "010-shore", title: "Shore" });
+  createShot(library, { film: slug, scene: "010-shore", slug: "010-sky", title: "Sky", source: "generated", durationSeconds: 1 });
+  const ref = { channel: slug, series: "010-shore", episode: "010-sky" };
+  return { ref, dir: episodePath(library, ref.channel, ref.series, ref.episode) };
+}
+/** The names by which a tool is told its unit. */
+function named(name: string, ref: Ref): Record<string, unknown> {
+  const { properties } = tools.get(name)!.parameters as { properties: Record<string, unknown> };
+  if (!("film" in properties)) return { ...ref };
+  return { film: ref.channel, ...("scene" in properties && ref.series !== "_" ? { scene: ref.series } : {}), ...("shot" in properties && ref.episode !== "_" ? { shot: ref.episode } : {}) };
+}
+
+/** Every file a run changed has its line, and every line its file, as it now is. */
+function held(name: string, dir: string, step: string, from: Map<string, string>, said: string): void {
+  const now = tree(dir);
+  const lines = madeBy(dir, step);
+  expect([...new Set(lines.map(({ data }) => (data as { path: string }).path))].sort(), `${name}: the files it changed, and those its lines say\n${said}`).toEqual(changed(from, now));
+  for (const [path, revision] of new Map(lines.map(({ data }) => [(data as { path: string }).path, (data as { revision?: string }).revision]))) expect(now.get(path), path).toBe(revision);
+  for (const line of lines) expect([line.actor, (line.data as { origin: string }).origin]).toEqual(["human", "human"]);
+}
+
+describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("what a making tool writes", () => {
+  beforeAll(async () => {
+    library = mkdtempSync(join(tmpdir(), "pva-kept-"));
+    media = mkdtempSync(join(tmpdir(), "pva-kept-media-"));
+    make("-f", "lavfi", "-i", "color=c=teal:s=1280x720:d=1", "-frames:v", "1", join(media, "picture.png"));
+    make("-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(media, "clip.mp4"));
+    make("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=6", "-ac", "1", join(media, "line.wav"));
+    make("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=20", "-ac", "2", join(media, "music.wav"));
+    make("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1", "-ac", "2", join(media, "sound.flac"));
+    const bin = mkdtempSync(join(media, "bin-"));
+    const programs = writePrograms(bin, ffmpeg!);
+    process.env.PATH = `${bin}${delimiter}${saved.path}`;
+    network = fakeNetwork({ flac: () => readFileSync(join(media, "sound.flac")), wav: join(media, "said.wav"), writeWav: (take) => writeFileSync(join(media, "said.wav"), `RIFF take ${take}`) });
+    vi.stubGlobal("fetch", network.fetch);
+    tools = await openOperatorTools({
+      cwd: library,
+      environment: {
+        AVG_LIBRARY_ROOT: library, FAL_KEY: "a-key-for-tests", WLT_API_KEY: "a-key-for-tests", WLT_API_BASE_URL: FAKE_API_ROOT, AVG_COMFYUI_URL: COMFY, AVG_TTS_WORKER_URL: VOICES,
+        BLENDER_BIN: programs.blender, FFMPEG_BIN: programs.fakeFfmpeg,
+      },
+    });
+  }, 60_000);
+  afterAll(async () => {
+    await tools?.close();
+    vi.unstubAllGlobals();
+    process.env.PATH = saved.path;
+    if (saved.take === undefined) delete process.env.FAKE_TAKE; else process.env.FAKE_TAKE = saved.take;
+    for (const dir of [library, media]) if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is held here for every tool of a person's list that writes, or written down with why it is not", () => {
+    const writing = Object.entries(OPERATOR_TOOLS).filter(([, tool]) => !tool.readOnly).map(([name]) => name).sort();
+    expect([...Object.keys(CASES), ...Object.keys(WRITES_UNJOURNALED)].sort()).toEqual(writing);
+    for (const [name, why] of Object.entries(WRITES_UNJOURNALED)) {
+      expect(why.length, name).toBeGreaterThan(20);
+      // Only the tools that bring material in: what makes or transforms a file is never let off.
+      expect(OPERATOR_TOOLS[name]!.kind, name).toBe("research");
+    }
+    for (const [name, { on }] of Object.entries(CASES)) if (OPERATOR_TOOLS[name]!.episodeOnly) expect(on, name).toEqual(["episode"]);
+    // Each kind on a series' episode and on a film's unit.
+    for (const kind of new Set(Object.keys(CASES).map((name) => OPERATOR_TOOLS[name]!.kind))) {
+      const on = Object.entries(CASES).filter(([name]) => OPERATOR_TOOLS[name]!.kind === kind).flatMap(([, one]) => one.on);
+      expect([on.includes("episode"), on.includes("shot")], kind).toEqual([true, true]);
+    }
+  });
+
+  const cases = Object.entries(CASES).flatMap(([name, one]) => one.on.map((on) => ({ name, on, one })));
+  it.each(cases)("$name, on a unit that is a(n) $on: said, kept, and put back as one step", async ({ name, on, one }) => {
+    const { ref, dir } = unitFor(on);
+    one.seed?.(dir, library, ref);
+    for (const [step, params] of before[name] ?? []) {
+      const done = await run(step, { ...named(step, ref), ...params });
+      expect(done.result.isError, done.said).toBe(false);
+    }
+
+    const empty = tree(dir);
+    const first = await run(name, { ...named(name, ref), ...one.params });
+    expect(first.result.isError, first.said).toBe(false);
+    held(name, dir, first.id, empty, first.said);
+    expect(madeBy(dir, first.id).length).toBeGreaterThan(0);
+    const once = tree(dir);
+
+    if (one.again !== null) {
+      one.again?.seed?.(dir, ref);
+      const between = tree(dir);
+      const second = await run(name, { ...named(name, ref), ...(one.again?.params ?? one.params) });
+      expect(second.result.isError, second.said).toBe(false);
+      held(name, dir, second.id, between, second.said);
+      // What it replaced is kept: undone, the unit is as the second run found it; and undone again, as it left it.
+      const twice = tree(dir);
+      const undone = await undo(ref, dir, second.id);
+      expect(changed(between, tree(dir))).toEqual([]);
+      await undo(ref, dir, undone);
+      expect(changed(twice, tree(dir))).toEqual([]);
+      await undo(ref, dir, `undo_of_${undone}`);
+      expect(changed(between, tree(dir))).toEqual([]);
+      if (one.again?.seed) return; // the first run's own files are not all as it left them
+    }
+    expect(changed(once, tree(dir))).toEqual([]);
+    await undo(ref, dir, first.id);
+    expect(changed(empty, tree(dir))).toEqual([]);
+  }, 60_000);
+
+  it.each(EVERY)("a program that fails halfway leaves the unit as it was, and no line: %s", async (on) => {
+    for (const [name, params, seed] of [
+      ["pva_blender_render", { mode: "preview", trustedInput: true, sceneId: "one", blendPath: "artifacts/scene.blend" }, CASES.pva_blender_render!.seed],
+      ["pva_rig_sheet", { rigPath: "assets/models/guide.glb" }, rig],
+      ["pva_make_face", CASES.pva_make_face!.params, rig],
+      ["pva_rig_shot", { shotId: "walk", rigPath: "assets/models/guide.glb" }, rig],
+    ] as const) {
+      const { ref, dir } = unitFor(on);
+      seed?.(dir, library, ref);
+      const empty = tree(dir);
+      process.env.FAKE_BLENDER_FAILS = "1";
+      const failed = await run(name, { ...ref, ...params }).finally(() => { delete process.env.FAKE_BLENDER_FAILS; });
+      expect(failed.result.isError, name).toBe(true);
+      expect(changed(empty, tree(dir)), name).toEqual([]);
+      expect(existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? madeBy(dir, failed.id) : [], name).toEqual([]);
+    }
+  }, 60_000);
+
+  it("a render stopped as FFmpeg writes leaves no file and no line", async () => {
+    const { ref, dir } = unitFor("shot");
+    cut(dir, library, ref);
+    const empty = tree(dir);
+    const stop = new AbortController();
+    const watch = setInterval(() => { if (readdirSync(dir).some((name) => name.endsWith(".sergio-write"))) stop.abort(); }, 1);
+    const stopped = await run("pva_render_cut", named("pva_render_cut", ref), "human", stop.signal).finally(() => clearInterval(watch));
+    expect(stopped.result.isError, stopped.said).toBe(true);
+    expect(changed(empty, tree(dir))).toEqual([]);
+    expect(madeBy(dir, stopped.id)).toEqual([]);
+  }, 60_000);
+
+  it("a film's render says each unit's files in that unit, all under the run's id", async () => {
+    const { ref, dir } = unitFor("shot");
+    cut(dir, library, ref);
+    const scene = unitOf(ref.channel, ref.series);
+    const sceneDir = join(library, ref.channel, "scenes", ref.series);
+    const assembled = editCut(library, scene, [{ op: "add-clip", track: "v1", clip: { id: "sky", source: { unit: ref.episode }, duration: 12 } } as never]);
+    expect(assembled.cut).toBeTruthy();
+    const done = await run("pva_render_cut", { film: ref.channel, scene: ref.series });
+    expect(done.result.isError, done.said).toBe(false);
+    for (const at of [dir, sceneDir]) {
+      expect(madeBy(at, done.id).map(({ data }) => (data as { path: string }).path)).toContain("output/current.json");
+      expect(journal(at).find((event) => event.type === "deliverable-current-changed")?.correlationId).toBe(done.id);
+    }
+  }, 60_000);
+
+  it.each(EVERY)("a picture undone puts back the earlier one with its record: `again` asks for it, its provenance agrees, and the money stays spent: %s", async (on) => {
+    const { ref, dir } = unitFor(on);
+    const draw = (params: Record<string, unknown>) => run("pva_generate_image", { ...ref, sceneId: "s1", ...params });
+    const record = () => JSON.parse(readFileSync(join(dir, "assets/images/s1.provenance.json"), "utf-8"));
+    const agrees = async () => {
+      const checked = await run("pva_check_provenance", { ...ref });
+      expect([checked.result.isError, checked.result.details], checked.said).toMatchObject([false, { ok: true, pictures: 1 }]);
+    };
+    await draw({ prompt: "the first", aspectRatio: "4:3" });
+    const { again } = record();
+    const second = await draw({ prompt: "the second" });
+    await agrees();
+
+    const undone = await undo(ref, dir, second.id);
+    expect(record().prompt).toBe("the first");
+    expect(record().again).toEqual(again);
+    await agrees();
+    const third = await draw(record().again);
+    expect(third.result.isError, third.said).toBe(false);
+    expect(record()).toMatchObject({ prompt: "the first", aspectRatio: "4:3" });
+    await undo(ref, dir, third.id);
+    await undo(ref, dir, undone);
+    expect(record().prompt).toBe("the second");
+    await agrees();
+
+    // The run, its files and its spend are one step; the spend says for itself that it stays.
+    // A film's spends are on the ledger of the level that holds the budget: its own journal, here.
+    const ledger = on === "shot" ? join(library, ref.channel) : dir;
+    const step = [...new Set([ledger, dir])].flatMap((at) => journal(at)).filter((event) => event.correlationId === second.id);
+    expect(step.map((event) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed"]);
+    expect(step[1]!.data).toMatchObject({ note: expect.stringMatching(/spent.*does not give it back/) });
+  }, 60_000);
+
+  it("the agent's call is the agent's, one step a call, whether anyone named it or not", async () => {
+    const { ref, dir } = unitFor("episode");
+    const { createToolHost, runHostedTool } = await import("../mcp/host.js");
+    const host = createToolHost({ mode: "mcp", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => undefined, setStatus: () => undefined, message: () => undefined });
+    (await import("../extensions/index.js")).default(host.api as never);
+    for (const cueId of ["a", "b"]) await runHostedTool(host, "pva_synthesize_sound", { ...ref, soundId: cueId, kind: "whoosh", durationSeconds: 0.2 });
+    const lines = journal(dir).filter((event) => event.type === "file-changed");
+    expect(lines.map(({ actor, data }) => [actor, (data as { origin: string }).origin, (data as { path: string }).path])).toEqual([
+      ["pi", "agent", "assets/sounds/a.wav"], ["pi", "agent", "assets/sounds/a.sound.json"], ["pi", "agent", "assets/sounds/b.wav"], ["pi", "agent", "assets/sounds/b.sound.json"],
+    ]);
+    const ids = lines.map((line) => line.correlationId);
+    expect([ids[0] === ids[1], ids[2] === ids[3], ids[0] === ids[2], Boolean(ids[0])]).toEqual([true, true, false, true]);
+  });
+
+  it("pva_kept_versions says what a unit keeps, per file, and removes nothing", async () => {
+    const { ref, dir } = unitFor("episode");
+    const none = await run("pva_kept_versions", { ...ref });
+    expect([none.said, none.result.details]).toEqual([expect.stringMatching(/keeps no earlier version/), { count: 0, bytes: 0, files: [] }]);
+    for (const prompt of ["one", "two", "three"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
+    const kept = await run("pva_kept_versions", { ...ref });
+    expect(kept.result.details).toMatchObject({ count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) });
+    expect(kept.said).toMatch(/keeps 4 versions of 2 files/);
+    expect((await run("pva_kept_versions", { ...ref })).result.details).toEqual(kept.result.details);
+    expect(readdirSync(join(dir, ".revisions/assets/images/s1.jpg"))).toHaveLength(4);
+  });
+});

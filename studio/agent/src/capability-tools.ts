@@ -8,18 +8,22 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { createHash, randomUUID } from "node:crypto";
-import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { runBy } from "./run-context.js";
+import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import {
   loadVectorAnimationSpec,
   renderVectorAnimation,
+  vectorFramesDir,
 } from "./vector-animation.js";
 import {
   NONVERBAL_EMOTIONS,
@@ -541,22 +545,32 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       }
 
       let lastPercent = -1;
-      const result = await renderVectorAnimation({
-        spec,
-        outputPath: outputGuard.resolved!,
-        renderScale: params.renderScale ?? 1,
-        keepFrames: params.keepFrames ?? false,
-        signal,
-        onProgress(completed, total) {
-          const percent = Math.floor((completed / total) * 10) * 10;
-          if (percent !== lastPercent) {
-            lastPercent = percent;
-            onUpdate?.({
-              content: [{ type: "text" as const, text: `Rasterizing vector frames: ${percent}%` }],
-              details: { completed, total, percent },
-            });
-          }
-        },
+      const animationDir = dirname(outputGuard.resolved!);
+      const result = await withStaging(dir, async (staging) => {
+        const made = await renderVectorAnimation({
+          spec,
+          outputPath: join(staging, outputName),
+          renderScale: params.renderScale ?? 1,
+          keepFrames: params.keepFrames ?? false,
+          signal,
+          onProgress(completed, total) {
+            const percent = Math.floor((completed / total) * 10) * 10;
+            if (percent !== lastPercent) {
+              lastPercent = percent;
+              onUpdate?.({
+                content: [{ type: "text" as const, text: `Rasterizing vector frames: ${percent}%` }],
+                details: { completed, total, percent },
+              });
+            }
+          },
+        });
+        // The frames, when they are kept, in place of those of the last render.
+        const frames = vectorFramesDir(outputGuard.resolved!);
+        const kept = params.keepFrames ? await stagedFiles(vectorFramesDir(made.outputPath), frames) : [];
+        const names = new Set(kept.map((file) => basename(file.path)));
+        const before = existsSync(frames) ? readdirSync(frames).filter((name) => !names.has(name)).map((name) => join(frames, name)) : [];
+        await putInUnit(LIBRARY_ROOT, dir, [{ path: join(animationDir, outputName), temporary: made.outputPath }, ...kept], { remove: before });
+        return { ...made, outputPath: outputGuard.resolved! };
       });
       return {
         content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -590,6 +604,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         gain: params.gain,
         seed: `${where(params).label}/${params.cueId}`,
         outputPath: guard.resolved!,
+        write: async (wav) => { await putInUnit(LIBRARY_ROOT, dir, [{ path: guard.resolved!, content: wav }]); },
       });
       return {
         content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
@@ -632,8 +647,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           ...(params.key ? { key: params.key } : {}), ...(params.mode ? { mode: params.mode as "major" | "minor" } : {}),
         });
         const dir = dirname(guard.resolved!);
-        mkdirSync(await writePlace(LIBRARY_ROOT, where(params).dir, dir), { recursive: true });
-        writeFileSync(await writePlace(LIBRARY_ROOT, where(params).dir, guard.resolved!), wav);
         const receipt = {
           generator: "studio-procedural-sound@1",
           kind: params.kind,
@@ -645,7 +658,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           wavSha256: createHash("sha256").update(wav).digest("hex"),
           createdAt: new Date().toISOString(),
         };
-        writeFileSync(await writePlace(LIBRARY_ROOT, where(params).dir, join(dir, `${params.soundId}.sound.json`)), `${JSON.stringify(receipt, null, 2)}\n`);
+        await putInUnit(LIBRARY_ROOT, where(params).dir, [
+          { path: guard.resolved!, content: wav }, { path: join(dir, `${params.soundId}.sound.json`), content: jsonText(receipt) },
+        ]);
         // Two files for one asset id stop the compile (ambiguous-asset): say which to remove.
         const twins = readdirSync(dir).filter((name) =>
           name !== `${params.soundId}.wav` && name.toLowerCase().startsWith(`${params.soundId.toLowerCase()}.`) &&
@@ -713,7 +728,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
     const dir = workspace.dir;
     const imgDir = join(dir, "assets", "images");
-    mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
+    await writePlace(LIBRARY_ROOT, dir, imgDir);
     // The record beside the picture has one name, whatever comes back: placed now, so a link out of the workspace is refused for free.
     const recordPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}${IMAGE_PROVENANCE_SUFFIX}`));
     // fal's picture is a JPEG, so its name is known now: one linked out of the workspace is refused before the spend.
@@ -767,30 +782,38 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
     const fileName = `${params.sceneId}.${result.extension}`;
     const outPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, fileName));
+    // The picture and its record are one step, whether they are placed together or not.
+    const by = runBy();
     let source: ImageProvenance["source"];
+    let written: Buffer = result.data;
+    const files: Output[] = [];
     if (params.outputWidth !== undefined && params.outputHeight !== undefined) {
-      const sourceDir = join(imgDir, "source");
-      mkdirSync(await writePlace(LIBRARY_ROOT, dir, sourceDir), { recursive: true });
-      const sourcePath = join(sourceDir, fileName);
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, sourcePath), result.data);
-      // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
-      const normalized = await runProcess("ffmpeg", [
-        "-y",
-        "-i", sourcePath,
-        "-vf", `scale=${params.outputWidth}:${params.outputHeight}:force_original_aspect_ratio=increase,crop=${params.outputWidth}:${params.outputHeight}`,
-        "-frames:v", "1",
-        outPath,
-      ]);
-      if (normalized.status !== 0 || !existsSync(outPath)) {
-        throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
-      }
+      const sourcePath = join(imgDir, "source", fileName);
+      written = await withStaging(dir, async (staging) => {
+        const drawn = join(staging, `drawn.${result.extension}`);
+        const scaled = join(staging, fileName);
+        writeFileSync(drawn, result.data);
+        // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
+        const normalized = await runProcess("ffmpeg", [
+          "-y",
+          "-i", drawn,
+          "-vf", `scale=${params.outputWidth}:${params.outputHeight}:force_original_aspect_ratio=increase,crop=${params.outputWidth}:${params.outputHeight}`,
+          "-frames:v", "1",
+          scaled,
+        ]);
+        if (normalized.status !== 0 || !existsSync(scaled)) {
+          // Drawn and paid for: the picture as it came is kept, where it always is.
+          await putInUnit(LIBRARY_ROOT, dir, [{ path: sourcePath, content: result.data }], { by });
+          throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
+        }
+        return readFileSync(scaled);
+      });
+      files.push({ path: sourcePath, content: result.data });
       source = { path: unitPath(dir, sourcePath), sha256: sha256(result.data) };
-    } else {
-      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outPath), result.data);
     }
+    files.push({ path: outPath, content: written });
 
     // What made it, beside it (ADR-0086): enough to read, correct and ask again.
-    const written = source ? readFileSync(outPath) : result.data;
     const size = pictureSize(written);
     const record: ImageProvenance = {
       apiVersion: "studio.video/v1alpha1",
@@ -819,7 +842,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...(source ? { source } : {}),
       completedAt: new Date().toISOString(),
     };
-    const recordProblem = await writePictureRecord(dir, recordPath, record);
+    await putInUnit(LIBRARY_ROOT, dir, files, { by });
+    const recordProblem = await writePictureRecord(dir, recordPath, record, by);
 
     // The provider decides the extension, so a scene drawn again by another leaves two pictures of one name: the compiler
     // stops on them (ambiguous-asset), so they are named here.
@@ -852,26 +876,21 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
   }
 
   /**
-   * The record, whole or not at all: written apart and renamed into place. It
+   * The record, whole or not at all, of the same step as its picture. It
    * comes after a picture that is made and paid for, so a failure is said and
    * not thrown; and the record an earlier picture left is removed, because it
    * would describe a picture that is no longer there. Returns what went wrong,
    * or null.
    */
-  async function writePictureRecord(dir: string, recordPath: string, record: ImageProvenance): Promise<string | null> {
-    let partial: string | null = null;
+  async function writePictureRecord(dir: string, recordPath: string, record: ImageProvenance, by: ChangeBy): Promise<string | null> {
     try {
-      const place = await writePlace(LIBRARY_ROOT, dir, recordPath);
-      partial = await writePlace(LIBRARY_ROOT, dir, `${recordPath}.${randomUUID()}.tmp`);
-      writeFileSync(partial, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
-      renameSync(partial, place);
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: recordPath, content: jsonText(record) }], { by });
       return null;
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       const name = basename(recordPath);
-      try { if (partial) rmSync(partial, { force: true }); } catch { /* a leftover of our own, under a name nothing reads */ }
       try {
-        rmSync(recordPath, { force: true });
+        await putInUnit(LIBRARY_ROOT, dir, [], { by, remove: [recordPath] });
         return `it has no record: ${name} could not be written (${why}).`;
       } catch (left) {
         return `it has no record: ${name} could not be written (${why}), and what is at that name could not be removed (${left instanceof Error ? left.message : String(left)}): it does not describe this picture.`;
@@ -1079,9 +1098,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (!download.ok) throw new Error(`Failed to download MiniMax H3 output: ${download.status}`);
         const data = Buffer.from(await download.arrayBuffer());
 
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), JSON.stringify({
+        await putInUnit(LIBRARY_ROOT, dir, [{ path: outputPath, content: data }, { path: provenancePath, content: JSON.stringify({
           version: 1,
           provider: "fal.ai",
           profileId: result.profileId,
@@ -1098,7 +1115,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           cost: result.cost,
           outputSha256: createHash("sha256").update(data).digest("hex"),
           completedAt: result.completedAt.toISOString(),
-        }, null, 2));
+        }, null, 2) }]);
 
         return {
           content: [{
@@ -1160,31 +1177,34 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           resolvedClips.push(fullPath);
         }
 
-        const animationDir = join(dir, "assets", "animation");
-        const artifactsDir = join(dir, "artifacts");
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, animationDir), { recursive: true });
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, artifactsDir), { recursive: true });
-        const concatPath = join(artifactsDir, "minimax-concat.txt");
+        const concatPath = join(dir, "artifacts", "minimax-concat.txt");
         const quoteForConcat = (value: string) => value.replace(/'/g, "'\\''");
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, concatPath), resolvedClips.map((clip) => `file '${quoteForConcat(clip)}'`).join("\n") + "\n");
-
-        const outputPath = await writePlace(LIBRARY_ROOT, dir, join(animationDir, outputName));
-        const ffmpeg = spawnSync("ffmpeg", [
-          "-y",
-          "-f", "concat",
-          "-safe", "0",
-          "-i", concatPath,
-          "-an",
-          "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p",
-          "-c:v", "libx264",
-          "-preset", "medium",
-          "-crf", "18",
-          "-movflags", "+faststart",
-          outputPath,
-        ], { encoding: "utf-8" });
-        if (ffmpeg.status !== 0 || !existsSync(outputPath)) {
-          throw new Error(`FFmpeg clip assembly failed: ${(ffmpeg.stderr || ffmpeg.stdout).trim().slice(-1000)}`);
-        }
+        const concatText = resolvedClips.map((clip) => `file '${quoteForConcat(clip)}'`).join("\n") + "\n";
+        // Both places are held to the episode before FFmpeg is run.
+        await writePlace(LIBRARY_ROOT, dir, concatPath);
+        const outputPath = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "animation", outputName));
+        await withStaging(dir, async (staging) => {
+          const listFile = join(staging, "concat.txt");
+          const made = join(staging, outputName);
+          writeFileSync(listFile, concatText);
+          const ffmpeg = spawnSync("ffmpeg", [
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", listFile,
+            "-an",
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p",
+            "-c:v", "libx264",
+            "-preset", "medium",
+            "-crf", "18",
+            "-movflags", "+faststart",
+            made,
+          ], { encoding: "utf-8" });
+          if (ffmpeg.status !== 0 || !existsSync(made)) {
+            throw new Error(`FFmpeg clip assembly failed: ${(ffmpeg.stderr || ffmpeg.stdout).trim().slice(-1000)}`);
+          }
+          await putInUnit(LIBRARY_ROOT, dir, [{ path: concatPath, content: concatText }, { path: outputPath, temporary: made }]);
+        });
 
         return {
           content: [{
@@ -1393,14 +1413,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const narrationDir = join(dir, "artifacts", "narration");
         const destPath = join(narrationDir, `${params.sceneId}.wav`);
         const receiptPath = join(narrationDir, `${params.sceneId}.synthesis.json`);
-        const { copyFileSync } = await import("node:fs");
         const sampling = samplingOf(params);
         const clone = CLONE_VOICE.exec(voice);
         if (clone) {
           const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling, signal);
-          mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
-          copyFileSync(c.wav_path, await writePlace(LIBRARY_ROOT, dir, destPath));
-          const wavSha256 = createHash("sha256").update(readFileSync(destPath)).digest("hex");
+          const wav = readFileSync(c.wav_path);
+          const wavSha256 = createHash("sha256").update(wav).digest("hex");
           if (wavSha256 !== c.wav_sha256) throw new Error("the clone's WAV changed between the worker and the workspace");
           const receipt = {
             provider: "qwen-local",
@@ -1421,7 +1439,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             createdAt: c.created_at ?? new Date().toISOString(),
             ...(c.warning ? { warning: c.warning } : {}),
           };
-          writeFileSync(await writePlace(LIBRARY_ROOT, dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
+          await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
           return {
             content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}` }],
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
@@ -1429,9 +1447,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         }
         const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed, signal);
 
-        // Copy audio to the workspace's artifacts/narration/
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
-        copyFileSync(result.audioPath, await writePlace(LIBRARY_ROOT, dir, destPath));
+        // The worker's own file, read once: what goes to the workspace's artifacts/narration/ is what the receipt hashes.
+        const wav = readFileSync(result.audioPath);
         // The receipt: which job, model and speaker made this WAV, beside it (avg-vzb).
         const r = result.result;
         const receipt = {
@@ -1449,11 +1466,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           text: params.text,
           textHash: r.text_hash ?? null,
           wav: `artifacts/narration/${params.sceneId}.wav`,
-          wavSha256: createHash("sha256").update(readFileSync(destPath)).digest("hex"),
+          wavSha256: createHash("sha256").update(wav).digest("hex"),
           durationSeconds: result.durationSec,
           createdAt: r.completed_at ?? r.created_at ?? new Date().toISOString(),
         };
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
+        await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
 
         return {
           content: [{
@@ -1925,6 +1942,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const bar = renderProgressBar(Date.now());
           const render = await renderEpisode(dir, {
             episodeRef,
+            by: runBy(),
             ...(params.profile ? { profile: params.profile } : {}),
             ...(params.label ? { label: params.label } : {}),
             ...(hosts?.length
@@ -2043,7 +2061,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
         // Queued with pva_compose_video, which may rewrite the timeline this shows.
-        const sheet = await withFileMutationQueue(join(dir, "output", "current.json"), async () => makeLayoutSheet(dir, { episodeRef }));
+        const sheet = await withFileMutationQueue(join(dir, "output", "current.json"), async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
         const { report } = sheet;
         const lines = [
           `✅ layout sheet: ${report.frames.length} frames, ${report.sheet.columns}×${report.sheet.rows}, rules ${report.rules.source}`,

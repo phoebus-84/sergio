@@ -159,7 +159,7 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
   it("reserves the profile's price for the text on the episode's ledger, and settles it", async () => {
     budget(10_000_000);
     await speak();
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({
       capability: "speech.synthesize", provider: "elevenlabs", profile: "elevenlabs-speech-synthesis", purpose: "speech line-1",
@@ -200,7 +200,7 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
     const result = await speak();
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("no such voice");
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
   });
 
   it("never switches provider: each one refuses the other's parameters, and the paid one must be named", async () => {
@@ -249,7 +249,7 @@ describe("from an ElevenLabs synthesis to a timed take, with one paid call", () 
     expect(timing.alignment).toMatchObject({ provider: "elevenlabs", model: SPEECH.defaultModel, method: "forced" });
     // One request to ElevenLabs, one reservation: the alignment cost nothing.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 
   it("offers synthesis among the align providers", async () => {

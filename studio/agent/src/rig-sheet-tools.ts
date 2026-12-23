@@ -18,14 +18,15 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { RIG_AXES, RIG_FACINGS, RIG_SHEET_LIMITS, rigSheet, type RigAxis, type RigFacing, type RigClipThrough, type RigSheetReport, type RigStrain, type RigThrough } from "@av/blender/rig-sheet";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, RIG_SHEET_FRAMES, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { guardEpisodePath, writePlace } from "./trust-guards.js";
+import { guardEpisodePath } from "./trust-guards.js";
+import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
 
 export const RIG_SHEET_TOOL = "pva_rig_sheet";
 
@@ -213,16 +214,12 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
             && typeof clip.sheet === "string" && existsSync(join(home, clip.sheet))
             && typeof clip.file === "string" && typeof clip.sha256 === "string" && sha256Of(join(home, clip.file)) === clip.sha256)
           : [];
-        for (const file of readdirSync(home)) {
-          if (earlier.some((clip) => clip.sheet === file)) continue;
-          if (file === `${base}.poses.png` || file === `${base}.sheet.json` || (file.startsWith(clipPrefix) && file.endsWith(".sheet.png"))) rmSync(join(home, file), { force: true });
-        }
         const posesFile = `${base}.poses.png`;
-        copyFileSync(join(outputDir, report.poses.sheet), await writePlace(LIBRARY_ROOT, dir, join(home, posesFile)));
+        const outputs: Output[] = [{ path: join(home, posesFile), temporary: join(outputDir, report.poses.sheet) }];
         const clipFiles: Record<string, string> = {};
         for (const clip of report.clips) {
           const file = `${clipPrefix}${slug(clip.name)}.sheet.png`;
-          copyFileSync(join(outputDir, clip.sheet), await writePlace(LIBRARY_ROOT, dir, join(home, file)));
+          outputs.push({ path: join(home, file), temporary: join(outputDir, clip.sheet) });
           clipFiles[clip.name] = file;
         }
         const kept: RigSheetReport = {
@@ -234,7 +231,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           }),
         };
         const sheetPath = join(home, `${base}.sheet.json`);
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, sheetPath), `${JSON.stringify({
+        const document = {
           version: 1,
           rigFile: basename(rigFull),
           rigSha256,
@@ -244,7 +241,10 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           madeAt: new Date().toISOString(),
           ...kept,
           clips: [...kept.clips, ...earlier],
-        }, null, 2)}\n`);
+        };
+        outputs.push({ path: sheetPath, content: jsonText(document) });
+        const gone = othersNamed(home, clipPrefix, outputs).filter((file) => file.endsWith(".sheet.png") && !earlier.some((clip) => clip.sheet === basename(file)));
+        await putInUnit(LIBRARY_ROOT, dir, outputs, { remove: gone });
 
         const shown = (file: string) => relative(dir, join(home, file));
         const others = {

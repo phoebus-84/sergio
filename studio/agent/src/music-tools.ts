@@ -13,6 +13,7 @@ import type { AudioAnalysis, Inspection } from "@av/strudel";
 import { checkMusic, listMusic, renderMusic, MUSIC_LOUDNESS, MUSIC_OUTPUT_DIRS, MUSIC_PEAK, MusicError, type MusicRequest } from "@studio/episode";
 import type { MusicRenderRecord } from "@studio/contracts/src/music-renders.mjs";
 import { WORKSPACE_PARAMS, guardWorkspacePath, workspaceOf } from "./workspace-target.js";
+import { runBy } from "./run-context.js";
 import { listGeneratedMusic } from "./comfyui-workflows.js";
 
 const fail = (error: unknown) => ({
@@ -197,7 +198,7 @@ export function registerMusicTools(pi: ExtensionAPI): void {
           if (!guard.allowed) throw new Error(`${relative}: ${guard.reason ?? "rejected"}`);
           return guard.resolved!;
         };
-        const { record, recordPath } = await renderMusic(ws.dir, request, { place, ...(signal ? { signal } : {}) });
+        const { record, recordPath } = await renderMusic(ws.dir, request, { place, by: runBy(), ...(signal ? { signal } : {}) });
         const o = record.output;
         const shape = o.loop ? "a seamless loop" : o.durationSeconds > o.bodySeconds ? `${+(o.durationSeconds - o.bodySeconds).toFixed(2)} s of it tail` : "no tail";
         const lines = [

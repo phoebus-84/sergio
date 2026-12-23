@@ -14,7 +14,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { faceSheetCells, makeFace, type MakeFaceReport } from "@av/blender/face-make";
@@ -26,7 +26,8 @@ import { faceTrack, parseFeels, parseLooks, type FaceTrack } from "@av/face";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
-import { writePlace, writePlaceSync } from "./trust-guards.js";
+import { writePlaceSync } from "./trust-guards.js";
+import { jsonText, putInUnit } from "./unit-writes.js";
 
 export const FACE_TIMELINE_TOOL = "pva_face_timeline";
 export const MAKE_FACE_TOOL = "pva_make_face";
@@ -54,7 +55,9 @@ export interface FaceTimelineOptions {
 }
 
 export interface BuiltFaceTimeline {
+  /** Where it goes, inside the episode, and what the file holds: whoever asked puts it there. */
   path: string;
+  text: string;
   /** The timeline as written: a FaceTimeline. */
   timeline: Record<string, unknown> & { duration: number; made: { rules: string } };
   track: FaceTrack;
@@ -67,7 +70,7 @@ export interface BuiltFaceTimeline {
 
 const sha = (bytes: Uint8Array | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-/** A take's face, from its timing: checked against the take's audio, validated, written beside the episode's other faces. */
+/** A take's face, from its timing: checked against the take's audio, validated. Nothing is written. */
 export function buildFaceTimeline(episodeDir: string, takeId: string, options: FaceTimelineOptions = {}): BuiltFaceTimeline {
   if (!TAKE_ID.test(takeId)) throw new Error(`a take's id is letters, digits, dots, dashes and underscores: ${JSON.stringify(takeId)}`);
   const takesPath = join(episodeDir, TAKES_PATH);
@@ -104,13 +107,11 @@ export function buildFaceTimeline(episodeDir: string, takeId: string, options: F
   };
   const invalid = validateFaceTimeline(timeline, { audioHash: take.audio.hash });
   if (invalid.length) throw new Error(`the face made for take "${takeId}" is not valid: ${invalid.slice(0, 3).map((p) => `${p.path} ${p.message}`).join("; ")}`);
-  mkdirSync(join(episodeDir, "artifacts", "face"), { recursive: true });
   const name = options.name ?? takeId;
   if (!TAKE_ID.test(name)) throw new Error(`a face timeline's name is letters, digits, dots, dashes and underscores: ${JSON.stringify(name)}`);
   // Its name could be a link, dangling or not, out of the episode: the place is checked first.
   const path = writePlaceSync(options.libraryRoot ?? episodeDir, episodeDir, join(episodeDir, "artifacts", "face", `${name}.face.json`));
-  writeFileSync(path, JSON.stringify(timeline, null, 2) + "\n");
-  return { path, timeline: timeline as BuiltFaceTimeline["timeline"], track, audio: join(episodeDir, take.audio.path), audioSeconds: seconds, energy: timing.energy };
+  return { path, text: jsonText(timeline), timeline: timeline as BuiltFaceTimeline["timeline"], track, audio: join(episodeDir, take.audio.path), audioSeconds: seconds, energy: timing.energy };
 }
 
 /** What a face's maker noticed, in a few lines. */
@@ -186,6 +187,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         ...(params.fps !== undefined ? { fps: params.fps } : {}), ...(params.offset !== undefined ? { offset: params.offset } : {}),
         ...(params.tail !== undefined ? { tail: params.tail } : {}),
       });
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: built.path, content: built.text }]);
       return {
         content: [{ type: "text" as const, text: describeFace(`artifacts/face/${params.take}.face.json`, built.track, `take ${params.take}`) }],
         details: { path: built.path, timeline: built.timeline },
@@ -241,11 +243,12 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         const root = join(dir, "artifacts", "face");
         const name = freeName(root, params.role ?? basename(rig.rigFull).replace(/\.glb$/i, ""));
         const kept = join(root, name);
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, kept), { recursive: true });
-        for (const file of FACE_FILES) copyFileSync(join(made.outputDir, made.report.face, file), await writePlace(LIBRARY_ROOT, dir, join(kept, file)));
-        copyFileSync(join(made.outputDir, made.report.sheet), await writePlace(LIBRARY_ROOT, dir, join(kept, "sheet.png")));
         const sheet = { ...made.report, rig: rig.rigShown, ...(rig.cast ? { cast: rig.cast } : {}), face: ".", sheet: "sheet.png" };
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(kept, "sheet.json")), JSON.stringify(sheet, null, 2) + "\n");
+        await putInUnit(LIBRARY_ROOT, dir, [
+          ...FACE_FILES.map((file) => ({ path: join(kept, file), temporary: join(made.outputDir, made.report.face, file) })),
+          { path: join(kept, "sheet.png"), temporary: join(made.outputDir, made.report.sheet) },
+          { path: join(kept, "sheet.json"), content: jsonText(sheet) },
+        ]);
         const shown = `artifacts/face/${name}`;
         return {
           content: [{ type: "text" as const, text: [describeFaceSheet(made.report, shown), ...placeLines(where, made.machine)].join("\n") }],

@@ -57,11 +57,10 @@ describe("pva_extend_episode writes only inside the episode", () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  it("refuses a work folder that is a link out", { timeout: 60_000 }, async () => {
+  it("works in no folder of the episode's own: a work folder that is a link out is left alone", { timeout: 60_000 }, async () => {
     symlinkSync(outside, join(dir, "work"), "dir");
-    const made = await extend({ soundtrackOnly: true });
-    expect(made.isError, made.content[0]!.text).toBe(true);
-    expect(made.content[0]!.text).toMatch(/symbolic link/);
+    await extend({ soundtrackOnly: true });
+    expect(readdirSync(dir).filter((name) => name.startsWith("."))).toEqual([]);
     expect(readdirSync(outside)).toEqual([]);
   });
 

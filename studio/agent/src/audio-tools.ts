@@ -12,6 +12,7 @@ import { editAudio, type EditRecipe } from "@studio/episode";
 import { WORKSPACE_PARAMS, guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { COMFYUI_PROVIDER, cleanVoiceWithComfyUi } from "./comfyui-speech.js";
 import { existsSync } from "node:fs";
+import { runBy } from "./run-context.js";
 
 const fail = (error: unknown) => ({
   content: [{ type: "text" as const, text: `❌ ${(error as { code?: string }).code ? `${(error as { code: string }).code}: ` : ""}${error instanceof Error ? error.message : String(error)}` }],
@@ -40,7 +41,7 @@ export function registerAudioTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const ws = workspaceOf(libraryRoot(), params);
-        const { record, recordPath } = await editAudio(ws.dir, params.recipe as EditRecipe);
+        const { record, recordPath } = await editAudio(ws.dir, params.recipe as EditRecipe, { by: runBy() });
         const r = record.report;
         const lines = [
           `${r.concerns.length === 0 ? "✅" : "⚠️"} ${record.output.path}: ${record.output.durationSeconds.toFixed(2)} s, ${db(r.loudness.integrated, "LUFS")}, true peak ${db(r.loudness.truePeak, "dBTP")}` +
@@ -87,6 +88,7 @@ export function registerAudioTools(pi: ExtensionAPI): void {
         if (existsSync(output)) throw new Error(`${out} already exists: name a new file`);
         const made = await cleanVoiceWithComfyUi({
           libraryRoot: root,
+          dir: ws.dir,
           input: { absolutePath: input, relativePath: params.inputPath },
           output: { absolutePath: output, relativePath: out },
           ...(params.start !== undefined ? { start: params.start } : {}),

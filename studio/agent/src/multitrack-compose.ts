@@ -8,9 +8,10 @@
 
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { writePlace } from "./trust-guards.js";
+import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
 export interface AudioCue {
   id: string;
@@ -144,47 +145,47 @@ export async function composeMultitrackVideo(options: {
     .digest("hex")
     .slice(0, 8);
   const renderId = `${label}-${Date.now()}-${digest}`;
-  // Every file it writes is guarded as a file path of the episode (#280).
+  // Every file it writes is guarded as a file path of the episode (#280), and put there at the end (ADR-0088).
   const outputDir = await writePlace(episodeDir, episodeDir, path.join(episodeDir, "output"));
   const outputPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `${renderId}.mp4`));
   const reportPath = path.join(outputDir, `${renderId}.report.json`);
-  await mkdir(outputDir, { recursive: true });
+  return withStaging(episodeDir, async (staging) => {
+    const madePath = path.join(staging, `${renderId}.mp4`);
 
-  const sourceMedia = await probe(videoPath, options.signal);
-  const mixPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `.${renderId}.mix.wav`));
-  const normalizedPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `.${renderId}.normalized.wav`));
-  const mixArgs = ["-y"];
-  if (audioCues.length === 0) {
-    mixArgs.push(
-      "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=48000",
-      "-t", sourceMedia.durationSeconds.toFixed(6),
-    );
-  } else {
-    for (const cue of audioCues) mixArgs.push("-i", path.join(episodeDir, cue.assetPath!));
-    const chains: string[] = [];
-    audioCues.forEach((cue, index) => {
-      const duration = cue.durationFrames / cueSheet.fps;
-      const delayMs = Math.round((cue.startFrame / cueSheet.fps) * 1000);
-      chains.push(`[${index}:a]atrim=0:${duration.toFixed(6)},asetpts=PTS-STARTPTS,volume=${cue.gain.toFixed(4)},adelay=${delayMs}|${delayMs}[a${index}]`);
-    });
-    chains.push(`${audioCues.map((_, index) => `[a${index}]`).join("")}amix=inputs=${audioCues.length}:normalize=0:dropout_transition=0[mix0]`);
-    silenceCues.forEach((cue, index) => {
-      const start = cue.startFrame / cueSheet.fps;
-      const end = (cue.startFrame + cue.durationFrames) / cueSheet.fps;
-      chains.push(`[mix${index}]volume=0:enable=between(t\\,${start.toFixed(6)}\\,${end.toFixed(6)})[mix${index + 1}]`);
-    });
-    const finalMix = `mix${silenceCues.length}`;
-    chains.push(`[${finalMix}]apad[aout]`);
-    mixArgs.push(
-      "-filter_complex", chains.join(";"),
-      "-map", "[aout]",
-      "-t", sourceMedia.durationSeconds.toFixed(6),
-    );
-  }
-  mixArgs.push("-c:a", "pcm_s24le", "-ar", "48000", mixPath);
+    const sourceMedia = await probe(videoPath, options.signal);
+    const mixPath = path.join(staging, "mix.wav");
+    const normalizedPath = path.join(staging, "normalized.wav");
+    const mixArgs = ["-y"];
+    if (audioCues.length === 0) {
+      mixArgs.push(
+        "-f", "lavfi", "-i", "anullsrc=channel_layout=mono:sample_rate=48000",
+        "-t", sourceMedia.durationSeconds.toFixed(6),
+      );
+    } else {
+      for (const cue of audioCues) mixArgs.push("-i", path.join(episodeDir, cue.assetPath!));
+      const chains: string[] = [];
+      audioCues.forEach((cue, index) => {
+        const duration = cue.durationFrames / cueSheet.fps;
+        const delayMs = Math.round((cue.startFrame / cueSheet.fps) * 1000);
+        chains.push(`[${index}:a]atrim=0:${duration.toFixed(6)},asetpts=PTS-STARTPTS,volume=${cue.gain.toFixed(4)},adelay=${delayMs}|${delayMs}[a${index}]`);
+      });
+      chains.push(`${audioCues.map((_, index) => `[a${index}]`).join("")}amix=inputs=${audioCues.length}:normalize=0:dropout_transition=0[mix0]`);
+      silenceCues.forEach((cue, index) => {
+        const start = cue.startFrame / cueSheet.fps;
+        const end = (cue.startFrame + cue.durationFrames) / cueSheet.fps;
+        chains.push(`[mix${index}]volume=0:enable=between(t\\,${start.toFixed(6)}\\,${end.toFixed(6)})[mix${index + 1}]`);
+      });
+      const finalMix = `mix${silenceCues.length}`;
+      chains.push(`[${finalMix}]apad[aout]`);
+      mixArgs.push(
+        "-filter_complex", chains.join(";"),
+        "-map", "[aout]",
+        "-t", sourceMedia.durationSeconds.toFixed(6),
+      );
+    }
+    mixArgs.push("-c:a", "pcm_s24le", "-ar", "48000", mixPath);
 
-  let loudness: LoudnessMeasurement | undefined;
-  try {
+    let loudness: LoudnessMeasurement | undefined;
     await run("ffmpeg", mixArgs, options.signal);
     let finalAudioPath = mixPath;
     let correctionDb = 0;
@@ -212,46 +213,46 @@ export async function composeMultitrackVideo(options: {
       "-ar", "48000",
       "-shortest",
       "-movflags", "+faststart",
-      outputPath,
+      madePath,
     );
     await run("ffmpeg", finalArgs, options.signal);
-  } finally {
-    await Promise.all([rm(mixPath, { force: true }), rm(normalizedPath, { force: true })]);
-  }
 
-  const media = await probe(outputPath, options.signal);
-  const measuredOutput = audioCues.length > 0 ? await measureLoudness(outputPath, options.signal) : undefined;
-  const report = {
-    version: 1,
-    renderId,
-    sourceVideo: path.relative(episodeDir, videoPath),
-    cueSheet,
-    output: {
-      path: path.relative(episodeDir, outputPath),
+    const media = await probe(madePath, options.signal);
+    const measuredOutput = audioCues.length > 0 ? await measureLoudness(madePath, options.signal) : undefined;
+    const report = {
+      version: 1,
+      renderId,
+      sourceVideo: path.relative(episodeDir, videoPath),
+      cueSheet,
+      output: {
+        path: path.relative(episodeDir, outputPath),
+        durationSeconds: media.durationSeconds,
+        fileSize: media.fileSize,
+        videoCodec: "copy",
+        audioCodec: "aac",
+        targetIntegratedLoudnessLufs: -14,
+        maximumTruePeakDb: -1,
+        normalizationTruePeakCeilingDb: -1.2,
+        encodingLimiterCeilingDb: -1.1,
+        measuredIntegratedLoudnessLufs: measuredOutput ? Number(measuredOutput.input_i) : null,
+        measuredTruePeakDb: measuredOutput ? Number(measuredOutput.input_tp) : null,
+      },
+      createdAt: new Date().toISOString(),
+    };
+    await putInUnit(episodeDir, episodeDir, [
+      { path: outputPath, temporary: madePath }, { path: reportPath, content: jsonText(report) },
+      { path: path.join(outputDir, "current.json"), content: jsonText({ renderId, path: `${renderId}.mp4` }) },
+    ]);
+
+    return {
+      renderId,
+      outputPath,
+      reportPath,
       durationSeconds: media.durationSeconds,
       fileSize: media.fileSize,
-      videoCodec: "copy",
-      audioCodec: "aac",
-      targetIntegratedLoudnessLufs: -14,
-      maximumTruePeakDb: -1,
-      normalizationTruePeakCeilingDb: -1.2,
-      encodingLimiterCeilingDb: -1.1,
-      measuredIntegratedLoudnessLufs: measuredOutput ? Number(measuredOutput.input_i) : null,
-      measuredTruePeakDb: measuredOutput ? Number(measuredOutput.input_tp) : null,
-    },
-    createdAt: new Date().toISOString(),
-  };
-  await writeFile(await writePlace(episodeDir, episodeDir, reportPath), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-  await writeFile(await writePlace(episodeDir, episodeDir, path.join(outputDir, "current.json")), `${JSON.stringify({ renderId, path: `${renderId}.mp4` }, null, 2)}\n`, "utf-8");
-
-  return {
-    renderId,
-    outputPath,
-    reportPath,
-    durationSeconds: media.durationSeconds,
-    fileSize: media.fileSize,
-    audioCueCount: audioCues.length,
-  };
+      audioCueCount: audioCues.length,
+    };
+  });
 }
 
 export async function loadSoundCueSheet(filePath: string): Promise<SoundCueSheet> {

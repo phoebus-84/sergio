@@ -219,7 +219,7 @@ describe("pva_rig_model", () => {
   it("reserves the engine's price on the episode's ledger, and settles it", async () => {
     budget(100_000_000);
     await rig();
-    const events = journal();
+    const events = journal().filter((e) => e.type.startsWith("spend-"));
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({ capability: "rig.create", provider: "fal", profile: hyper3dRigging.profileId, purpose: "rig figure-rig" });
     expect((events[0]!.data as { estimate: { micros: number } }).estimate.micros).toBe(toMicros(HYPER3D_RIG.priceUsd));
@@ -322,7 +322,7 @@ describe("pva_rig_model", () => {
     expect(existsSync(models("figure-rig.glb"))).toBe(true);
     expect(provenance()).toMatchObject({ exam: { ok: false, unweighted: 4 } });
     // It was made and paid for: the ledger says so.
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 
   it("says what it could not download, and still keeps the rig", async () => {
@@ -359,7 +359,7 @@ describe("pva_rig_model", () => {
     budget(100_000_000);
     fetchMock.mockImplementationOnce(async () => Response.json({ detail: "no storage" }, { status: 403 }));
     await expect(rig()).rejects.toThrow();
-    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect(journal().filter((e) => e.type.startsWith("spend-")).map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
     expect(mine()).toEqual([]);
   });
 

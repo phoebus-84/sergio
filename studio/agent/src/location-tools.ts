@@ -49,7 +49,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import {
   API_KEY_ENV, ATLAS_TARGET_SIZES, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
   MESH_TEXTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
@@ -64,7 +65,10 @@ import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
-import { guardPath, readCheckedFile, writePlace, writePlaceSync } from "./trust-guards.js";
+import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
+import { runBy } from "./run-context.js";
+import { putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
@@ -243,18 +247,26 @@ function requireRecord(place: SetPlace): LocationSetRecord {
   return record;
 }
 
-const writeRecord = (place: SetPlace, record: LocationSetRecord) => writeFileSync(recordPath(place), json(record));
-
 /**
- * Add one step's result to the set's record as it is on disk now, not as it
- * was when the step began: a step waits for minutes, and another may have
- * written its own result meanwhile.
+ * Put one step's files in the set, and add its result to the set's record as
+ * it is on disk now, not as it was when the step began: a step waits for
+ * minutes, and another may have written its own result meanwhile. The record
+ * is written over the one read, or read again.
  */
-function updateRecord(place: SetPlace, started: LocationSetRecord, change: (record: LocationSetRecord) => void): LocationSetRecord {
-  const record = readRecord(place) ?? started;
-  change(record);
-  writeRecord(place, record);
-  return record;
+async function keepStep(ctx: StepContext, files: readonly Output[], started: LocationSetRecord, change: (record: LocationSetRecord) => void): Promise<void> {
+  const { place, by } = ctx;
+  await putInUnit(place.libraryRoot, place.filmDir, files, { by });
+  for (let tries = 0; ; tries++) {
+    const there = existsSync(recordPath(place)) ? readFileSync(recordPath(place)) : null;
+    const record = there ? JSON.parse(there.toString("utf-8")) as LocationSetRecord : structuredClone(started);
+    change(record);
+    try {
+      await putInUnit(place.libraryRoot, place.filmDir, [{ path: recordPath(place), content: json(record), expected: there ? sha256(there).slice(0, 16) : null }], { by });
+      return;
+    } catch (error) {
+      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || tries === 9) throw error;
+    }
+  }
 }
 const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
 
@@ -297,6 +309,8 @@ interface StepContext {
   film: string;
   place: SetPlace;
   settings: AtlasSettings;
+  /** The run: everything a call keeps, whenever it does, is one step in the history. */
+  by: ChangeBy;
   client: () => AtlasClient;
   signal: AbortSignal | undefined;
   say: (text: string) => void;
@@ -313,6 +327,8 @@ interface Step {
   asked: unknown;
   /** The request's body. What it needs uploaded is uploaded here: free, and before anything is sent. */
   prepare: (client: AtlasClient) => Promise<Record<string, unknown>>;
+  /** Done once Atlas has the job, before its note is written. */
+  accepted?: () => Promise<void>;
 }
 
 const priceText = (price: AtlasEstimate) => price.priced
@@ -406,8 +422,10 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           const done = await ctx.client().run(step.task, request, {
             ...wait,
             idempotencyKey: `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
-            onSubmitted: (operation) => {
+            onSubmitted: async (operation) => {
               accepted = true;
+              await step.accepted?.();
+              // The job's note: the engine's own, gone once the job is collected, so not said in the history (ADR-0088).
               mkdirSync(inFilm(ctx.place, join(ctx.place.dir, "jobs")), { recursive: true });
               writeFileSync(jobPath(ctx.place, step.step), json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
             },
@@ -441,21 +459,19 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
   }
 }
 
-/** Keep how a step was made, beside what it made. */
-function keepProvenance(ctx: StepContext, step: Step, done: StepDone, tool: string): StepRecord {
-  const dir = inFilm(ctx.place, join(ctx.place.dir, "provenance"));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(inFilm(ctx.place, join(dir, `${done.run.operation.id}.json`)), json({
+/** How a step was made, to be kept beside what it made. */
+function provenanceFile(ctx: StepContext, step: Step, done: StepDone, tool: string): { record: StepRecord; file: Output } {
+  const file = { path: inFilm(ctx.place, join(ctx.place.dir, "provenance", `${done.run.operation.id}.json`)), content: json({
     tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability,
     ...provenanceOf(done.run, done.request, step.price),
     ...(done.resumed ? { resumed: true } : {}),
     licence: licenceOf(ctx.settings),
-  }));
-  return {
+  }) };
+  return { file, record: {
     operationId: done.run.operation.id, at: new Date().toISOString(),
     costUsd: step.price.priced ? step.price.usd : null,
     costBasis: step.price.priced ? `estimate (${step.price.basis})` : "unknown",
-  };
+  } };
 }
 
 const costText = (record: StepRecord) => record.costUsd === null ? "cost not known: see the account's Usage page" : `~${usd(record.costUsd)} (${record.costBasis})`;
@@ -561,17 +577,16 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     let client: AtlasClient | undefined;
     const env = deps.client ? {} : await atlasEnv();
     return {
-      libraryRoot: LIBRARY_ROOT, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), signal, say,
+      libraryRoot: LIBRARY_ROOT, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
       client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent, env })),
     };
   }
 
-  /** A file a result named, onto disk, read through its asset. A picture's extension is what its bytes say it is. */
-  async function keep(ctx: StepContext, asset: TaskAsset, directory: string, stem: string, extension: string): Promise<FileRecord> {
+  /** A file a result named, read through its asset, added to those the step will keep. A picture's extension is what its bytes say it is. */
+  async function fetchFile(ctx: StepContext, files: Output[], asset: TaskAsset, directory: string, stem: string, extension: string): Promise<FileRecord> {
     const bytes = await ctx.client().download({ ...(asset.assetId ? { assetId: asset.assetId } : {}), ...(asset.url ? { url: asset.url } : {}) }, ctx.signal);
     const named = pictureExtension(bytes) ?? extension;
-    mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, directory), { recursive: true });
-    writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(directory, `${stem}${named}`)), bytes);
+    files.push({ path: join(directory, `${stem}${named}`), content: bytes });
     return { file: `${stem}${named}`, sha256: sha256(bytes), bytes: bytes.byteLength };
   }
 
@@ -639,11 +654,13 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         step: "pose", task: "images2PosedRGBD", capability: "world.reconstruct", purpose: `location ${params.location}, set ${params.set}: pose ${pictures.length} picture${pictures.length === 1 ? "" : "s"}`,
         price: estimate("images2PosedRGBD", {}, ctx.settings.credits),
         asked: { pictures: pictures.map((picture) => picture.sha256), size, refinePoses: params.refinePoses ?? false },
+        // The set begins once Atlas has its job, so a job taken up later finds what it was for, and a call that sent nothing leaves nothing.
+        accepted: async () => {
+          await putInUnit(ctx.libraryRoot, ctx.place.filmDir, [
+            { path: recordPath(ctx.place), content: json(record) }, { path: join(ctx.place.dir, "licence.json"), content: json(licenceOf(ctx.settings)) },
+          ], { by: ctx.by });
+        },
         prepare: async (client) => {
-          // The set begins here: once the step is reserved, and before anything is sent, so a job taken up later finds what it was for.
-          mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, ctx.place.dir), { recursive: true });
-          writeRecord(ctx.place, record);
-          writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "licence.json")), json(licenceOf(ctx.settings)));
           const assets = [];
           for (const [index, picture] of pictures.entries()) {
             ctx.say(`Uploading ${picture.file} (${index + 1}/${pictures.length})…`);
@@ -656,20 +673,21 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const done = await paidStep(ctx, step);
       const frames = readPosedFrames(done.run.operation.response);
       framesFor(frames, "what Atlas returned");
-      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "posed.json")), json({ operationId: done.run.operation.id, frames }));
+      const files: Output[] = [{ path: join(ctx.place.dir, "posed.json"), content: json({ operationId: done.run.operation.id, frames }) }];
       // The depth and confidence maps: kept, so the set does not live only in the project at World Labs.
       const kept: string[] = [];
       for (const [index, frame] of frames.entries()) {
         const number = String(index + 1).padStart(3, "0");
         const depth = frame.depth as { depthAsset?: TaskAsset; confidenceAsset?: TaskAsset | null };
         try {
-          if (depth.depthAsset) kept.push(`posed/${(await keep(ctx, depth.depthAsset, join(ctx.place.dir, "posed"), `depth-${number}`, ".exr")).file}`);
-          if (depth.confidenceAsset) kept.push(`posed/${(await keep(ctx, depth.confidenceAsset, join(ctx.place.dir, "posed"), `confidence-${number}`, ".png")).file}`);
+          if (depth.depthAsset) kept.push(`posed/${(await fetchFile(ctx, files, depth.depthAsset, join(ctx.place.dir, "posed"), `depth-${number}`, ".exr")).file}`);
+          if (depth.confidenceAsset) kept.push(`posed/${(await fetchFile(ctx, files, depth.confidenceAsset, join(ctx.place.dir, "posed"), `confidence-${number}`, ".png")).file}`);
         } catch { /* a depth map that cannot be fetched now is still in the project: the frames name it by id */ }
       }
       const accepted = done.run.operation.response?.["poseRefinementAccepted"];
-      const posed = { ...keepProvenance(ctx, step, done, LOCATION_SET_TOOL), frames: frames.length, kept, ...(typeof accepted === "boolean" ? { poseRefinementAccepted: accepted } : {}) };
-      updateRecord(ctx.place, record, (now) => { now.posed = posed; });
+      const made = provenanceFile(ctx, step, done, LOCATION_SET_TOOL);
+      const posed = { ...made.record, frames: frames.length, kept, ...(typeof accepted === "boolean" ? { poseRefinementAccepted: accepted } : {}) };
+      await keepStep(ctx, [...files, made.file], record, (now) => { now.posed = posed; });
       done.collected();
 
       return {
@@ -806,29 +824,35 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       if (returnDepth && !withDepth) notes.push("depth was asked for and not every view came back with it: these views cannot join a splat");
       const viewsDir = join(ctx.place.dir, "views", params.viewsId);
       const stills: FileRecord[] = [];
-      for (const [index, frame] of generated.entries()) stills.push(await keep(ctx, frame.imageAsset, viewsDir, String(index + 1).padStart(6, "0"), ".jpg"));
+      const files: Output[] = [];
+      for (const [index, frame] of generated.entries()) stills.push(await fetchFile(ctx, files, frame.imageAsset, viewsDir, String(index + 1).padStart(6, "0"), ".jpg"));
       const promptUsed = done.run.operation.response?.["promptUsed"];
-      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(viewsDir, "views.json")), json({
+      files.push({ path: join(viewsDir, "views.json"), content: json({
         viewsId: params.viewsId, operationId: done.run.operation.id, path: kind, described, width, height, depth: withDepth,
         ...(typeof promptUsed === "string" ? { promptUsed } : {}),
         cameras: targets.map(wireCamera), stills,
         // As Atlas returned them, cameras and depth with them: what a splat is made from when these views join it.
         frames: generated,
-      }));
+      }) });
 
+      const made = provenanceFile(ctx, step, done, LOCATION_VIEWS_TOOL);
+      const kept = made.record;
       let plate: string | undefined;
-      const extension = extname(stills[0]!.file);
-      if (params.plate) {
-        if (stills.some((still) => extname(still.file) !== extension)) notes.push("the stills are not all of one kind of file: no plate was joined");
-        else {
-          await joinPlate(viewsDir, extension, params.fps ?? 24, signal);
-          plate = "plate.mp4";
+      await withStaging(ctx.place.filmDir, async (staging) => {
+        const extension = extname(stills[0]!.file);
+        if (params.plate) {
+          if (stills.some((still) => extname(still.file) !== extension)) notes.push("the stills are not all of one kind of file: no plate was joined");
+          else {
+            for (const file of files.slice(0, stills.length)) await writeFile(join(staging, basename(file.path)), file.content!);
+            await joinPlate(staging, extension, params.fps ?? 24, signal);
+            plate = "plate.mp4";
+            files.push({ path: join(viewsDir, plate), temporary: join(staging, plate) });
+          }
         }
-      }
-      const kept = keepProvenance(ctx, step, done, LOCATION_VIEWS_TOOL);
-      updateRecord(ctx.place, record, (now) => {
-        now.views[params.viewsId] = { ...kept, dir: `views/${params.viewsId}`, frames: stills.length, width, height, path: described, depth: withDepth, ...(plate ? { plate } : {}) };
-        if (!now.prompt && typeof promptUsed === "string" && promptUsed) now.prompt = promptUsed;
+        await keepStep(ctx, [...files, made.file], record, (now) => {
+          now.views[params.viewsId] = { ...kept, dir: `views/${params.viewsId}`, frames: stills.length, width, height, path: described, depth: withDepth, ...(plate ? { plate } : {}) };
+          if (!now.prompt && typeof promptUsed === "string" && promptUsed) now.prompt = promptUsed;
+        });
       });
       done.collected();
 
@@ -905,9 +929,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const done = await paidStep(ctx, step);
       const splat = readSplat(done.run.operation.response);
       if (splat.quality !== quality) throw new Error(`a ${quality} splat was asked for and Atlas operation ${done.run.operation.id} returned a ${splat.quality} one: it is not kept as what it is not. Read ${ctx.place.shown}/provenance/, and call this tool again to collect it once that is understood`);
-      const file = await keep(ctx, splat.asset, ctx.place.dir, quality, ".spz");
-      const kept = keepProvenance(ctx, step, done, LOCATION_SPLAT_TOOL);
-      updateRecord(ctx.place, record, (now) => {
+      const files: Output[] = [];
+      const file = await fetchFile(ctx, files, splat.asset, ctx.place.dir, quality, ".spz");
+      const { record: kept, file: provenance } = provenanceFile(ctx, step, done, LOCATION_SPLAT_TOOL);
+      await keepStep(ctx, [...files, provenance], record, (now) => {
         now.splats[quality] = { ...kept, ...file, assetId: splat.asset.assetId ?? null, frames: frames.length, splats: splat.splats, withViews, ...(quality === "refined" ? { approvedBy: params.approvedBy!.trim() } : {}) };
       });
       done.collected();
@@ -980,13 +1005,12 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const bytes = await ctx.client().download({ ...(mesh.assetId ? { assetId: mesh.assetId } : {}), ...(mesh.url ? { url: mesh.url } : {}) }, signal);
       const holds = summarizeModel(bytes);
       if (holds.format !== "glb") throw new Error(`what Atlas returned for ${done.run.operation.id} is not a binary glTF: it was paid for and is not kept as a set's mesh; read ${ctx.place.shown}/provenance/`);
-      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, `${meshId}.glb`)), bytes);
       const posedAt = existsSync(join(ctx.place.dir, "posed.json"))
         ? readFrames<PosedResult>(ctx.place, "posed.json").map((frame) => frame.camera?.extrinsics?.position ?? [])
         : [];
       const place = measurePlace(bytes, posedAt);
-      const kept = keepProvenance(ctx, step, done, LOCATION_MESH_TOOL);
-      updateRecord(ctx.place, record, (now) => {
+      const { record: kept, file: provenance } = provenanceFile(ctx, step, done, LOCATION_MESH_TOOL);
+      await keepStep(ctx, [{ path: join(ctx.place.dir, `${meshId}.glb`), content: bytes }, provenance], record, (now) => {
         now.meshes[meshId] = {
           ...kept, file: `${meshId}.glb`, sha256: sha256(bytes), bytes: bytes.byteLength, from, assetId: mesh.assetId ?? null, holds, place,
           ...(params.texture ? { texture: params.texture } : {}), ...(params.targetFaces !== undefined ? { targetFaces: params.targetFaces } : {}),

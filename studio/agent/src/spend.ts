@@ -28,7 +28,7 @@ import {
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 
-import { runActor } from "./run-context.js";
+import { runActor, runStep } from "./run-context.js";
 
 export type { SpendCall };
 
@@ -127,7 +127,7 @@ export async function paidCall<T>(
   const { envelope, ledgerDir: dir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
   const { estimate, priced, profile, note } = call.estimate ?? falEstimate(call.model);
   return withSpend(dir, {
-    episode: ref, actor: runActor(),
+    episode: ref, actor: runActor(), correlationId: runStep(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
     estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
   }, perform, {
@@ -161,7 +161,7 @@ export async function includedCall<T>(
   let reached = false;
   try {
     return await withSpend(ledgerDir, {
-      episode: ref, actor: runActor(),
+      episode: ref, actor: runActor(), correlationId: runStep(),
       capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
       // No envelope: there is no price to hold against a limit.
       estimate: nothing, priced: true, envelope: null,
@@ -201,6 +201,6 @@ export async function settleLeftOpen(
 ): Promise<boolean> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
+  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), correlationId: runStep(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
 }

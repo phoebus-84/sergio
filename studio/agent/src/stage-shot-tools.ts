@@ -25,7 +25,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type ShotCamera } from "@av/blender/rig-shot";
@@ -37,12 +37,13 @@ import {
 import { channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
-import { guardEpisodePath, guardPath, writePlace } from "./trust-guards.js";
+import { guardEpisodePath, guardPath } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { stageShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
 import { restFrame } from "@av/face";
+import { jsonText, putInUnit, type Output } from "./unit-writes.js";
 
 export const STAGE_SHOT_TOOL = "pva_stage_shot";
 
@@ -414,9 +415,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-        copyFileSync(mediaPath, await writePlace(LIBRARY_ROOT, dir, videoFull));
-        const bytes = readFileSync(videoFull);
+        const bytes = readFileSync(mediaPath);
+        const outputs: Output[] = [{ path: videoFull, temporary: mediaPath }];
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // Every line on one track as long as the shot, at the moment its act began; each mouth measured against its voice.
         const said = lines.map((entry) => {
@@ -427,7 +427,11 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           return { ...entry, from, sync };
         });
         const speech = said.length ? `${params.shotId}.speech.wav` : null;
-        if (speech) await speechTrack(said.map((entry) => ({ audio: entry.line.built.audio, at: entry.from })), report.seconds, join(videoDir, speech), signal);
+        if (speech) {
+          await speechTrack(said.map((entry) => ({ audio: entry.line.built.audio, at: entry.from })), report.seconds, join(work, "speech.wav"), signal);
+          outputs.push({ path: join(videoDir, speech), temporary: join(work, "speech.wav") });
+        }
+        outputs.push(...said.map((entry) => ({ path: entry.line.built.path, content: entry.line.built.text })));
         const faceLines = [
           ...(speech ? [`   its sound: assets/video/${speech} — ${said.map((entry) => `"${entry.line.take}" at ${entry.from} s`).join(", ")}; as long as the shot: lay it with the clip`] : []),
           ...said.flatMap((entry) => [
@@ -436,7 +440,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           ]),
           ...report.players.filter((one) => one.face && Math.abs(one.face.head.yaw) >= 5).map((one) => `   ${one.name} turned its head ${Math.round(Math.abs(one.face!.head.yaw))}° to look`),
         ];
-        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify({
+        const provenance = {
           version: 1, tool: STAGE_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           // Who played and from which files, as they were asked for; the report below says what each did.
           staged: kept,
@@ -446,7 +450,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           // The machine Blender ran on, when not this one.
           ...(machine ? { machine } : {}),
           madeAt: new Date().toISOString(),
-        }, null, 2)}\n`);
+        };
+        await putInUnit(LIBRARY_ROOT, dir, [...outputs, { path: provenancePath, content: jsonText(provenance) }]);
         return {
           content: [{ type: "text" as const, text: [...describeStageShot(report, staged, `assets/video/${params.shotId}.mp4`, bytes.length / 1024 / 1024, setShown ?? null), ...faceLines, ...placeLines(where, machine)].join("\n") }],
           details: { outputPath: videoFull, provenancePath, report } as unknown as Record<string, unknown>,

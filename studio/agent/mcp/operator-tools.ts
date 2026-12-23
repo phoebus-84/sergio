@@ -148,6 +148,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_music: { kind: "read", readOnly: true, why: "the pieces of music and their renders" },
   pva_stock_clips: { kind: "read", readOnly: true, why: "the motions a new rig can carry" },
   pva_analyze_audio: { kind: "read", readOnly: true, why: "a sound's loudness and silences, before an edit" },
+  pva_kept_versions: { kind: "read", readOnly: true, why: "what the earlier versions of the unit's files take, before a person frees any" },
 });
 
 /**
@@ -163,6 +164,27 @@ export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_stitch_video_clips: "blocks the gateway while it works: FFmpeg is waited for with no bound, and no route answers and no stop arrives until it ends",
   pva_render_graphics: "blocks the gateway while it works: FFmpeg is waited for with no bound",
   pva_synthesize_sound: "blocks the gateway while it works: the sound is computed in one go, 14 s for three minutes of `shimmer`",
+});
+
+/**
+ * Tools of the list that write in the unit without the one function that
+ * keeps, places and journals a file (ADR-0088), each with why: what they
+ * replace is not kept, and the history does not say it. Every other tool of
+ * the list that writes puts what it makes in place through it, and
+ * tests/kept-outputs.test.ts runs each and holds the unit's folder to the
+ * journal: a tool that starts to write otherwise fails there, until it is
+ * mended or written here.
+ */
+export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freeze({
+  pva_fetch_media: "the archive's file and its licence record are published by @studio/episode under a name nothing has, and a record already there is refreshed in place",
+  pva_reuse_local_media: "publishes a copy and its record under a name nothing has (@studio/episode), as pva_fetch_media does",
+  pva_derive_media: "publishes the derived file and its record under a name nothing has (publishMedia), as pva_fetch_media does",
+  pva_mapillary: "publishes a photograph or a move as pva_fetch_media does, and writes the list of what it found over the last one",
+  pva_poly_haven: "@av/blender downloads into a new folder of the unit itself, never over a file",
+  pva_create_source: "makes a channel's source, which is no unit and has no journal",
+  pva_ingest_footage: "footage is links or copies of a camera's files, gigabytes at a time, with a catalog of its own that says what came in and when",
+  pva_footage: "writes a clip's note in the footage's catalog, whose lock and format are @studio/film's",
+  pva_inspect_media: "writes a contact sheet of a file, a view made again whenever it is asked for",
 });
 
 export interface OperatorTool {

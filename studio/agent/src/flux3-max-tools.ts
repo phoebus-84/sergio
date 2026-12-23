@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash, randomInt } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
@@ -18,6 +18,8 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { putInUnit } from "./unit-writes.js";
+import { FilesBusyError, withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 
 export const FLUX3_MAX_TEXT_PROFILE_ID = "blackforestlabs/flux-3-max/text-to-video@v1";
 export const FLUX3_MAX_IMAGE_PROFILE_ID = "blackforestlabs/flux-3-max/image-to-video@v1";
@@ -142,17 +144,14 @@ export async function generateFlux3MaxVideo(
   };
   const requestHash = createHash("sha256").update(JSON.stringify(parameters)).digest("hex").slice(0, 20);
 
-  // The name is taken before anything is spent: a second call with the same
-  // name, at the same moment, is refused here instead of overwriting this one.
-  mkdirSync(await writePlace(libraryRoot, dir, videoDir), { recursive: true });
-  try {
-    closeSync(openSync(outputPath, "wx"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw taken();
-    throw error;
-  }
-  let written = false;
-  try {
+  // The name is held before anything is spent: a second call with the same
+  // name, at the same moment and in any process, is refused here. Nothing is
+  // written at it until the clip is whole (ADR-0088).
+  await writePlace(libraryRoot, dir, videoDir);
+  let holding = false;
+  const make = async () => {
+    holding = true;
+    if (existsSync(outputPath) || existsSync(provenancePath)) throw taken();
     onUpdate?.(`Submitting ${params.name} to FLUX 3 Max (720p, ${params.durationSeconds}s, estimated $${estimatedCost.toFixed(4)})…`, {
       name: params.name,
       profileId: profile.profileId,
@@ -210,8 +209,6 @@ export async function generateFlux3MaxVideo(
     const download = await fetch(output.url, { signal });
     if (!download.ok) throw new Error(`Failed to download FLUX 3 Max output: HTTP ${download.status}`);
     const data = Buffer.from(await download.arrayBuffer());
-    writeFileSync(await writePlace(libraryRoot, dir, outputPath), data);
-    written = true;
 
     const provenance = {
       version: 1,
@@ -241,14 +238,13 @@ export async function generateFlux3MaxVideo(
       outputSha256: createHash("sha256").update(data).digest("hex"),
       completedAt: result.completedAt.toISOString(),
     };
-    writeFileSync(await writePlace(libraryRoot, dir, provenancePath), JSON.stringify(provenance, null, 2), { flag: "wx" });
+    await putInUnit(libraryRoot, dir, [{ path: outputPath, content: data, expected: null }, { path: provenancePath, content: JSON.stringify(provenance, null, 2), expected: null }]);
     return { outputPath, provenancePath, costUsd: result.cost?.amount ?? estimatedCost, seed, size: data.length };
-  } finally {
-    // No clip was written: the name is free again.
-    if (!written) {
-      try { unlinkSync(outputPath); } catch { /* already gone */ }
-    }
-  }
+  };
+  // Not the clip's own lock, which putting it in place takes.
+  return withLibraryLocks(libraryRoot, [`${outputPath}#name`], make, { waitMs: 0 }).catch((error: unknown) => {
+    throw error instanceof FilesBusyError && !holding ? taken() : error;
+  });
 }
 
 export function registerFlux3MaxTools(pi: ExtensionAPI): void {

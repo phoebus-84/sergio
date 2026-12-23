@@ -28,5 +28,12 @@ paths:
   tool takes what it reserves from the function named there, never from a
   second copy of the price (ADR-0086). A fal model's price is the rule in its
   profile, read by `priceOf` alone (ADR-0089). An integration's tool says its `price`.
+- A tool never writes a file at its final name in a unit. What it makes, and
+  the records beside it, go in at the end of the call, all at once, by
+  `putInUnit` (`src/unit-writes.ts`); what a program writes itself is made in
+  `withStaging`'s folder. In `@studio/episode` and `@studio/film` it is
+  `placeOutputs`, handed who asked (`by: runBy()`). A tool on `OPERATOR_TOOLS`
+  needs its case in `tests/kept-outputs.test.ts`, or its reason in
+  `WRITES_UNJOURNALED` (ADR-0088).
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.
