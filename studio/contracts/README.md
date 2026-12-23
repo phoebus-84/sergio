@@ -191,8 +191,10 @@ closed, so a reader at 0.20.0 refuses the answer.
 
 **0.22.0** (ADR-0095) adds research: a source's record, a reference picture's, what a
 text cites, and the answers a client reads of them (`research.schema.json`;
-[below](#research)). It only adds: no journal line, no event and no answer there was
-is changed.
+[below](#research)). A picture's record says of each picture it was drawn after which
+reference it is, when it is one kept as `reference-only` (`references[].reference` of
+`image-provenance.schema.json`): new in a closed schema, so a reader at 0.21.0 refuses
+the record of a picture guided by one. Nothing else that was there is changed.
 
 ## A signed address of a library file
 

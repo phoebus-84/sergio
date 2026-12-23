@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
@@ -223,6 +224,25 @@ describe("a picture says what made it", () => {
     });
     expect(made).not.toHaveProperty("aspectRatio");
     expect(made).not.toHaveProperty("seed");
+  });
+
+  it("a picture guided by a reference-only one says which, by its id; one of no record says nothing", async () => {
+    const still = Buffer.concat([PNG, Buffer.from("a frame")]);
+    mkdirSync(join(dir, "references"), { recursive: true });
+    mkdirSync(join(dir, "assets", "images"), { recursive: true });
+    writeFileSync(join(dir, "references", "ferry.png"), still);
+    writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
+    writeFileSync(join(dir, referenceRecordPath("ferry")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "human",
+      file: { path: "references/ferry.png", hash: `sha256:${sha(still)}`, bytes: still.length, mime: "image/png", width: 1, height: 1 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    }));
+    await draw({ provider: "openai-codex", referenceImagePaths: ["references/ferry.png", "assets/images/hero.png"] });
+    expect(validateImageProvenance(record())).toEqual([]);
+    expect(record().references).toEqual([
+      { path: "references/ferry.png", sha256: sha(still), reference: { id: "ferry", use: "reference-only" } }, { path: "assets/images/hero.png", sha256: sha(PNG) },
+    ]);
+    expect(record().again.referenceImagePaths).toEqual(["references/ferry.png", "assets/images/hero.png"]);
   });
 
   it("a picture scaled to a size is described with the one it was made from", async () => {

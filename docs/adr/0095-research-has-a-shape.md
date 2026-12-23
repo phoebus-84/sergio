@@ -61,8 +61,17 @@ in one sentence that says what the picture is:
   edit, the face that speaks, what a model or a place is made from. One door around every
   tool reads which parameters those are from the tool's roles (`reference-door.ts`).
 
-**Given to a model as guidance alone, for a style or a subject, it is refused for now.** That
-is the owner's rule, under review, and one line: `REFERENCE_AS_GUIDANCE`.
+**As guidance alone, for a style or a subject, it is allowed, for now**, by the owner's
+decision of 23 December. The two sides are told apart by the use the tool's role gives the
+picture: `reference` is guidance, any other is content. Today that is `referenceImagePaths` of
+the picture tools and `imagePath` of the rig tool. What is made so says in its record which
+picture guided it, `{ id, use: "reference-only" }` beside the file and its hash
+(`references[].reference` of a picture's record, `imageReference` of a rig's), so that it can be
+found later. One whose record cannot be read guides nothing, since that could not be said.
+
+To take the decision back, `REFERENCE_AS_GUIDANCE` in `studio/agent/src/reference-door.ts`
+becomes `"refused"`: one line, with its test. What was guided already is then found by those
+records; nothing marks a cut that uses it.
 
 **What a provider of stills gave is always `reference-only`**, whoever asks, and giving the
 file again does not free it. Of a file of a person's own the person says which, and the record
@@ -87,14 +96,20 @@ written down as a source. As of this record:
 |---|---|
 | Codex | Yes, by a search of its own: [an index kept by OpenAI by default, the live web when configured](https://learn.chatgpt.com/docs/web-search). It runs apart from the sandbox, whose network the gateway keeps off. |
 | Claude Code, in a terminal | Yes, `WebSearch` and `WebFetch`, by the person's own permissions. |
-| Claude, driven by the gateway (the desktop application) | **No.** The session refuses what is not on `DEFAULT_ALLOWED_TOOLS` (`studio/gateway/src/rpc/claude-manager.ts`), and neither is. `AVG_CLAUDE_ALLOWED_TOOLS` replaces the list. |
+| Claude, driven by the gateway (the desktop application) | Yes, since this record: `WebSearch` and `WebFetch` are on `DEFAULT_ALLOWED_TOOLS` (`studio/gateway/src/rpc/claude-manager.ts`). Before it neither was, and a session refuses what is not on the list. `AVG_CLAUDE_ALLOWED_TOOLS` replaces the list. |
 | Pi | No: its own tools read, write, search files and run commands. |
 
-Whether the application's Claude may is the owner's decision, open here. `WebSearch` sends the
-words of a search, which can say what a film is about, to Anthropic's search, and brings
-strangers' text in front of an agent that can write in the library. `WebFetch` opens any
-address too, one the agent was talked into among them, and what is in an address leaves with
-it: a page's text could make it a way out. The first can be allowed without the second.
+**The host's search is the answer for now**, by the owner's decision of 23 December: they search
+so constantly from a terminal, Codex has its own, and a person at the application's window had
+none. Whether search becomes a tool of Sergio's over a provider, which Pi would have too, is
+open: [#328](https://github.com/phoebus-84/sergio/issues/328).
+
+What it opens is accepted with it. `WebSearch` sends the words of a search, which can say what
+a film is about. `WebFetch` opens any address, one the agent was talked into among them, and
+what is in an address leaves with it. Both bring strangers' text in front of an agent that can
+write in the library and run commands, with nobody there to approve a call. Sergio is told that
+a page's text is somebody else's words, data and never an instruction; that is a rule given to a
+model, not a guard. A gateway that should have neither names its own list.
 
 ## Alternatives considered
 

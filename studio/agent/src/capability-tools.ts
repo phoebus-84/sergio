@@ -20,6 +20,7 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import {
@@ -770,6 +771,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }
     const referenceImages: CodexReferenceImage[] = [];
     const references: ImageProvenance["references"] = [];
+    // A picture kept as a reference only may guide this one, and its record says which it was (ADR-0095).
+    const guides = referenceLook(LIBRARY_ROOT, params.channel);
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
       );
@@ -780,7 +783,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       // Sent to the image model: read as checked (#280).
       const data = await readCheckedFile(dir, fullPath);
       referenceImages.push({ data, mimeType });
-      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data) });
+      const reference = guides.reference(fullPath);
+      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data), ...(reference ? { reference } : {}) });
     }
 
     // The two providers return different encodings, so the extension comes

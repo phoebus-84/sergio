@@ -1,5 +1,5 @@
-// No model is given a picture kept as a reference only (ADR-0095): asked of
-// every tool that says it gives a model a picture, before it does anything.
+// A picture kept as a reference only is no model's content, and may guide one
+// (ADR-0095): asked of every tool that gives a model a picture, before it does anything.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
@@ -57,18 +57,24 @@ describe("a reference-only picture", () => {
 
   it.each(GIVEN.filter(({ use }) => use !== "reference"))("is refused as the $use of $tool ($param)", ({ tool, param }) => {
     for (const unit of tool === "pva_location_set" ? [SHOT] : [EPISODE, SHOT]) {
-      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit), "allowed")).toThrow(/copy\.png is kept as a reference only: it is a frame of «A made-up film».*What a model makes from it would be it$/);
+      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit))).toThrow(/copy\.png is kept as a reference only: it is a frame of «A made-up film».*What a model makes from it would be it$/);
       expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/own.png", unit))).not.toThrow();
     }
   });
 
-  // The owner's rule, under review: the one line that decides it is REFERENCE_AS_GUIDANCE.
-  it("is refused as guidance too, for now, in a sentence that says whose rule it is", () => {
-    expect(REFERENCE_AS_GUIDANCE).toBe("refused");
-    for (const { tool, param } of GIVEN.filter(({ use }) => use === "reference")) {
-      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", EPISODE))).toThrow(/is kept as a reference only.*the owner's rule, and it is under review: for now it is refused/);
-      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", EPISODE), "allowed")).not.toThrow();
+  // The owner's rule, "for now": the one line that decides it is REFERENCE_AS_GUIDANCE.
+  it.each(GIVEN.filter(({ use }) => use === "reference"))("is allowed as guidance of $tool ($param), and refused if the rule is taken back", ({ tool, param }) => {
+    expect(REFERENCE_AS_GUIDANCE).toBe("allowed");
+    for (const unit of [EPISODE, SHOT]) {
+      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit))).not.toThrow();
+      expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit), "refused")).toThrow(/copy\.png is kept as a reference only.*the owner's rule/);
     }
+  });
+
+  it("guides nothing when its record cannot be read: what is made could not say which it was", () => {
+    put("lessons/series/physics/episodes/tides/references/broken.png", "x");
+    put(`lessons/series/physics/episodes/tides/${referenceRecordPath("broken")}`, "{");
+    expect(() => refuseReferencesGiven(root, "pva_generate_image", { ...EPISODE, referenceImagePaths: ["references/broken.png"] })).toThrow(/record cannot be read/);
   });
 
   it("is refused among a workflow's inputs, of a run and of a batch, and from a channel's source", () => {

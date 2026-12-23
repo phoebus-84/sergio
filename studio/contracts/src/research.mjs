@@ -437,21 +437,29 @@ export function referenceLook(root, project) {
     }
     const { named, broken } = besideOf(dirname(real));
     const record = named.get(basename(real));
-    if (record?.use === "reference-only") return describeReference(record);
-    if (!record && broken.has(stemOf(basename(real)))) return "a picture whose record cannot be read";
+    if (record?.use === "reference-only") return { what: describeReference(record), id: record.id };
+    if (!record && broken.has(stemOf(basename(real)))) return { what: "a picture whose record cannot be read" };
     if (!bySize) load();
     const alike = bySize.get(size);
     if (!alike) return null;
     const hash = `sha256:${createHash("sha256").update(readFileSync(real)).digest("hex")}`;
     const same = alike.find((one) => one.file.hash === hash);
-    return same ? describeReference(same) : null;
+    return same ? { what: describeReference(same), id: same.id } : null;
+  };
+  const found = (file) => {
+    if (!files.has(file)) files.set(file, look(file));
+    return files.get(file);
   };
   return {
+    /** Which reference-only picture a file is, for a record of what it guided; null when it is none, or its record cannot be read. */
+    reference(file) {
+      const one = found(file);
+      return one?.id ? { id: one.id, use: "reference-only" } : null;
+    },
     /** Why a file is not to be used, in a sentence that names it `named`; null when nothing says so. */
     refusal(file, named = basename(file)) {
-      if (!files.has(file)) files.set(file, look(file));
-      const what = files.get(file);
-      return what === null ? null : `${named} is kept as a reference only: it is ${what}. It is there to be looked at, and never becomes part of a production`;
+      const one = found(file);
+      return one === null ? null : `${named} is kept as a reference only: it is ${one.what}. It is there to be looked at, and never becomes part of a production`;
     },
   };
 }

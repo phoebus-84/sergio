@@ -48,6 +48,8 @@ export declare function describeReference(record: ReferencePicture): string;
 export interface ReferenceLook {
   /** Why a file is not to be used, in a sentence that names it; null when nothing says so, or it is not there. */
   refusal(file: string, named?: string): string | null;
+  /** Which reference-only picture a file is, for the record of what it guided; null when it is none, or its record cannot be read. */
+  reference(file: string): { id: string; use: "reference-only" } | null;
 }
 export declare function referenceLook(root: string, project: string | undefined): ReferenceLook;
 /** The library and the channel or film a folder of work is in; null when it is in none. */

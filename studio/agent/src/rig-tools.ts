@@ -41,6 +41,7 @@ import {
   requirePrice,
   type EndpointProfile,
 } from "@av/fal-media";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
@@ -276,12 +277,14 @@ export function registerRigTools(pi: ExtensionAPI): void {
       }
 
       let imageFull: string | null = null;
+      let imageReference: { id: string; use: "reference-only" } | null = null;
       if (params.imagePath !== undefined) {
         const imageGuard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!imageGuard.allowed) throw new Error(imageGuard.reason ?? `Image path rejected: ${params.imagePath}`);
         imageFull = imageGuard.resolved!;
         if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${params.imagePath}`);
         if (!IMAGE_TYPES[extname(imageFull).toLowerCase()]) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
+        imageReference = referenceLook(LIBRARY_ROOT, params.channel).reference(imageFull);
       }
 
       const config = await resolveConfig();
@@ -419,6 +422,8 @@ export function registerRigTools(pi: ExtensionAPI): void {
         modelSha256,
         ...(rewritten ? { sent: "the FBX written again as a .glb, in Blender" } : {}),
         ...(params.imagePath !== undefined ? { imagePath: params.imagePath } : {}),
+        // Which reference-only picture guided it, when that is what the picture is (ADR-0095).
+        ...(imageReference ? { imageReference } : {}),
         ...settings,
         estimatedCost: { amount: terms.priceUsd, currency: "USD" },
         cost: result.cost,

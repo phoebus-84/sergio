@@ -18,6 +18,16 @@ export interface PictureFile {
   sha256: Sha256;
 }
 
+export interface PictureSent {
+  path: Path;
+  sha256: Sha256;
+  /** Which reference picture it is, when it is one kept as a reference only and guided this one (ADR-0095). Absent for any other picture. */
+  reference?: {
+    id: string;
+    use: "reference-only";
+  };
+}
+
 export interface PictureCost {
   /** estimate: the profile's price, which is what the ledger settled, as the provider reported none. subscription: the operator's plan covers it, nothing is charged per picture. unpriced: nobody knows the model's price. */
   basis: "estimate" | "subscription" | "unpriced";
@@ -57,7 +67,7 @@ export interface ImageProvenance {
   /** The seed the provider returned, else the one sent. Absent when neither is known. */
   seed?: number;
   /** The pictures it was made from, in the order sent. */
-  references: PictureFile[];
+  references: PictureSent[];
   /** What else was sent, under the provider's own names. */
   request: Record<string, unknown>;
   /** Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back. */

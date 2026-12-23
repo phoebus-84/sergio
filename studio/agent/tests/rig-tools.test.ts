@@ -11,10 +11,12 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HYPER3D_RIG, MESHY_RIG, hyper3dRigging, meshyRigging } from "@av/fal-media";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { rigCreationStatus } from "../src/capability-status.js";
@@ -280,6 +282,20 @@ describe("pva_rig_model", () => {
       model_url: "https://files.example/model.fbx", image_url: "https://files.example/image.png", bone_template: "custom",
       skeleton_description: "a round body, two short legs, no neck",
     });
+  });
+
+  it("a rig guided by a reference-only picture says which, by its id", async () => {
+    budget(100_000_000);
+    const picture = readFileSync(join(dir, "assets/images/figure.png"));
+    mkdirSync(join(dir, "references"), { recursive: true });
+    writeFileSync(join(dir, "references/figure.png"), picture);
+    writeFileSync(join(dir, referenceRecordPath("figure")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "figure", use: "reference-only", useSetBy: "human",
+      file: { path: "references/figure.png", hash: `sha256:${createHash("sha256").update(picture).digest("hex")}`, bytes: picture.length, mime: "image/png", width: 1, height: 1 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    }));
+    await rig({ modelPath: "assets/models/figure-quad.fbx", imagePath: "assets/images/figure.png", skeleton: "custom", skeletonDescription: "a round body" });
+    expect(provenance()).toMatchObject({ imagePath: "assets/images/figure.png", imageReference: { id: "figure", use: "reference-only" } });
   });
 
   it("with Meshy, keeps the walk and the run that come with the rig, each read", async () => {

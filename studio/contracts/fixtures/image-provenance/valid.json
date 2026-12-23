@@ -107,5 +107,48 @@
       "model": "fal-ai/some/model",
       "prompt": "a lighthouse at dusk"
     }
+  },
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "ImageProvenance",
+    "tool": "pva_generate_images",
+    "provider": "openai-codex",
+    "model": "gpt-6.1-sol",
+    "prompt": "a lighthouse at dusk",
+    "references": [
+      {
+        "path": "assets/images/s0.png",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reference": {
+          "id": "night-ferry-1975",
+          "use": "reference-only"
+        }
+      }
+    ],
+    "request": {
+      "output_format": "png"
+    },
+    "cost": {
+      "basis": "subscription",
+      "amount": 0,
+      "currency": "USD",
+      "profile": "gpt-6.1-sol (subscription)"
+    },
+    "output": {
+      "path": "assets/images/s2.png",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "revisedPrompt": "A tall lighthouse at dusk",
+    "source": {
+      "path": "assets/images/source/s2.png",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "providerRequestId": "resp_1",
+    "again": {
+      "provider": "openai-codex",
+      "model": "gpt-6.1-sol",
+      "prompt": "a lighthouse at dusk"
+    }
   }
 ]

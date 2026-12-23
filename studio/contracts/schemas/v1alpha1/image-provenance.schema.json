@@ -17,6 +17,22 @@
       "required": ["path", "sha256"],
       "properties": { "path": { "$ref": "#/$defs/Path" }, "sha256": { "$ref": "#/$defs/Sha256" } }
     },
+    "PictureSent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/Path" },
+        "sha256": { "$ref": "#/$defs/Sha256" },
+        "reference": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "use"],
+          "description": "Which reference picture it is, when it is one kept as a reference only and guided this one (ADR-0095). Absent for any other picture.",
+          "properties": { "id": { "type": "string", "minLength": 1 }, "use": { "const": "reference-only" } }
+        }
+      }
+    },
     "PictureCost": {
       "type": "object",
       "additionalProperties": false,
@@ -61,7 +77,7 @@
         "revisedPrompt": { "type": "string", "minLength": 1, "description": "What the provider says it drew instead, when it says." },
         "aspectRatio": { "type": "string", "pattern": "^[0-9]+:[0-9]+$", "description": "The shape asked of the provider. Absent when it takes none." },
         "seed": { "type": "integer", "minimum": 0, "description": "The seed the provider returned, else the one sent. Absent when neither is known." },
-        "references": { "type": "array", "items": { "$ref": "#/$defs/PictureFile" }, "description": "The pictures it was made from, in the order sent." },
+        "references": { "type": "array", "items": { "$ref": "#/$defs/PictureSent" }, "description": "The pictures it was made from, in the order sent." },
         "request": { "type": "object", "description": "What else was sent, under the provider's own names." },
         "again": { "$ref": "#/$defs/PictureAsk", "description": "Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back." },
         "providerRequestId": { "type": "string", "minLength": 1 },

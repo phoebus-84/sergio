@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// A reference-only picture is given to no model (ADR-0095)
+// A reference-only picture is no model's content (ADR-0095)
 // ---------------------------------------------------------------------------
 // A frame of somebody's film becomes part of a production as surely by being
 // animated or edited as by being cut in. Which parameters of a tool name a
@@ -18,12 +18,13 @@ import { referenceLook, researchLevel } from "@studio/contracts/src/research.mjs
 import { TOOL_ROLES } from "./tool-roles.js";
 
 /**
- * THE OWNER'S RULE, UNDER REVIEW: whether a reference-only picture may be
- * given to a model as guidance alone, for a style or a subject (the use
- * `reference` of a role), and not as the content of what it makes. "allowed"
- * here is the whole of that decision.
+ * THE OWNER'S RULE, "for now": a reference-only picture may be given to a
+ * model as guidance alone, for a style or a subject (the use `reference` of a
+ * role), and never as the content of what it makes. What is made so says in
+ * its record which reference guided it. "refused" here takes the
+ * decision back, and is the whole of that change.
  */
-export const REFERENCE_AS_GUIDANCE: "refused" | "allowed" = "refused";
+export const REFERENCE_AS_GUIDANCE: "refused" | "allowed" = "allowed";
 
 /** The use a role gives a picture that is guidance; any other is the content: a frame, the picture to edit, the face, what a model or a place is made from. */
 const GUIDANCE = "reference";
@@ -73,12 +74,14 @@ export function refuseReferencesGiven(root: string, tool: string, params: Record
   if (!where) return;
   const look = referenceLook(root, where.project);
   for (const { param, use, path } of asked) {
-    if (path.length > 1024 || path.includes("\0") || (use === GUIDANCE && guidance === "allowed")) continue;
+    if (path.length > 1024 || path.includes("\0")) continue;
     for (const folder of where.folders) {
-      const kept = look.refusal(isAbsolute(path) ? path : join(folder, path), path);
-      if (!kept) continue;
+      const file = isAbsolute(path) ? path : join(folder, path);
+      const kept = look.refusal(file, path);
+      // One whose record cannot be read guides nothing: what is made could not say which it was.
+      if (!kept || (use === GUIDANCE && guidance === "allowed" && look.reference(file))) continue;
       throw new Error(use === GUIDANCE
-        ? `${param}: ${kept}. Whether one may guide a model's style or subject is the owner's rule, and it is under review: for now it is refused. Say in the prompt what you take from it`
+        ? `${param}: ${kept}. Whether one may guide a model's style or subject is the owner's rule: it is refused, or its record cannot be read. Say in the prompt what you take from it`
         : `${param}: ${kept}. What a model makes from it would be it`);
     }
   }
