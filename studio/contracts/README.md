@@ -410,6 +410,20 @@ leads, links followed, and answers the place to read or write. The agent's
 tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
 `@studio/film` a film's.
 
+## The names that address a unit
+
+`src/unit-address.mjs` (ADR-0097) holds the names a unit is addressed by,
+before the layout makes a path of them: `guardUnitNames(params)` refuses, with
+the layout's `UnitNameError` (`UNIT_NAME`), any parameter that names a unit
+(`channel`, `series`, `episode`, `film`, `scene`, `shot`, `project`, `owner`,
+and `source` where the caller says it is one) and is not one folder's name: a
+separator, `..`, a NUL, nothing, or a leading `.` or `_` (but for a film's
+`_`). It need not be a slug. The gateway asks it of every route's address and
+the agent of every tool's parameters, each in one place, so a route or a tool
+asks nothing: `guardUnitNamesWithin(value, { free })` holds the words that name
+a unit at any depth of a query, a body or a call, but in the places listed as
+free. It does not look at the disk: a unit that is a link is a unit.
+
 ## Series templates
 
 `src/series-templates.mjs` exports:
