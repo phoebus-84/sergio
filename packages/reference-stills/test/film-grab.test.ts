@@ -47,7 +47,7 @@ describe("searching film-grab", () => {
       film: { title: "In Time", director: "Andrew Niccol", cinematographer: "Roger Deakins", year: 2011 },
       previewUrl: "https://film-grab.com/wp-content/uploads/photo-gallery/thumb/In_Time_01.jpg?bwg=1700836295",
       imageUrl: "https://film-grab.com/wp-content/uploads/photo-gallery/In_Time_01.jpg?bwg=1700836295",
-      terms: expect.stringMatching(/fair use, for education and reference purposes only.*don’t own the imagery/),
+      terms: expect.stringMatching(/fair use, for education and reference purposes only.*don’t own the imagery.*Fair Dealing for Educational and Research purposes/),
     });
   });
 

@@ -35,7 +35,7 @@ and retried when the server says so.
 each gallery; a film's page shows its first 65. It does not search by `words`:
 the site says nothing of what is seen. A genre is one of the site's own, and
 one it lacks is answered with those it has. The site does not own the stills
-and says so: its sentence is each still's `terms`.
+and says so: its words are each still's `terms`.
 
 ## A new provider
 

@@ -178,7 +178,7 @@ What follows from it, in `packages/reference-stills/src/film-grab.ts`:
   (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect; whoever uses the
   package can only make it slower. It is one for a process: two processes each keep their own.
 - **It is not searched by `words`**, and the answer says they were not looked at.
-- Each still keeps the site's sentence on who owns it as its `terms`.
+- Each still keeps both of the site's sentences on who owns it as its `terms`, and its film's page.
 - The stills past a page's 65 are behind the site's own viewer (`admin-ajax.php`), which is not
   asked: a person opens the page.
 - **A series' episode and a film's shot are served alike**: the same search, the same record, the

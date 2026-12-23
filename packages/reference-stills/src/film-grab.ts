@@ -25,8 +25,8 @@ const FILMS = 10;
 /** With more words than this WordPress looks for the whole phrase instead, and finds nothing. */
 const MOST_WORDS = 9;
 
-/** In its author's words, from https://film-grab.com/about/. */
-const TERMS = `FILMGRAB does not own it and says so (https://${HOST}/about/): “The images are presented under fair use, for education and reference purposes only. I don’t sell anything on the site, as I know I don’t own the imagery.”`;
+/** In its author's words, read on 23 December 2026. */
+const TERMS = `FILMGRAB does not own it and says so (https://${HOST}/about/): “The images are presented under fair use, for education and reference purposes only. I don’t sell anything on the site, as I know I don’t own the imagery.” At the foot of each page: “Fair Dealing for Educational and Research purposes”.`;
 
 /** The site's genres, as its Genre page lists them, and the number it files each by. */
 const GENRES: Readonly<Record<string, number>> = {
