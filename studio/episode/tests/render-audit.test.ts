@@ -134,8 +134,8 @@ describe("renderEpisode renders through the renderer it is given", () => {
     expect(rendered).toBe(0);
     expect(seen).toHaveLength(1);
     expect(seen[0].assetRoot).toBe(dir());
-    // In a hidden folder of the episode, gone once the render is in place.
-    expect(seen[0].outputPath).toMatch(new RegExp(`^${dir()}/\\.making\\.[^/]+/${render.renderId}\\.mp4$`));
+    // In the episode's .making/, gone once the render is in place.
+    expect(seen[0].outputPath).toMatch(new RegExp(`^${dir()}/\\.making/[^/]+/${render.renderId}\\.mp4$`));
     expect(existsSync(dirname(seen[0].outputPath))).toBe(false);
     expect(seen[0].cacheDir).toBe(join(dir(), ".cache", "remotion"));
     expect(Array.isArray(seen[0].kits)).toBe(true);
