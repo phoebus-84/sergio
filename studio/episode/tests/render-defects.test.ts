@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { renderEpisode, RenderAuditError } from "../src/episode-render.js";
@@ -125,6 +125,6 @@ describe("renderEpisode reports the defects of the file it rendered", () => {
     const error = (await renderEpisode(dir(), { episodeRef: REF, signal: cancelAfterRender.signal }).catch((e: unknown) => e)) as Error;
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toMatch(/cancelled/);
-    expect(readdirSync(at("output")).filter((f) => f.endsWith(".mp4") || f.endsWith(".report.json") || f === "current.json")).toEqual([]);
+    expect(existsSync(at("output"))).toBe(false);
   });
 });

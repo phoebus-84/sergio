@@ -141,7 +141,7 @@ export const seriesSheet: StageAdapter = {
     requireSpec(ctx);
     requireCheckedTimeline(ctx);
     try {
-      const sheet = await makeLayoutSheet(ctx.episodeDir, { episodeRef: ctx.ref });
+      const sheet = await makeLayoutSheet(ctx.episodeDir, { episodeRef: ctx.ref, by: { writer: "runtime" } });
       const { report } = sheet;
       ctx.log(`  sheet: ${report.frames.length} frames (${report.sheet.columns}×${report.sheet.rows}), rules ${report.rules.source} → ${sheet.sheetPath}`);
       for (const w of report.warnings) ctx.log(`    ⚠️ ${w}`);
@@ -171,7 +171,7 @@ export const seriesRender: StageAdapter = {
     }
     try {
       // The execution service runs `render` only after a person approved the `sheet` stage at its gate.
-      const render = await renderEpisode(ctx.episodeDir, { episodeRef: ctx.ref, sheetApproval: "pipeline-gate" });
+      const render = await renderEpisode(ctx.episodeDir, { episodeRef: ctx.ref, sheetApproval: "pipeline-gate", by: { writer: "runtime" } });
       ctx.log(`  render: output/${render.renderId}.mp4 — ${render.result.durationSeconds.toFixed(1)}s, ${render.result.profile}`
         + (render.rebuilt ? `; timeline rebuilt: ${render.rebuilt}` : ""));
       return [render.outputPath];

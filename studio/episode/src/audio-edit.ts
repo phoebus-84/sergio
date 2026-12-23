@@ -15,9 +15,10 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quietestPoint, renderRecipe, scan, type Clip, type Master, type Recipe, type Track } from "@av/audio-edit";
+import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { EDIT_SUFFIX, PEAKS_SUFFIX, validateAudioEdit, type AudioEditPlacement, type AudioEditRecord } from "@studio/contracts/src/audio-edits.mjs";
 
 export type WordRef = number | string | { word: number | string; occurrence?: number };
@@ -335,60 +336,60 @@ function carriedWords(placements: AudioEditPlacement[], takes: Map<string, TakeI
  * Render a workspace recipe: the file, <output>.edit.json beside it, and
  * <output>.peaks.json (min/max per 10 ms) for drawing it.
  */
-export async function editAudio(dir: string, recipe: EditRecipe, options: { now?: () => Date } = {}): Promise<{ record: AudioEditRecord; recordPath: string }> {
+export async function editAudio(dir: string, recipe: EditRecipe, options: { now?: () => Date; by?: ChangeBy } = {}): Promise<{ record: AudioEditRecord; recordPath: string }> {
   const { resolved, takes, clipTakes, roomOf, pieceOf, inputs, concerns, reshaped } = await resolveEdit(dir, recipe);
   // The joins inside a clip a pause split are splices of its own room tone: measured against silence, never a jump to report.
   const ownSplice = (j: { track: string; before: string; after: string }) => {
     const a = pieceOf.get(`${j.track}/${j.before}`);
     return a !== undefined && a === pieceOf.get(`${j.track}/${j.after}`);
   };
-  const outputPath = join(dir, recipe.output.path);
-  const result = await renderRecipe(resolved, { root: dir, output: outputPath });
-  const placements: AudioEditPlacement[] = result.placements.map((p) => {
-    const take = clipTakes.get(`${p.track}/${p.clip}`) ?? roomOf.get(`${p.track}/${p.clip}`);
-    return { ...p, ...(take ? { take } : {}) };
-  });
-  // Room-tone pieces carry no words; every other piece of a take does.
-  const record: AudioEditRecord = {
-    apiVersion: "studio.video/v1alpha1",
-    kind: "AudioEdit",
-    recipe: recipe as unknown as Record<string, unknown>,
-    resolved: resolved as unknown as Record<string, unknown>,
-    inputs,
-    output: { path: recipe.output.path, hash: result.sha256, durationSeconds: r6(result.durationSeconds) },
-    placements,
-    report: {
-      loudness: {
-        integrated: Number.isFinite(result.loudness.integrated) ? result.loudness.integrated : null,
-        range: Number.isFinite(result.loudness.range) ? result.loudness.range : null,
-        truePeak: Number.isFinite(result.loudness.truePeak) ? result.loudness.truePeak : null,
+  return withStaging(dir, async (staging) => {
+    const outputPath = join(staging, basename(recipe.output.path));
+    const result = await renderRecipe(resolved, { root: dir, output: outputPath });
+    const placements: AudioEditPlacement[] = result.placements.map((p) => {
+      const take = clipTakes.get(`${p.track}/${p.clip}`) ?? roomOf.get(`${p.track}/${p.clip}`);
+      return { ...p, ...(take ? { take } : {}) };
+    });
+    // Room-tone pieces carry no words; every other piece of a take does.
+    const record: AudioEditRecord = {
+      apiVersion: "studio.video/v1alpha1",
+      kind: "AudioEdit",
+      recipe: recipe as unknown as Record<string, unknown>,
+      resolved: resolved as unknown as Record<string, unknown>,
+      inputs,
+      output: { path: recipe.output.path, hash: result.sha256, durationSeconds: r6(result.durationSeconds) },
+      placements,
+      report: {
+        loudness: {
+          integrated: Number.isFinite(result.loudness.integrated) ? result.loudness.integrated : null,
+          range: Number.isFinite(result.loudness.range) ? result.loudness.range : null,
+          truePeak: Number.isFinite(result.loudness.truePeak) ? result.loudness.truePeak : null,
+        },
+        normalization: result.normalization, clipped: result.clipped, headTrim: result.headTrim,
+        joins: result.joins.filter((j) => !ownSplice(j)),
+        concerns: [...concerns, ...result.concerns.filter((c) => !result.joins.some((j) => ownSplice(j) && c.includes(`(${j.track}: ${j.before} → ${j.after})`)))],
       },
-      normalization: result.normalization, clipped: result.clipped, headTrim: result.headTrim,
-      joins: result.joins.filter((j) => !ownSplice(j)),
-      concerns: [...concerns, ...result.concerns.filter((c) => !result.joins.some((j) => ownSplice(j) && c.includes(`(${j.track}: ${j.before} → ${j.after})`)))],
-    },
-    ...(takes.size > 0 ? { words: carriedWords(result.placements, takes, clipTakes, result.durationSeconds) } : {}),
-    // Each reshaped pause where it falls: the end of the take's piece that stops at it.
-    ...(reshaped.length > 0 ? { pauses: reshaped.flatMap((r) => {
-      const slack = Math.max(0, -r.delta) / 2 + 0.002;
-      const piece = result.placements.find((p) => clipTakes.get(`${p.track}/${p.clip}`) === r.take && Math.abs(p.out - r.p) <= slack);
-      return piece ? [{ take: r.take, word: r.word, before: r.before, after: r.after, at: piece.end }] : [];
-    }) } : {}),
-    createdAt: (options.now?.() ?? new Date()).toISOString(),
-  };
-  const problems = validateAudioEdit(record);
-  if (problems.length > 0) throw new Error(`the edit's record is not valid: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
-  const recordPath = `${recipe.output.path}${EDIT_SUFFIX}`;
-  const write = (rel: string, text: string) => {
-    const full = join(dir, rel);
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(`${full}.tmp`, text);
-    renameSync(`${full}.tmp`, full);
-  };
-  write(recordPath, `${JSON.stringify(record, null, 2)}\n`);
-  const scanned = await scan(outputPath, { sampleRate: resolved.output.sampleRate ?? 48000 });
-  write(`${recipe.output.path}${PEAKS_SUFFIX}`, `${JSON.stringify({ window: 0.01, peaks: scanned.peaks.map(([a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]) })}\n`);
-  return { record, recordPath };
+      ...(takes.size > 0 ? { words: carriedWords(result.placements, takes, clipTakes, result.durationSeconds) } : {}),
+      // Each reshaped pause where it falls: the end of the take's piece that stops at it.
+      ...(reshaped.length > 0 ? { pauses: reshaped.flatMap((r) => {
+        const slack = Math.max(0, -r.delta) / 2 + 0.002;
+        const piece = result.placements.find((p) => clipTakes.get(`${p.track}/${p.clip}`) === r.take && Math.abs(p.out - r.p) <= slack);
+        return piece ? [{ take: r.take, word: r.word, before: r.before, after: r.after, at: piece.end }] : [];
+      }) } : {}),
+      createdAt: (options.now?.() ?? new Date()).toISOString(),
+    };
+    const problems = validateAudioEdit(record);
+    if (problems.length > 0) throw new Error(`the edit's record is not valid: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
+    const recordPath = `${recipe.output.path}${EDIT_SUFFIX}`;
+    const scanned = await scan(outputPath, { sampleRate: resolved.output.sampleRate ?? 48000 });
+    const peaks = `${JSON.stringify({ window: 0.01, peaks: scanned.peaks.map(([a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]) })}\n`;
+    // The file, its record and its peaks, or none; what they replace kept (ADR-0088).
+    await placeOutputs(dir, [
+      { path: recipe.output.path, temporary: outputPath }, { path: recordPath, content: `${JSON.stringify(record, null, 2)}\n` },
+      { path: `${recipe.output.path}${PEAKS_SUFFIX}`, content: peaks },
+    ], options.by);
+    return { record, recordPath };
+  });
 }
 
 /** The edit record that made this file, by the file's hash; null when no edit made it. */

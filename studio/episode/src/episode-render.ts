@@ -12,10 +12,11 @@
 
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
+import { newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import {
@@ -314,6 +315,23 @@ export interface CurrentTimeline extends WrittenTimeline {
   rebuilt: string | null;
 }
 
+/**
+ * What a render puts in place of the timeline its decision rebuilt: the new
+ * one, and a different previous one beside it as a backup. None when the
+ * timeline on disk is no longer the one the decision was made on (`before`):
+ * a person may have edited it while the episode rendered.
+ */
+function rebuiltTimeline(episodeDir: string, decision: TimelineDecision, before: Buffer | null): { files: Output[]; backup: string | null; warning: string | null } {
+  if (decision.rebuilt === null) return { files: [], backup: null, warning: null };
+  const path = join(episodeDir, EDIT_TIMELINE_PATH);
+  const now = existsSync(path) ? readFileSync(path) : null;
+  if (now === null ? before !== null : before === null || !now.equals(before)) {
+    return { files: [], backup: null, warning: `${EDIT_TIMELINE_PATH} changed while this rendered and was left as it is: the timeline rendered is in the render's own snapshot` };
+  }
+  const backup = now && !now.equals(Buffer.from(decision.text, "utf-8")) ? EDIT_TIMELINE_PATH.replace(/\.json$/, `.${sha256(now).slice(0, 8)}.bak.json`) : null;
+  return { files: [...(backup ? [{ path: backup, content: now! }] : []), { path: EDIT_TIMELINE_PATH, content: decision.text, expected: now ? sha256(now).slice(0, 16) : null }], backup, warning: null };
+}
+
 /** Write what a decision rebuilt (keeping a different previous timeline as a backup). */
 function applyDecision(episodeDir: string, decision: TimelineDecision): CurrentTimeline {
   const backup = decision.rebuilt !== null ? replaceTimeline(episodeDir, decision.text) : null;
@@ -358,6 +376,8 @@ export interface EpisodeRenderOptions extends BuildOptions {
    * @av/remotion-composer's audit takes a signal yet: they run to their end.
    */
   signal?: AbortSignal;
+  /** Who asked, and the run it is part of: the agent, a run of its own, by default. */
+  by?: ChangeBy;
 }
 
 /**
@@ -392,14 +412,18 @@ export interface EpisodeRender {
 /**
  * Render the episode's current timeline to output/<render-id>.mp4.
  *
- * The video is written beside its final name and renamed when complete; the
- * report follows; output/current.json moves last. A failure leaves output/
- * as it was. The caller serialises renders of one episode (current.json).
+ * The video is made in a hidden folder of the episode and put in output/ once
+ * it was read back, with its report and the timeline rebuilt for it, what they
+ * replace kept (ADR-0088); output/current.json moves last. A failure leaves
+ * the episode as it was. The caller serialises renders of one episode (current.json).
  */
 export async function renderEpisode(episodeDir: string, options: EpisodeRenderOptions): Promise<EpisodeRender> {
   const label = options.label ?? "render";
   if (!LABEL.test(label)) throw new Error(`label "${label}" must be lowercase kebab-case`);
+  const stored = join(episodeDir, EDIT_TIMELINE_PATH);
+  const before = existsSync(stored) ? readFileSync(stored) : null;
   const decision = decideEditTimeline(episodeDir, options);
+  const by = { ...options.by, correlationId: options.by?.correlationId ?? newStepId() };
   // Refused before anything is written: not even a rebuilt timeline.
   const errors = errorsOf(decision.validation);
   if (errors.length > 0) {
@@ -409,14 +433,11 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   requireSheetReview(episodeDir, options, decision, options.operatorKey ?? null, options.sheetApproval ?? "review");
   // Archive media that no longer match their records: refused, or reported, by the operator's mode.
   const provenance = provenanceBeforeRender(episodeDir);
-  const applied = applyDecision(episodeDir, decision);
-  const current = provenance.length > 0 ? { ...applied, warnings: [...applied.warnings, ...provenance] } : applied;
+  const current = { ...decision, warnings: [...decision.warnings, ...provenance] };
 
   const outputDir = join(episodeDir, "output");
-  mkdirSync(outputDir, { recursive: true });
   const renderId = `${label}-${Date.now()}-${current.hash.slice(0, 8)}`;
   const outputPath = join(outputDir, `${renderId}.mp4`);
-  const partialPath = join(outputDir, `.${renderId}.partial.mp4`);
   const reportPath = join(outputDir, `${renderId}.report.json`);
   const snapshot = `${renderId}.timeline.json`;
   // What the file must be, read before minutes of render: a timeline the audit cannot read is refused here.
@@ -427,76 +448,73 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   const concurrency = defaultRenderConcurrency();
   // Shorter cached segments let more browsers draw at once (AVG_RENDER_SEGMENT_SECONDS).
   const segmentFrames = renderSegmentFrames({ fps: parsed.fps, env: process.env });
-  let result: RenderResult;
-  try {
-    result = await (options.render ?? renderTimeline)({
-      timeline: current.timeline,
-      assetRoot: episodeDir,
-      sharedRoots: sharedRootsOf(episodeDir),
-      kits: libraryKitsOf(episodeDir, options),
-      cacheDir: join(episodeDir, ".cache", "remotion"),
-      concurrency,
-      browsers: renderBrowsers({ concurrency, env: process.env }),
-      ...(segmentFrames !== undefined ? { segmentFrames } : {}),
-      outputPath: partialPath,
-      ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+  return withStaging(episodeDir, async (staging) => {
+    const madePath = join(staging, `${renderId}.mp4`);
+    let result: RenderResult = await (options.render ?? renderTimeline)({
+        timeline: current.timeline,
+        assetRoot: episodeDir,
+        sharedRoots: sharedRootsOf(episodeDir),
+        kits: libraryKitsOf(episodeDir, options),
+        cacheDir: join(episodeDir, ".cache", "remotion"),
+        concurrency,
+        browsers: renderBrowsers({ concurrency, env: process.env }),
+        ...(segmentFrames !== undefined ? { segmentFrames } : {}),
+        outputPath: madePath,
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+      });
+    result = { ...result, path: outputPath };
+    // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
+    const measuring: Promise<RenderDefects> = measureDefects(madePath, options.signal ? { signal: options.signal } : {}).then(
+      (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
+      (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
+    );
+    // An audit that cannot run (FFmpeg missing or failing) is recorded like a failed one: the render stays, never current.
+    let audit: AuditResult | null = null;
+    let auditError: string | null = null;
+    try {
+      audit = await auditRender(madePath, expectation);
+    } catch (error) {
+      auditError = error instanceof Error ? error.message : String(error);
+    }
+    const defects = await measuring;
+    // Cancelled while it was read back: nothing of it is kept, and the episode is as it was.
+    if (options.signal?.aborted) throw new Error(`the render ${renderId} was cancelled`);
+    const timeline = rebuiltTimeline(episodeDir, decision, before);
+    if (timeline.warning) current.warnings.push(timeline.warning);
+
+    // The exact text rendered: a later version is compared with it section by section.
+    const report = serialize({
+      renderId,
+      createdAt: new Date().toISOString(),
+      timeline: { path: EDIT_TIMELINE_PATH, hash: `sha256:${current.hash}`, snapshot },
+      ...(current.compiledBy ? { compiledBy: current.compiledBy } : {}),
+      ...(current.validation ? { validation: current.validation } : {}),
+      ...(current.rebuilt ? { rebuilt: current.rebuilt } : {}),
+      ...(current.warnings.length > 0 ? { warnings: current.warnings } : {}),
+      render: { ...result, path: `${renderId}.mp4` },
+      audit: audit === null ? { passed: false, error: auditError } : audit.passed ? { passed: true, checks: audit.checks } : { passed: false, checks: audit.checks, findings: audit.findings },
+      defects,
     });
-    renameSync(partialPath, outputPath);
-  } catch (error) {
-    rmSync(partialPath, { force: true });
-    throw error;
-  }
-  result = { ...result, path: outputPath };
-  // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
-  const measuring: Promise<RenderDefects> = measureDefects(outputPath, options.signal ? { signal: options.signal } : {}).then(
-    (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
-    (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
-  );
-  // An audit that cannot run (FFmpeg missing or failing) is recorded like a failed one: the render stays, never current.
-  let audit: AuditResult | null = null;
-  let auditError: string | null = null;
-  try {
-    audit = await auditRender(outputPath, expectation);
-  } catch (error) {
-    auditError = error instanceof Error ? error.message : String(error);
-  }
-  const defects = await measuring;
-  // Cancelled while it was read back: nothing of it is kept, and output/ is as it was.
-  if (options.signal?.aborted) {
-    rmSync(outputPath, { force: true });
-    throw new Error(`the render ${renderId} was cancelled`);
-  }
+    await placeOutputs(episodeDir, [
+      ...timeline.files, { path: outputPath, temporary: madePath }, { path: join(outputDir, snapshot), content: decision.text }, { path: reportPath, content: report },
+    ], by);
+    if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
+    if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
+    await placeOutputs(episodeDir, [{ path: join(outputDir, "current.json"), content: serialize({ renderId, path: `${renderId}.mp4` }) }], by);
 
-  // The exact text rendered: a later version is compared with it section by section.
-  writeAtomically(join(outputDir, snapshot), decision.text);
-  writeAtomically(reportPath, serialize({
-    renderId,
-    createdAt: new Date().toISOString(),
-    timeline: { path: EDIT_TIMELINE_PATH, hash: `sha256:${current.hash}`, snapshot },
-    ...(current.compiledBy ? { compiledBy: current.compiledBy } : {}),
-    ...(current.validation ? { validation: current.validation } : {}),
-    ...(current.rebuilt ? { rebuilt: current.rebuilt } : {}),
-    ...(current.warnings.length > 0 ? { warnings: current.warnings } : {}),
-    render: { ...result, path: `${renderId}.mp4` },
-    audit: audit === null ? { passed: false, error: auditError } : audit.passed ? { passed: true, checks: audit.checks } : { passed: false, checks: audit.checks, findings: audit.findings },
-    defects,
-  }));
-  if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
-  if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
-  writeAtomically(join(outputDir, "current.json"), serialize({ renderId, path: `${renderId}.mp4` }));
-
-  return {
-    renderId,
-    outputPath,
-    reportPath,
-    rebuilt: current.rebuilt,
-    backup: current.backup,
-    warnings: current.warnings,
-    compiledBy: current.compiledBy,
-    validation: current.validation,
-    result,
-    audit,
-    defects,
-    concurrency,
-  };
+    return {
+      renderId,
+      outputPath,
+      reportPath,
+      rebuilt: current.rebuilt,
+      backup: timeline.backup,
+      warnings: current.warnings,
+      compiledBy: current.compiledBy,
+      validation: current.validation,
+      result,
+      audit,
+      defects,
+      concurrency,
+    };
+  });
 }
