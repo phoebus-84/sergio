@@ -35,5 +35,9 @@ paths:
   `placeOutputs`, handed who asked (`by: runBy()`). A tool on `OPERATOR_TOOLS`
   needs its case in `tests/kept-outputs.test.ts`, or its reason in
   `WRITES_UNJOURNALED` (ADR-0088).
+- A tool holds no lock on a file while a provider, a program or anything slow
+  works. Two runs that must not make the same thing at once: `withNameHeld`
+  (the second is refused) or `inTurn` (it waits a while), never Pi's
+  `withFileMutationQueue` around a render. A failure says what it kept and where.
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.

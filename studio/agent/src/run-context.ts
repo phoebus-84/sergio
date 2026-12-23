@@ -24,6 +24,10 @@ export interface RunContext {
   actor: JournalActor;
   /** The run's id: what ties together the files, the spends and the journal line of one run. */
   correlationId: string;
+  /** Stops the run: a file another change holds is then not waited for. */
+  signal?: AbortSignal | undefined;
+  /** Told of each file the run changed, once it is. */
+  placed?: ChangeBy["placed"];
 }
 
 const storage = new AsyncLocalStorage<Readonly<RunContext>>();
@@ -53,20 +57,62 @@ export function runStep(): string | undefined {
  * tool hands to whatever writes for it. A step of its own when no run is in
  * progress: ask once in a call, and hand the same to all of it.
  */
-export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> {
+export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> & Pick<ChangeBy, "signal" | "placed"> {
   const run = storage.getStore();
-  return { origin: run?.origin ?? "agent", writer: run?.actor ?? "pi", correlationId: run?.correlationId ?? newStepId() };
+  return {
+    origin: run?.origin ?? "agent", writer: run?.actor ?? "pi", correlationId: run?.correlationId ?? newStepId(),
+    ...(run?.signal ? { signal: run.signal } : {}), ...(run?.placed ? { placed: run.placed } : {}),
+  };
+}
+
+/** The most files a failed run names: the history has them all, under its step. */
+const NAMED = 12;
+
+/**
+ * What a run that failed had already put in the unit, in words: null when
+ * nothing, or when the failure says it. Each stays, in the history, so a
+ * failure that does not say so leaves half a step nobody knows of (ADR-0088).
+ */
+function stillThere(changed: ReadonlyMap<string, string>, said: string): string | null {
+  const unsaid = [...changed.values()].filter((path) => !said.includes(path));
+  if (unsaid.length === 0) return null;
+  const more = unsaid.length > NAMED ? ` and ${unsaid.length - NAMED} more` : "";
+  return `What it had already changed in the unit stays, and is in its history: ${unsaid.slice(0, NAMED).join(", ")}${more}`;
+}
+
+interface Answer { isError?: boolean; content?: { type: string; text?: string }[] }
+
+/** Run one call of a tool as a run: files counted, and a failure made to say what it leaves. */
+async function asRun(context: RunContext, call: () => unknown): Promise<unknown> {
+  const changed = new Map<string, string>();
+  const placed: NonNullable<ChangeBy["placed"]> = (path, unit) => {
+    changed.set(`${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : ""}/${path}`, path);
+    context.placed?.(path, unit);
+  };
+  return withRunContext({ ...context, placed }, async () => {
+    try {
+      const answer = await call() as Answer | undefined;
+      if (!answer?.isError) return answer;
+      const left = stillThere(changed, (answer.content ?? []).map((part) => part.text ?? "").join("\n"));
+      return left ? { ...answer, content: [...(answer.content ?? []), { type: "text", text: left }] } : answer;
+    } catch (error) {
+      const left = error instanceof Error ? stillThere(changed, error.message) : null;
+      if (left) (error as Error).message += `. ${left}`;
+      throw error;
+    }
+  });
 }
 
 type Registers = { registerTool(tool: { execute: (...args: never[]) => unknown }): unknown };
 
-/** The extension's API, with every tool it registers run as a run: the one in progress, or the agent's, one a call. */
+/** The extension's API, with every tool it registers run as a run: the one in progress, or the agent's, one a call; and its failure says what it leaves. */
 export function stepPerCall<T extends object>(api: T): T {
   const registerTool = (tool: { execute: (...args: never[]) => unknown }) => (api as unknown as Registers).registerTool({
     ...tool,
     execute(...args: never[]) {
-      const call = () => tool.execute(...args);
-      return storage.getStore() ? call() : withRunContext({ origin: "agent", actor: "pi", correlationId: newStepId() }, call);
+      const signal = (args as unknown[])[2];
+      const run = storage.getStore() ?? { origin: "agent", actor: "pi", correlationId: newStepId() } as const;
+      return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => tool.execute(...args));
     },
   });
   return new Proxy(api, {

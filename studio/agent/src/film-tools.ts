@@ -30,6 +30,7 @@ import {
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
+import { inTurn } from "./in-turn.js";
 import { runActor, runBy } from "./run-context.js";
 import { styleAfterCreate, styleFilmFormat } from "./style-tools.js";
 
@@ -426,7 +427,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { film, files: _files, ...options } = params;
           let result;
           try {
-            result = await withFileMutationQueue(join(library, film, "footage", "catalog.json"), () =>
+            result = await inTurn(join(library, film, "footage", "catalog.json"), () =>
               ingestFootage(library, film, file, { ...options, ...(signal ? { signal } : {}) }));
           } catch (error) {
             if (signal?.aborted && (error as { code?: unknown }).code === "cancelled") return stopped(params.files.slice(index));
@@ -480,7 +481,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const library = await root();
         if (params.annotate) {
           const { id, ...change } = params.annotate;
-          const clip = await withFileMutationQueue(join(library, params.film, "footage", "catalog.json"), async () => annotateFootage(library, params.film, id, change));
+          const clip = await inTurn(join(library, params.film, "footage", "catalog.json"), async () => annotateFootage(library, params.film, id, change));
           return ok(`✅ ${clip.id}: ${Object.keys(change).join(", ")} updated`, { clip });
         }
         const clips = searchFootage(library, params.film, params.query ?? "", {
@@ -672,7 +673,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const range = params.from !== undefined || params.to !== undefined
           ? { from: Math.round((params.from ?? 0) * fps), to: params.to !== undefined ? Math.round(params.to * fps) : Number.MAX_SAFE_INTEGER }
           : undefined;
-        return await withFileMutationQueue(join(library, params.film, "output", ".render"), async () => {
+        return await inTurn(join(library, params.film, "output", ".render"), async () => {
           let last = "";
           const render = await renderUnit(library, ref, {
             quality: (params.quality as "final" | "preview" | undefined) ?? "final",

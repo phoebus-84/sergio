@@ -162,7 +162,7 @@ const CASES: Record<string, Case> = {
   },
   pva_stage_shot: {
     on: EVERY, seed: (dir) => { rig(dir); writeTake(dir); writeFace(dir, "guide", readFileSync(join(dir, "assets/models/guide.glb"))); },
-    params: { shotId: "meet", players: [{ rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", does: [{ says: "line" }] }], overwrite: true }, again: {},
+    params: { shotId: "meet", players: [{ rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", does: [{ says: "line" }, { says: "line" }] }], overwrite: true }, again: {},
   },
   pva_comfyui_run: { on: EVERY, params: { workflow: "z-image-turbo", name: "s1", inputs: { prompt: "a lighthouse" } }, again: null },
 
@@ -191,7 +191,7 @@ const CASES: Record<string, Case> = {
 };
 
 /** The machine's or the engine's own, in no history: caches, locks, the kept versions, the journal itself. */
-const OWN = new Set([".cache", ".cut", ".locks", ".revisions", "journal"]);
+const OWN = new Set([".cache", ".cut", ".locks", ".making", ".revisions", "journal"]);
 const revisionOf = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 /** The unit's files by their revision; a film's or a scene's leave out the units in it. */
 function tree(dir: string): Map<string, string> {
@@ -217,10 +217,10 @@ let network: FakeNetwork;
 const saved = { path: process.env.PATH, take: process.env.FAKE_TAKE };
 let runs = 0;
 
-async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal) {
+async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal, placed?: (path: string) => void) {
   network.next();
   const id = `run_${(runs += 1)}`;
-  const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id }, onUpdate: () => undefined });
+  const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id, ...(placed ? { placed } : {}) }, onUpdate: () => undefined });
   return { id, result, said: result.content?.map((part) => String(part.text)).join("\n") ?? "" };
 }
 
@@ -377,7 +377,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     cut(dir, library, ref);
     const empty = tree(dir);
     const stop = new AbortController();
-    const watch = setInterval(() => { if (readdirSync(dir).some((name) => name.endsWith(".sergio-write"))) stop.abort(); }, 1);
+    const watch = setInterval(() => { if (existsSync(join(dir, ".making"))) stop.abort(); }, 1);
     const stopped = await run("pva_render_cut", named("pva_render_cut", ref), "human", stop.signal).finally(() => clearInterval(watch));
     expect(stopped.result.isError, stopped.said).toBe(true);
     expect(changed(empty, tree(dir))).toEqual([]);
@@ -457,4 +457,173 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect((await run("pva_kept_versions", { ...ref })).result.details).toEqual(kept.result.details);
     expect(readdirSync(join(dir, ".revisions/assets/images/s1.jpg"))).toHaveLength(4);
   });
+
+  /** Hold what the network answers at an address until it is let go. */
+  function holdAt(address: string) {
+    let reached!: () => void;
+    let letGo!: () => void;
+    const arrived = new Promise<void>((resolve) => { reached = resolve; });
+    const gone = new Promise<void>((resolve) => { letGo = resolve; });
+    let asked = 0;
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      asked += 1;
+      if (String(input).startsWith(address)) {
+        reached();
+        await Promise.race([gone, new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }))]);
+      }
+      return network.fetch(input, init);
+    });
+    return { arrived, letGo, asked: () => asked, back: () => vi.stubGlobal("fetch", network.fetch) };
+  }
+  const FLUX = { name: "c1", prompt: "a storm", durationSeconds: 5 };
+  const CLIP = "assets/video/flux-3-max/c1.mp4";
+  const PICTURE = "https://cdn.example/out.jpg";
+  const person = (ref: Ref) => ({ root: library, unit: ref, origin: "human" as const, waitMs: 5_000 });
+
+  it.each(EVERY)("a folder a person deletes while a clip is made for it goes at once, and the paid clip is put in place all the same: %s", async (on) => {
+    const { ref, dir } = unitFor(on);
+    put(dir, "assets/video/old.mp4", "old");
+    const held = holdAt("https://cdn.example/made.mp4");
+    try {
+      const making = run("pva_generate_flux3_max_video", { ...ref, ...FLUX }, "agent");
+      await held.arrived;
+      expect((await deleteFile(person(ref), { path: "assets/video", recursive: true })).outcome).toBe("deleted");
+      // The name is held all the same: the same clip is not paid for twice.
+      const second = await run("pva_generate_flux3_max_video", { ...ref, ...FLUX }, "agent");
+      expect([second.result.isError, second.said]).toEqual([true, expect.stringMatching(/already exists/)]);
+      held.letGo();
+      const made = await making;
+      expect(made.result.isError, made.said).toBe(false);
+      expect(existsSync(join(dir, CLIP))).toBe(true);
+      expect(madeBy(dir, made.id)).toHaveLength(2);
+    } finally { held.back(); }
+  }, 60_000);
+
+  it("a paid clip whose place cannot be made again is kept outside the unit, and the answer says where", async () => {
+    const { ref, dir } = unitFor("episode");
+    const held = holdAt("https://cdn.example/made.mp4");
+    try {
+      const making = run("pva_generate_flux3_max_video", { ...ref, ...FLUX });
+      await held.arrived;
+      put(dir, "assets/video", "a file where the folder was");
+      held.letGo();
+      const made = await making;
+      expect(made.result.isError).toBe(true);
+      const at = /it is kept at (\S+c1\.mp4)/.exec(made.said)?.[1];
+      expect(at, made.said).toContain(join(library, "_recovered", made.id));
+      expect(readFileSync(at!, "utf-8")).toMatch(/made\.mp4/);
+      expect(madeBy(dir, made.id)).toEqual([]);
+    } finally { held.back(); }
+  }, 60_000);
+
+  it("a run stopped before the provider asks it nothing, and one stopped while it works leaves the unit as it was and the name free", async () => {
+    const { ref, dir } = unitFor("episode");
+    put(dir, "assets/a.md", "a");
+    const empty = tree(dir);
+    const held = holdAt("https://cdn.example/made.mp4");
+    try {
+      const early = new AbortController();
+      early.abort();
+      const never = await run("pva_generate_flux3_max_video", { ...ref, ...FLUX }, "human", early.signal);
+      expect(never.result).toMatchObject({ isError: true, stopped: true });
+      expect(journal(dir).filter((event) => event.correlationId === never.id && event.type === "file-changed")).toEqual([]);
+      const stop = new AbortController();
+      const making = run("pva_generate_flux3_max_video", { ...ref, ...FLUX }, "human", stop.signal);
+      await held.arrived;
+      stop.abort();
+      const stopped = await making;
+      expect(stopped.result.isError).toBe(true);
+      // Paid for by then: the answer is the way back to it.
+      expect(stopped.said).toMatch(/made and paid for.*https:\/\/cdn\.example\/made\.mp4/);
+      expect(changed(empty, tree(dir))).toEqual([]);
+      held.back();
+      const again = await run("pva_generate_flux3_max_video", { ...ref, ...FLUX });
+      expect(again.result.isError, again.said).toBe(false);
+    } finally { held.back(); }
+  }, 60_000);
+
+  /** The provider's picture, as one FFmpeg can read. */
+  const drawsReally = () => vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) =>
+    String(input) === PICTURE ? new Response(readFileSync(join(media, "picture.png"))) : network.fetch(input, init));
+
+  it("a run stopped as its first of three files is in place finishes the step: never half of it", async () => {
+    const { ref, dir } = unitFor("episode");
+    drawsReally();
+    try {
+      const stop = new AbortController();
+      const placed: string[] = [];
+      const done = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "a", outputWidth: 64, outputHeight: 64 }, "human", stop.signal, (path) => { placed.push(path); stop.abort(); });
+      expect(done.result.isError, done.said).toBe(false);
+      expect(placed).toEqual(["assets/images/source/s1.jpg", "assets/images/s1.jpg", "assets/images/s1.provenance.json"]);
+      expect(madeBy(dir, done.id).map(({ data }) => (data as { path: string }).path)).toEqual(placed);
+    } finally { vi.stubGlobal("fetch", network.fetch); }
+  }, 60_000);
+
+  it.each(EVERY)("two runs at once on one unit writing the same path: both are in the history, and what is left is one run's whole: %s", async (on) => {
+    const { ref, dir } = unitFor(on);
+    for (let round = 0; round < 5; round++) {
+      const [a, b] = await Promise.all(["one", "two"].map((prompt) => run("pva_generate_image", { ...ref, sceneId: "s1", prompt: `${prompt} ${round}` })));
+      expect([a!.result.isError, b!.result.isError], `${a!.said}\n${b!.said}`).toEqual([false, false]);
+      expect((await run("pva_check_provenance", { ...ref })).result.details).toMatchObject({ ok: true });
+      const names = new Map(journal(dir).filter((event) => event.type === "file-changed").map(({ data }) => [(data as { path: string }).path, (data as { revision: string }).revision]));
+      for (const [path, revision] of names) expect(tree(dir).get(path), path).toBe(revision);
+    }
+  }, 60_000);
+
+  it("a person's run during a run of the agent's on the same file: each its own step, by whom it was, and the later undone leaves the earlier", async () => {
+    const { ref, dir } = unitFor("episode");
+    const held = holdAt(PICTURE);
+    let agent;
+    try {
+      agent = run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "the agent's" }, "agent");
+      await held.arrived;
+    } finally { held.back(); }
+    const mine = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "the person's" });
+    expect(mine.result.isError, mine.said).toBe(false);
+    const after = tree(dir);
+    network.next();
+    held.letGo();
+    const theirs = await agent;
+    expect(theirs.result.isError, theirs.said).toBe(false);
+    expect([mine, theirs].map(({ id }) => madeBy(dir, id).map(({ actor, data }) => [actor, (data as { origin: string }).origin]))).toEqual([
+      [["human", "human"], ["human", "human"]], [["gateway", "agent"], ["gateway", "agent"]],
+    ]);
+    await undo(ref, dir, theirs.id);
+    expect(changed(after, tree(dir))).toEqual([]);
+    expect(JSON.parse(readFileSync(join(dir, "assets/images/s1.provenance.json"), "utf-8")).prompt).toBe("the person's");
+  }, 60_000);
+
+  it("a picture that cannot be scaled is kept as it came, and the answer says it was paid for and where it is", async () => {
+    const { ref, dir } = unitFor("episode");
+    const failed = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "not a picture", outputWidth: 64, outputHeight: 64 });
+    expect(failed.result.isError).toBe(true);
+    expect(failed.said).toMatch(/kept at assets\/images\/source\/s1\.jpg/);
+    expect(existsSync(join(dir, "assets/images/source/s1.jpg"))).toBe(true);
+  }, 60_000);
+
+  it("a long version stopped once its soundtrack is made says that it is kept, and where", async () => {
+    const { ref, dir } = unitFor("episode");
+    const one = CASES.pva_extend_episode!;
+    one.seed!(dir, library, ref);
+    const stop = new AbortController();
+    const stopped = await run("pva_extend_episode", { ...ref, ...one.params }, "human", stop.signal, (path) => { if (path.endsWith(".json")) stop.abort(); });
+    expect(stopped.result.isError, stopped.said).toBe(true);
+    const kept = madeBy(dir, stopped.id).map(({ data }) => (data as { path: string }).path);
+    expect(kept).toHaveLength(2);
+    for (const path of kept) expect(stopped.said).toContain(path);
+    expect(stopped.said).toMatch(/soundtrack was made before it and is kept/);
+  }, 60_000);
+
+  it("frames drawn whole are kept when only their joining fails, and the answer says so", async () => {
+    const { ref, dir } = unitFor("episode");
+    const one = CASES.pva_blender_render!;
+    one.seed!(dir, library, ref);
+    process.env.FAKE_FFMPEG_FAILS = "1";
+    const failed = await run("pva_blender_render", { ...ref, mode: "animation", trustedInput: true, sceneId: "one", blendPath: "artifacts/scene.blend", settings: { frameEnd: 3 } }).finally(() => { delete process.env.FAKE_FFMPEG_FAILS; });
+    expect(failed.result.isError).toBe(true);
+    const frames = madeBy(dir, failed.id).map(({ data }) => (data as { path: string }).path).filter((path) => /\/frames\/\d+\.png$/.test(path));
+    expect(frames).toHaveLength(3);
+    expect(failed.said).toContain(`every frame was drawn and is kept in ${dirname(frames[0]!)}`);
+    expect(failed.said).toMatch(/Unknown encoder/);
+  }, 60_000);
 });

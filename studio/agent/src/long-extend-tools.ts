@@ -240,6 +240,8 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate) {
       const started = Date.now();
       const timings: Record<string, number> = {};
+      /** The soundtrack's files, once this call made them: they stay whatever comes of the long version. */
+      const soundtrackMade: string[] = [];
       try {
         const lib = libraryRoot();
         const ws = workspaceOf(lib, { channel: params.channel, series: params.series, episode: params.episode });
@@ -377,6 +379,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
             meta = { key, seed, durationSeconds, pieces, plan, mix, chain, limit };
             // Kept as soon as it is whole: a long version stopped after it finds it made.
             await putInUnit(lib, ws.dir, [{ path: soundtrack, temporary: mastered }, { path: metaFile, content: JSON.stringify(meta, null, 1) }], { by });
+            soundtrackMade.push(soundtrackRel, metaRel);
           }
           const { pieces, plan, mix, chain } = meta;
 
@@ -501,8 +504,12 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
         });
       } catch (error) {
         return {
-          content: [{ type: "text" as const, text: `❌ ${error instanceof Error ? error.message : String(error)}` }],
-          details: {} as Record<string, unknown>,
+          content: [{
+            type: "text" as const,
+            text: `❌ ${error instanceof Error ? error.message : String(error)}` +
+              (soundtrackMade.length > 0 ? `\nThe soundtrack was made before it and is kept: ${soundtrackMade.join(", ")}. The same music, seed and length find it there, and only copy it.` : ""),
+          }],
+          details: { ...(soundtrackMade.length > 0 ? { soundtrack: soundtrackMade[0] } : {}) } as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }

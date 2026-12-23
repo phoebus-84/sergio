@@ -4,7 +4,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, realpath, readFile, stat } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
@@ -109,13 +109,23 @@ async function attemptFiles(made: string, final: string): Promise<Output[]> {
   }));
 }
 
-/** A failed attempt's error with the end of what Blender or FFmpeg said: the attempt goes, with its logs. */
-function failedAttempt(error: Error, made: string): Error {
+/** Whether every frame of an attempt was drawn: what failed since is the joining, minutes against hours. */
+function allDrawn(made: string, frames: number): boolean {
+  try {
+    return readdirSync(join(made, "frames")).filter((name) => /^\d{6}\.png$/.test(name) && statSync(join(made, "frames", name)).size > 0).length >= frames;
+  } catch {
+    return false;
+  }
+}
+
+/** A failed attempt's error with the end of what Blender or FFmpeg said: the attempt goes, with its logs, unless its frames are all drawn (`keptAt`). */
+function failedAttempt(error: Error, made: string, keptAt?: string): Error {
   const said = ["encode.log", "blender.log"].map((name) => {
     try { return readFileSync(join(made, name), "utf8").trim().split("\n").slice(-8).join("\n"); } catch { return ""; }
   }).find(Boolean);
   const why = error.message.replace(/; attempt: .*$/s, "").replace(/; see \S+$/, "");
-  return new Error(`${why}: nothing was kept${said ? `. The last it said:\n${said}` : ""}`, { cause: error });
+  const left = keptAt ? `every frame was drawn and is kept in ${keptAt}/frames: join them into the video rather than render again` : "nothing was kept";
+  return new Error(`${why}: ${left}${said ? `. The last it said:\n${said}` : ""}`, { cause: error });
 }
 
 const text = (value: unknown) => [{ type: "text" as const, text: JSON.stringify(value, null, 2) }];
@@ -215,6 +225,9 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
           if (r.ok) {
             files.push(...await attemptFiles(outputDir, finalDir));
             r.value = movedTo(r.value, outputDir, finalDir);
+          } else if (asked[i]!.mode === "animation" && allDrawn(outputDir, asked[i]!.frames)) {
+            files.push(...await attemptFiles(outputDir, finalDir));
+            r.error = failedAttempt(r.error, outputDir, relative(episodeDir, finalDir));
           } else r.error = failedAttempt(r.error, outputDir);
         }
         if (files.length > 0) await putInUnit(libraryRoot, episodeDir, files);

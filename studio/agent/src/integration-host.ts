@@ -41,7 +41,7 @@ import { approvalAnswer } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
 import { runBy } from "./run-context.js";
-import { putInUnit, withStaging } from "./unit-writes.js";
+import { keptElsewhere, putInUnit, withStaging } from "./unit-writes.js";
 
 /** The parameters the studio adds for each kind of unit, and which of them are required. */
 const UNIT_PARAMS = new Map<UnitKind, { params: Record<string, unknown>; keys: string[]; required: string[] }>(
@@ -123,7 +123,11 @@ export function fileService(libraryRoot: string, workspace: () => Workspace): Fi
     async put(files) {
       const inside = pathService(libraryRoot, workspace).inside;
       const outputs = [];
-      for (const file of files) outputs.push({ ...file, path: await inside(file.path) });
+      try {
+        for (const file of files) outputs.push({ ...file, path: await inside(file.path) });
+      } catch (error) {
+        throw await keptElsewhere(workspace().dir, files, by, error);
+      }
       await putInUnit(libraryRoot, workspace().dir, outputs, { by });
     },
     making: (work) => withStaging(workspace().dir, work),

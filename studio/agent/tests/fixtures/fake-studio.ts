@@ -63,6 +63,7 @@ else if (script === 'worker.py') {
 /** An FFmpeg that writes the file it is asked for, and no picture. */
 const FAKE_FFMPEG = `#!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
+if (process.env.FAKE_FFMPEG_FAILS && !process.argv.includes('-version')) { console.error('Unknown encoder libx264'); process.exit(1); }
 if (!process.argv.includes('-version')) writeFileSync(process.argv.at(-1), 'a film, take ' + process.env.FAKE_TAKE);
 `;
 

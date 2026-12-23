@@ -14,7 +14,8 @@
 
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { inTurn } from "./in-turn.js";
 import { Type } from "typebox";
 import { episodePath, episodesContainerPath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor } from "./executors.js";
@@ -96,7 +97,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
           ...(params.estimateOnly ? { estimateOnly: true } : {}), ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
           remote: { configFile: hostsFile, machines },
           speedsFile: process.env.AVG_RENDER_SPEEDS || join(libraryRoot, ".render", "render-speeds.json"),
-          queue: (dir, task) => withFileMutationQueue(join(dir, "output", "current.json"), task),
+          queue: (dir, task) => inTurn(join(dir, "output", "current.json"), task),
           ...(signal ? { signal } : {}), onLog: say,
           onProgress: (ref, p) => {
             const pct = Math.round(p * 100);

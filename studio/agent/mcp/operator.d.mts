@@ -38,7 +38,9 @@ export declare function prepareParams(tool: HeldTool, unit: RunUnit, sent: Recor
 
 export interface OperatorRunOptions {
   signal: AbortSignal;
-  context: { origin: "human" | "agent"; actor: "pi" | "gateway" | "runtime" | "human" | "system"; correlationId: string };
+  context: { origin: "human" | "agent"; actor: "pi" | "gateway" | "runtime" | "human" | "system"; correlationId: string;
+    /** Told of each file the run changed, by its path in its unit, once it is. */
+    placed?: ((path: string, unit: { channel: string; series: string; episode: string } | null) => void) | undefined };
   onUpdate(update: { text: string | null; details?: unknown }): void;
 }
 

@@ -261,7 +261,7 @@ async function keepStep(ctx: StepContext, files: readonly Output[], started: Loc
     const record = there ? JSON.parse(there.toString("utf-8")) as LocationSetRecord : structuredClone(started);
     change(record);
     try {
-      await putInUnit(place.libraryRoot, place.filmDir, [{ path: recordPath(place), content: json(record), expected: there ? sha256(there).slice(0, 16) : null }], { by });
+      await putInUnit(place.libraryRoot, place.filmDir, [{ path: recordPath(place), content: json(record), expected: there ? sha256(there).slice(0, 16) : null }], { by, rescue: false });
       return;
     } catch (error) {
       if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || tries === 9) throw error;

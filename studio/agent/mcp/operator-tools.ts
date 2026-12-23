@@ -174,6 +174,10 @@ export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
  * tests/kept-outputs.test.ts runs each and holds the unit's folder to the
  * journal: a tool that starts to write otherwise fails there, until it is
  * mended or written here.
+ *
+ * Nor are the caches of what can be drawn again at no cost: the pieces a cut
+ * was rendered from (`.cut/`, @studio/film's WORK_DIR) and the frames the
+ * editor shows (`artifacts/frames/preview/`). No tool's answer names them.
  */
 export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freeze({
   pva_fetch_media: "the archive's file and its licence record are published by @studio/episode under a name nothing has, and a record already there is refreshed in place",

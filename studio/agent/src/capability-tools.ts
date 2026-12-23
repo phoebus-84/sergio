@@ -16,6 +16,7 @@ import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -802,9 +803,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           scaled,
         ]);
         if (normalized.status !== 0 || !existsSync(scaled)) {
-          // Drawn and paid for: the picture as it came is kept, where it always is.
+          // Drawn and paid for: the picture as it came is kept, where it always is, and said.
           await putInUnit(LIBRARY_ROOT, dir, [{ path: sourcePath, content: result.data }], { by });
-          throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
+          throw new Error(
+            `Image normalization failed; the picture as ${provider} drew it is made, on the ledger and kept at ${unitPath(dir, sourcePath)}: ` +
+            `scale it from there rather than draw it again. ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`,
+          );
         }
         return readFileSync(scaled);
       });
@@ -842,8 +846,15 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...(source ? { source } : {}),
       completedAt: new Date().toISOString(),
     };
-    await putInUnit(LIBRARY_ROOT, dir, files, { by });
-    const recordProblem = await writePictureRecord(dir, recordPath, record, by);
+    // Together, so that of two runs drawing the same scene at once the record left is of the picture left. A record
+    // that cannot be written does not keep the picture out: then the picture goes in alone, and what became of the record is said.
+    let recordProblem: string | null = null;
+    try {
+      await putInUnit(LIBRARY_ROOT, dir, [...files, { path: recordPath, content: jsonText(record) }], { by, rescue: false });
+    } catch {
+      await putInUnit(LIBRARY_ROOT, dir, files, { by });
+      recordProblem = await writePictureRecord(dir, recordPath, record, by);
+    }
 
     // The provider decides the extension, so a scene drawn again by another leaves two pictures of one name: the compiler
     // stops on them (ambiguous-asset), so they are named here.
@@ -884,7 +895,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
    */
   async function writePictureRecord(dir: string, recordPath: string, record: ImageProvenance, by: ChangeBy): Promise<string | null> {
     try {
-      await putInUnit(LIBRARY_ROOT, dir, [{ path: recordPath, content: jsonText(record) }], { by });
+      await putInUnit(LIBRARY_ROOT, dir, [{ path: recordPath, content: jsonText(record) }], { by, rescue: false });
       return null;
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
@@ -1647,7 +1658,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const cueSheet = await loadSoundCueSheet(cuesFull);
       const currentPath = join(dir, "output", "current.json");
-      return withFileMutationQueue(currentPath, async () => {
+      return inTurn(currentPath, async () => {
         const result = await composeMultitrackVideo({
           episodeDir: dir,
           videoPath: videoFull,
@@ -1754,7 +1765,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params) {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
-      const result = await withFileMutationQueue(join(dir, "output", "current.json"), async () =>
+      const result = await inTurn(join(dir, "output", "current.json"), async () =>
         proposeReference(dir, { episodeRef, referenceId: params.referenceId }));
       if (!result.ok) {
         return {
@@ -1790,7 +1801,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const dir = episodeDir(params.channel, params.series, params.episode);
         const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
         // Queued with pva_compose_video, which may rebuild the same file.
-        const { timeline, warnings, backup, compiledBy, validation } = await withFileMutationQueue(join(dir, "output", "current.json"), async () =>
+        const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), async () =>
           writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) }));
         const count = (id: string) => timeline.tracks.find((t) => t.id === id)?.items.length ?? 0;
         // The picture track is the lowest visual one: "scenes" from the legacy builder, "panels" from a compiler.
@@ -1913,7 +1924,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
             ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
-            queue: (episodeFolder, task) => withFileMutationQueue(join(episodeFolder, "output", "current.json"), task),
+            queue: (episodeFolder, task) => inTurn(join(episodeFolder, "output", "current.json"), task),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
             onProgress(_ref, progress) {
               const line = bar(progress, Date.now());
@@ -1937,7 +1948,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             details: { ...only.render, rented: result.machines, plan: result.plan } as unknown as Record<string, unknown>,
           };
         }
-        return await withFileMutationQueue(join(dir, "output", "current.json"), async () => {
+        return await inTurn(join(dir, "output", "current.json"), async () => {
           if (signal?.aborted) throw new Error("cancelled");
           const bar = renderProgressBar(Date.now());
           const render = await renderEpisode(dir, {
@@ -2061,7 +2072,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
         // Queued with pva_compose_video, which may rewrite the timeline this shows.
-        const sheet = await withFileMutationQueue(join(dir, "output", "current.json"), async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
+        const sheet = await inTurn(join(dir, "output", "current.json"), async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
         const { report } = sheet;
         const lines = [
           `✅ layout sheet: ${report.frames.length} frames, ${report.sheet.columns}×${report.sheet.rows}, rules ${report.rules.source}`,
@@ -2102,7 +2113,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
-        const read = await withFileMutationQueue(join(dir, "output", "current.json"), async () =>
+        const read = await inTurn(join(dir, "output", "current.json"), async () =>
           recordSheetReading(dir, { episodeRef }, { problems: params.problems }));
         const text = read.decision === "approved"
           ? `✅ sheet approved by policy (${read.policy.from}): the render may use it\nreview: ${read.path}`

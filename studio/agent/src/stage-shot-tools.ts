@@ -431,7 +431,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           await speechTrack(said.map((entry) => ({ audio: entry.line.built.audio, at: entry.from })), report.seconds, join(work, "speech.wav"), signal);
           outputs.push({ path: join(videoDir, speech), temporary: join(work, "speech.wav") });
         }
-        outputs.push(...said.map((entry) => ({ path: entry.line.built.path, content: entry.line.built.text })));
+        // One take said twice has one timeline.
+        outputs.push(...new Map(said.map((entry) => [entry.line.built.path, { path: entry.line.built.path, content: entry.line.built.text }])).values());
         const faceLines = [
           ...(speech ? [`   its sound: assets/video/${speech} — ${said.map((entry) => `"${entry.line.take}" at ${entry.from} s`).join(", ")}; as long as the shot: lay it with the clip`] : []),
           ...said.flatMap((entry) => [
