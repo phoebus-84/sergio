@@ -22,6 +22,7 @@ import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trus
 import { inTurn } from "./in-turn.js";
 import { runBy, runContext, runStep } from "./run-context.js";
 import type { ResultNotMade } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { TakeRefusal } from "@studio/contracts/bindings/ts/narration-takes.ts";
 import { assetsAsked, severalOf } from "../mcp/made-assets.mjs";
 import { notMadeOf, sayNotMade } from "./generations.js";
 import { putNarration } from "./narration-put.js";
@@ -90,6 +91,7 @@ import {
   workerTranscriber,
   AlignError,
   registerTake,
+  RegisterTakeError,
   elevenLabsAlignmentUsd,
   ALIGN_PROVIDERS,
   type AlignProvider,
@@ -2546,7 +2548,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const e = err as { message?: string; code?: string };
         return {
           content: [{ type: "text" as const, text: `❌ ${e.code ? `${e.code}: ` : ""}${e.message ?? String(err)}` }],
-          details: { code: e.code ?? null } as Record<string, unknown>,
+          details: (err instanceof RegisterTakeError ? { code: err.code, retryable: err.retryable } satisfies TakeRefusal : { code: e.code ?? null }) as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }

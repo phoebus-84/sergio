@@ -64,18 +64,37 @@ describe("registerTake", () => {
     expect(readdirSync(at("assets/takes")).filter((name) => name.startsWith("again."))).toHaveLength(1);
   });
 
-  it("registers the sound its file has when it is written, when the line is spoken again meanwhile", async () => {
+  /** Who asks, and what happens once the file and the document were read, before the locks. */
+  const meanwhile = (what: () => void) => {
+    let read = 0;
+    return { get signal() { read += 1; if (read === 1) what(); return undefined; } };
+  };
+
+  it("is refused, to be asked again, when the line is spoken again meanwhile: its text was for the sound it named", async () => {
     tone("artifacts/narration/n1.wav", 0.2, 300);
     tone("next.wav", 0.4, 500);
-    const next = readFileSync(at("next.wav"));
-    let read = 0;
-    // Asked for once the file and the document were read, and before the locks: the line is spoken again then.
-    const by = { get signal() { read += 1; if (read === 1) writeFileSync(at("artifacts/narration/n1.wav"), next); return undefined; } };
-    const { take, audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN, by });
-    expect([take.registeredFrom, (take.audio as { hash: string }).hash, takes().takes[0].audio.hash]).toEqual(["artifacts/narration/n1.wav", sha256(next), sha256(next)]);
-    expect(readFileSync(at(audioPath))).toEqual(next);
-    expect(readdirSync(at("assets/takes"))).toHaveLength(1);
+    const ask = { take: "t1", audio: "artifacts/narration/n1.wav", text: "Line 1.", voice: QWEN };
+    await registerTake(root, ask);
+    const was = [readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readdirSync(at("assets/takes"))];
+    for (const change of [() => writeFileSync(at("artifacts/narration/n1.wav"), readFileSync(at("next.wav"))), () => rmSync(at("artifacts/narration/n1.wav"))]) {
+      const refused = await registerTake(root, { ...ask, by: meanwhile(change) }).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(RegisterTakeError);
+      expect(refused).toMatchObject({ code: "line-changed", retryable: true, message: expect.stringMatching(/n1\.wav .*spoken again.*nothing was registered.*ask again/i) });
+      expect([readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readdirSync(at("assets/takes"))]).toEqual(was);
+      tone("artifacts/narration/n1.wav", 0.2, 300);
+    }
   });
+
+  it("is registered when only the document moved meanwhile, and the other take with it", async () => {
+    tone("artifacts/narration/n1.wav", 0.2, 300);
+    await registerTake(root, { take: "t0", audio: "artifacts/narration/n1.wav", text: "0", voice: QWEN });
+    const file = at("artifacts/narration/takes.json");
+    const by = meanwhile(() => { const doc = takes(); doc.takes.push({ ...doc.takes[0], id: "t2" }); writeFileSync(file, JSON.stringify(doc)); });
+    await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "1", voice: QWEN, by });
+    expect(takes().takes.map(({ id }: { id: string }) => id)).toEqual(["t0", "t2", "t1"]);
+  });
+
+
 
   it("reads its sound where only the engine writes, which it does not", async () => {
     tone("reviews/references/r1/sound.wav", 0.2);

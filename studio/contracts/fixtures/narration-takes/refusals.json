@@ -1,0 +1,14 @@
+{
+  "valid": [
+    { "code": "line-changed", "retryable": true },
+    { "code": "bad-audio", "retryable": false },
+    { "code": "bad-take", "retryable": false }
+  ],
+  "invalid": [
+    { "code": "line-changed", "retryable": false },
+    { "code": "bad-audio", "retryable": true },
+    { "code": "line-changed" },
+    { "code": "another", "retryable": false },
+    { "code": "bad-take", "retryable": false, "text": "A line." }
+  ]
+}

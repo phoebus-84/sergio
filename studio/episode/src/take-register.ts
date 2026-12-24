@@ -40,9 +40,12 @@ export const takeAudioPathFor = (takeId: string, hash: string, ext: string) => `
 const AUDIO = new Set([".wav", ".mp3", ".m4a"]);
 
 export class RegisterTakeError extends Error {
-  constructor(readonly code: "bad-audio" | "bad-take", message: string) {
+  /** Whether the same may pass asked again. */
+  readonly retryable: boolean;
+  constructor(readonly code: "bad-audio" | "bad-take" | "line-changed", message: string) {
     super(message);
     this.name = "RegisterTakeError";
+    this.retryable = code === "line-changed";
   }
 }
 
@@ -105,20 +108,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
 
   const takesDir = join(episodeDir, "assets", "takes");
   if (existsSync(takesDir) && outside(root, realpathSync(takesDir))) throw new RegisterTakeError("bad-audio", "assets/takes leads out of this episode");
-  for (let i = 1; ; i += 1) {
-    try {
-      return await registerOver(episodeDir, options, source, ext);
-    } catch (error) {
-      // The line was spoken again, or another took a place in the document, since they were read: nothing was written, and both are read again.
-      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || i === REGISTER_TRIES) throw error;
-    }
-  }
-}
-
-/** Register a take from its file and over the document as they are now; refused (`stale`) when either is not that any more as it is written. */
-async function registerOver(episodeDir: string, options: RegisterTakeOptions, source: string, ext: string): Promise<RegisteredTake> {
   // Read once: the bytes hashed are the bytes measured and kept, whatever the speech tool does to its file meanwhile.
-  if (!existsSync(source)) throw new RegisterTakeError("bad-audio", `${options.audio} is not a file of this episode`);
   const bytes = readFileSync(source);
   const hash = sha256(bytes);
   const audioPath = takeAudioPathFor(options.take, hash, ext);
@@ -136,7 +126,25 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, so
   });
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
-  const registeredFrom = relative(realpathSync(episodeDir), realpathSync(source)).split(sep).join("/");
+  const from = relative(root, realpathSync(source)).split(sep).join("/");
+  for (let i = 1; ; i += 1) {
+    try {
+      return await registerOver(episodeDir, options, { bytes, audio, from });
+    } catch (error) {
+      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale") throw error;
+      // The text is what the caller says the sound they named says: of another sound it would be a wrong record.
+      if (error.refusal.path === from) throw lineChanged(options);
+      // Another took a place in the document since it was read: nothing was written, and it is read again.
+      if (i === REGISTER_TRIES) throw error;
+    }
+  }
+}
+
+const lineChanged = ({ audio }: RegisterTakeOptions) => new RegisterTakeError("line-changed", `${audio} has another sound than when it was read: its line was spoken again, or it was changed or taken away. Nothing was registered. Ask again, with the text the new sound says`);
+
+/** Register a take over the document as it is now; refused (`stale`) when that, or the file it is registered from (`from`), is not what was read any more as it is written. */
+async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio, from }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number }; from: string }): Promise<RegisteredTake> {
+  const { hash, path: audioPath } = audio;
   const takesFile = join(episodeDir, TAKES_PATH);
   const read = existsSync(takesFile) ? readFileSync(takesFile) : null;
   const doc: any = read
@@ -160,7 +168,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, so
     ...(role !== undefined ? { role } : {}),
     ...(language !== undefined ? { language } : {}),
     voice: { ...options.voice, ...spokenBy(episodeDir, hash) },
-    registeredFrom,
+    registeredFrom: from,
     ...(previous?.timing && !timingDropped ? { timing: previous.timing } : {}),
     ...(previous?.source ? { source: previous.source } : {}),
   };
@@ -195,7 +203,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, so
   const links = removed.filter((old) => isLink(episodeDir, old));
   await changeOutputs(episodeDir, [
     // The file it is registered from is still the one read; one of the take's own, or hidden, is no line.
-    ...(registeredFrom === audioPath || removed.includes(registeredFrom) || registeredFrom.split("/").some((name) => name.startsWith(".")) ? [] : [{ path: registeredFrom, put: { as: revisionOf(bytes) } }]),
+    ...(from === reallyAt(episodeDir, audioPath) || removed.some((old) => reallyAt(episodeDir, old) === from) || from.split("/").some((name) => name.startsWith(".")) ? [] : [{ path: from, put: { as: revisionOf(bytes) } }]),
     { path: reallyAt(episodeDir, audioPath), put: { content: bytes } },
     { path: reallyAt(episodeDir, TAKES_PATH), put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
     ...removed.filter((old) => !isLink(episodeDir, old)).map((old) => ({ path: reallyAt(episodeDir, old), put: null })),

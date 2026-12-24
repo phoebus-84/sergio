@@ -5,6 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   QWEN_PROVIDER,
+  isTakeRefusal,
   layoutUnit,
   takesFromNarrationManifest,
   validateNarrationTakes,
@@ -21,6 +22,13 @@ const timings = () => ({
   recitazione: read("fixtures/word-timing/valid/san-martino-recital.json"),
 });
 const codes = (problems) => [...new Set(problems.map((p) => p.code))].sort();
+
+describe("isTakeRefusal", () => {
+  it("holds why a take was not registered to its codes, and which may be asked again", () => {
+    const { valid, invalid } = read("fixtures/narration-takes/refusals.json");
+    assert.deepEqual([valid.filter((doc) => !isTakeRefusal(doc)), invalid.filter(isTakeRefusal)], [[], []]);
+  });
+});
 
 describe("validateNarrationTakes", () => {
   it("accepts the Il lampo fixture", () => {

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isTakeRefusal } from "@studio/contracts/src/narration-takes.mjs";
 
 /**
  * pva_register_take (avg-dcf.6.6): Pi makes a synthesized file a take of
@@ -66,5 +67,6 @@ describe("pva_register_take", () => {
     const result = await tool({ take: "titolo", audio: "../elsewhere.wav", text: "x", provider: "qwen3-tts-local" });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/^❌ bad-audio: /);
+    expect([isTakeRefusal(result.details), result.details]).toEqual([true, { code: "bad-audio", retryable: false }]);
   });
 });
