@@ -1531,6 +1531,40 @@ query are in `model-profile.schema.json`, held with `validateModelProfile`.
 Refused: `400 BAD_REQUEST` for a query it does not take (with
 `details.problems`), `404 CHANNEL_NOT_FOUND`.
 
+### The archives a person can search (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET /api/archives` | `200 ArchiveList`: `{ archives: [{ id, name, site, use, media, key, ready, why?, licences, licencePerItem, previews, search }] }` |
+
+Every provider of media, then every provider of stills of films, as each declares itself
+([ADR-0109](../../../docs/adr/0109-what-a-search-found-is-shown-by-the-engine.md)). `use` is
+what its results are for: `material`, by their licence and the channel's policy, or
+`reference-only`, never material of a cut. `key` is `{ name, set }`, as `GET /api/keys` says it, or
+null when it needs none; `ready`, whether a search made now would ask it, and `why` not. `licences`
+are the kinds its items can have, by the names a channel's settings use, and `licencePerItem`
+whether each says its own. `search` is the tool that searches it and what it is asked `by`: each with
+the tool's `param`, and `values` when it takes only those (a site's genres). The same for every
+unit; no provider is asked. In `archives.schema.json`, held with `validateArchives`.
+
+**What a search answers** is the `details` of a run ([below](#a-tool-the-operator-runs-authenticated))
+of `pva_search_media` (`MediaSearch`) or `pva_search_reference_pictures` (`ReferenceSearch`), in the same
+schema. `leftOut` of the first is `{ licence, size }`: how many are not among the candidates because the
+policy does not allow their licence, and how many because they are too small. Each candidate and each
+still has **`preview`**, its small picture:
+
+- a path, `/library/.archive-previews/<name>`, signed or read as [a library
+  file's](#the-librarys-files-get-librarypath-signed-address-or-token) is, or null when the archive gives none.
+  `previewUrl` is the provider's own address, for nobody to draw;
+- fetched from the provider when it is first asked for, at the provider's pace, and kept by the engine
+  outside the library, 256 MiB and seven days at most. film-grab.com gives one a second;
+- a PNG, a JPEG, a GIF or a WebP, with the type its bytes have and `nosniff`; an SVG comes as a PNG of it.
+
+Refused (`PreviewRefusal`), once the credential is good: `404 PREVIEW_NOT_KNOWN` when no search since the
+gateway started named it, or 20,000 previews were named since: search again; `502 PREVIEW_UNAVAILABLE`, with
+`retryable` unless the site has it no more; `502 PREVIEW_HOST_REFUSED`, `502 PREVIEW_TOO_LARGE` (over 8 MiB)
+and `502 PREVIEW_NOT_A_PICTURE`. The search's result is whole without it.
+
 ### What a level's research holds (authenticated)
 
 | Route | Answer |
