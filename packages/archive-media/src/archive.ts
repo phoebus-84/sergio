@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { ArchiveError } from "./errors.js";
 import { createHttp, type ArchiveHttp, type HttpOptions } from "./http.js";
 import { asDrawn, drawSvg, type DrawnPicture } from "./drawn.js";
@@ -63,6 +63,8 @@ export interface SearchResult {
  * from what the providers give as known, not a measure.
  */
 export const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
+/** The largest SVG that is fetched, to be drawn: 32 MiB. */
+const MAX_SVG_BYTES = 32 * 1024 * 1024;
 /** How long a preview is waited for, all of it, from when its request leaves. */
 export const PREVIEW_WITHIN_MS = 15_000;
 
@@ -71,6 +73,16 @@ export interface PreviewOptions {
   file: string;
   maxBytes?: number;
   withinMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface FetchOptions {
+  dir: string; name: string; policy?: LicencePolicy; quality?: Quality; maxBytes?: number;
+  /** Select a provider-advertised rendition by its stable id. */
+  rendition?: string;
+  /** Measures a downloaded video or sound (ffprobe, say): this package reads only pictures itself. */
+  probe?: (file: string) => Promise<{ width?: number; height?: number; durationSeconds?: number } | null>;
+  /** Ends the download and what is made of it. */
   signal?: AbortSignal;
 }
 
@@ -234,103 +246,107 @@ export function createArchive(options: ArchiveOptions) {
      * its licence allowed by the policy, its size at least the quality, its
      * bytes the medium it claims. Nothing is left behind on a refusal.
      */
-    async fetch(providerId: string, id: string, opts: {
-      dir: string; name: string; policy?: LicencePolicy; quality?: Quality; maxBytes?: number;
-      /** Select a provider-advertised rendition by its stable id. */
-      rendition?: string;
-      /** Measures a downloaded video or sound (ffprobe, say): this package reads only pictures itself. */
-      probe?: (file: string) => Promise<{ width?: number; height?: number; durationSeconds?: number } | null>;
-    }): Promise<FetchResult> {
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.name)) throw new ArchiveError("bad-response", `"${opts.name}" is not a file name (letters, digits, . _ -)`);
-      const s = provider(providerId);
-      let item = await s.provider.item(id, s.http, s.key);
-      if (opts.rendition) {
-        const selected = item.renditions?.find((r) => r.id === opts.rendition);
-        if (!selected) throw new ArchiveError("not-found", `${s.provider.label} ${id} has no rendition "${opts.rendition}" (available: ${item.renditions?.map((r) => r.id).join(", ") || "none"})`);
-        // `id` and `label` name the rendition, never the item: only its file facts are merged in.
-        const { id: renditionId, label, ...facts } = selected;
-        item = { ...item, ...facts, rendition: label ?? renditionId };
+    async fetch(providerId: string, id: string, opts: FetchOptions): Promise<FetchResult> {
+      try {
+        return await fetched(providerId, id, opts);
+      } catch (error) {
+        // One told to stop says so, whatever broke because of it.
+        throw opts.signal?.aborted ? opts.signal.reason : error;
       }
-      const allowed = licenceAllowed(item.licence, opts.policy ?? DEFAULT_POLICY);
-      if (!allowed.ok) throw new ArchiveError("licence-refused", `${s.provider.label} ${id}: ${allowed.reason}`);
-      const quality = { ...DEFAULT_QUALITY, ...opts.quality };
-      const small = tooSmall(item, quality);
-      if (small) throw new ArchiveError("too-small", `${s.provider.label} ${id}: ${small}`);
-      if (!item.fileUrl) throw new ArchiveError("no-file", `${s.provider.label} ${id} names no file`);
-      await s.provider.beforeDownload?.(item, s.http, s.key);
-      const retrievedAt = new Date().toISOString();
-      const staging = join(opts.dir, `.${opts.name}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.download`);
-      let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), allowedHosts: s.provider.downloadHosts, ...(s.key ? { key: s.key } : {}) });
-      if (item.zipEntry) {
-        // Only the one file named is kept; the rest of the archive is never written.
-        try {
-          const { name, bytes } = extractZipEntry(readFileSync(staging), new RegExp(item.zipEntry, "i"));
-          writeFileSync(staging, bytes);
-          got = { ...hashFile(staging), mime: /\.png$/i.test(name) ? "image/png" : /\.jpe?g$/i.test(name) ? "image/jpeg" : "" };
-        } catch (error) {
-          rmSync(staging, { force: true });
-          throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label} ${id}: ${error.message}`) : error;
-        }
-      }
-      // SVG is active XML in browsers. Never persist provider SVG: resvg parses it without scripts/network and emits inert PNG.
-      if (item.mediaType === "image" && (got.mime === "image/svg+xml" || /\.svg(?:$|[?#])/i.test(item.fileUrl))) {
-        try {
-          // Rasterize large enough that the resulting PNG still meets the quality floor; the vector is not persisted.
-          const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) }, { withinMs: 60_000 });
-          writeFileSync(staging, png);
-          got = { ...hashFile(staging), mime: "image/png" };
-        } catch {
-          rmSync(staging, { force: true });
-          throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG could not be safely rasterized`);
-        }
-      }
-      const refuse = (code: "wrong-type" | "too-small", message: string): never => {
-        rmSync(staging, { force: true });
-        throw new ArchiveError(code, `${s.provider.label} ${id}: ${message}`);
-      };
-      let mime = got.mime;
-      let width: number | undefined;
-      let height: number | undefined;
-      let durationSeconds = item.durationSeconds;
-      if (item.mediaType === "animation") {
-        // Lottie JSON is saved only inert: no expression, nothing loaded from outside the file.
-        try {
-          const clean = sanitizeLottie(readFileSync(staging, "utf-8"));
-          writeFileSync(staging, clean.json);
-          got = { ...hashFile(staging), mime: "application/json" };
-          ({ width, height, durationSeconds } = clean.facts);
-          mime = got.mime;
-        } catch (error) {
-          refuse("wrong-type", (error as Error).message);
-        }
-      } else if (item.mediaType === "image") {
-        const size = imageSize(staging);
-        if (!size) refuse("wrong-type", `the file is not a picture this package can read (sent as ${got.mime || "nothing"})`);
-        ({ width, height, mime } = size!);
-        const after = tooSmall({ mediaType: "image", width, height }, quality);
-        if (after) refuse("too-small", `the file is ${after}`);
-      } else {
-        // The bytes say what it is, not the header: a 200 with a login page is not a video.
-        const sniffed = sniffMedia(staging);
-        if (!sniffed) refuse("wrong-type", `the file is not a ${item.mediaType} this package recognizes (sent as ${got.mime || "nothing"})`);
-        if (sniffed!.mediaType !== item.mediaType) refuse("wrong-type", `the file is ${sniffed!.mime}, not ${item.mediaType}`);
-        mime = kindOfMime(got.mime) === item.mediaType ? got.mime : sniffed!.mime;
-        width = item.width;
-        height = item.height;
-        const probed = opts.probe && item.mediaType !== "font" ? await opts.probe(staging).catch(() => null) : null;
-        if (probed) {
-          width = probed.width ?? width;
-          height = probed.height ?? height;
-          durationSeconds = probed.durationSeconds ?? durationSeconds;
-        }
-        const after = tooSmall({ mediaType: item.mediaType, ...(width ? { width } : {}), ...(height ? { height } : {}) }, quality);
-        if (after) refuse("too-small", `the file is ${after}`);
-      }
-      const file = join(opts.dir, `${opts.name}${extensionOf(mime, item.fileUrl)}`);
-      renameSync(staging, file);
-      return { item, file, sha256: got.sha256, bytes: got.bytes, mime, ...(width ? { width } : {}), ...(height ? { height } : {}), ...(durationSeconds ? { durationSeconds } : {}), retrievedAt };
     },
   };
+
+  async function fetched(providerId: string, id: string, opts: FetchOptions): Promise<FetchResult> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.name)) throw new ArchiveError("bad-response", `"${opts.name}" is not a file name (letters, digits, . _ -)`);
+    const s = provider(providerId);
+    let item = await s.provider.item(id, s.http, s.key);
+    if (opts.rendition) {
+      const selected = item.renditions?.find((r) => r.id === opts.rendition);
+      if (!selected) throw new ArchiveError("not-found", `${s.provider.label} ${id} has no rendition "${opts.rendition}" (available: ${item.renditions?.map((r) => r.id).join(", ") || "none"})`);
+      // `id` and `label` name the rendition, never the item: only its file facts are merged in.
+      const { id: renditionId, label, ...facts } = selected;
+      item = { ...item, ...facts, rendition: label ?? renditionId };
+    }
+    const allowed = licenceAllowed(item.licence, opts.policy ?? DEFAULT_POLICY);
+    if (!allowed.ok) throw new ArchiveError("licence-refused", `${s.provider.label} ${id}: ${allowed.reason}`);
+    const quality = { ...DEFAULT_QUALITY, ...opts.quality };
+    const small = tooSmall(item, quality);
+    if (small) throw new ArchiveError("too-small", `${s.provider.label} ${id}: ${small}`);
+    if (!item.fileUrl) throw new ArchiveError("no-file", `${s.provider.label} ${id} names no file`);
+    await s.provider.beforeDownload?.(item, s.http, s.key);
+    const retrievedAt = new Date().toISOString();
+    const staging = join(opts.dir, `.${opts.name}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.download`);
+    let got = await http.download(item.fileUrl, staging, { ...(item.fileHeaders ? { headers: item.fileHeaders } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}), ...(opts.signal ? { signal: opts.signal } : {}), allowedHosts: s.provider.downloadHosts, ...(s.key ? { key: s.key } : {}) });
+    if (item.zipEntry) {
+      // Only the one file named is kept; the rest of the archive is never written.
+      try {
+        const { name, bytes } = extractZipEntry(readFileSync(staging), new RegExp(item.zipEntry, "i"));
+        writeFileSync(staging, bytes);
+        got = { ...hashFile(staging), mime: /\.png$/i.test(name) ? "image/png" : /\.jpe?g$/i.test(name) ? "image/jpeg" : "" };
+      } catch (error) {
+        rmSync(staging, { force: true });
+        throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label} ${id}: ${error.message}`) : error;
+      }
+    }
+    // SVG is active XML in browsers. Never persist provider SVG: it is read and drawn apart (drawn.ts), and what is kept is the PNG.
+    if (item.mediaType === "image" && (got.mime === "image/svg+xml" || /\.svg(?:$|[?#])/i.test(item.fileUrl))) {
+      try {
+        if (statSync(staging).size > MAX_SVG_BYTES) throw new Error("too large");
+        // Rasterize large enough that the resulting PNG still meets the quality floor; the vector is not persisted.
+        const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) }, { withinMs: 60_000, ...(opts.signal ? { signal: opts.signal } : {}) });
+        writeFileSync(staging, png);
+        got = { ...hashFile(staging), mime: "image/png" };
+      } catch {
+        rmSync(staging, { force: true });
+        throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG could not be safely rasterized`);
+      }
+    }
+    const refuse = (code: "wrong-type" | "too-small", message: string): never => {
+      rmSync(staging, { force: true });
+      throw new ArchiveError(code, `${s.provider.label} ${id}: ${message}`);
+    };
+    let mime = got.mime;
+    let width: number | undefined;
+    let height: number | undefined;
+    let durationSeconds = item.durationSeconds;
+    if (item.mediaType === "animation") {
+      // Lottie JSON is saved only inert: no expression, nothing loaded from outside the file.
+      try {
+        const clean = sanitizeLottie(readFileSync(staging, "utf-8"));
+        writeFileSync(staging, clean.json);
+        got = { ...hashFile(staging), mime: "application/json" };
+        ({ width, height, durationSeconds } = clean.facts);
+        mime = got.mime;
+      } catch (error) {
+        refuse("wrong-type", (error as Error).message);
+      }
+    } else if (item.mediaType === "image") {
+      const size = imageSize(staging);
+      if (!size) refuse("wrong-type", `the file is not a picture this package can read (sent as ${got.mime || "nothing"})`);
+      ({ width, height, mime } = size!);
+      const after = tooSmall({ mediaType: "image", width, height }, quality);
+      if (after) refuse("too-small", `the file is ${after}`);
+    } else {
+      // The bytes say what it is, not the header: a 200 with a login page is not a video.
+      const sniffed = sniffMedia(staging);
+      if (!sniffed) refuse("wrong-type", `the file is not a ${item.mediaType} this package recognizes (sent as ${got.mime || "nothing"})`);
+      if (sniffed!.mediaType !== item.mediaType) refuse("wrong-type", `the file is ${sniffed!.mime}, not ${item.mediaType}`);
+      mime = kindOfMime(got.mime) === item.mediaType ? got.mime : sniffed!.mime;
+      width = item.width;
+      height = item.height;
+      const probed = opts.probe && item.mediaType !== "font" ? await opts.probe(staging).catch(() => null) : null;
+      if (probed) {
+        width = probed.width ?? width;
+        height = probed.height ?? height;
+        durationSeconds = probed.durationSeconds ?? durationSeconds;
+      }
+      const after = tooSmall({ mediaType: item.mediaType, ...(width ? { width } : {}), ...(height ? { height } : {}) }, quality);
+      if (after) refuse("too-small", `the file is ${after}`);
+    }
+    const file = join(opts.dir, `${opts.name}${extensionOf(mime, item.fileUrl)}`);
+    renameSync(staging, file);
+    return { item, file, sha256: got.sha256, bytes: got.bytes, mime, ...(width ? { width } : {}), ...(height ? { height } : {}), ...(durationSeconds ? { durationSeconds } : {}), retrievedAt };
+  }
 }
 
 export type Archive = ReturnType<typeof createArchive>;

@@ -1,49 +1,216 @@
-// An SVG is drawn, never kept: with what it holds and nothing else.
+// An SVG is drawn, never kept: with what it holds and nothing else, in a process that ends when it has to.
 
-import { expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drawSvg } from "../src/drawn.js";
+import { crc32, deflateSync } from "node:zlib";
+import { asDrawn, drawSvg } from "../src/drawn.js";
 import { sizeOf } from "../src/image-size.js";
 
-const svg = (inside: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${inside}</svg>`;
-const draw = (text: string) => drawSvg(Buffer.from(text), { width: 20 });
-/** Five kB that take the renderer half a minute. */
+/** Each process started to draw, with what it was started with; `held` keeps this one from ending it. */
+const started: { child: ChildProcess; options: SpawnOptions; args: readonly string[] }[] = [];
+let held = false;
+vi.mock("node:child_process", async (original) => {
+  const real = await original<typeof import("node:child_process")>();
+  return { ...real, spawn: (command: string, args: string[], options: SpawnOptions) => {
+    const child = real.spawn(command, args, options);
+    started.push({ child, options, args });
+    if (held) child.kill = () => true;
+    return child;
+  } };
+});
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "drawn-")); started.length = 0; });
+afterEach(() => { held = false; rmSync(dir, { recursive: true, force: true }); });
+
+const svg = (inside: string, more = "") => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"${more}>${inside}</svg>`;
+const draw = (text: string, how?: Parameters<typeof drawSvg>[2]) => drawSvg(Buffer.from(text), { width: 20 }, how);
+const chunk = (type: string, data: Buffer) => {
+  const body = Buffer.concat([Buffer.from(type), data]), length = Buffer.alloc(4), sum = Buffer.alloc(4);
+  length.writeUInt32BE(data.length); sum.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, sum]);
+};
+/** A PNG of one colour, or of one bit a pixel and nothing in it. */
+function png(side: number, rgb?: readonly [number, number, number]): Buffer {
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(side, 0); head.writeUInt32BE(side, 4); head[8] = rgb ? 8 : 1; head[9] = rgb ? 2 : 0;
+  const row = rgb ? Buffer.concat([Buffer.alloc(1), ...Array.from({ length: side }, () => Buffer.from(rgb))]) : Buffer.alloc(1 + Math.ceil(side / 8));
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: side }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
+}
+const RED = png(4, [255, 0, 0]);
+const data = (bytes: Buffer, type = "image/png") => `data:${type};base64,${bytes.toString("base64")}`;
+const NOTHING = await draw(svg(""));
+/** Five kB that take the renderer half a minute and more. */
 const ENDLESS = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><filter id="f"><feTurbulence baseFrequency="0.9" numOctaves="9"/><feGaussianBlur stdDeviation="40"/></filter>${'<rect width="512" height="512" filter="url(#f)"/>'.repeat(100)}</svg>`;
 
-it("draws an SVG with its own links, the web's and the data it carries", async () => {
-  const red = await draw(svg('<rect width="10" height="10" fill="red"/>'));
-  for (const inside of ['<g id="a"/><use href="#a"/>', '<a href="https://museum.example"><rect width="1" height="1"/></a>', `<image width="10" height="10" href="data:image/png;base64,${red.toString("base64")}"/>`]) {
-    expect(sizeOf(await draw(svg(inside))), inside).toEqual({ mime: "image/png", width: 20, height: 20 });
-  }
-});
+const endless = (how: Parameters<typeof drawSvg>[2]) => drawSvg(Buffer.from(ENDLESS), { side: 512 }, how);
 
-it("does not draw one that names a file of this machine", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "drawn-"));
-  try {
-    const file = join(dir, "own.png");
-    writeFileSync(file, await draw(svg('<rect width="10" height="10" fill="red"/>')));
-    for (const text of [svg(`<image width="10" height="10" href="${file}"/>`), svg(`<image width="10" height="10" xlink:href=' own.png'/>`),
-      `<!DOCTYPE svg [<!ENTITY a '<image width="10" height="10" href="${file}"/>'>]>${svg("&a;")}`]) {
-      await expect(draw(text), text).rejects.toThrow(/outside/);
+describe("what an SVG is drawn with", () => {
+  it("is what it holds: its own links, and the pictures it carries", async () => {
+    const red = await draw(svg(`<rect width="10" height="10" fill="red"/>`));
+    expect(sizeOf(red)).toEqual({ mime: "image/png", width: 20, height: 20 });
+    for (const inside of [
+      '<defs><rect id="a" width="10" height="10" fill="red"/></defs><use href="#a"/>', '<defs><rect id="a" width="10" height="10" fill="red"/></defs><use xlink:href=" #a "/>',
+      `<image width="10" height="10" preserveAspectRatio="none" image-rendering="optimizeSpeed" xlink:href="${data(RED)}"/>`,
+      `<image width="10" height="10" href="${data(Buffer.from(svg('<rect width="10" height="10" fill="red"/>')), "image/svg+xml")}"/>`,
+    ]) expect((await draw(svg(inside))).equals(red), inside).toBe(true);
+  });
+
+  it("goes on without what loads nothing: a link of a page, one to the web, a base, a style's", async () => {
+    const red = await draw(svg('<rect width="10" height="10" fill="red"/>'));
+    for (const inside of ['<a xlink:href="/wiki/Foo"><rect width="10" height="10" fill="red"/></a>', '<image width="10" height="10" href="https://museum.example/1.png"/><rect width="10" height="10" fill="red"/>',
+      '<g xml:base="file:///etc/"><rect width="10" height="10" fill="red"/></g>', '<style>rect{fill:red} text{background:url(/etc/hostname)}</style><rect width="10" height="10"/>', '<style><![CDATA[rect{fill:red}]]></style><rect width="10" height="10"/>']) {
+      expect((await draw(svg(inside))).equals(red), inside).toBe(true);
     }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
+
+  it("is told by entities of plain text, as drawing programs write them", async () => {
+    const text = `<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n\t<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n\t<!ENTITY colour 'red'>\n]>\n<svg xmlns="&ns_svg;" width="10" height="10"><rect width="10" height="10" fill="&colour;"/></svg>`;
+    expect((await draw(text)).equals(await draw(svg('<rect width="10" height="10" fill="red"/>')))).toBe(true);
+  });
+
+  it("has no font of the machine: a text leaves nothing", async () => {
+    expect((await draw(svg('<text x="1" y="9" font-size="9" font-family="sans-serif">M</text>'))).equals(NOTHING)).toBe(true);
+  });
 });
 
-it("ends a drawing that takes too long, or that is told to stop, with the process it was in", async () => {
-  await expect(drawSvg(Buffer.from(ENDLESS), { side: 512 }, { withinMs: 300 })).rejects.toThrow(/too long/);
-  const stop = new AbortController();
-  const drawing = drawSvg(Buffer.from(ENDLESS), { side: 512 }, { signal: stop.signal });
-  const ended = expect(drawing).rejects.toThrow(/stopped/);
-  setImmediate(() => stop.abort());
-  await ended;
-  // Another is drawn after them: they hold no place.
-  await expect(draw(svg(""))).resolves.toBeTruthy();
+describe("a file of this machine", () => {
+  /** Ways a picture's link may be written, `@` being the file. */
+  const WRITTEN = [
+    '<image width="10" height="10" href="@"/>', `<image width="10" height="10" xlink:href=' @ '/>`, `<g id="href='#"/><image width="10" height="10" href="@" id="'"/>`,
+    `<!-- href=" --><image width="10" height="10" href="@"/><!-- " -->`, `<desc><![CDATA[ href=' ]]></desc><image width="10" height="10" href="@"/><desc>'</desc>`,
+    '<image width="10" height="10" href="&#47;@"/>', '<image width="10" height="10"\n href\n =\n "@"/>', '<image width="10" height="10" href="file://@"/>', '<image width="10" height="10" title="a>b" href="@"/>',
+    '<filter id="f"><feImage href="@"/></filter><rect width="10" height="10" filter="url(#f)"/>', '<pattern id="p" width="10" height="10"><image width="10" height="10" href="@"/></pattern><rect width="10" height="10" fill="url(#p)"/>',
+    '<mask id="m"><image width="10" height="10" href="@"/></mask><rect width="10" height="10" mask="url(#m)"/>', '<s:image xmlns:s="http://www.w3.org/2000/svg" width="10" height="10" href="@"/>',
+    '<image xmlns:q="http://www.w3.org/1999/xlink" width="10" height="10" q:href="@"/>',
+  ];
+  it.each(WRITTEN)("is not what a picture may be: %s", async (written) => {
+    const file = join(dir, "own.png");
+    writeFileSync(file, RED);
+    for (const place of [file, join(dir, "none.png"), "own.png"]) await expect(draw(svg(written.replace("@", place))), place).rejects.toThrow(/outside/);
+  });
+
+  it("is refused in an SVG that one carries, and in an entity", async () => {
+    const file = join(dir, "own.png");
+    writeFileSync(file, RED);
+    const inner = svg(`<image width="10" height="10" href="${file}"/>`);
+    await expect(draw(svg(`<image width="10" height="10" href="${data(Buffer.from(inner), "image/svg+xml")}"/>`))).rejects.toThrow(/outside/);
+    await expect(draw(svg(`<image width="10" height="10" href="data:image/svg+xml,${encodeURIComponent(inner)}"/>`))).rejects.toThrow(/outside/);
+    await expect(draw(`<!DOCTYPE svg [<!ENTITY f "${file}">]>${svg('<image width="10" height="10" href="&f;"/>')}`)).rejects.toThrow(/outside/);
+  });
+
+  it("is not opened by what draws, even when it is given its name", async () => {
+    // Past the reading, as if that had missed the link: the renderer itself has no way to a file.
+    const file = join(dir, "own.png");
+    writeFileSync(file, RED);
+    const { drawnApart } = await import("../src/drawn.js");
+    for (const inside of [`<image width="10" height="10" href="${file}"/>`, '<image width="10" height="10" href="/dev/zero"/>', `<style>image{href:url(${file})}</style><image width="10" height="10"/>`]) {
+      expect((await drawnApart(svg(inside), { width: 20 }, 5_000)).equals(NOTHING), inside).toBe(true);
+    }
+  });
 });
 
-it("does not draw one whose picture would be larger than it may be", async () => {
-  await expect(drawSvg(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="100000"/>'), { width: 2048 })).rejects.toThrow(/could not be drawn/);
+describe("an SVG that is refused", () => {
+  it("has entities that are more than plain text, name others or files, or come to too much", async () => {
+    const laughs = `<!ENTITY a "${"ha".repeat(400)}">`;
+    for (const [subset, inside] of [
+      [`<!ENTITY a '<rect width="1" height="1"/>'>`, "&a;"], ['<!ENTITY a "x"><!ENTITY b "&a;&a;">', "<desc>&b;</desc>"], ['<!ENTITY a SYSTEM "file:///etc/hostname">', "<desc>&a;</desc>"], ['<!ENTITY % a "x"> %a;', ""],
+      [laughs, `<desc>${"&a;".repeat(5_000)}</desc>`], [Array.from({ length: 200 }, (_, i) => `<!ENTITY a${i} "x">`).join(""), ""],
+    ] as const) await expect(draw(`<!DOCTYPE svg [${subset}]>${svg(inside)}`), subset.slice(0, 60)).rejects.toThrow(/entit/);
+    expect(started).toEqual([]);
+  });
+
+  it("is not well formed, and nothing is started for it", async () => {
+    for (const text of ["", "<svg", svg("<g>"), svg("&none;"), svg('<g id=a/>'), `${svg("")}<g/>`]) await expect(draw(text), text).rejects.toThrow();
+    expect(started).toEqual([]);
+  });
+
+  it("carries pictures of more pixels than may be drawn, all together", async () => {
+    const large = data(png(9000)), half = data(png(7000));
+    for (const inside of [`<image width="1" height="1" href="${large}"/>`, `<image width="1" height="1" href="${half}"/>`.repeat(2)]) await expect(draw(svg(inside))).rejects.toThrow(/pixels/);
+    expect(started).toEqual([]);
+    await expect(draw(svg(`<image width="1" height="1" href="${half}"/>`))).resolves.toBeTruthy();
+  });
+
+  it("is a preview over 1 MiB", async () => {
+    const file = join(dir, "p");
+    writeFileSync(file, svg(`<desc>${"x".repeat(1024 * 1024)}</desc>`));
+    await expect(asDrawn(file)).rejects.toMatchObject({ code: "too-large" });
+    writeFileSync(file, svg(`<desc>${"x".repeat(1024 * 1000)}</desc>`));
+    await expect(asDrawn(file)).resolves.toMatchObject({ mime: "image/png" });
+  });
+
+  it("would make a picture larger than it may be", async () => {
+    await expect(drawSvg(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="100000"/>'), { width: 2048 })).rejects.toThrow(/could not be drawn/);
+  });
+});
+
+describe("the process that draws", () => {
+  it("is given nothing of this one's settings, its keys among them", async () => {
+    vi.stubEnv("PEXELS_API_KEY", "a-key-for-tests");
+    vi.stubEnv("NODE_OPTIONS", "--no-warnings");
+    try {
+      const stop = new AbortController();
+      const drawing = expect(endless({ signal: stop.signal })).rejects.toThrow();
+      await vi.waitFor(() => expect(started).toHaveLength(1), { timeout: 30_000, interval: 5 });
+      const { child, options, args } = started[0]!;
+      expect(Object.keys(options.env!).filter((name) => name !== "SystemRoot")).toEqual([]);
+      expect(args.join(" ")).not.toContain("a-key-for-tests");
+      if (process.platform === "linux") expect(readFileSync(`/proc/${child.pid}/environ`, "utf-8")).not.toMatch(/PEXELS|NODE_OPTIONS|HOME|PATH/);
+      stop.abort();
+      await drawing;
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("ends when it takes too long, or is told to stop, and leaves its place", async () => {
+    await expect(endless({ withinMs: 300 })).rejects.toThrow(/too long/);
+    const stop = new AbortController();
+    const drawing = expect(endless({ withinMs: 600_000, signal: stop.signal })).rejects.toBe("told to stop");
+    await vi.waitFor(() => expect(started).toHaveLength(2), { timeout: 30_000, interval: 5 });
+    stop.abort("told to stop");
+    await drawing;
+    for (const { child } of started) expect(child.exitCode ?? child.signalCode).not.toBeNull();
+    await expect(draw(svg(""))).resolves.toBeTruthy();
+  });
+
+  it("ends by itself when its time is over and nobody ends it", async () => {
+    held = true;
+    await expect(endless({ withinMs: 300 })).rejects.toThrow(/too long/);
+  });
+
+  it("ends by itself when the process that asked is gone, though it is drawing", async () => {
+    held = true;
+    const drawing = expect(endless({ withinMs: 600_000 })).rejects.toThrow();
+    await vi.waitFor(() => expect(started).toHaveLength(1), { timeout: 30_000, interval: 5 });
+    // What a process that is killed leaves of its pipes: closed.
+    started[0]!.child.stdin!.end();
+    await drawing;
+  });
+
+  it("is one of two at most, and one that waits for a place can be told to stop", async () => {
+    const stops = [new AbortController(), new AbortController(), new AbortController()];
+    const ended = stops.map(({ signal }) => endless({ withinMs: 600_000, signal }).then(() => "drawn", () => "stopped"));
+    await vi.waitFor(() => expect(started).toHaveLength(2), { timeout: 30_000, interval: 5 });
+    stops[2]!.abort();
+    expect(await ended[2]).toBe("stopped");
+    expect(started).toHaveLength(2);
+    const last = draw(svg(""));
+    stops[0]!.abort();
+    await expect(last).resolves.toBeTruthy();
+    expect(started).toHaveLength(3);
+    stops[1]!.abort();
+    expect(await Promise.all(ended)).toEqual(["stopped", "stopped", "stopped"]);
+  });
+
+  it("is refused more memory than it may take", async () => {
+    // Past the reading, which refuses it first: 900 million pixels.
+    const { drawnApart } = await import("../src/drawn.js");
+    await expect(drawnApart(svg(`<image width="10" height="10" href="${data(png(30_000))}"/>`), { width: 20 }, 60_000)).rejects.toThrow(/could not be drawn/);
+    expect(started[0]!.args.join(" ")).toMatch(/--wasm-max-mem-pages=\d+/);
+  });
 });

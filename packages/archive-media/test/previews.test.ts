@@ -1,12 +1,12 @@
 // A candidate's small picture, fetched for whoever shows it: from where its provider says, up to a size, and only what draws and nothing else.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Resvg } from "@resvg/resvg-js";
-import { createArchive } from "../src/archive.js";
+import { createArchive, PREVIEW_WITHIN_MS } from "../src/archive.js";
+import { drawSvg } from "../src/drawn.js";
 import { sizeOf } from "../src/image-size.js";
 import { licenceFromName } from "../src/licence.js";
 import type { ArchiveItem, Provider } from "../src/types.js";
@@ -16,7 +16,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "archive-previews-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const svg = (inside: string, size = 'width="10" height="10"') => `<svg xmlns="http://www.w3.org/2000/svg" ${size}>${inside}</svg>`;
-const RED = new Resvg(svg('<rect width="10" height="10" fill="red"/>')).render().asPng();
+const RED = await drawSvg(Buffer.from(svg('<rect width="10" height="10" fill="red"/>')), { width: 10 });
 const SMALL = "https://small.example/1.png";
 const provider = (over: Partial<Provider> = {}): Provider => ({
   id: "museum", label: "A Museum", mediaTypes: ["image"], keyEnv: "MUSEUM_KEY", hosts: ["api.example"], downloadHosts: ["files.example"], previewHosts: ["small.example"],
@@ -117,21 +117,64 @@ describe("a preview's time", () => {
   let server: Server | undefined;
   afterEach(() => { server?.closeAllConnections(); server?.close(); server = undefined; });
 
-  it("is one for the whole of it: a site that sends a little and stops is not waited for", async () => {
-    server = createServer((_request, response) => { response.writeHead(200, { "content-type": "image/png" }); response.write(RED.subarray(0, 20)); });
+  it("is one for the whole of it: a site that never stops sending a little is not waited for", async () => {
+    // A byte at a time, for ever: neither silence nor the size ends it.
+    const sending = new Set<NodeJS.Timeout>();
+    let reached!: () => void;
+    let asked = new Promise<void>((resolve) => { reached = resolve; });
+    server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "image/png" });
+      const each = setInterval(() => response.write("x"), 5);
+      sending.add(each);
+      response.on("close", () => clearInterval(each));
+      reached();
+    });
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as { port: number };
     const archive = createArchive({ userAgent: "test", registry: [provider()], env: {}, minIntervalMs: 0, fetch: ((_url: string, init: RequestInit) => fetch(`http://127.0.0.1:${port}/`, init)) as typeof fetch });
-    await expect(archive.preview("museum", SMALL, { file: join(dir, "p"), withinMs: 50 })).rejects.toMatchObject({ code: "http" });
-    const stopped = new AbortController();
-    const asking = archive.preview("museum", SMALL, { file: join(dir, "p"), signal: stopped.signal });
-    stopped.abort();
-    await expect(asking).rejects.toBeTruthy();
+    const limits = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await expect(archive.preview("museum", SMALL, { file: join(dir, "p"), withinMs: 200 })).rejects.toMatchObject({ code: "http" });
+      expect(limits.mock.calls).toEqual([[200]]);
+      const stopped = new AbortController();
+      asked = new Promise<void>((resolve) => { reached = resolve; });
+      const refused = expect(archive.preview("museum", SMALL, { file: join(dir, "p"), signal: stopped.signal })).rejects.toBeTruthy();
+      await asked;
+      stopped.abort();
+      await refused;
+      // Left out, it is this package's own.
+      expect([limits.mock.calls.at(-1), PREVIEW_WITHIN_MS]).toEqual([[15_000], 15_000]);
+    } finally {
+      limits.mockRestore();
+      for (const each of sending) clearInterval(each);
+    }
     nothingLeft();
   });
 });
 
 describe("an SVG that is fetched", () => {
+  const drawing = (body: string) => {
+    const item: ArchiveItem = { provider: "museum", id: "1", mediaType: "image", title: "T", landingUrl: "https://museum.example/1", fileUrl: "https://files.example/1.svg", licence: licenceFromName("CC0")!, attribution: "T", raw: {} };
+    const fetch = (async () => new Response(body, { headers: { "content-type": "image/svg+xml" } })) as unknown as typeof globalThis.fetch;
+    return createArchive({ userAgent: "test", registry: [provider({ item: async () => item })], env: { MUSEUM_KEY: "k" }, fetch });
+  };
+
+  it("is drawn as a drawing program writes it", async () => {
+    const body = `<!DOCTYPE svg [<!ENTITY ns_svg "http://www.w3.org/2000/svg">]><svg xmlns="&ns_svg;" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><a xlink:href="/wiki/Foo"><rect width="10" height="10" fill="red"/></a></svg>`;
+    await expect(drawing(body).fetch("museum", "1", { dir, name: "drawn" })).resolves.toMatchObject({ mime: "image/png", width: 2048, height: 2048 });
+  });
+
+  it("stops being drawn when the fetch is told to stop, which is what is said, and nothing is left", async () => {
+    const endless = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><filter id="f"><feTurbulence baseFrequency="0.9" numOctaves="9"/><feGaussianBlur stdDeviation="40"/></filter>${'<rect width="512" height="512" filter="url(#f)"/>'.repeat(100)}</svg>`;
+    const stop = new AbortController();
+    const refused = expect(drawing(endless).fetch("museum", "1", { dir, name: "drawn", signal: stop.signal })).rejects.toBe("told to stop");
+    // The file is there: what is left to do is to draw it.
+    await vi.waitFor(() => expect(readdirSync(dir).some((name) => name.endsWith(".download"))).toBe(true), { timeout: 30_000, interval: 5 });
+    stop.abort("told to stop");
+    await refused;
+    nothingLeft();
+  });
+
   it("is not drawn with a file of this machine in it", async () => {
     const file = join(dir, "own.png");
     writeFileSync(file, RED);
