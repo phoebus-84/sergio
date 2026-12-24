@@ -664,7 +664,7 @@ export async function changeTogether(history, changes, { lines = [], what = "res
   if (!Array.isArray(asked)) return asked;
   const steps = await stepsLock(levelDir);
   if (steps === null) return { outcome: "outside", path: "journal" };
-  return locked(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held) => {
+  return withLeft(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held, isHeld) => {
     const look = leftovers();
     const todo = [];
     for (const one of asked) {
@@ -708,10 +708,11 @@ export async function changeTogether(history, changes, { lines = [], what = "res
         const [oldest] = kept.map(({ left }) => left).sort((a, b) => (a.at < b.at ? -1 : 1));
         return { outcome: "unfinished", path: oldest.files[0].path, step: oldest.step, waiting: kept.length };
       }
-      if (one.name) await dropStep(levelDir, one.name);
-      else givenUp.push(one);
+      givenUp.push(one);
     }
-    for (const { left, states } of givenUp) await giveUp(history, levelDir, left, states);
+    const more = await locksToGiveUp(history, levelDir, givenUp, isHeld);
+    if (more) return more;
+    for (const one of givenUp) await giveUp(history, levelDir, one);
     await clearSteps(levelDir);
 
     const changed = await besideTurns(history, held, todo.map(({ place }) => place.real));
@@ -752,11 +753,43 @@ export async function stepsEnded(history) {
   return steps === null ? { outcome: "outside", path: "journal" } : locked(history, "journal/steps", [steps], async () => ({ outcome: "ended" }));
 }
 
-/** Give up a step that can be finished no more: what it had made is said, and the rest will not be made. Under the lock on the unit's steps. */
-async function giveUp(history, levelDir, left, states) {
-  const done = new Set(states.filter(({ state }) => state === "done").map((one) => one.path));
-  await sayStep(history, { ...left, lines: [], files: left.files.filter((file) => done.has(file.path)) }, await stepLines(levelDir, left.step));
-  await dropStep(levelDir, left.step);
+/**
+ * Make a change under `keys`, and under the locks of the files of the steps it
+ * gives up too: which those are is known only once the unit's steps are held,
+ * so it is then begun again under all (`locksToGiveUp`), with nothing changed.
+ */
+async function withLeft(history, named, keys, change) {
+  const all = new Set(keys);
+  for (let i = 0; i < 5; i += 1) {
+    const done = await locked(history, named, [...all], (held) => change(held, (lock) => all.has(lock)));
+    if (done.outcome !== "more") return done;
+    for (const lock of done.locks) all.add(lock);
+  }
+  return { outcome: "busy", path: named }; // others kept leaving steps meanwhile
+}
+
+/** The locks still to be had before steps are given up; null when there is none. */
+async function locksToGiveUp(history, levelDir, givenUp, isHeld) {
+  const { dir: realLevel } = await realLevelOf(levelDir);
+  const files = givenUp.flatMap(({ left }) => left?.files ?? []);
+  const places = await Promise.all(files.map((file) => placeIn(history.root, levelDir, path.resolve(realLevel, file.path))));
+  const locks = places.flatMap((place) => (place && !isHeld(place.lock) ? [place.lock] : []));
+  return locks.length > 0 ? { outcome: "more", locks } : null;
+}
+
+/**
+ * Give up a step that can be finished no more, or a record that cannot be read
+ * (`name`): what it had made is said, and
+ * the rest will not be made. Under the lock on the unit's steps, and those of
+ * its files: a write of one is said before or after, and never in between.
+ */
+async function giveUp(history, levelDir, { left, states, name }) {
+  if (left) {
+    const done = new Set(states.filter(({ state }) => state === "done").map((one) => one.path));
+    await sayStep(history, { ...left, lines: [], files: left.files.filter((file) => done.has(file.path)) }, await stepLines(levelDir, left.step));
+  }
+  const step = left?.step ?? name;
+  await dropStep(levelDir, step);
 }
 
 /** Where each file of a step is, or why the step is refused: one not in the unit, reached through a link, a record of the engine's, or named twice. */
@@ -901,18 +934,20 @@ export async function giveUpStep(history, step) {
   if (!levelDir) return { outcome: "no-unit", path: "" };
   const steps = await stepsLock(levelDir);
   if (steps === null) return { outcome: "outside", path: "journal" };
-  return locked(history, "journal/steps", [steps], async (held) => {
+  return withLeft(history, "journal/steps", [steps], async (held, isHeld) => {
     const { steps: all, unreadable } = await readSteps(levelDir);
     await held.check();
     if (unreadable.includes(step)) {
-      await dropStep(levelDir, step);
+      await giveUp(history, levelDir, { name: step });
       return { outcome: "dropped", step, files: [] };
     }
     const left = all.find((one) => one.step === step);
     if (!left) return { outcome: "no-step" };
+    const more = await locksToGiveUp(history, levelDir, [{ left }], isHeld);
+    if (more) return more;
     const states = await statesOf(history.root, levelDir, left);
     if (canBeFinished(states)) return { outcome: "unfinished", path: left.files[0].path, step };
-    await giveUp(history, levelDir, left, states);
+    await giveUp(history, levelDir, { left, states });
     return { outcome: "dropped", step, files: states.map(({ path: at, state }) => ({ path: at, state })) };
   });
 }

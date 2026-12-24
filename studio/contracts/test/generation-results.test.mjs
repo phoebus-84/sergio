@@ -18,6 +18,7 @@ import { runName } from "../src/generation-assets.mjs";
 import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
+import { placeIn } from "../src/file-place.mjs";
 import { episodePath } from "../src/layout.mjs";
 import { MOST_LEFT, stepsLock, unfinishedSteps } from "../src/step-record.mjs";
 import { freeSpace } from "../src/unit-space.mjs";
@@ -563,6 +564,27 @@ for (const [what, unit] of UNITS) {
     assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
   });
 
+  test(`a step given up is said under the locks of its files, and never while one is being written: ${what}`, async (t) => {
+    const { root, dir, history, run, lines } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    const askChoice = (by) => chooseResult(by, { asset: ASSET, run: first, makes: none });
+    for (const [n, [giveUp, outcome]] of [[(by, step) => dropStep(by, step), "dropped"], [askChoice, "chosen"]].entries()) {
+      const whole = await run(picture(2 + n));
+      assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ step: whole }), "2"]).signal, "SIGKILL");
+      const [left] = await unfinishedSteps(root, dir);
+      // It had put the prompt back, which is no file of a choice.
+      assert.deepEqual(left.files.filter(({ state }) => state === "done").map((file) => file.path), [PROMPT]);
+      await writeFile(path.join(dir, PICTURE), `by hand ${n}`);
+      const count = (await lines()).length;
+      // While a write of that file is under way, nothing is said of it, and the step is there still.
+      const { lock } = await placeIn(root, dir, path.join(dir, PROMPT));
+      await withLibraryLocks(root, [lock], async () => assert.equal((await giveUp({ ...history, waitMs: 0 }, left.step)).outcome, "busy"));
+      assert.deepEqual([(await lines()).length, (await unfinishedSteps(root, dir)).length], [count, 1]);
+      assert.equal((await giveUp(history, left.step)).outcome, outcome);
+      const said = (await lines()).slice(count);
+      assert.deepEqual(said.filter(({ correlationId }) => correlationId === left.step).map(({ data }) => data.path), [PROMPT]);
+    }
+  });
 
 
   test(`a step waits out the locks of a process that was killed, and is then made: ${what}`, async (t) => {
