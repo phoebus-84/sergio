@@ -75,7 +75,7 @@
       "description": "A step that changes several files together, and that a process was stopped in (ADR-0106): some of its files may be made and others not. It wrote down what it was to do before it began, and is finished from that.",
       "properties": {
         "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record." },
-        "what": { "enum": ["choice", "undo", "result", "unreadable"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name." },
+        "what": { "enum": ["choice", "undo", "result", "take", "unreadable"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `take`: a take being registered; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name." },
         "by": { "oneOf": [{ "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin" }, { "type": "null" }], "description": "Who asked for it; null when it is `unreadable`." },
         "at": { "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When it began to change files; null when it is `unreadable`." },
         "files": {

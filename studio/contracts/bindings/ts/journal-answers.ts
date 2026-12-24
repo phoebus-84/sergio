@@ -60,8 +60,8 @@ export interface NoLongerKept {
 export interface UnfinishedStep {
   /** The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record. */
   step: string;
-  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name. */
-  what: "choice" | "undo" | "result" | "unreadable";
+  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `take`: a take being registered; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name. */
+  what: "choice" | "undo" | "result" | "take" | "unreadable";
   /** Who asked for it; null when it is `unreadable`. */
   by: Origin | null;
   /** When it began to change files; null when it is `unreadable`. */

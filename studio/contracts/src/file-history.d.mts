@@ -189,7 +189,7 @@ export type FilesChanged =
 /** Change several files of a unit together or none, each kept, and say each in its journal as one step, with `lines` after them (ADR-0106). It is written down before the first file is changed, so that one a process is stopped in is told (`unfinishedSteps`) and finished. An error it throws, or a refusal, leaves them as they were; one that could not be put back says so. */
 export declare function changeTogether(history: FileHistory & { unit: EpisodeRef }, changes: readonly FileToChange[], options?: {
   /** What the step is, for whoever finds it left undone. */
-  what?: "choice" | "undo" | "result";
+  what?: "choice" | "undo" | "result" | "take";
   lines?: readonly ({ type: "result-chosen"; data: Omit<ResultChosenData, "origin"> } | { type: "step-undone"; data: Omit<StepUndoneData, "origin"> })[];
 }): Promise<FilesChanged>;
 

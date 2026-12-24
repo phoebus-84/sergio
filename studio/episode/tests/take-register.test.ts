@@ -47,6 +47,22 @@ describe("registerTake", () => {
     expect(doc.units).toEqual([{ id: "recital", sequence: [{ take: "titolo" }] }]);
   });
 
+  it("keeps every take of registrations made at once, and the sound each names", async () => {
+    tone("a.wav", 0.2, 300);
+    tone("b.wav", 0.2, 500);
+    const ids = Array.from({ length: 8 }, (_, i) => `t${i}`);
+    await registerTake(root, { take: "again", audio: "a.wav", text: "a", voice: QWEN });
+    await Promise.all([
+      ...ids.map((take) => registerTake(root, { take, audio: "a.wav", text: take, voice: QWEN, unit: { id: "u", pauseBefore: 1 } })),
+      ...["b", "a", "b", "a"].map((name) => registerTake(root, { take: "again", audio: `${name}.wav`, text: name, voice: QWEN })),
+    ]);
+    const doc = takes();
+    expect(doc.takes.map((take: { id: string }) => take.id).sort()).toEqual(["again", ...ids]);
+    expect(doc.units[0].sequence.map((entry: { take: string }) => entry.take).sort()).toEqual(ids);
+    for (const { audio } of doc.takes) expect(sha256(readFileSync(at(audio.path)))).toBe(audio.hash);
+    expect(readdirSync(at("assets/takes")).filter((name) => name.startsWith("again."))).toHaveLength(1);
+  });
+
   it("appends a second take to the unit with its pause, and keeps a take's place when registered again", async () => {
     tone("artifacts/narration/titolo.wav", 2);
     tone("artifacts/narration/recita.wav", 3);

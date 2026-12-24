@@ -19,7 +19,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
-import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
@@ -78,13 +78,17 @@ const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update
 /** A take's id, as the document takes one: checked before it names a file. */
 const TAKE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const jsonText = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
+/** What a content is known by in the unit's history. */
+const revisionOf = (bytes: Buffer) => sha256(bytes).slice(7, 23);
+/** How often takes.json is read again for a registration when others changed it meanwhile: each time, one of theirs was made. */
+const REGISTER_TRIES = 100;
 
 const outside = (base: string, full: string) => {
   const rel = relative(base, full);
   return rel === "" || rel.startsWith("..") || isAbsolute(rel);
 };
 
-/** Register (or replace) a take in artifacts/narration/takes.json. */
+/** Register (or replace) a take in artifacts/narration/takes.json: over the document as it is when it is written, whoever else registers one. */
 export async function registerTake(episodeDir: string, options: RegisterTakeOptions): Promise<RegisteredTake> {
   if (!TAKE_ID.test(options.take)) throw new RegisterTakeError("bad-take", `"${options.take}" is not a take's id: letters, digits, . _ and -, and it begins with a letter or a digit`);
   const root = realpathSync(episodeDir);
@@ -110,9 +114,23 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   });
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
+  for (let i = 1; ; i += 1) {
+    try {
+      return await registerOver(episodeDir, options, { bytes, audio });
+    } catch (error) {
+      // Another took a place in it since it was read: nothing was written, and it is read again.
+      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || i === REGISTER_TRIES) throw error;
+    }
+  }
+}
+
+/** Register a take over the document as it is now; refused (`stale`) when it is not that any more as it is written. */
+async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number } }): Promise<RegisteredTake> {
+  const { hash, path: audioPath } = audio;
   const takesFile = join(episodeDir, TAKES_PATH);
-  const doc: any = existsSync(takesFile)
-    ? JSON.parse(readFileSync(takesFile, "utf-8"))
+  const read = existsSync(takesFile) ? readFileSync(takesFile) : null;
+  const doc: any = read
+    ? JSON.parse(read.toString("utf-8"))
     : { apiVersion: "studio.video/v1alpha1", kind: "NarrationTakes", takes: [], units: [] };
 
   const previous = doc.takes.find((t: { id: string }) => t.id === options.take);
@@ -161,10 +179,12 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   if (problems.length > 0) {
     throw new RegisterTakeError("bad-take", `${TAKES_PATH} would not be valid: ${problems.map((p: { code: string; path: string; message: string }) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}`);
   }
-  // The new file and the document that names it, then the old file goes, if nothing names it any more: one step, each kept.
-  await placeOutputs(episodeDir, [{ path: audioPath, content: bytes }, { path: TAKES_PATH, content: jsonText(doc) }], options.by, {
-    remove: unnamed(doc, [previous?.audio?.path]).filter((old) => existsSync(join(episodeDir, old))),
-  });
+  // The new file, the document that names it, and the old file gone when nothing names it any more: together, or not at all, each kept.
+  await changeOutputs(episodeDir, [
+    { path: audioPath, put: { content: bytes } },
+    { path: TAKES_PATH, put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
+    ...unnamed(doc, [previous?.audio?.path]).map((old) => ({ path: old, put: null })),
+  ], options.by, "take");
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };
 }
 

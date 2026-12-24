@@ -55,8 +55,8 @@ const name = { type: "string", minLength: 1, maxLength: 1024 };
 const closed = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
 const SCHEMA = closed({
   step: { type: "string", minLength: 1, maxLength: 200 },
-  what: { enum: ["choice", "undo", "result"] },
-  unit: closed({ channel: name, series: name, episode: name }),
+  what: { enum: ["choice", "undo", "result", "take"] },
+  unit: { oneOf: [closed({ channel: name, series: name, episode: name }), { type: "null" }] },
   origin: { enum: ["human", "agent"] },
   writer: { enum: ["pi", "gateway", "runtime", "human", "system"] },
   lines: { type: "array", maxItems: 4, items: closed({ type: { enum: ["result-chosen", "step-undone"] }, data: { type: "object" } }) },
@@ -243,7 +243,7 @@ function isAtWork({ owner, at }) {
   }
 }
 
-const WHAT = { choice: "The choice of a result", undo: "The undo of a step", result: "Putting the first of several results in place" };
+const WHAT = { choice: "The choice of a result", undo: "The undo of a step", result: "Putting the first of several results in place", take: "Registering a take" };
 
 /** What a person is told of a step left undone: each file as it stands, and what comes next. */
 function wordsOf(what, files) {

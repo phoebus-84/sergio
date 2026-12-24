@@ -237,13 +237,15 @@ export async function keepOutputs(dir, files, by) {
 }
 
 /** Put files kept so (`keepOutputs`) in place, together or not at all, as the step they were made in. */
-export async function putKept(dir, kept, by) {
-  const history = historyFor(dir, by);
+export const putKept = (dir, kept, by) => changeOutputs(dir, kept.map(({ path: at, id }) => ({ path: at, put: { id } })), by, "result");
+
+/** Change files of the unit at `dir` together or not at all (`changeTogether`), as a step of the kind `what`. Throws OutputRefused, with nothing changed. */
+export async function changeOutputs(dir, changes, by, what) {
   let put;
   try {
-    put = await changeTogether(history, kept.map(({ path: at, id }) => ({ path: at, put: { id } })));
+    put = await changeTogether(historyFor(dir, by), changes, { what });
   } catch (cause) {
-    throw new OutputRefused({ outcome: "failed", path: kept[0]?.path ?? "" }, { cause });
+    throw new OutputRefused({ outcome: "failed", path: changes[0]?.path ?? "" }, { cause });
   }
   if (put.outcome !== "changed" && put.outcome !== "same") throw new OutputRefused(put);
 }
