@@ -1622,6 +1622,14 @@ from those files (`"source": "files"`):
 - the render when `output/current.json` names an audited render of that
   timeline.
 
+**A spec a person sent back holds the building**
+([ADR-0107](adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)): `pva_build_timeline`,
+`pva_layout_sheet`, `pva_compose_video` and `pva_compose_videos` are refused
+`spec-sent-back`, and so are the stages from `timeline` on, for the agent and
+for a person, until the spec is decided on again (`vpr approve … spec`, or the
+application). Mending the spec, or asking for its review, does not free them;
+what was built before stays. The status says it in the `spec` stage's `hold`.
+
 A changed file makes its stage stale by itself. Each stage's `stateReason`
 says what is missing and which tool makes it. The stage panel offers no run,
 approve or reject for such an episode: those go through the journal. Claims
