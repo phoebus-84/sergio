@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { alignTake } from "../src/take-align.js";
-import { registerTake, RegisterTakeError, takesFollowing, type RegisterTakeOptions } from "../src/take-register.js";
+import { registerTake, RegisterTakeError, takesAlongside, takesFollowing, type RegisterTakeOptions } from "../src/take-register.js";
 import { sha256 } from "../src/testing.js";
+import { fedPipe } from "./fed-pipe.js";
 
 /**
  * registerTake (avg-dcf.6.6): a speech tool's file becomes a take of
@@ -14,6 +15,8 @@ import { sha256 } from "../src/testing.js";
  */
 
 let root: string;
+/** A path with its folder resolved, whatever is at it. */
+const realOf = (file: string) => (typeof file === "string" && existsSync(dirname(file)) ? join(realpathSync(dirname(file)), basename(file)) : file);
 const at = (relative: string) => join(root, relative);
 const takes = () => JSON.parse(readFileSync(at("artifacts/narration/takes.json"), "utf-8"));
 const QWEN = { provider: "qwen3-tts-local", voiceId: "Vivian" };
@@ -134,6 +137,97 @@ describe("registerTake", () => {
       }
     });
   });
+
+  describe.skipIf(process.platform === "win32")("with a pipe where a file should be", () => {
+    const LINE = "artifacts/narration/n1.wav";
+    const TAKES = "artifacts/narration/takes.json";
+    const ask = (more: Partial<RegisterTakeOptions> = {}) => registerTake(root, { take: "t1", audio: LINE, text: "a", voice: QWEN, ...more });
+    /** The locks are free: another is made at once, waiting for none. */
+    const goesThrough = async () => expect((await ask({ take: "t2", by: { waitMs: 0 } })).take.id).toBe("t2");
+
+    it.each(["as it is opened under the locks", "before the locks"])("at its line's place, %s, is refused as a line that changed, and its locks are given back", async (when) => {
+      tone(LINE, 0.2);
+      const bytes = readFileSync(at(LINE));
+      const open = fs.open;
+      let pipe: ReturnType<typeof fedPipe> | undefined;
+      const swap = () => { pipe ??= fedPipe(at(LINE), bytes); };
+      // The last look opens the line by its path; the first read has by then been done.
+      let isLast = false;
+      const by = { get signal() { isLast = true; if (when === "before the locks") swap(); return undefined; } };
+      fs.open = ((file: string, ...rest: unknown[]) => {
+        if (isLast && when !== "before the locks" && realOf(file) === realOf(at(LINE))) swap();
+        return (open as (...args: unknown[]) => void)(file, ...rest);
+      }) as typeof fs.open;
+      try {
+        await expect(ask({ by })).rejects.toMatchObject({ code: "line-changed", retryable: true });
+        expect(pipe).toBeDefined();
+      } finally {
+        fs.open = open;
+        await pipe?.stop();
+      }
+      expect([existsSync(at(TAKES)), existsSync(at("assets/takes"))]).toEqual([false, false]);
+      rmSync(at(LINE));
+      writeFileSync(at(LINE), bytes);
+      await goesThrough();
+    });
+
+    it("at the takes' document is refused, and so is a folder there; the document back, it is registered", async () => {
+      tone(LINE, 0.2);
+      await ask();
+      const doc = readFileSync(at(TAKES));
+      const pipe = fedPipe(at(TAKES), doc);
+      try {
+        await expect(ask({ take: "t2" })).rejects.toMatchObject({ code: "bad-take", retryable: false, message: expect.stringMatching(/^artifacts\/narration\/takes\.json is not read: .*not a regular file/) });
+        const next = { path: LINE, replaced: readFileSync(at(LINE)), audio: Buffer.from("RIFF next"), extension: ".wav", record: { provider: "a", text: "b", durationSeconds: 1 } };
+        await expect(takesFollowing(root, [next])).rejects.toMatchObject({ code: "bad-take" });
+      } finally {
+        await pipe.stop();
+      }
+      rmSync(at(TAKES));
+      mkdirSync(at(TAKES));
+      await expect(ask({ take: "t2" })).rejects.toMatchObject({ code: "bad-take", message: expect.not.stringContaining(root) });
+      rmSync(at(TAKES), { recursive: true });
+      writeFileSync(at(TAKES), doc);
+      await goesThrough();
+    });
+
+    it("at a line's synthesis record is no record: it is registered with nothing of it", async () => {
+      tone(LINE, 0.2);
+      const binding = { role: "speech-from-text", rule: "unit", from: "a-channel/pipeline.yaml", provider: "elevenlabs", model: "elevenlabs:text-to-speech", declared: true, where: ["cloud"] };
+      const record = JSON.stringify({ provider: "elevenlabs", wavSha256: sha256(readFileSync(at(LINE))).slice(7), binding });
+      const file = at("artifacts/narration/n1.synthesis.json");
+      writeFileSync(file, record);
+      expect((await ask()).take.voice).toEqual({ ...QWEN, binding });
+      const pipe = fedPipe(file, record);
+      try {
+        expect((await ask()).take.voice).toEqual(QWEN);
+      } finally {
+        await pipe.stop();
+      }
+    });
+
+    it("at the line, its result or its record, as one is chosen, leaves the takes with why", async () => {
+      tone(LINE, 0.2);
+      await ask();
+      writeFileSync(at("to.wav"), "RIFF next");
+      const RECORD = JSON.stringify({ provider: "a", text: "b", durationSeconds: 1 });
+      writeFileSync(at("record.json"), RECORD);
+      const asked = { dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: at(LINE), to: at("to.wav") }, record: at("record.json") };
+      expect((await takesAlongside(asked))!.said).toEqual({ takes: ["t1"], left: null });
+      for (const place of [LINE, "to.wav", "record.json"]) {
+        const bytes = readFileSync(at(place));
+        const pipe = fedPipe(at(place), bytes);
+        try {
+          expect((await takesAlongside(asked))!.said, place).toEqual({ takes: [], left: expect.stringContaining("could not be read") });
+        } finally {
+          await pipe.stop();
+        }
+        rmSync(at(place));
+        writeFileSync(at(place), bytes);
+      }
+    });
+  });
+
 
   it("is registered when only the document moved meanwhile, and the other take with it", async () => {
     tone("artifacts/narration/n1.wav", 0.2, 300);

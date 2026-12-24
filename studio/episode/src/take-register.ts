@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -31,8 +31,8 @@ import { readCheckedFile, type ReadCheckedOptions } from "@studio/contracts/src/
 import { notWritable } from "./inside.js";
 
 /** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
-function spokenBy(episodeDir: string, hash: string): { binding?: ModelBinding } {
-  const binding = synthesisRecordFor(episodeDir, hash)?.record.binding;
+async function spokenBy(episodeDir: string, hash: string): Promise<{ binding?: ModelBinding }> {
+  const binding = (await synthesisRecordFor(episodeDir, hash))?.record.binding;
   return binding !== undefined && validateModelProfile("ModelBinding", binding).length === 0 ? { binding: binding as ModelBinding } : {};
 }
 
@@ -89,6 +89,17 @@ export interface RegisteredTake {
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 /** A take's id, as the document takes one: checked before it names a file. */
 const TAKE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** What a file of the engine's, or the unit's document, holds: of the file that is opened, which is never waited on when it is no regular file. */
+const readAt = (file: string) => readCheckedFile(dirname(file), file);
+/** The unit's document of takes as it is, null for none. What is there and cannot be read is refused as one that is no document of takes is. */
+async function readTakes(episodeDir: string): Promise<Buffer | null> {
+  const file = join(episodeDir, TAKES_PATH);
+  if (!existsSync(file)) return null;
+  return readCheckedFile(episodeDir, file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null; // gone since
+    throw new RegisterTakeError("bad-take", `${TAKES_PATH} is not read: ${error.message.replaceAll(file, TAKES_PATH).replaceAll(realPathOfSync(file), TAKES_PATH)}`);
+  });
+}
 const jsonText = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
 /** What a content is known by in the unit's history. */
 const revisionOf = (bytes: Buffer) => sha256(bytes).slice(7, 23);
@@ -141,7 +152,10 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
     try {
       return await registerOver(episodeDir, options, { bytes, audio, from });
     } catch (error) {
-      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale") throw error;
+      if (!(error instanceof OutputRefused)) throw error;
+      // Something that is no file is where it was: it was taken away.
+      if (error.refusal.outcome === "not-a-file" && error.refusal.path === from) throw lineChanged(options);
+      if (error.refusal.outcome !== "stale") throw error;
       // The text is what the caller says the sound they named says: of another sound it would be a wrong record.
       if (error.refusal.path === from) throw lineChanged(options);
       // Another took a place in the document since it was read: nothing was written, and it is read again.
@@ -155,8 +169,7 @@ const lineChanged = ({ audio }: RegisterTakeOptions) => new RegisterTakeError("l
 /** Register a take over the document as it is now; refused (`stale`) when that, or the file it is registered from (`from`), is not what was read any more as it is written. */
 async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio, from }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number }; from: string }): Promise<RegisteredTake> {
   const { hash, path: audioPath } = audio;
-  const takesFile = join(episodeDir, TAKES_PATH);
-  const read = existsSync(takesFile) ? readFileSync(takesFile) : null;
+  const read = await readTakes(episodeDir);
   const doc: any = read
     ? JSON.parse(read.toString("utf-8"))
     : { apiVersion: "studio.video/v1alpha1", kind: "NarrationTakes", takes: [], units: [] };
@@ -182,7 +195,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     ...(spokenText !== undefined && spokenText !== options.text ? { spokenText } : {}),
     ...(role !== undefined ? { role } : {}),
     ...(language !== undefined ? { language } : {}),
-    voice: { ...options.voice, ...spokenBy(episodeDir, hash) },
+    voice: { ...options.voice, ...await spokenBy(episodeDir, hash) },
     ...(registeredFrom === undefined ? {} : { registeredFrom }),
     ...(previous?.timing && !timingDropped ? { timing: previous.timing } : {}),
     ...(previous?.source ? { source: previous.source } : {}),
@@ -291,14 +304,17 @@ export const saidOfLeft = (left: FollowingTakes["left"]): string => left.map(({ 
 const stemOf = (path: string) => path.slice(0, path.length - extname(path).length);
 
 /** The other lines of the unit whose file has these bytes. */
-function othersWith(episodeDir: string, line: string, bytes: Buffer): string[] {
+async function othersWith(episodeDir: string, line: string, bytes: Buffer): Promise<string[]> {
   const dir = join(episodeDir, "artifacts", "narration");
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true, recursive: true })
-    .filter((entry) => entry.isFile() && AUDIO.has(extname(entry.name).toLowerCase()))
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((file) => relative(episodeDir, file).split(sep).join("/") !== line && statSync(file).size === bytes.length && readFileSync(file).equals(bytes))
-    .map((file) => relative(episodeDir, file).split(sep).join("/")).sort();
+  const others: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || !AUDIO.has(extname(entry.name).toLowerCase())) continue;
+    const file = join(entry.parentPath, entry.name);
+    const path = relative(episodeDir, file).split(sep).join("/");
+    if (path !== line && statSync(file).size === bytes.length && (await readAt(file)).equals(bytes)) others.push(path);
+  }
+  return others.sort();
 }
 
 /**
@@ -321,8 +337,8 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
   if (spoken.length === 0) return null;
   const refused = notWritable(episodeDir, takesFile);
   if (refused) throw new RegisterTakeError("bad-take", refused);
-  if (!existsSync(takesFile)) return null;
-  const read = readFileSync(takesFile);
+  const read = await readTakes(episodeDir);
+  if (!read) return null;
   if (!spoken.some(({ was, path }) => (was && read.includes(was)) || read.includes(`${stemOf(path)}.`))) return null;
   let doc: any;
   try {
@@ -343,7 +359,7 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
       left.push({ take: take.id, why: line.was === null ? `it was registered from ${from}, and nothing was there` : `it was registered from ${from}, and its sound is not the one that was there` });
       continue;
     }
-    const others = from === null ? othersWith(episodeDir, line.path, line.replaced!) : [];
+    const others = from === null ? await othersWith(episodeDir, line.path, line.replaced!) : [];
     if (others.length > 0) {
       left.push({ take: take.id, why: `it does not say which file it was registered from, and ${[line.path, ...others].join(" and ")} had the same sound` });
       continue;
@@ -411,10 +427,11 @@ export async function takesAlongside({ dir, asset, file, record }: { dir: string
     const refused = notWritable(dir, at);
     if (refused) throw new RegisterTakeError("bad-take", refused);
     const path = reallyAt(dir, TAKES_PATH);
-    const guard = existsSync(at) ? { path, put: { as: revisionOf(readFileSync(at)) } } : { path, put: null, expected: null };
+    const read = await readTakes(dir);
+    const guard = read ? { path, put: { as: revisionOf(read) } } : { path, put: null, expected: null };
     const takes = await takesFollowing(dir, [{
-      path: file.path, replaced: file.now === null ? null : readFileSync(file.now), audio: readFileSync(file.to), extension: extname(file.path),
-      record: record === null ? null : JSON.parse(readFileSync(record, "utf-8")) as Record<string, any>,
+      path: file.path, replaced: file.now === null ? null : await readAt(file.now), audio: await readAt(file.to), extension: extname(file.path),
+      record: record === null ? null : JSON.parse((await readAt(record)).toString("utf-8")) as Record<string, any>,
     }]);
     if (!takes) return { changes: [guard], said: { takes: [], left: null } };
     return {
