@@ -127,7 +127,13 @@ function footagePlace({ dir, name, kind }: ReturnType<typeof logOf>, relative: s
     return writePlaceSync(dir, dir, join(dir, relative));
   } catch (error) {
     if (!(error instanceof PathRefused)) throw error;
-    throw new FilmError(`${name}/${relative} is not in the ${kind}: a symbolic link leads out of it, and nothing of its footage is written through one. Make footage/ a folder inside the ${kind}, and bring an original too large to keep twice in with "link", which leaves it where it is`, "bad-input");
+    const whole = isLink(join(dir, FOOTAGE_DIR));
+    const link = whole ? FOOTAGE_DIR : relative.split("/").slice(0, 2).join("/");
+    // Only a film's cuts read the clips of a footage/ that is itself a link (leadsOut).
+    const stay = whole && kind === "film" ? "The clips already logged may stay where they are: the film's cuts read them on. " : "";
+    throw new FilmError(`${name}/${relative} is not in the ${kind}: ${link} is a symbolic link that leads out of it, and nothing is written through one. ${stay}` +
+      `To write there, replace the link ${link} with a folder of that name and copy into it all that the link leads to` +
+      `${whole ? " (catalog.json, media/, sheets/, proxies/)" : ""}. After that, "link" brings in an original too large to keep twice, and leaves it where it is`, "bad-input");
   }
 }
 
