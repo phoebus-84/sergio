@@ -11,13 +11,15 @@
 // A name is a name: FFmpeg reads `%02d` and `*` in a picture's as a pattern, and
 // opens every file it matches. Whoever names a file here means that one, so no
 // pattern is read in it. A numbered sequence a program made itself is another
-// kind of input, and is not opened by this module.
+// kind of input, and is not opened by this module. A picture is what its first
+// bytes say, not its extension: read as another kind and held as a still, it
+// would be asked for without end.
 //
 // The options are FFmpeg's own, and of one input: they go right before the
 // `-i` they hold.
 // ---------------------------------------------------------------------------
 
-import { statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 
 /**
  * The formats that hold what they are in one file, by FFmpeg's names: a name
@@ -25,8 +27,9 @@ import { statSync } from "node:fs";
  * hls, dash, webm_dash_manifest, concat, imf, vobsub, mlv, sdp, rtsp, rtp,
  * avisynth, vapoursynth, and the devices.
  *
- * image2 is what FFmpeg says of a JPEG. It is the one that reads a pattern in a
- * name: `fileInput` turns that off, or does not allow it.
+ * image2 is what FFmpeg reads a picture with by its extension. It is the one
+ * that reads a pattern in a name: `fileInput` turns that off, does not allow it,
+ * or names the reader of what the picture is.
  */
 export const SELF_CONTAINED_FORMATS: readonly string[] = `
   mov mp4 m4a 3gp 3g2 mj2 matroska webm avi asf asf_o flv live_flv mpeg mpegts mpegtsraw mpegvideo m4v mxf mxg gxf nut ogg wtv rm ivr swf nsv nuv
@@ -50,8 +53,63 @@ const WITHOUT_IMAGE2 = SELF_CONTAINED_FORMATS.filter((format) => format !== "ima
 
 /** What may stand for more than itself in a name, by any FFmpeg: `%02d`, and the shell's. */
 const PATTERN = /[%*?[\]{}\\]/;
-/** The pictures image2 takes by their extension: with a pattern in the name, only it opens them. */
-const IMAGE2_PICTURE = /\.(?:jpe?g|ljpg|jls|png|pgm|ppm|pam|pfm|pbm|phm|pgmyuv|tga|bmp|dib|dng|pcx|pic|pct|pict|ptx|cri|sgi|rgba?|tiff?|exr|dpx|jp2|j2k|j2c|jpc|jpf|xwd|hdr|qoi|jxl|webp|svg|vbn|sun|ras|rs|im1|im8|im24|im32|sunras|xbm|xpm|xface|pix|dds)$/i;
+/** The pictures image2 takes by their extension and that say nothing of themselves in their first bytes: opened by their extension, as FFmpeg does. */
+const BY_EXTENSION = /\.(?:tga|pcx|pic|pct|pict|ptx|cri|pgmyuv|vbn|im1|im8|im24|im32|xface|pix|xwd|dng)$/i;
+
+/**
+ * The pictures told by how they begin: FFmpeg's reader of that format alone,
+ * which reads one file and knows no pattern, and the extensions that are true
+ * to it. The extension is the name's to say and the bytes are the picture's:
+ * a browser saves a PNG as `photo [1].jpg`.
+ */
+const PICTURES: readonly { reader: string; extensions: RegExp; is: (head: Buffer) => boolean }[] = (() => {
+  const at = (hex: string, offset = 0) => (head: Buffer) => head.subarray(offset, offset + hex.length / 2).toString("hex") === hex;
+  const text = (start: string) => (head: Buffer) => head.toString("latin1", 0, start.length) === start;
+  const any = (...tests: ((head: Buffer) => boolean)[]) => (head: Buffer) => tests.some((test) => test(head));
+  const pnm = (kinds: string) => (head: Buffer) => head[0] === 0x50 && kinds.includes(String.fromCharCode(head[1] ?? 0)) && /\s/.test(String.fromCharCode(head[2] ?? 0));
+  return [
+    { reader: "png_pipe", extensions: /\.png$/i, is: at("89504e470d0a1a0a") },
+    { reader: "jpegls_pipe", extensions: /\.jls$/i, is: at("ffd8fff7") },
+    { reader: "jpeg_pipe", extensions: /\.(?:jpe?g|ljpg)$/i, is: at("ffd8ff") },
+    { reader: "webp_pipe", extensions: /\.webp$/i, is: (head) => text("RIFF")(head) && at("57454250", 8)(head) },
+    { reader: "bmp_pipe", extensions: /\.(?:bmp|dib)$/i, is: (head) => text("BM")(head) && at("00000000", 6)(head) },
+    { reader: "tiff_pipe", extensions: /\.tiff?$/i, is: any(at("49492a00"), at("4d4d002a")) },
+    { reader: "jpegxl_pipe", extensions: /\.jxl$/i, is: any(at("ff0a"), at("0000000c4a584c20")) },
+    { reader: "j2k_pipe", extensions: /\.(?:jp2|j2k|j2c|jpc|jpf)$/i, is: any(at("0000000c6a502020"), at("ff4fff51")) },
+    { reader: "exr_pipe", extensions: /\.exr$/i, is: at("762f3101") },
+    { reader: "dpx_pipe", extensions: /\.dpx$/i, is: any(text("SDPX"), text("XPDS")) },
+    { reader: "qoi_pipe", extensions: /\.qoi$/i, is: text("qoif") },
+    { reader: "psd_pipe", extensions: /\.psd$/i, is: text("8BPS") },
+    { reader: "dds_pipe", extensions: /\.dds$/i, is: text("DDS ") },
+    { reader: "hdr_pipe", extensions: /\.hdr$/i, is: any(text("#?RADIANCE"), text("#?RGBE")) },
+    { reader: "sgi_pipe", extensions: /\.(?:sgi|rgba?)$/i, is: at("01da") },
+    { reader: "sunrast_pipe", extensions: /\.(?:sun|ras|rs|sunras)$/i, is: at("59a66a95") },
+    { reader: "xpm_pipe", extensions: /\.xpm$/i, is: text("/* XPM") },
+    { reader: "xbm_pipe", extensions: /\.xbm$/i, is: (head) => /^#define\s+\S*_?width\s/.test(head.toString("latin1")) },
+    { reader: "pbm_pipe", extensions: /\.pbm$/i, is: pnm("14") },
+    { reader: "pgm_pipe", extensions: /\.pgm$/i, is: pnm("25") },
+    { reader: "ppm_pipe", extensions: /\.ppm$/i, is: pnm("36") },
+    { reader: "pam_pipe", extensions: /\.pam$/i, is: pnm("7") },
+    { reader: "pfm_pipe", extensions: /\.pfm$/i, is: pnm("Ff") },
+    { reader: "phm_pipe", extensions: /\.phm$/i, is: pnm("Hh") },
+    { reader: "svg_pipe", extensions: /\.svg$/i, is: (head) => /^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[^]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/.test(head.toString("utf8").replace(/^\uFEFF/, "")) },
+  ];
+})();
+
+/** The first bytes of a regular file; null of anything else, which is not opened here: a pipe would be waited on. */
+function headOf(file: string): Buffer | null {
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const head = Buffer.alloc(4096);
+    return head.subarray(0, readSync(fd, head, 0, head.length, 0));
+  } catch {
+    return null; // FFmpeg says why it cannot be read
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** What was named is no regular file: a folder, a FIFO or a device, which a program would wait on or fail at; or a name with a pattern in it and no file of that name. */
 export class NotAFileError extends Error {
@@ -68,6 +126,11 @@ export function regularFile(file: string): string {
   return file;
 }
 
+const kindOf = (file: string) => {
+  const head = headOf(file);
+  return head === null ? undefined : PICTURES.find(({ is }) => is(head));
+};
+
 /** One that is not there is the program's to say, in its own words, unless it could take the name for others'. */
 function sameName(file: string): void {
   if (PATTERN.test(file) && !statSync(file, { throwIfNoEntry: false })) throw new NotAFileError(file, "is not there: no pattern is read in its name");
@@ -82,10 +145,16 @@ function sameName(file: string): void {
  */
 export function fileInput(file: string): string[] {
   sameName(file);
-  const planes = /\.y$/i.test(file);
-  if (!PATTERN.test(file) && !planes) return ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", WITH_PICTURES, "-i", file];
-  if (IMAGE2_PICTURE.test(file)) return ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", WITH_PICTURES, "-f", "image2", "-pattern_type", "none", "-i", file];
-  return ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", WITHOUT_IMAGE2, "-i", file];
+  const only = (formats: string, reader: readonly string[] = []) => ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", formats, ...reader, "-i", file];
+  const one = ["-f", "image2", "-pattern_type", "none"];
+  // FFmpeg finds a plain name's format by the bytes; but a PAM's, which it takes from the extension.
+  if (!PATTERN.test(file) && !/\.y$/i.test(file)) {
+    return /\.(?:png|jpe?g|webp|bmp|tiff?)$/i.test(file) && kindOf(file)?.reader === "pam_pipe" ? only(WITH_PICTURES, ["-f", "pam_pipe"]) : only(WITH_PICTURES);
+  }
+  const kind = kindOf(file);
+  // True to its extension it is read whole, as under a plain name; else by the reader of what it is.
+  if (kind) return only(WITH_PICTURES, kind.extensions.test(file) && kind.reader !== "psd_pipe" ? one : ["-f", kind.reader]);
+  return BY_EXTENSION.test(file) ? only(WITH_PICTURES, one) : only(WITHOUT_IMAGE2);
 }
 
 /**

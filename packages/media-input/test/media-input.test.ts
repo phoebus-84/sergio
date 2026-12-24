@@ -16,6 +16,42 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+describe("a picture is what its bytes are, whatever its name says", () => {
+  // Every picture FFmpeg can write here that says what it is in its first bytes, and an SVG.
+  const FORMATS = ["png", "jpg", "webp", "bmp", "tiff", "ppm", "pgm", "pbm", "pam", "pfm", "phm", "sgi", "xbm", "jp2", "dpx", "exr", "qoi", "hdr", "jxl", "sun", "svg"];
+  const NAMES = ["plain", "photo %", "photo%02d", "photo *", "photo ?", "photo [", "photo ]", "photo {", "photo }"];
+  let made: string[];
+
+  beforeAll(() => {
+    mkdirSync(join(dir, "pictures"));
+    writeFileSync(join(dir, "pictures/a.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="red"/></svg>');
+    made = FORMATS.filter((format) => format === "svg" || spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=48x48", "-frames:v", "1", "-update", "1", join(dir, `pictures/a.${format}`)]).status === 0);
+  });
+
+  /** Frames of 12 shown of it held as a still, as a cut holds one, and how long that took. */
+  const held = (file: string, most: number) => {
+    const from = performance.now();
+    const got = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-loop", "1", "-framerate", "24", "-t", "0.5", ...fileInput(file), "-vf", "scale=1:1,format=gray", "-frames:v", "12", "-f", "rawvideo", "-"], { timeout: most, killSignal: "SIGKILL" });
+    return { frames: got.status === 0 ? got.stdout.length : null, ms: performance.now() - from };
+  };
+
+  it.each(FORMATS)("%s, under a true extension and an untrue one, a plain name and each character of a pattern", (format) => {
+    if (!made.includes(format)) return; // not an encoder of this FFmpeg
+    const from = join(dir, `pictures/a.${format}`);
+    const plain = held(from, 30_000);
+    expect(plain.frames).toBe(12);
+    for (const extension of [format, format === "png" ? "jpg" : "png", "webp"]) {
+      for (const name of NAMES) {
+        const file = join(dir, "pictures", `${name}.${extension}`);
+        copyFileSync(from, file);
+        // Its bound is the plain one's own time, taken in this run.
+        expect(held(file, Math.ceil(Math.max(plain.ms, 50) * 20)).frames, `${name}.${extension}`).toBe(12);
+        rmSync(file);
+      }
+    }
+  }, 120_000);
+});
+
 describe("a file somebody named", () => {
   it("is opened, whatever media it is", () => {
     for (const ext of ["mp4", "mov", "mkv", "avi", "ts", "mpg", "y4m", "mxf", "gif", "wav", "mp3", "flac", "ogg", "m4a", "aac", "aiff", "ac3"]) {

@@ -22,7 +22,9 @@ what it may open:
 
 And it opens **the file of exactly that name**. FFmpeg reads `%02d` and `*` in a
 picture's name as a pattern, and opens each file it matches; here a name is a
-name. A name with a pattern in it that no file has is refused (`NotAFileError`).
+name. A picture under such a name is opened as what its first bytes say it is,
+whatever its extension: `photo [1].jpg` may be a PNG. A name with a pattern in it
+that no file has is refused (`NotAFileError`).
 `regularFile(file)` refuses, the same way, a folder, a pipe or a device: for a
 file somebody names, which no program is to wait on.
 
