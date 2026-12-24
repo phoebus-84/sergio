@@ -10,10 +10,10 @@
 // becomes of the takes, and the answer says why they did not follow.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { extname, join, relative, sep } from "node:path";
 import { OutputRefused } from "@studio/contracts/src/unit-outputs.mjs";
-import { TAKES_PATH, takesFollowing, type FollowingTakes } from "@studio/episode";
+import { TAKES_PATH, saidOfLeft, takesFollowing, type FollowingTakes } from "@studio/episode";
 import { putInUnit, type Output } from "./unit-writes.js";
 import { guardPath } from "./trust-guards.js";
 
@@ -35,8 +35,10 @@ async function followed(dir: string, lines: readonly SpokenLine[]): Promise<Foll
   for (const { audioPath, files, record } of lines) {
     const made = files.find((file) => file.path === audioPath);
     // A line that is a link out of the unit is refused where it is put, and is not read here.
-    if (!made || !existsSync(audioPath) || !(await guardPath(dir, audioPath)).allowed) continue;
-    spoken.push({ replaced: readFileSync(audioPath), audio: bytesOf(made), extension: extname(audioPath), record });
+    if (!made || !(await guardPath(dir, audioPath)).allowed) continue;
+    const there = existsSync(audioPath);
+    const path = (there ? relative(realpathSync(dir), realpathSync(audioPath)) : relative(dir, audioPath)).split(sep).join("/");
+    spoken.push({ path, replaced: there ? readFileSync(audioPath) : null, audio: bytesOf(made), extension: extname(audioPath), record });
   }
   return takesFollowing(dir, spoken);
 }
@@ -45,6 +47,7 @@ async function followed(dir: string, lines: readonly SpokenLine[]): Promise<Foll
 export async function putNarration(libraryRoot: string, dir: string, lines: readonly SpokenLine[]): Promise<string> {
   const files = lines.flatMap((line) => line.files);
   let why: string | null = null;
+  let stay = "";
   for (let i = 0; i < TRIES && why === null; i += 1) {
     let takes: FollowingTakes | null;
     try {
@@ -53,10 +56,11 @@ export async function putNarration(libraryRoot: string, dir: string, lines: read
       why = error instanceof Error ? error.message : String(error);
       break;
     }
-    if (!takes) break;
+    stay = takes && takes.left.length > 0 ? `; ⚠️ left as they were (${saidOfLeft(takes.left)}): pva_register_take what is to be this line` : "";
+    if (!takes || takes.takes.length === 0) break;
     try {
       await putInUnit(libraryRoot, dir, [...files, ...takes.files.map((file) => ({ ...file, path: join(dir, file.path) }))], { remove: takes.remove, rescue: false });
-      return `; ${takes.takes.join(", ")} in ${TAKES_PATH} ${takes.takes.length > 1 ? "are" : "is"} now this: pva_align_take again`;
+      return `; ${takes.takes.join(", ")} in ${TAKES_PATH} ${takes.takes.length > 1 ? "are" : "is"} now this: pva_align_take again${stay}`;
     } catch (error) {
       const refused = error instanceof OutputRefused ? error : null;
       // A file moved to its place is not there to be put again: what the step made is said.
@@ -66,5 +70,5 @@ export async function putNarration(libraryRoot: string, dir: string, lines: read
     }
   }
   await putInUnit(libraryRoot, dir, files);
-  return why === null ? "" : `; ⚠️ the takes that were the line before are not this one (${why}): pva_register_take`;
+  return why === null ? stay : `; ⚠️ the takes that were the line before are not this one (${why}): pva_register_take`;
 }

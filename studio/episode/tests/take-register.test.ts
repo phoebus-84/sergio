@@ -43,6 +43,7 @@ describe("registerTake", () => {
       text: "Il lampo, di Giovanni Pascoli.",
       language: "it",
       voice: QWEN,
+      registeredFrom: "artifacts/narration/titolo.wav",
     }]);
     expect(doc.units).toEqual([{ id: "recital", sequence: [{ take: "titolo" }] }]);
   });

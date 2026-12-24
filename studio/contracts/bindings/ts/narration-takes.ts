@@ -49,6 +49,8 @@ export interface Take {
   role?: string;
   language?: string;
   voice: Voice;
+  /** The file it was registered from, by its path in the unit: the line of narration it is, and follows when that is spoken again or another of its results is chosen (ADR-0106). Absent when nothing says it. */
+  registeredFrom?: string;
   /** The take's WordTiming file. */
   timing?: FileRef;
   source?: TakeSource;

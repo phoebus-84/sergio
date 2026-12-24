@@ -490,6 +490,35 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect(takes().takes[1]).toEqual(untouched);
   });
 
+  it("two lines with one sound are told apart: a take follows its own, one that does not say it stays, and an undo names what changed", async () => {
+    type Takes = { takes: { id: string; text: string; registeredFrom?: string }[] };
+    const takes = () => (JSON.parse(readFileSync(at(ref, TAKES), "utf-8")) as Takes).takes;
+    const texts = () => takes().map(({ id, text }) => [id, text]);
+    const speak = (text: string) => person(ref, { sceneId: "n1", text, voice: "ryan" }, "pva_synthesize_speech");
+    const register = (take: string, line: string) => person(ref, { take, audio: `artifacts/narration/${line}.wav`, text: "The lamp.", language: "en", provider: "qwen-local" }, "pva_register_take");
+    const first = await speak("The lamp.");
+    writeFileSync(at(ref, "artifacts/narration/n2.wav"), readFileSync(at(ref, `${LINE}.wav`)));
+    await register("t1", "n1");
+    await register("t2", "n2");
+    await register("t3", "n1");
+    // One registered before takes said it.
+    writeFileSync(at(ref, TAKES), JSON.stringify({ ...JSON.parse(readFileSync(at(ref, TAKES), "utf-8")) as Takes, takes: takes().map(({ registeredFrom, ...take }) => (take.id === "t3" ? take : { ...take, registeredFrom })) }));
+    const second = await speak("The pier.");
+    expect(texts()).toEqual([["t1", "The pier."], ["t2", "The lamp."], ["t3", "The lamp."]]);
+    const chosen = await choose(ref, { asset: LINE, run: first.id, expectedRevision: read(ref, `${LINE}.wav`) });
+    expect([chosen.body.takes, chosen.body.takesLeft]).toEqual([["t1"], null]);
+    // Spoken again from there, by the agent: it is told which was left, and why.
+    const told = await agents.call("pva_synthesize_speech", ref, { sceneId: "n1", text: "The boat.", voice: "ryan" });
+    expect(told.content[0]!.text).toMatch(/t1 in .* is now this: .*left as they were \(t3: .*n1\.wav and .*n2\.wav had the same sound\)/);
+    await undo(ref, chosen.body.step!);
+
+    const third = await speak("The quay.");
+    await register("t4", "n2");
+    const refused = await undo(ref, third.id);
+    expect(refused).toMatchObject({ status: 409, body: { details: { path: TAKES, takes: ["t4"] }, message: expect.stringMatching(/changed since: t4 \(/) } });
+    expect(second.state).toBe("completed");
+  });
+
   it("a kept version is played from the middle, by the address of a file in place", async () => {
     await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const bytes = readFileSync(at(ref, PICTURE));

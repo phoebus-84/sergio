@@ -10,6 +10,7 @@ import { sha256 } from "../src/testing.js";
 let root: string;
 const [OLD, NEW, OTHER] = ["old", "new", "other"].map((name) => Buffer.from(`RIFF ${name}`)) as [Buffer, Buffer, Buffer];
 const TAKES = "artifacts/narration/takes.json";
+const LINE = "artifacts/narration/n1.wav";
 const file = (id: string, bytes: Buffer) => ({ path: `assets/takes/${id}.${sha256(bytes).slice(7, 15)}.wav`, hash: sha256(bytes), durationSeconds: 1 });
 const take = (id: string, bytes: Buffer, more: object = {}) => ({ id, audio: file(id, bytes), text: "A line.", language: "en", role: "guide", voice: { provider: "a-voice", settings: { speed: 1 } }, ...more });
 function put(takes: object[]): void {
@@ -19,7 +20,7 @@ function put(takes: object[]): void {
   writeFileSync(join(root, TAKES), JSON.stringify(doc));
   for (const one of takes as { audio: { path: string } }[]) writeFileSync(join(root, one.audio.path), "x");
 }
-const follow = (record: Record<string, unknown> | null, more: object = {}) => takesFollowing(root, [{ replaced: OLD, audio: NEW, extension: ".wav", record, ...more }]);
+const follow = (record: Record<string, unknown> | null, more: object = {}) => takesFollowing(root, [{ path: LINE, replaced: OLD, audio: NEW, extension: ".wav", record, ...more }]);
 const said = (files: { path: string; content: Buffer }[]) => JSON.parse(files.at(-1)!.content.toString()).takes as Record<string, unknown>[];
 const RECORD = { provider: "elevenlabs", model: "a-model", voiceId: "v1", text: "Another line.", durationSeconds: 2.3456 };
 
@@ -33,7 +34,7 @@ describe("takesFollowing", () => {
     const made = (await follow(RECORD))!;
     expect(made.takes).toEqual(["title", "again"]);
     expect(said(made.files)).toEqual([
-      { id: "title", audio: { ...file("title", NEW), durationSeconds: 2.346 }, text: "Another line.", language: "en", role: "guide", voice: { provider: "elevenlabs", model: "a-model", voiceId: "v1" } },
+      { id: "title", audio: { ...file("title", NEW), durationSeconds: 2.346 }, text: "Another line.", language: "en", role: "guide", voice: { provider: "elevenlabs", model: "a-model", voiceId: "v1" }, registeredFrom: LINE },
       other, expect.objectContaining({ id: "again", audio: { ...file("again", NEW), durationSeconds: 2.346 } }),
     ]);
     expect(made.files.map(({ path }) => path)).toEqual([file("title", NEW).path, file("again", NEW).path, TAKES]);
@@ -47,7 +48,7 @@ describe("takesFollowing", () => {
     expect(said((await follow({ ...RECORD, text: "Saprìi." }))!.files)[0]).toMatchObject({ text: "S'aprì.", spokenText: "Saprìi." });
     expect(said((await follow({ ...RECORD, text: "S'aprì." }))!.files)[0]).not.toHaveProperty("spokenText");
     // With no record, only the sound is known.
-    expect(said((await takesFollowing(root, [{ replaced: OLD, audio: NEW, extension: ".wav", record: { durationSeconds: 1 } }]))!.files)[0]).toMatchObject({ text: "S'aprì.", spokenText: "Saprì.", voice: { provider: "a-voice" } });
+    expect(said((await takesFollowing(root, [{ path: LINE, replaced: OLD, audio: NEW, extension: ".wav", record: { durationSeconds: 1 } }]))!.files)[0]).toMatchObject({ text: "S'aprì.", spokenText: "Saprì.", voice: { provider: "a-voice" } });
   });
 
   it("is nothing where no take is the line: none registered, another's, the same sound again, or no line before", async () => {
@@ -57,6 +58,39 @@ describe("takesFollowing", () => {
     put([take("title", OLD)]);
     expect(await follow(RECORD, { audio: OLD })).toBeNull();
     expect(await follow(RECORD, { replaced: null })).toBeNull();
+  });
+
+  it("follows the line it was registered from, and not another with the same sound", async () => {
+    const other = "artifacts/narration/n2.wav";
+    put([take("t1", OLD, { registeredFrom: LINE }), take("t2", OLD, { registeredFrom: other })]);
+    for (const line of [LINE, other]) writeFileSync(join(root, line), OLD);
+    const first = (await follow(RECORD))!;
+    expect([first.takes, first.left]).toEqual([["t1"], []]);
+    expect(said(first.files)[1]).toEqual(take("t2", OLD, { registeredFrom: other }));
+    expect((await follow(RECORD, { path: other }))!.takes).toEqual(["t2"]);
+  });
+
+  it("leaves a take that does not say its line when two lines have its sound, and says which and why", async () => {
+    put([take("old", OLD), take("t1", OLD, { registeredFrom: LINE })]);
+    for (const line of [LINE, "artifacts/narration/n2.wav"]) writeFileSync(join(root, line), OLD);
+    const made = (await follow(RECORD))!;
+    expect([made.takes, made.left]).toEqual([["t1"], [{ take: "old", why: "it does not say which file it was registered from, and artifacts/narration/n1.wav and artifacts/narration/n2.wav had the same sound" }]]);
+    expect(said(made.files)[0]).toEqual(take("old", OLD));
+    put([take("old", OLD)]);
+    expect(await follow(RECORD)).toEqual({ takes: [], files: [], remove: [], left: [expect.objectContaining({ take: "old" })] });
+    // A line of its own sound again: it is that one, and says so from then on.
+    writeFileSync(join(root, "artifacts/narration/n2.wav"), OTHER);
+    const alone = (await follow(RECORD))!;
+    expect([alone.takes, alone.left, said(alone.files)[0]!.registeredFrom]).toEqual([["old"], [], LINE]);
+  });
+
+  it("leaves a take whose sound is not the one that was there, and says so", async () => {
+    put([take("cut", OTHER, { registeredFrom: LINE }), take("is", NEW, { registeredFrom: LINE })]);
+    const left = [{ take: "cut", why: "it was registered from artifacts/narration/n1.wav, and its sound is not the one that was there" }];
+    expect(await follow(RECORD)).toEqual({ takes: [], files: [], remove: [], left });
+    expect(await follow(RECORD, { replaced: null })).toMatchObject({ takes: [], left });
+    writeFileSync(join(root, "to.wav"), NEW);
+    expect(await takesAlongside({ dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: null, to: join(root, "to.wav") }, record: null })).toEqual({ changes: [], said: { takes: [], left: expect.stringMatching(/^cut: /) } });
   });
 
   it("says why when it cannot, and a choice goes on without the takes", async () => {

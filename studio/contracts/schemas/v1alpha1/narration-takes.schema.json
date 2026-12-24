@@ -66,6 +66,7 @@
         "role": { "type": "string", "minLength": 1 },
         "language": { "type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
         "voice": { "$ref": "#/$defs/Voice" },
+        "registeredFrom": { "type": "string", "minLength": 1, "description": "The file it was registered from, by its path in the unit: the line of narration it is, and follows when that is spoken again or another of its results is chosen (ADR-0106). Absent when nothing says it." },
         "timing": { "$ref": "#/$defs/FileRef", "description": "The take's WordTiming file." },
         "source": { "$ref": "#/$defs/TakeSource" }
       }

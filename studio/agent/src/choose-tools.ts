@@ -55,7 +55,7 @@ export function registerChooseTools(pi: ExtensionAPI): void {
       const text = [
         `✅ ${chosen.path} is result ${result} of ${run} (revision ${chosen.revision}); ${chosen.files.length} file(s) changed, as one step: ${chosen.step}`,
         ...(takes.length > 0 ? [`${takes.join(", ")} in ${TAKES_PATH} ${takes.length > 1 ? "are" : "is"} now this line: pva_align_take again`] : []),
-        ...(left ? [`⚠️ the takes that were the line before are not this one (${left}): pva_register_take`] : []),
+        ...(left ? [`⚠️ takes were left as they were (${left}): pva_register_take what is to be this line`] : []),
       ].join("\n");
       return { content: [{ type: "text" as const, text }], details: { asset, run, result, step: chosen.step, files: chosen.files, takes, takesLeft: left } as Record<string, unknown> };
     },

@@ -9,15 +9,16 @@
 // the compiler lays it out. Nothing is written unless the document is valid,
 // and what is goes through the unit's history as one step (ADR-0106).
 //
-// A take is known to be of a line of narration by its audio, which is that
-// file's: no name ties them. So when the line is spoken again, or another of
-// its results is chosen, each take that was the file in place becomes the
-// file that takes its place (`takesFollowing`), in the same step.
+// A take says the file it was registered from (`registeredFrom`): the line of
+// narration it is. When the line is spoken again, or another of its results is
+// chosen, each take that is the file in place becomes the file that takes its
+// place (`takesFollowing`), in the same step. One that does not say it is known
+// by its sound, when no other line has the same.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
@@ -114,9 +115,10 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   });
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
+  const registeredFrom = relative(root, realpathSync(source)).split(sep).join("/");
   for (let i = 1; ; i += 1) {
     try {
-      return await registerOver(episodeDir, options, { bytes, audio });
+      return await registerOver(episodeDir, options, { bytes, audio, registeredFrom });
     } catch (error) {
       // Another took a place in it since it was read: nothing was written, and it is read again.
       if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || i === REGISTER_TRIES) throw error;
@@ -125,7 +127,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
 }
 
 /** Register a take over the document as it is now; refused (`stale`) when it is not that any more as it is written. */
-async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number } }): Promise<RegisteredTake> {
+async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio, registeredFrom }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number }; registeredFrom: string }): Promise<RegisteredTake> {
   const { hash, path: audioPath } = audio;
   const takesFile = join(episodeDir, TAKES_PATH);
   const read = existsSync(takesFile) ? readFileSync(takesFile) : null;
@@ -150,6 +152,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     ...(role !== undefined ? { role } : {}),
     ...(language !== undefined ? { language } : {}),
     voice: { ...options.voice, ...spokenBy(episodeDir, hash) },
+    registeredFrom,
     ...(previous?.timing && !timingDropped ? { timing: previous.timing } : {}),
     ...(previous?.source ? { source: previous.source } : {}),
   };
@@ -208,6 +211,8 @@ function voiceOf(record: Record<string, any> | null, before: Record<string, unkn
 }
 
 export interface NewNarration {
+  /** Where the line is, in the unit: `artifacts/narration/n1.wav`. */
+  path: string;
   /** The line's file as it is, by its bytes; null when there is none: no take is of it then. */
   replaced: Buffer | null;
   /** What takes its place, with its extension (`.wav`). */
@@ -224,11 +229,34 @@ export interface FollowingTakes {
   files: { path: string; content: Buffer; expected?: string }[];
   /** The audio no take names any more. */
   remove: string[];
+  /** The takes that may be the line and stay as they are, and why. */
+  left: { take: string; why: string }[];
+}
+
+/** The takes that stayed as they are, in words. */
+export const saidOfLeft = (left: FollowingTakes["left"]): string => left.map(({ take, why }) => `${take}: ${why}`).join("; ");
+
+/** A file's path with no extension: the asset it is. */
+const stemOf = (path: string) => path.slice(0, path.length - extname(path).length);
+
+/** The other lines of the unit whose file has these bytes. */
+function othersWith(episodeDir: string, line: string, bytes: Buffer): string[] {
+  const dir = join(episodeDir, "artifacts", "narration");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && AUDIO.has(extname(entry.name).toLowerCase()))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => relative(episodeDir, file).split(sep).join("/") !== line && statSync(file).size === bytes.length && readFileSync(file).equals(bytes))
+    .map((file) => relative(episodeDir, file).split(sep).join("/")).sort();
 }
 
 /**
  * The takes that are a line in place, made the line that takes its place:
- * null when none is. A take keeps its id, its role, its language and its
+ * null when none is. A take is of the line it was registered from, and is the
+ * file in place when it has its sound; one that does not say where it is from
+ * is known by its sound alone, when no other line has the same. One that may be
+ * the line and is not shown to be stays as it is, and is in `left` with the
+ * reason. A take keeps its id, its role, its language and its
  * place in its unit; what it says is what the new line was given to say, and
  * its timing, which measured other audio, goes. When the voice was given
  * other words than the written ones, the new ones are what it was given, and
@@ -238,10 +266,10 @@ export interface FollowingTakes {
  */
 export async function takesFollowing(episodeDir: string, lines: readonly NewNarration[]): Promise<FollowingTakes | null> {
   const takesFile = join(episodeDir, TAKES_PATH);
-  const spoken = new Map(lines.flatMap((line) => (line.replaced && !line.replaced.equals(line.audio) ? [[sha256(line.replaced), line] as const] : [])));
-  if (spoken.size === 0 || !existsSync(takesFile)) return null;
+  const spoken = lines.filter((line) => !line.replaced?.equals(line.audio)).map((line) => ({ ...line, was: line.replaced && sha256(line.replaced) }));
+  if (spoken.length === 0 || !existsSync(takesFile)) return null;
   const read = readFileSync(takesFile);
-  if (![...spoken.keys()].some((hash) => read.includes(hash))) return null;
+  if (!spoken.some(({ was, path }) => (was && read.includes(was)) || read.includes(`${stemOf(path)}.`))) return null;
   let doc: any;
   try {
     doc = JSON.parse(read.toString("utf-8"));
@@ -251,9 +279,21 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
   const files = new Map<string, Buffer>();
   const olds: unknown[] = [];
   const takes: string[] = [];
+  const left: FollowingTakes["left"] = [];
   for (const take of Array.isArray(doc.takes) ? doc.takes : []) {
-    const line = spoken.get(take?.audio?.hash);
+    const from = typeof take?.registeredFrom === "string" ? take.registeredFrom : null;
+    const line = spoken.find(({ path, was }) => (from === null ? was !== null && was === take?.audio?.hash : stemOf(from) === stemOf(path)));
     if (!line) continue;
+    if (take.audio?.hash === sha256(line.audio)) continue; // it is this one already
+    if (from !== null && line.was !== take.audio?.hash) {
+      left.push({ take: take.id, why: `it was registered from ${from}, and its sound is not the one that was there` });
+      continue;
+    }
+    const others = from === null ? othersWith(episodeDir, line.path, line.replaced!) : [];
+    if (others.length > 0) {
+      left.push({ take: take.id, why: `it does not say which file it was registered from, and ${[line.path, ...others].join(" and ")} had the same sound` });
+      continue;
+    }
     const { audio, record } = line;
     const ext = line.extension.toLowerCase();
     if (!AUDIO.has(ext)) throw new RegisterTakeError("bad-audio", `a take is ${[...AUDIO].join(", ")}, and not ${ext || "a file with no extension"}`);
@@ -263,6 +303,7 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
     files.set(path, audio);
     take.audio = { path, hash, durationSeconds: await lengthOf(episodeDir, line, ext) };
     take.voice = voiceOf(record, take.voice);
+    take.registeredFrom = line.path;
     const said = typeof record?.text === "string" && record.text !== "" ? record.text : null;
     if (said !== null && said !== (take.spokenText ?? take.text)) {
       if (take.spokenText === undefined) take.text = said;
@@ -273,13 +314,14 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
     delete take.source; // the edit that cut the audio it was
     takes.push(take.id);
   }
-  if (takes.length === 0) return null;
+  if (takes.length === 0) return left.length > 0 ? { takes, files: [], remove: [], left } : null;
   const problems = validateNarrationTakes(doc);
   if (problems.length > 0) throw new RegisterTakeError("bad-take", `${TAKES_PATH} would not be valid: ${problems.map((p: { code: string; path: string; message: string }) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}`);
   return {
     takes,
-    files: [...[...files].map(([path, content]) => ({ path, content })), { path: TAKES_PATH, content: Buffer.from(jsonText(doc)), expected: sha256(read).slice(7, 23) }],
+    files: [...[...files].map(([path, content]) => ({ path, content })), { path: TAKES_PATH, content: Buffer.from(jsonText(doc)), expected: revisionOf(read) }],
     remove: unnamed(doc, olds).filter((old, i, all) => all.indexOf(old) === i && existsSync(join(episodeDir, old))),
+    left,
   };
 }
 
@@ -294,7 +336,7 @@ async function lengthOf(episodeDir: string, { audio, record }: NewNarration, ext
   return Math.round(seconds * 1000) / 1000;
 }
 
-/** What a choice of a result says of the takes (`chooseResult`, contracts generation-results.mjs): those that are it now, or why they are not. */
+/** What a choice of a result says of the takes (`chooseResult`, contracts generation-results.mjs): those that are it now, and which are not and why. */
 export interface TakesChosen {
   takes: string[];
   left: string | null;
@@ -308,10 +350,10 @@ export interface TakesChosen {
  * any other asset, and when no take is of it.
  */
 export async function takesAlongside({ dir, asset, file, record }: { dir: string; asset: string; file: { path: string; now: string | null; to: string }; record: string | null }): Promise<{ changes: { path: string; put: { content: Buffer } | null; expected?: string }[]; said: TakesChosen } | null> {
-  if (!asset.startsWith("artifacts/narration/") || file.now === null) return null;
+  if (!asset.startsWith("artifacts/narration/")) return null;
   try {
     const takes = await takesFollowing(dir, [{
-      replaced: readFileSync(file.now), audio: readFileSync(file.to), extension: extname(file.path),
+      path: file.path, replaced: file.now === null ? null : readFileSync(file.now), audio: readFileSync(file.to), extension: extname(file.path),
       record: record === null ? null : JSON.parse(readFileSync(record, "utf-8")) as Record<string, any>,
     }]);
     if (!takes) return null;
@@ -320,7 +362,7 @@ export async function takesAlongside({ dir, asset, file, record }: { dir: string
         ...takes.files.map(({ path, content, expected }) => ({ path, put: { content }, ...(expected ? { expected } : {}) })),
         ...takes.remove.map((path) => ({ path, put: null })),
       ],
-      said: { takes: takes.takes, left: null },
+      said: { takes: takes.takes, left: takes.left.length > 0 ? saidOfLeft(takes.left) : null },
     };
   } catch (error) {
     return { changes: [], said: { takes: [], left: error instanceof RegisterTakeError ? error.message : `${TAKES_PATH}, or the line, could not be read` } };
