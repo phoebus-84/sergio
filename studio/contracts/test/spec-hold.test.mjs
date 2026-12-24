@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
 import { buildGateReview } from "../src/gate-review.mjs";
 import { signReceipt } from "../src/receipt.mjs";
-import { personsRejection, sentBackMessage } from "../src/spec-hold.mjs";
+import { decisionTime, personsRejection, sentBack } from "../src/spec-hold.mjs";
 
 const UNIT = "chan/series/ep1";
 const KEY = "the operator's";
@@ -76,20 +76,57 @@ describe("a person's rejection of a spec", () => {
     assert.equal(held([sent, { ...approved, type: "approval-requested" }]), true);
   });
 
-  it("passes over a line that is none, and holds when it says no time a clock gives until an approval after it", () => {
+  it("passes over a line that is none", () => {
     assert.equal(held([null, 5, {}, { type: "approval-rejected" }, sent]), true);
-    for (const at of ["whenever", "9999-12-31T23:59:59.999Z"]) {
-      const timeless = { ...sent, data: { ...sent.data, at } };
-      assert.equal(personsRejection([timeless], { unit: UNIT }) !== null, true);
-      assert.equal(personsRejection([timeless, approved], { unit: UNIT }), null);
+    assert.equal(held([null, 5, {}, { type: "approval-granted", data: null }]), false);
+  });
+});
+
+describe("when a person's decision is dated", () => {
+  const now = Date.parse("2026-12-10T10:30:00.000Z");
+  /** A decision made now, on a journal that has these. */
+  const make = (events, decision, options) => [...events, line(decision, "", { ...options, at: decisionTime(events, now) })];
+
+  it("is now, or just after the latest one, of either kind, whatever name or key it has", () => {
+    assert.equal(decisionTime([], now), "2026-12-10T10:30:00.000Z");
+    assert.equal(decisionTime([before, sent], now), "2026-12-10T10:30:00.000Z");
+    for (const latest of [approved, line("rejected", "11"), line("approved", "11", { episode: "chan/series/ep2" }), line("approved", "11", { key: "another" })]) {
+      assert.equal(decisionTime([sent, latest, before], now), "2026-12-10T11:00:00.001Z");
     }
+    assert.equal(decisionTime([line("requested", "11"), line("approved", "11", { origin: "agent" }), line("rejected", "11", { stageId: "sheet" })], now), "2026-12-10T10:30:00.000Z");
+  });
+
+  it("so the last one made is the one that stands, after any date the others have", () => {
+    for (const at of ["2027-01-01T00:00:00.000Z", "8999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.999Z", "+010000-01-01T00:00:00.000Z", "whenever"]) {
+      for (const first of ["rejected", "approved"]) {
+        let events = [before, sent, line(first, "", { at })].map((one, i) => (i === 2 ? { ...one, data: signReceipt({ ...one.data, at }, KEY) } : one));
+        for (const decision of ["approved", "rejected", "rejected", "approved", "approved", "rejected"]) {
+          events = make(events, decision);
+          assert.equal(held(events), decision === "rejected", `${decision} after ${first} at ${at}`);
+        }
+      }
+    }
+  });
+
+  it("and one with no time a clock gives holds until it is answered so", () => {
+    const timeless = { ...sent, data: { ...sent.data, at: "whenever" } };
+    assert.notEqual(personsRejection([timeless, approved], { unit: UNIT }), null);
+    assert.equal(personsRejection(make([timeless, approved], "approved"), { unit: UNIT }), null);
   });
 });
 
 describe("what is said of it", () => {
+  const said = (events, unit = UNIT, key = null) => sentBack(events, { unit, key }).message;
+
   it("has its day, its note, and how a person approves it from where they are", () => {
-    const said = sentBackMessage(UNIT, sent.data);
-    for (const part of ["on 2026-12-10", '("Shorter.")', "until a person approves it", "`vpr approve chan/series/ep1 spec`", "`POST /api/channels/chan/series/series/episodes/ep1/stages/spec/approve`"]) assert.ok(said.includes(part), part);
-    assert.ok(sentBackMessage(UNIT, { ...sent.data, note: "x".repeat(5000) }).length < 1500);
+    for (const part of ["on 2026-12-10", '("Shorter.")', "until a person approves it", "`vpr approve chan/series/ep1 spec`", "`POST /api/channels/chan/series/series/episodes/ep1/stages/spec/approve`"]) assert.ok(said([sent]).includes(part), part);
+    assert.ok(said([{ ...sent, data: { ...sent.data, note: "x".repeat(5000) } }]).length < 1500);
+    assert.ok(!/approved since|does not verify/.test(said([before, sent])));
+  });
+
+  it("and what became of an approval since: given under another name, or not verifying", () => {
+    assert.match(said([sent, approved], "chan/series/renamed"), /approved since as chan\/series\/ep1: .* approve it again under this one/);
+    assert.match(said([sent, line("approved", "11", { key: "another" })], UNIT, KEY), /signature does not verify: the operator's key may have been replaced since .* approve it again/);
+    assert.equal(sentBack([sent, approved], { unit: UNIT }), null);
   });
 });

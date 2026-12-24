@@ -41,7 +41,7 @@ import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
 import { provenBy } from "./pairings.js";
 import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
-import { decidedAtMs, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
+import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
 import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
@@ -2232,16 +2232,15 @@ export class ExecutionService {
         }
       }
 
-      // Later than the rejection it answers, also on a clock that was put
-      // back since: decisions are told by when they were signed (ADR-0107).
-      const refusedAt = origin === "human" ? decidedAtMs(sentBack) : null;
       let record;
       try {
         record = buildGateReview({
           stageId, decision,
           origin,
           actor: "runtime",
-          ...(refusedAt !== null && refusedAt >= Date.now() ? { at: new Date(refusedAt + 1).toISOString() } : {}),
+          // A person's decision on the spec, of either kind, is dated after every one before it,
+          // also on a clock put back since: they are told by when they were signed (ADR-0107).
+          ...(stageId === SPEC_STAGE && origin === "human" && decision !== "requested" ? { at: decisionTime(fresh.events) } : {}),
           binding: { planHash: planHashOf(stage?.definition ?? { id: stageId }), outputs },
           // Signed with the decision (avg-qr4.3 final review), so the receipt
           // cannot be carried into a sibling episode that shares its plan.
@@ -2623,7 +2622,8 @@ export class ExecutionService {
       const reason = failed.value.reason === message
         ? message
         : `${failed.value.reason} (it then threw: ${message})`;
-      return ok({ ...failed.value, reason, durationMs: Date.now() - startedAt });
+      // A stage that builds, whatever its name, refuses a spec a person sent back as it starts (ADR-0107): by the code a claim has.
+      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : {}), durationMs: Date.now() - startedAt });
     }
 
     // The claimer closes its own claim: an operator's run of an attended

@@ -14,8 +14,8 @@
 import { hashArtifacts, reviewOfTake, type GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
-import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { decidedAtMs, journalLines, personsRejection, sentBackMessage, SPEC_SENT_BACK, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
+import { episodePath, EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
+import { decidedAtMs, journalLines, sentBack, SPEC_SENT_BACK, SPEC_STAGE } from "@studio/contracts/src/spec-hold.mjs";
 import { deriveTakes } from "@studio/contracts/src/takes.mjs";
 import { pipelineOf } from "../pipeline/declared.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
@@ -107,7 +107,9 @@ export function specUnderReview(events: readonly unknown[], rejection: GateRevie
   try {
     attempts = deriveExecutionState(own, [SPEC_STAGE], now).get(SPEC_STAGE)!.attempts;
   } catch { /* a journal that does not replay numbers no attempt */ }
-  return { paths: selected?.outputs ? selected.paths : rejection.binding.outputs.map((file) => file.path), attempt: attemptDecided(selected, attempts), attempts };
+  // A record that names no file is of the spec all the same.
+  const named = (Array.isArray(rejection.binding?.outputs) ? rejection.binding.outputs : []).flatMap((file) => (typeof file?.path === "string" ? [file.path] : []));
+  return { paths: selected?.outputs ? selected.paths : named.length > 0 ? named : [EPISODE_SPEC_PATH], attempt: attemptDecided(selected, attempts), attempts };
 }
 
 /** What a spec a person sent back holds of the unit, or null when none stands. Reads only. */
@@ -116,8 +118,9 @@ export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
   const dir = episodePath(libraryRoot, ref.channel, ref.series, ref.episode);
   const events = input.events ?? journalLines(dir);
   const unit = unitOf(ref);
-  const rejection = personsRejection(events, { unit, key });
-  if (!rejection) return null;
+  const found = sentBack(events, { unit, key });
+  if (!found) return null;
+  const { rejection, message } = found;
   const stages = input.stages === undefined ? await stagesOf(input) : input.stages;
   let reviewOf: string | undefined;
   try {
@@ -128,6 +131,6 @@ export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
     code: SPEC_SENT_BACK, unit, stage: SPEC_STAGE, origin: "human",
     at: decidedAtMs(rejection) === null ? new Date(0).toISOString() : rejection.at,
     ...(rejection.note ? { note: rejection.note } : {}), ...(reviewOf ? { reviewOf } : {}),
-    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], message: sentBackMessage(unit, rejection),
+    stages: stages ? builtFrom(stages) : [], tools: [...SPEC_HELD_TOOLS], message,
   };
 }

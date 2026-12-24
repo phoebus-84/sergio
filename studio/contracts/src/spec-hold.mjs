@@ -22,7 +22,12 @@ export const SPEC_SENT_BACK = "spec-sent-back";
 /** The stage whose decision holds, and frees. */
 export const SPEC_STAGE = "spec";
 
-/** The last year a decision's time is taken from: later than it is no clock's. */
+/**
+ * The first instant no clock is at. A decision dated there or past it, or at
+ * no time that can be read, is after every dated one, and those are told among
+ * themselves by their lines: a rejection so dated holds, and an approval made
+ * after it, dated there by `decisionTime`, ends it as any does.
+ */
 const NO_CLOCK = Date.UTC(9000, 0);
 
 /** When a decision says it was made, in milliseconds; null when it says no time a clock gives. */
@@ -31,7 +36,28 @@ export function decidedAtMs(decision) {
   return Number.isFinite(ms) && ms < NO_CLOCK ? ms : null;
 }
 
-const byPerson = (event) => (event.data.origin ?? (event.actor === "human" ? "human" : "agent")) === "human" && typeof event.data.signature === "string";
+/** Each decision on the spec signed as a person's, by what was signed, with its line; requests are none. */
+const personsDecisions = (events) => events.flatMap((event, line) => {
+  const data = event?.data;
+  if (data?.stageId !== SPEC_STAGE || typeof data.signature !== "string") return [];
+  if ((data.origin ?? (event.actor === "human" ? "human" : "agent")) !== "human") return [];
+  // A rejection whose line was given another type is one still; an approval's line has to say so too.
+  if (data.decision !== "rejected" && !(data.decision === "approved" && event.type === "approval-granted")) return [];
+  return [{ data, line, at: decidedAtMs(data) ?? NO_CLOCK }];
+});
+const later = (a, b) => (a.at === b.at ? a.line > b.line : a.at > b.at);
+const last = (some) => some.reduce((found, one) => (!found || later(one, found) ? one : found), null);
+
+/**
+ * When a person's decision on the spec, made now, is dated: now, or just
+ * after the latest one in the journal, whichever is later. Decisions are told
+ * by when they were signed, so one made on a clock put back since would
+ * otherwise be read as older than what it answers, and say nothing.
+ */
+export function decisionTime(events, now = Date.now()) {
+  const latest = last(personsDecisions(events));
+  return new Date(latest && latest.at >= now ? Math.min(latest.at + 1, NO_CLOCK) : now).toISOString();
+}
 
 /**
  * The person's rejection of the spec that stands, as its record, or null.
@@ -44,43 +70,50 @@ const byPerson = (event) => (event.data.origin ?? (event.actor === "human" ? "hu
  * for, since an episode renamed is the one that was sent back.
  */
 export function personsRejection(events, { unit, key = null }) {
-  const decisions = events.flatMap((event, line) => {
-    const data = event?.data;
-    if (data?.stageId !== SPEC_STAGE || !byPerson(event)) return [];
-    // By what was signed: a rejection whose line was given another type is one still.
-    if (data.decision === "rejected") return [{ data, line, at: decidedAtMs(data) }];
-    const holds = data.decision === "approved" && event.type === "approval-granted" && data.episode === unit && decidedAtMs(data) !== null && (!key || verifyReceipt(data, key));
-    return holds ? [{ data, line, at: decidedAtMs(data) }] : [];
-  });
-  // One made in the same instant, or that says no time, is told by its line alone.
-  const later = (a, b) => (a.at === null || b.at === null || a.at === b.at ? a.line > b.line : a.at > b.at);
-  const last = (some) => some.reduce((found, one) => (!found || later(one, found) ? one : found), null);
+  return standing(events, { unit, key })?.rejection ?? null;
+}
+
+/** That rejection, and the approval after it that does not count here, if there is one: whose name it has, or that it does not verify. */
+function standing(events, { unit, key }) {
+  const decisions = personsDecisions(events);
+  const counts = ({ data }) => data.episode === unit && (!key || verifyReceipt(data, key));
+  const approvals = decisions.filter(({ data }) => data.decision === "approved");
   const rejection = last(decisions.filter(({ data }) => data.decision === "rejected"));
-  const approval = last(decisions.filter(({ data }) => data.decision === "approved"));
-  return rejection && !(approval && later(approval, rejection)) ? rejection.data : null;
+  const approval = last(approvals.filter(counts));
+  if (!rejection || (approval && later(approval, rejection))) return null;
+  const lapsed = last(approvals.filter((one) => later(one, rejection)))?.data ?? null;
+  return { rejection: rejection.data, lapsed: lapsed && (key && !verifyReceipt(lapsed, key) ? { why: "unverified" } : { why: "renamed", as: String(lapsed.episode) }) };
 }
 
 /** The day a rejection was signed, for a sentence; empty when it says none. */
 const dayOf = (rejection) => (decidedAtMs(rejection) === null ? "" : ` on ${rejection.at.slice(0, 10)}`);
 const MOST_QUOTED = 300;
+const shortened = (text) => (text.length > MOST_QUOTED ? `${text.slice(0, MOST_QUOTED)}…` : text);
 
 /** What is held, why, and how a person frees it from where they are: a sentence to show. */
-export function sentBackMessage(unit, rejection) {
-  const note = typeof rejection.note === "string" ? rejection.note.trim() : "";
-  const quoted = note.length > MOST_QUOTED ? `${note.slice(0, MOST_QUOTED)}…` : note;
+function messageOf(unit, { rejection, lapsed }) {
+  const quoted = typeof rejection.note === "string" ? shortened(rejection.note.trim()) : "";
   const [channel, series, episode] = unit.split("/").map(encodeURIComponent);
   return `a person sent the spec of ${unit} back${dayOf(rejection)}${quoted ? ` ("${quoted}")` : ""}, so nothing is built from it: ` +
     "its timeline, its layout sheet and its render are held until a person approves it. " +
+    (lapsed?.why === "renamed" ? `It was approved since as ${shortened(lapsed.as)}: that approval is of another name, so a person has to approve it again under this one. ` : "") +
+    (lapsed?.why === "unverified" ? "There is an approval since whose signature does not verify: the operator's key may have been replaced since it was given, and a person then has to approve it again. " : "") +
     "Rewriting episode-spec.json does not free them, nor does Sergio asking for its review again. " +
     `To approve it as it is then: \`vpr approve ${unit} ${SPEC_STAGE}\`, or, from an application, ` +
     `\`POST /api/channels/${channel}/series/${series}/episodes/${episode}/stages/${SPEC_STAGE}/approve\` with the operator's key. ` +
     "What was built before stays as it is";
 }
 
+/** The person's rejection that stands and what is said of it, or null: `personsRejection` with its sentence. */
+export function sentBack(events, { unit, key = null }) {
+  const found = standing(events, { unit, key });
+  return found && { rejection: found.rejection, message: messageOf(unit, found) };
+}
+
 /** Refused before anything was written: a person sent the episode's spec back. */
 export class SpecSentBackError extends Error {
-  constructor(unit, rejection) {
-    super(sentBackMessage(unit, rejection));
+  constructor(unit, { rejection, message }) {
+    super(message);
     this.name = "SpecSentBackError";
     this.code = SPEC_SENT_BACK;
     this.unit = unit;
@@ -104,6 +137,6 @@ export function journalLines(episodeDir) {
 /** Throws SpecSentBackError when a person's rejection of the episode's spec stands. With no key: what builds holds none. */
 export function requireNotSentBack(episodeDir, { channel, series, episode }) {
   const unit = `${channel}/${series}/${episode}`;
-  const rejection = personsRejection(journalLines(episodeDir), { unit });
-  if (rejection) throw new SpecSentBackError(unit, rejection);
+  const found = sentBack(journalLines(episodeDir), { unit });
+  if (found) throw new SpecSentBackError(unit, found);
 }

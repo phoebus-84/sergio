@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { editSpec, specEpisode } from "@studio/episode/testing";
-import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { signReceipt } from "@studio/contracts/src/receipt.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { freeSpace } from "@studio/contracts/src/unit-space.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import type { SeriesWaiting } from "@studio/contracts/bindings/ts/series-answers.ts";
@@ -364,6 +365,30 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     await approve(s, reviewOf);
   });
 
+  it("refuses a stage of another name that builds, by the code a held stage's claim has", async () => {
+    const s = await sentBack();
+    // It compiles the timeline, and depends on no stage called `timeline`.
+    const made = ["episode-spec.json", "images/", "takes.json"].flatMap((each) => [`        - contract: ${each}`, '          version: "1.0.0"']);
+    const own = ["pipeline:", "  id: own", '  version: "1.0.0"', "  stages:",
+      "    - id: material", '      name: "Material"', "      type: editorial", "      outputs:", ...made,
+      "      gates:", "        autopilot: true", "        review: none", "        retry_on_failure: 1",
+      "    - id: compile", '      name: "Compile"', "      type: editorial", "      depends_on: [material]", "      inputs:", ...made,
+      "      outputs:", "        - contract: edit-timeline.json", '          version: "1.0.0"', "      gates:", "        autopilot: true", "        review: none", "        retry_on_failure: 1", ""].join("\n");
+    mkdirSync(join(s.root, REF.channel, "series", REF.series, "pipelines"), { recursive: true });
+    writeFileSync(join(s.root, REF.channel, "series", REF.series, "pipelines", "own.yaml"), own);
+    writeFileSync(join(s.episode, "pipeline.yaml"), "pipeline: own\n");
+    const lease = { stageId: "material", leaseId: "seeded", attemptNumber: 1 };
+    const common = { episode: REF, actor: "runtime" as const };
+    await appendJournalEvent(s.episode, { type: "stage-leased", ...common, data: { ...lease, ttlMs: 600_000, expiresAt: new Date(Date.now() + 600_000).toISOString(), holder: "seed" } });
+    await appendJournalEvent(s.episode, { type: "stage-started", ...common, data: lease });
+    await appendJournalEvent(s.episode, { type: "stage-completed", ...common, data: { ...lease, outputs: ["episode-spec.json"] } });
+    for (const who of ["agent", "person"] as const) {
+      const { body } = await s.ask(who, "POST", "/stages/compile/execute", {});
+      expect(body.outcome, JSON.stringify(body)).toMatchObject({ status: "failed", reasonCode: "spec-sent-back", reason: expect.stringContaining("Shorter.") });
+      expect(validateProductionAnswer("OutcomeAnswer", body)).toEqual([]);
+    }
+  });
+
   it.each(["skill", "human-or-skill"])("holds where the spec's review is `%s`, which the agent may give: it is then asked of a person", async (review) => {
     const s = await sentBack();
     await send(s, "agent", "PUT", `${SERIES}/files`, { path: "pipelines/own.yaml", content: reviewed("own", review) });
@@ -382,6 +407,77 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "rejected", origin: "agent" } });
     expect((await s.stages()).spec).not.toHaveProperty("hold");
     expect((await build(s)).isError).toBeFalsy();
+  });
+
+  describe("on a clock that moves back", () => {
+    const DAY = 86_400_000;
+    const decide = async (s: Studio, decision: "approve" | "reject", days: number) => {
+      vi.setSystemTime(Date.now() + days * DAY);
+      const { reviewOf } = (await s.stages()).spec!.review!;
+      const { status, body } = await s.ask("person", "POST", `/stages/spec/${decision}`, { reviewOf, ...(decision === "reject" ? { note: "Shorter." } : {}) });
+      expect([status, body.outcome?.status], JSON.stringify(body)).toEqual([200, decision === "reject" ? "rejected" : "approved"]);
+      const { spec } = await s.stages();
+      if (decision === "reject") {
+        expect(spec).toMatchObject({ state: "awaiting_review", review: { state: "rejected" }, hold: { code: "spec-sent-back" } });
+        await held(s, `sent back, the clock moved by ${days} days`);
+      } else {
+        expect(spec).toMatchObject({ state: "completed", review: { state: "approved" } });
+        expect(spec).not.toHaveProperty("hold");
+        const built = await build(s);
+        expect(built.isError, JSON.stringify(built.content)).toBeFalsy();
+      }
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      ["a rejection after an approval dated a day ahead", [["reject", 1], ["approve", 0], ["reject", -1]]],
+      ["an approval after a rejection dated a day ahead", [["reject", 1], ["approve", -1]]],
+      ["each of a chain, the clock moved back between them", [["reject", 4], ["approve", -1], ["reject", -1], ["approve", -1], ["reject", -1]]],
+    ] as [string, ["approve" | "reject", number][]][])("each decision says what holds from then on: %s", async (_what, chain) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+      const s = await studio();
+      for (const [decision, days] of chain) await decide(s, decision, days);
+      const at = s.reviews().map(({ data }) => Date.parse(data.at as string));
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(new Set(at).size).toBe(at.length);
+    });
+  });
+
+  it.each([
+    ["at the last instant that can be read", (data: Record<string, unknown>) => ({ ...data, at: "8999-12-31T23:59:59.999Z" })],
+    ["at a time past any clock's", (data: Record<string, unknown>) => ({ ...data, at: "9999-12-31T23:59:59.999Z" })],
+    ["at no time a clock gives", (data: Record<string, unknown>) => ({ ...data, at: "whenever" })],
+    ["on no files", ({ binding: _binding, ...data }: Record<string, unknown>) => data],
+  ].flatMap(([what, change]) => ["series-production", "narrated-illustrated-video"].map((declared) => [what, declared, change] as [string, string, (data: Record<string, unknown>) => Record<string, unknown>])))(
+    "a rejection made %s is a person's to end, and to make again: with the pipeline %s", async (_what, declared, change) => {
+      const s = await sentBack();
+      const file = join(s.episode, JOURNAL_RELATIVE_PATH);
+      const [line] = parseJournal(readFileSync(file, "utf-8")) as { data: Record<string, unknown> }[];
+      writeFileSync(file, `${JSON.stringify({ ...line, data: signReceipt(change(line!.data) as never, s.operator) })}\n`);
+      writeFileSync(join(s.episode, "pipeline.yaml"), `pipeline: ${declared}\n`);
+      await approve(s, (await held(s, "as it is")).reviewOf);
+      if (declared === "series-production") {
+        for (const decision of ["reject", "approve"] as const) {
+          await s.ask("person", "POST", `/stages/spec/${decision}`, { reviewOf: await s.shown(), note: "Shorter." });
+          if (decision === "reject") await held(s, "again");
+          else expect((await build(s)).isError).toBeFalsy();
+        }
+      }
+  });
+
+  it("says, once renamed, that its approval was under another name; and, where one does not verify, that the key may have been replaced", async () => {
+    const s = await sentBack();
+    await approve(s, (await held(s, "sent back")).reviewOf);
+    const file = join(s.episode, JOURNAL_RELATIVE_PATH);
+    const text = readFileSync(file, "utf-8");
+    // Signed with the key there was before this one: the status, which holds the key, tells it.
+    const lines = (parseJournal(text) as { type: string; data: Record<string, unknown> }[]).map((one) => (one.type === "approval-granted" ? { ...one, data: signReceipt(one.data as never, "the key before") } : one));
+    writeFileSync(file, `${lines.map((one) => JSON.stringify(one)).join("\n")}\n`);
+    expect((await s.stages()).spec!.hold!.message).toMatch(/signature does not verify.*key may have been replaced since.*approve it again/);
+    writeFileSync(file, text);
+    expect((await s.stages()).spec).not.toHaveProperty("hold");
+    await send(s, "person", "POST", `${SERIES}/move`, { from: "episodes/morning", to: "episodes/evening" });
+    expect((await held(s, "renamed", "evening")).message).toMatch(/approved since as sample\/poetry\/morning.*another name.*approve it again/);
   });
 
   it.each(["agent", "person"] as const)("holds under the name the %s gives the episode, and under its own again; a person approves it under the new one", async (who) => {

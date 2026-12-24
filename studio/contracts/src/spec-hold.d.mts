@@ -17,12 +17,18 @@ export declare function decidedAtMs(decision: { at?: unknown } | null | undefine
  */
 export declare function personsRejection(events: readonly unknown[], input: { unit: string; key?: string | null }): GateReview | null;
 
-/** What is held, why, and how a person frees it: a sentence to show. */
-export declare function sentBackMessage(unit: string, rejection: Pick<GateReview, "at" | "note">): string;
+/**
+ * That rejection with what is said of it: what is held, why, what became of
+ * an approval since that does not count here, and how a person frees it.
+ */
+export declare function sentBack(events: readonly unknown[], input: { unit: string; key?: string | null }): { rejection: GateReview; message: string } | null;
+
+/** When a person's decision on the spec made now is dated: now, or just after the latest in the journal when that is later. */
+export declare function decisionTime(events: readonly unknown[], now?: number): string;
 
 /** Refused before anything was written: a person sent the episode's spec back. */
 export declare class SpecSentBackError extends Error {
-  constructor(unit: string, rejection: GateReview);
+  constructor(unit: string, found: { rejection: GateReview; message: string });
   readonly code: "spec-sent-back";
   /** "channel/series/episode" */
   readonly unit: string;
