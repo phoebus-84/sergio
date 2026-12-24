@@ -18,7 +18,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs
 import { basename, join } from "node:path";
 import {
   checkCut, extractStill, fileIdentitySync, renderCut, renderCutFrame, CutError,
-  type Cut, type CutClip as RenderClip, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
+  type Cut, type CutClip as RenderClip, type EffectSpec, type CutProblem as RenderProblem, type RenderCutResult, type RenderProgress, type RenderQuality,
 } from "@av/video-composer";
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -27,6 +27,7 @@ import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
+import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
 import { auditCutRender } from "./render-audit.js";
@@ -238,8 +239,10 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
       } else if (kind === "path" || kind === "project") {
         const file = kind === "path" ? join(dir, clip.source.path!) : join(film, clip.source.project!);
         const named = kind === "path" ? clip.source.path! : `the film's ${clip.source.project}`;
-        const kept = references.refusal(file, named);
-        if (!fileIdentitySync(file)) add("missing-file", path, `${named} is not there`);
+        const out = leadsOut(root, ref.channel, kind === "path" ? dir : film, kind === "path" ? clip.source.path! : clip.source.project!);
+        const kept = out ? null : references.refusal(file, named);
+        if (out) add("outside", path, `${named} is outside the ${kind === "path" ? level : "film"}: a link, or its path, leads out of it`);
+        else if (!fileIdentitySync(file)) add("missing-file", path, `${named} is not there`);
         else if (kept) add("reference-only", path, kept);
         else media = { file };
       }
@@ -267,8 +270,10 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   };
 
   const resolveFile = (file: string): string => {
-    const own = join(dir, file);
-    return existsSync(own) ? own : join(film, file);
+    const base = existsSync(join(dir, file)) ? dir : film;
+    // Said as a problem of the cut below, which stops a render; never opened, whoever asks.
+    if (leadsOut(root, ref.channel, base, file)) throw new FilmError(`${file} is outside the ${base === dir ? level : "film"}`, "bad-input");
+    return join(base, file);
   };
 
   // The fingerprint: the resolved cut with every file replaced by its place in the library and its state.
@@ -286,10 +291,17 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
     }
     return value;
   });
-  for (const effects of [timeline.master?.video ?? [], ...timeline.tracks.flatMap((track) => track.clips.map((clip) => clip.effects ?? []))]) {
-    for (const effect of effects) {
+  const effectsAt: [string, readonly EffectSpec[]][] = [
+    ["$.master.video", timeline.master?.video ?? []],
+    ...timeline.tracks.flatMap((track, t) => track.clips.map((clip, c): [string, readonly EffectSpec[]] => [`$.tracks[${t}].clips[${c}].effects`, clip.effects ?? []])),
+  ];
+  for (const [at, effects] of effectsAt) {
+    for (const [e, effect] of effects.entries()) {
       const file = effect.params?.file;
-      if (typeof file === "string") stateOf(resolveFile(file));
+      if (typeof file !== "string") continue;
+      const own = existsSync(join(dir, file));
+      if (leadsOut(root, ref.channel, own ? dir : film, file)) add("outside", `${at}[${e}].params.file`, `${file} is outside the ${own ? level : "film"}: a link, or its path, leads out of it`);
+      else stateOf(resolveFile(file));
     }
   }
   const byPath = (a: unknown, b: unknown): number => String((a as unknown[])[0]).localeCompare(String((b as unknown[])[0]));

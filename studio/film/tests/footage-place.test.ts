@@ -6,7 +6,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -115,6 +115,15 @@ describe.each([["a film", film], ["an episode", episode]] as const)("the footage
     starting.hook = () => {};
     expect(await ingestFootage(root, owner, clip)).toMatchObject({ made: ["its proxy", "its loudness"] });
   }, 60_000);
+
+  it("is written where the unit is, when its owner keeps the whole of it elsewhere through a link (ADR-0097)", async () => {
+    const { owner, dir } = make();
+    renameSync(dir, join(outside, "kept"));
+    symlinkSync(join(outside, "kept"), dir, "dir");
+    const { clip: brought } = await ingestFootage(root, owner, clip, { sheet: false, segments: false, proxy: false });
+    expect(existsSync(join(outside, "kept", brought.path))).toBe(true);
+    expect(annotateFootage(root, owner, brought.id, { notes: "said" }).notes).toBe("said");
+  });
 
   it("makes only what is asked for of a clip that lacks it, linked or copied", async () => {
     const { owner, dir } = make();

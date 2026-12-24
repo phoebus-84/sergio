@@ -121,10 +121,10 @@ export function readFootage(root: string, owner: FootageOwner): FootageClip[] {
   return catalog.clips;
 }
 
-/** Where a file of a unit's footage is written, by the studio's one guard (ADR-0104): a refusal when a link on the way leads out of the unit. Asked before anything is made there. */
-function footagePlace(root: string, { dir, name, kind }: ReturnType<typeof logOf>, relative: string): string {
+/** Where a file of a unit's footage is written, by the studio's one guard (ADR-0104): wherever the unit itself is kept, a refusal when a link on the way leads out of the unit. Asked before anything is made there. */
+function footagePlace({ dir, name, kind }: ReturnType<typeof logOf>, relative: string): string {
   try {
-    return writePlaceSync(root, dir, join(dir, relative));
+    return writePlaceSync(dir, dir, join(dir, relative));
   } catch (error) {
     if (!(error instanceof PathRefused)) throw error;
     throw new FilmError(`${name}/${relative} is not in the ${kind}: a symbolic link leads out of it, and its footage is written inside it`, "bad-input");
@@ -132,7 +132,7 @@ function footagePlace(root: string, { dir, name, kind }: ReturnType<typeof logOf
 }
 
 function writeFootage(root: string, owner: FootageOwner, clips: FootageClip[]): void {
-  writeAtomically(footagePlace(root, logOf(root, owner), FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
+  writeAtomically(footagePlace(logOf(root, owner), FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
 }
 
 async function hashFile(file: string): Promise<string> {
@@ -263,7 +263,7 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
   const kept = (options.references ?? referenceLook(root, projectOfLog(owner))).refusal(source);
   if (kept) throw new FilmError(kept, "reference-only");
   // Every folder it may write in, before the file is read or anything is made; each file again as it is written.
-  const place = (relative: string): string => footagePlace(root, log, relative);
+  const place = (relative: string): string => footagePlace(log, relative);
   for (const relative of [FOOTAGE_CATALOG, ...["media", "sheets", "proxies"].map((folder) => `${FOOTAGE_DIR}/${folder}`)]) place(relative);
   const refuseIfStopped = (): void => {
     if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
@@ -406,6 +406,25 @@ async function loggedLink(root: string, film: string, relative: string): Promise
   const original = await realPathOf(join(filmDir(root, film), relative));
   if (!existsSync(original) || !statSync(original).isFile() || statSync(original).size !== clip.bytes) return null;
   return `sha256:${await hashFile(original)}` === clip.hash ? join(filmDir(root, film), relative) : null;
+}
+
+/**
+ * Whether a file named in a unit or in its film (`base`), as a cut names one,
+ * is really elsewhere: by its text, or through a link (ADR-0104). A clip the
+ * log says is a link is where a person had it brought from, and is not, while
+ * the file there has the size the log says: its bytes are not read each time a
+ * cut is resolved, as they are when a tool is asked to look at it.
+ */
+export function leadsOut(root: string, film: string, base: string, relative: string): boolean {
+  try {
+    writePlaceSync(base, base, join(base, relative));
+    return false;
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    if (error.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(filmPath(root, film)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
+    const clip = readFootage(root, film).find((logged) => logged.linked && logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+    return !clip || statSync(join(base, relative), { throwIfNoEntry: false })?.size !== clip.bytes;
+  }
 }
 
 /**
