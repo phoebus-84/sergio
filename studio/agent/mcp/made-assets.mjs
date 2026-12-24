@@ -15,7 +15,7 @@
 // two lists to what the engine registers.
 // ---------------------------------------------------------------------------
 
-import { assetOfFile, isAsset, isGivenName } from "@studio/contracts/src/generation-assets.mjs";
+import { assetOfFile, isAsset, isGivenName, runName } from "@studio/contracts/src/generation-assets.mjs";
 import places from "./made-assets.json" with { type: "json" };
 
 /** @typedef {{ asset: string | null, kind: string, key: string, at: string, textAt?: string, text?: string, code?: string, params: Record<string, unknown> }} Asked */
@@ -76,14 +76,16 @@ export const GENERATING_TOOLS = Object.freeze(Object.keys(ASKED));
 const OTHER_MAKING_TOOLS = Object.freeze([
   "pva_cut_frame", "pva_layout_sheet", "pva_location_views", "pva_render_graphics", "pva_render_vector_animation", "pva_compose_video",
   "pva_compose_multitrack_video", "pva_extend_episode", "pva_render_cut", "pva_stitch_video_clips", "pva_clean_voice", "pva_rig_sheet",
-  "pva_retarget_clip", "pva_make_face", "pva_blender_render", "pva_location_set", "pva_location_splat", "pva_location_mesh", "pva_edit_audio",
+  "pva_retarget_clip", "pva_register_take", "pva_make_face", "pva_blender_render", "pva_location_set", "pva_location_splat", "pva_location_mesh", "pva_edit_audio",
 ]);
 
 /** Every tool that makes or transforms a file and that a person may run: whose runs leave a line in the journal, whoever asked. */
 export const MAKING_TOOLS = Object.freeze([...GENERATING_TOOLS, ...OTHER_MAKING_TOOLS]);
 
-/** The name held while the agent's run works (contracts `withNameHeld`): who reads that it is held knows it is at work. */
-export const runName = (id) => `the run ${id}`;
+export { runName };
+
+/** How a tool is asked for several results of one asset in a run, to choose among (ADR-0106): its parameter and the most it takes; null for a tool that makes one, which takes the place of the one before. */
+export const severalOf = (tool) => (Object.prototype.hasOwnProperty.call(places, tool) ? places[tool].several ?? null : null);
 
 export const generates = (tool) => Object.prototype.hasOwnProperty.call(ASKED, tool);
 
@@ -107,6 +109,17 @@ export function sameAsset(one, other) {
   const [these, those] = [one, other].map(({ tool, params }) => assetsAsked(tool, params).map(({ asset, key }) => ({ asset: asset?.toLowerCase(), name: key.split("/").at(-1).toLowerCase() })));
   if (these.length === 0 || those.length === 0) return null;
   return these.some((a) => those.some((b) => (a.asset === undefined || b.asset === undefined ? a.name === b.name : a.asset === b.asset)));
+}
+
+/**
+ * Whether a run, by the line it began with, is asked for an asset: by letters
+ * alone, as two calls are compared. One whose folder is not known yet is
+ * taken for any asset of its name.
+ */
+export function makesAsset({ tool, params, assets }, asset) {
+  const own = asset.toLowerCase();
+  const said = assets?.length > 0 ? assets : assetsAsked(tool, params);
+  return said.some((one) => (one.asset === null ? one.key.toLowerCase() === own.split("/").at(-1) : one.asset.toLowerCase() === own));
 }
 
 /**

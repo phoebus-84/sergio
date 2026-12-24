@@ -22,7 +22,8 @@ import { ELEVENLABS_PROFILES, ElevenLabsError, speechSynthesisUsd, synthesizeSpe
 import { paidCall, pricedInUsd, type PaidCallTarget, type PaidPrice } from "./spend.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { writePlace } from "./trust-guards.js";
-import { jsonText, putInUnit } from "./unit-writes.js";
+import { putNarration } from "./narration-put.js";
+import { jsonText } from "./unit-writes.js";
 
 export const ELEVENLABS_PROVIDER = "elevenlabs";
 export const ELEVENLABS_SPEECH_PROFILE = "elevenlabs-speech-synthesis";
@@ -61,6 +62,8 @@ export interface ElevenLabsSpeechRequest {
 }
 
 export interface ElevenLabsSpeechResult {
+  /** What became of the takes that were the line before, in words; empty when none was. */
+  takes: string;
   audioPath: string;
   receiptPath: string;
   durationSeconds: number;
@@ -128,6 +131,6 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     words: speech.words.map((w) => ({ text: w.text, start: Math.round(w.start * 1000) / 1000, end: Math.round(w.end * 1000) / 1000 })),
     createdAt: new Date().toISOString(),
   };
-  await putInUnit(r.dir, r.dir, [{ path: audioPath, content: speech.wav }, { path: receiptPath, content: jsonText(receipt) }]);
-  return { audioPath, receiptPath, durationSeconds, wordCount: speech.words.length, estimatedCostUsd, receipt };
+  const takes = await putNarration(r.dir, r.dir, [{ audioPath, files: [{ path: audioPath, content: speech.wav }, { path: receiptPath, content: jsonText(receipt) }], record: receipt }]);
+  return { takes, audioPath, receiptPath, durationSeconds, wordCount: speech.words.length, estimatedCostUsd, receipt };
 }

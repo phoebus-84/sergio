@@ -19,10 +19,12 @@ import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from ".
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
-import { runBy } from "./run-context.js";
-import { assetsAsked } from "../mcp/made-assets.mjs";
-import { sayNotMade } from "./generations.js";
-import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import { runBy, runContext, runStep } from "./run-context.js";
+import type { ResultNotMade } from "@studio/contracts/bindings/ts/journal-event.ts";
+import { assetsAsked, severalOf } from "../mcp/made-assets.mjs";
+import { notMadeOf, sayNotMade } from "./generations.js";
+import { putNarration } from "./narration-put.js";
+import { jsonText, keepInUnit, putInUnit, putKept, stagedFiles, withStaging, type KeptOutput, type Output } from "./unit-writes.js";
 import { runsApart } from "./apart.js";
 import { referenceGuide } from "./reference-guidance.js";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
@@ -107,6 +109,8 @@ import {
 
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
+/** How many results of one picture a call draws at most, to choose among (ADR-0106). */
+const SEVERAL_IMAGES = severalOf("pva_generate_image")!;
 
 /** An episode as a person reads it. */
 const unitName = (unit: { channel: string; series: string; episode: string }) => `${unit.channel}/${unit.series}/${unit.episode}`;
@@ -782,6 +786,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     outputHeight?: number;
   }
 
+  /** Which of several results of one call a picture is: kept, and not put in place (ADR-0106). */
+  interface Nth { n: number; of: number; kept: (files: KeptOutput[]) => Promise<void>; paidOn: (reserveId: string) => void }
+
   /**
    * One picture, start to finish. Nothing here holds a lock across the
    * provider call: the spend ledger is locked only to reserve and to settle
@@ -793,6 +800,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     params: ImageRequest,
     signal: AbortSignal | undefined,
     ctx: { modelRegistry: { getApiKeyForProvider(provider: string): Promise<string | undefined> } },
+    nth?: Nth,
   ): Promise<{ text: string; details: Record<string, unknown> }> {
     // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
     const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
@@ -833,11 +841,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     // The two providers return different encodings, so the extension comes
     // from the result rather than being assumed — the previous code wrote
     // every image as .jpg whatever the bytes actually were.
-    const purpose = `image ${params.sceneId}`;
+    const purpose = nth ? `image ${params.sceneId} (${nth.n} of ${nth.of})` : `image ${params.sceneId}`;
     const { provider, model, binding } = plan;
     const cannot = (why: string) => notHere(LIBRARY_ROOT, { binding, profile: null }, why, unitOf(params));
     // The spend it is paid on: its record names it (ADR-0102).
     let reserveId: string | undefined;
+    const paidOn = (spend: string | undefined) => { reserveId = spend; if (spend) nth?.paidOn(spend); };
     const result: { data: Buffer; extension: string; provider: string; model: string; seed?: number; revisedPrompt?: string; requestId?: string } =
       plan.provider === "fal"
         // Through the episode's spend ledger (avg-91o): reserved
@@ -846,7 +855,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...await paidCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
               { ...plan.call, purpose, binding },
-              async (spend) => ({ value: await generateImage(params.prompt, plan, (reserveId = spend.reserveId, spend), signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
+              async (spend) => ({ value: await generateImage(params.prompt, plan, (paidOn(spend.reserveId), spend), signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
             ),
             model, provider, extension: "jpg",
           }
@@ -858,7 +867,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
               { capability: plan.call.capability, provider, model, purpose, binding },
-              (spend) => { reserveId = spend; return draw(); },
+              (spend) => { paidOn(spend); return draw(); },
             );
           })();
 
@@ -933,7 +942,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     // Together, so that of two runs drawing the same scene at once the record left is of the picture left. A record
     // that cannot be written does not keep the picture out: then the picture goes in alone, and what became of the record is said.
     let recordProblem: string | null = null;
-    try {
+    if (nth) {
+      await nth.kept(await keepInUnit(LIBRARY_ROOT, dir, [...files, { path: recordPath, content: jsonText(record) }].map(({ path, content }) => ({ path, content: content! })), by));
+    } else try {
       await putInUnit(LIBRARY_ROOT, dir, [...files, { path: recordPath, content: jsonText(record) }], { by, rescue: false });
     } catch {
       await putInUnit(LIBRARY_ROOT, dir, files, { by });
@@ -956,6 +967,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     return {
       text: summary,
       details: {
+        ...(nth ? { result: nth.n } : {}),
         path: outPath,
         provenancePath: recordProblem ? null : recordPath,
         ...(recordProblem ? { recordProblem } : {}),
@@ -995,6 +1007,58 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }
   }
 
+  /**
+   * Several pictures of one scene, each drawn, paid for and recorded as one
+   * asked alone is, and kept as it comes. The first that is made is put in
+   * place, since a stage, a cut and a compiler read the file; the others are
+   * its kept versions, to choose among. One that fails leaves the others.
+   */
+  async function generateSeveral(params: ImageRequest & { count: number }, signal: AbortSignal | undefined, onUpdate: ((update: { content: { type: "text"; text: string }[]; details: Record<string, unknown> }) => void) | undefined, ctx: Parameters<typeof generateOneImage>[3]) {
+    const { count, ...asked } = params;
+    const { workspace } = checkPicture(LIBRARY_ROOT, asked, asked);
+    if (workspace.kind !== "episode") throw new Error("count is of an episode's or a film's unit, whose history keeps the results not chosen: a source has none. Ask for one, each by its own sceneId");
+    const by = runBy();
+    const notMade: ResultNotMade[] = [];
+    const lines: { n: number; text: string }[] = [];
+    const made: Record<string, unknown>[] = [];
+    let first: Promise<string | null> | undefined;
+    let done = 0;
+    let number = 0;
+    await Promise.all(Array.from({ length: count }, async (_, i) => {
+      let reserveId: string | undefined;
+      let result = 0;
+      const nth: Nth = {
+        n: i + 1, of: count, paidOn: (spend) => { reserveId = spend; },
+        kept: async (files) => {
+          result = number += 1; // as the listing numbers them: in the order they were kept
+          first ??= putKept(workspace.dir, files, by).then(() => null, (error: unknown) => (error instanceof Error ? error.message : String(error)));
+          await first;
+        },
+      };
+      try {
+        const { text, details } = await answeringFor(() => generateOneImage("pva_generate_image", { ...asked, ...(asked.seed !== undefined ? { seed: asked.seed + i } : {}) }, signal, ctx, nth));
+        lines.push({ n: result, text: `${result}. ${text}${result === 1 ? "" : " (kept, not in place)"}` });
+        made.push({ ...details, result });
+      } catch (error) {
+        const { outcome, error: why } = notMadeOf(LIBRARY_ROOT, error, signal);
+        notMade.push({ outcome, error: why, ...(reserveId ? { reserveId } : {}) });
+        for (const { asset } of assetsAsked("pva_generate_image", { ...asked })) if (asset !== null) runContext()?.asset?.({ asset, notMade: [...notMade] as [ResultNotMade, ...ResultNotMade[]] });
+        lines.push({ n: count + notMade.length, text: imageFailure(error) });
+      } finally {
+        done += 1;
+        onUpdate?.({ content: [{ type: "text" as const, text: `${done}/${count} results of ${asked.sceneId} done` }], details: {} });
+      }
+    }));
+    const text = lines.sort((a, b) => a.n - b.n).map((line) => line.text);
+    if (made.length === 0) throw new Error([`0/${count} results of ${asked.sceneId} made`, ...text].join("\n"));
+    const why = await first;
+    const inPlace = why ? `⚠️ none is in place (${why}): choose one` : "the first is in place";
+    return {
+      content: [{ type: "text" as const, text: [`${made.length}/${count} results of ${asked.sceneId}; ${inPlace}. Put another in place with pva_choose_generation${runStep() ? `, run ${runStep()}` : ""}`, ...text].join("\n") }],
+      details: { sceneId: asked.sceneId, ...(runStep() ? { run: runStep() } : {}), results: made.sort((a, b) => Number(a.result) - Number(b.result)), notMade: notMade.length },
+    };
+  }
+
   const imageFailure = (err: unknown) => `❌ Failed: ${err instanceof Error ? err.message : String(err)}`;
 
   pi.registerTool({
@@ -1009,8 +1073,13 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
       ...IMAGE_PARAMS,
+      count: Type.Optional(Type.Integer({
+        minimum: 1, maximum: SEVERAL_IMAGES.most,
+        description: `How many results to draw from this one prompt, to choose among (1 when omitted, ${SEVERAL_IMAGES.most} at most). Each is a picture of its own, paid as one: the first made is put in place and the others are kept, for pva_choose_generation. With a seed, each takes the next one`,
+      })),
     }),
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(_toolCallId, { count = 1, ...params }, signal, onUpdate, ctx) {
+      if (count > 1) return generateSeveral({ ...params, count }, signal, onUpdate as never, ctx);
       // A failure is thrown, never returned with isError: Pi takes a returned
       // result for a success (docs/contributing.md); the MCP host folds the
       // throw into an error result.
@@ -1437,7 +1506,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               `✅ ${made.takes.length} take(s), ${made.takes.reduce((n, t) => n + t.durationSeconds, 0).toFixed(1)} s of speech, Qwen3-TTS on the rented ${r.machine} (${r.provider} ${r.type}${made.gpu ? `, ${made.gpu}` : ""}, $${r.pricePerHour}/h): ` +
                 `up ${Math.round(r.seconds)} s, cost $${r.cost.toFixed(4)} in the ${r.ledger} ledger; deleted. Estimate was ${estimateLine(made.estimate, "s of speech")}`,
               ...made.takes.map((t) => `  - ${t.sceneId}: ${t.durationSeconds.toFixed(1)} s → artifacts/narration/${t.sceneId}.wav + .synthesis.json`),
-              "no word timings: pva_register_take each, then pva_align_take with an aligner",
+              `no word timings: pva_register_take each, then pva_align_take with an aligner${made.followed}`,
             ].join("\n");
             return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
           }
@@ -1494,7 +1563,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             : params.voiceDesign !== undefined ? `a designed voice${params.saveVoiceAs ? `, saved on the server as saved:${params.saveVoiceAs}` : ""}` : `voice ${params.voice}`;
           return {
             content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${made.durationSeconds.toFixed(1)}s, ${COMFYUI_PROVIDER} ${voiceSaid}, seed ${String(made.receipt.seed)}, made in ${made.elapsedSeconds.toFixed(1)}s, $0 → ${made.audioPath}; receipt ${made.receiptPath}` +
-              `${made.cleanedReferencePath ? `; the cleaned reference to listen to: ${made.cleanedReferencePath}` : ""}; no word timings: pva_register_take, then pva_align_take with an aligner` }],
+              `${made.cleanedReferencePath ? `; the cleaned reference to listen to: ${made.cleanedReferencePath}` : ""}; no word timings: pva_register_take, then pva_align_take with an aligner${made.takes}` }],
             details: { audioPath: made.audioPath, durationSec: made.durationSeconds, receiptPath: made.receiptPath, receipt: made.receipt, ...(made.cleanedReferencePath ? { cleanedReferencePath: made.cleanedReferencePath } : {}) },
           };
         }
@@ -1519,7 +1588,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ? `${made.wordCount} words timed: pva_register_take, then pva_align_take with provider "synthesis"`
             : "⚠️ ElevenLabs returned no word timings: align the take with another provider";
           return {
-            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${made.durationSeconds.toFixed(1)}s, ${ELEVENLABS_PROVIDER} voice ${params.voiceId} (${String(made.receipt.model)}), ~$${made.estimatedCostUsd} → ${made.audioPath}; receipt ${made.receiptPath}; ${timed}` }],
+            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${made.durationSeconds.toFixed(1)}s, ${ELEVENLABS_PROVIDER} voice ${params.voiceId} (${String(made.receipt.model)}), ~$${made.estimatedCostUsd} → ${made.audioPath}; receipt ${made.receiptPath}${made.takes}; ${timed}` }],
             details: { audioPath: made.audioPath, durationSec: made.durationSeconds, receiptPath: made.receiptPath, receipt: made.receipt },
           };
         }
@@ -1554,9 +1623,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             createdAt: c.created_at ?? new Date().toISOString(),
             ...(c.warning ? { warning: c.warning } : {}),
           };
-          await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
+          const takes = await putNarration(LIBRARY_ROOT, dir, [{ audioPath: destPath, files: [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }], record: receipt }]);
           return {
-            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}${undeclared(receipt.binding)}` }],
+            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${takes}${c.warning ? ` ⚠️ ${c.warning}` : ""}${undeclared(receipt.binding)}` }],
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
           };
         }
@@ -1586,12 +1655,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           durationSeconds: result.durationSec,
           createdAt: r.completed_at ?? r.created_at ?? new Date().toISOString(),
         };
-        await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
+        const takes = await putNarration(LIBRARY_ROOT, dir, [{ audioPath: destPath, files: [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }], record: receipt }]);
 
         return {
           content: [{
             type: "text" as const,
-            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${undeclared(receipt.binding)}`,
+            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${takes}${undeclared(receipt.binding)}`,
           }],
           details: { audioPath: destPath, durationSec: result.durationSec, receiptPath, receipt },
         };
@@ -2431,6 +2500,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       try {
         const dir = where(params).dir;
         const result = await registerTake(dir, {
+          by: runBy(),
           take: params.take,
           audio: params.audio,
           text: params.text,
