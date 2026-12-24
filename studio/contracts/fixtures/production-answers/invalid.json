@@ -34,5 +34,9 @@
   {"name": "a stale stage that holds no stage it names", "definition": "StageStatusReport", "base": 5, "code": "minItems", "patch": [{"op": "replace", "path": "/holds", "value": []}]},
   {"name": "a record refused against the operator's take with no reason", "definition": "StageTakesReport", "base": 3, "code": "required", "patch": [{"op": "remove", "path": "/refused/0/reason"}]},
   {"name": "a review that stands where there is no standing", "definition": "StageStatusReport", "base": 7, "code": "enum", "patch": [{"op": "replace", "path": "/review/state", "value": "stale"}]},
-  {"name": "a review that names no files", "definition": "StageStatusReport", "base": 7, "code": "required", "patch": [{"op": "remove", "path": "/review/files"}]}
+  {"name": "a review that names no files", "definition": "StageStatusReport", "base": 7, "code": "required", "patch": [{"op": "remove", "path": "/review/files"}]},
+  {"name": "a hold by another code", "definition": "SpecHold", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/code", "value": "review"}]},
+  {"name": "a hold that does not say what it holds", "definition": "SpecHold", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/tools"}]},
+  {"name": "a hold with a field there is not", "definition": "SpecHold", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/until", "value": "tomorrow"}]},
+  {"name": "a stage held by a hold with no sentence", "definition": "StageStatusReport", "base": 8, "code": "required", "patch": [{"op": "remove", "path": "/hold/message"}]}
 ]

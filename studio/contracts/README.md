@@ -336,6 +336,12 @@ the policy, and compares no schema with the one before.
   be asked again: before, it was registered with the text of another sound;
 - `EngineRecord` has `steps`, and what freeing space spares may be a `step`'s.
 
+**0.33.0** (ADR-0107) has a spec sent back hold the building of its episode: `SpecHold`
+(`production-answers.schema.json`) is what is held, why and what frees it, on the `spec` stage of a status as `hold`
+and as the `details` of a tool's refusal; `standingDecision` (`src/gate-review.mjs`) is the last decision on a stage,
+requests looked past. **What breaks for a client**, the schemas being closed: `StageReasonCode` has `spec-sent-back`,
+and a `StageStatusReport` may have `hold`.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

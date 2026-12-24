@@ -327,3 +327,33 @@ export async function deriveGateState(events, stageId, episodeDir, opts = {}) {
   }
   return { state: "approved", at: latest.at, origin };
 }
+
+/**
+ * The last DECISION that stands on a stage, as its record, or null when
+ * nobody decided (ADR-0107): approved or rejected, whatever became of the
+ * files since. A request decides nothing, so it is looked past: asking for a
+ * review of what was sent back does not take the "sent back" away.
+ *
+ * Read the same by whoever holds the operator key and whoever does not, so
+ * that a status and a tool cannot differ: a signature is asked to be there,
+ * and is verified where it always was (deriveGateState). What is no decision
+ * here is passed over: another episode's, a human's unsigned, one whose event
+ * type says another thing, one of an origin the stage does not take
+ * (`origins`), and a line put again after a later one, which its signature tells.
+ */
+export function standingDecision(events, stageId, { episode, origins }) {
+  const seen = new Set();
+  let standing = null;
+  for (const event of events) {
+    const data = event?.data;
+    if (!REVIEW_EVENTS.has(event?.type) || data?.stageId !== stageId || data.decision === "requested" || typeMismatch(event)) continue;
+    const origin = data.origin ?? (event.actor === "human" ? "human" : "agent");
+    if (!origins.includes(origin) || data.episode !== episode) continue;
+    if (origin === "human") {
+      if (typeof data.signature !== "string" || seen.has(data.signature)) continue;
+      seen.add(data.signature);
+    }
+    standing = data;
+  }
+  return standing;
+}
