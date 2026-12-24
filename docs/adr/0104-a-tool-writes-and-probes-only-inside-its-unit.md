@@ -51,10 +51,23 @@ file inside a unit could stand for one that is not.
    (a playlist, a concat script) is refused before anything it lists is looked
    at, whatever its name says it is. Formats are listed as those allowed:
    FFmpeg has no list of those refused, and one it does not know is then refused.
-   - What a caller names is one regular file: a folder, a pipe or a device is
-     refused where the tool takes the name (`regularFile`). `%02d` and `*` in its name are part of
-     its name: the one format that reads a pattern there (`image2`) is told not
-     to (`-pattern_type none`), or is not allowed.
+   - What a caller names is one regular file. A pipe, a device or a socket is
+     refused before it is opened, at the door every tool's parameters go through
+     (ADR-0095's), also when a list names it; `regularFile` refuses it, and a
+     folder, again where a tool takes the name of a file.
+   - `%02d` and `*` in its name are part of its name: the one format that reads
+     a pattern there (`image2`) is told not to (`-pattern_type none`), or is
+     not used.
+   - A picture is what its first bytes say, whatever its extension. Under a name
+     with such a character FFmpeg goes by the extension, so when that is not true
+     to the bytes the input names the reader of that one format (`png_pipe`,
+     `webp_pipe`…): it reads one file, knows no pattern, and holds a picture as a
+     still. Tried on FFmpeg 6.1, where `image2` with patterns off takes the
+     decoder from the extension. A true extension keeps `image2`, which reads the
+     file whole, as under a plain name.
+   - A picture FFmpeg cannot decode is a problem of the cut that names the file:
+     one frame is decoded before it is held as a still, since FFmpeg would ask
+     for it again without end.
    - A list Sergio writes to join files is Sergio's; its entries are the
      caller's. `listOfFiles` writes it, and says the same formats and protocols
      beside each entry, so that a list among them is not followed.
@@ -120,6 +133,10 @@ program.
 | A media lock and its cache in a channel's folder (`sergio`'s command for a channel's repository) | fixed names in the folder the operator names on the command line |
 | Caches (`.cache/remotion`, previews) | the machine's own, made again |
 | `GET` of files, listings and an old revisions record | issue 293, the owner's decision |
+| A clip of a film's linked `footage/` whose log entry was edited by hand to name another file of the same size in `media/` | "as the log has it" is the path and the size: the log is the person's, and reading every clip's bytes each time a cut is resolved would cost a film of large originals more than it holds. A look at the clip by a tool reads them |
+| A clip logged as `linked`, reached through a folder of `footage/` that is itself a link | the entry says a person put the original elsewhere; which link on the way leads there is not told apart. It is followed, with the size logged |
+| A GIF held in a cut as a still | refused by FFmpeg, whose GIF reader does not repeat a picture, under any name: as before |
+| A picture with no mark of its own in its first bytes (TGA, PCX…) under another format's extension | nothing says what it is: refused, by a sentence that names the file |
 | Taking a file by its full path (`pva_ingest_footage`, `pva_save_reference_picture`) | what they are for |
 | The race between the check and the write | the check is asked right before; closing it needs the system's own means, which `readCheckedFile` has for reading on Linux |
 
@@ -163,9 +180,11 @@ program.
   it had, and only while it is in that folder; its bytes are not read again
   each time a cut is resolved.
 - **Nothing is written there**: no clip is brought in, no sheet or proxy made
-  and no note kept through such a link. The refusal says what to do: make
-  `footage/` a folder inside the film, and bring an original too large to keep
-  twice in with `link`, which leaves it where it is. The same holds for an
+  and no note kept through such a link. The clips already logged may stay
+  where they are. The refusal says so, and what to do to write there: replace the
+  link with a folder of that name and copy into it all that the link leads to,
+  the log included; an original too large to keep twice is then brought in with
+  `link`, which leaves it where it is. The same holds for an
   episode, and for any other folder inside a unit that is a link out of it
   (`assets/`, `artifacts/`). Whether links out get one rule everywhere is the
   owner's to decide (issues 293 and 336).
