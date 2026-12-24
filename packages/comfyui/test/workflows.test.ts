@@ -3,12 +3,12 @@
 // run from values to downloaded files. Nothing leaves the machine.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  BUILT_IN, checkWorkflow, ComfyUiError, createComfyUiClient, describeProbe, executionSecondsOf, listWorkflows, probeWorkflow,
+  BUILT_IN, BUILT_IN_WORKFLOWS_DIR, checkWorkflow, ComfyUiError, createComfyUiClient, describeProbe, executionSecondsOf, listWorkflows, probeWorkflow,
   readWorkflowFile, requiredNodes, resolveValues, runWorkflow, withDefaults, type ComfyUiClient, type ComfyUiPrompt, type DeclaredWorkflow,
 } from "../src/index.js";
 
@@ -160,19 +160,20 @@ describe("a declaration", () => {
 describe("the built-in workflows", () => {
   it("are all valid, and declare their models", () => {
     const entries = listWorkflows([]);
-    expect(entries.map((e) => e.name)).toEqual(["ace-step-v1-music", "flux2-klein-edit", "wan22-ti2v-5b", "z-image-turbo"]);
+    expect(entries.map((e) => `${e.name}.json`)).toEqual(readdirSync(BUILT_IN_WORKFLOWS_DIR).sort());
     for (const e of entries) {
-      expect(e.problems).toEqual([]);
+      expect(e.problems, e.name).toEqual([]);
       expect(e.origin).toBe(BUILT_IN);
-      expect(e.workflow!.requires!.models!.length).toBeGreaterThan(0);
+      expect(e.workflow!.requires?.models?.length, `${e.name}: requires.models says where its files come from`).toBeGreaterThan(0);
       // every model file is a model input with a default, so a server that names it otherwise needs no copy
-      for (const m of e.workflow!.requires!.models!) expect(e.workflow!.prompt[m.node]!.inputs[m.input]).toMatch(/^\{\{\w+\}\}$/);
+      for (const m of e.workflow!.requires!.models!) expect(e.workflow!.prompt[m.node]!.inputs[m.input], `${e.name}: ${m.input} of node ${m.node} is a model input with a default`).toMatch(/^\{\{\w+\}\}$/);
     }
-    expect(Object.fromEntries(entries.map((e) => [e.name, e.workflow!.kind]))).toEqual({
+    expect(Object.fromEntries(entries.map((e) => [e.name, e.workflow!.kind]))).toMatchObject({
       "ace-step-v1-music": "music", "flux2-klein-edit": "image-edit", "wan22-ti2v-5b": "video", "z-image-turbo": "image",
     });
     // only those that ran on a real server say where
-    expect(entries.filter((e) => e.workflow!.verifiedOn).map((e) => e.name)).toEqual(["flux2-klein-edit", "wan22-ti2v-5b", "z-image-turbo"]);
+    expect(entries.find((e) => e.name === "ace-step-v1-music")!.workflow!.verifiedOn).toBeUndefined();
+    expect(entries.find((e) => e.name === "z-image-turbo")!.workflow!.verifiedOn).toMatch(/^ComfyUI/);
   });
 
   it("are hidden by an operator's workflow of the same name, which says what it hides", () => {

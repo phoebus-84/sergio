@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { describe, expect, it } from "vitest";
-import { countedPrice, priceOf, requirePrice } from "../src/pricing.js";
+import { countedPrice, defaultPrice, priceOf, requirePrice } from "../src/pricing.js";
 import {
   defineProfile, fluxDevV1, fluxFillV1, flux3MaxTextToVideo, getProfile, h3MaxLipSyncPriceUsd, hunyuanMotion, hyper3dRigging, listProfiles, meshyRigging,
   meshyRigPriceUsd, tripoH31ImageTo3d, tripoH31PriceUsd, wan22TurboImageToVideo,
@@ -219,7 +219,9 @@ describe("every profile's price", () => {
   });
 
   it("keeps one number for the default request, worked out from the rule", () => {
-    expect(Object.fromEntries(listProfiles().map((p) => [p.profileId, p.pricing.estimatedUnitCost]))).toEqual({
+    for (const p of listProfiles()) expect(p.pricing.estimatedUnitCost, p.profileId).toBe(defaultPrice(p));
+    // What these came to when their prices were read. A new model's price is in its profile alone: it needs no line here.
+    expect(Object.fromEntries(listProfiles().map((p) => [p.profileId, p.pricing.estimatedUnitCost]))).toMatchObject({
       "fal-ai/flux/dev@v1": 0.025, "fal-ai/flux/fill@v1": 0.006, "fal-ai/nano-banana-pro@v1": 0.15,
       "blackforestlabs/flux-3-max/text-to-video@v1": 0.85, "blackforestlabs/flux-3-max/image-to-video@v1": 0.85,
       "minimax/h3/text-to-video@v1": 0.65, "minimax/h3/image-to-video@v1": 0.65, "minimax/h3/reference-to-video@v1": 0.65,
