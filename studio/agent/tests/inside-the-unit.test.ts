@@ -6,13 +6,15 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { measure } from "../src/avatar-tools.js";
 import { buildFaceTimeline } from "../src/face-tools.js";
+import { speechTrack } from "../src/face-shots.js";
 import { composeMultitrackVideo } from "../src/multitrack-compose.js";
+import { NotAFileError } from "@av/media-input";
 
 let scratch: string, root: string, outside: string;
 const saved = { root: process.env.AVG_LIBRARY_ROOT, path: process.env.PATH, probe: process.env.FFPROBE_PATH };
@@ -51,7 +53,7 @@ const playlist = (names: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1
 
 describe.each([["an episode", EPISODE], ["a film's shot", SHOT]])("pva_probe_media on %s", (_what, unit) => {
   it("says what a file of the unit is, whatever characters its name has", async () => {
-    const names = ["line.wav", "a \"quoted\" name.wav", "$(touch made).wav", "`touch made`.wav", "-i.wav", "it's; here & there.wav"];
+    const names = ["line.wav", "a \"quoted\" name.wav", "$(touch made).wav", "`touch made`.wav", "take..2.wav", "take%02d.wav", "take*.wav", "-i.wav", "it's; here & there.wav"];
     for (const name of names) {
       tone(join(dirOf(unit), name));
       const { details, isError } = await run("pva_probe_media", { ...unit, assetPath: name });
@@ -80,6 +82,59 @@ describe.each([["an episode", EPISODE], ["a film's shot", SHOT]])("pva_probe_med
     expect([isError, text]).toEqual([true, expect.stringMatching(/"hls", a playlist/)]);
     await expect(measure(join(dirOf(unit), "list.m3u8"))).rejects.toThrow(/"hls", a playlist/);
   });
+});
+
+describe.each([["an episode", EPISODE], ["a film's shot", SHOT]])("a picture's name on %s", (_what, unit) => {
+  it("stands for that picture alone", async () => {
+    const picture = (file: string, size: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=s=${size}`, "-frames:v", "1", "-update", "1", file]);
+    picture(join(outside, "a01.png"), "32x32");
+    symlinkSync(outside, join(dirOf(unit), "away"), "dir");
+    picture(join(dirOf(unit), "b01.png"), "32x32");
+    for (const assetPath of ["away/a%02d.png", "b%02d.png", "b*.png"]) expect((await run("pva_probe_media", { ...unit, assetPath })).isError, assetPath).toBe(true);
+    picture(join(scratch, "own.png"), "48x48");
+    for (const assetPath of ["b%02d.png", "b*.png", "b..1.png"]) {
+      copyFileSync(join(scratch, "own.png"), join(dirOf(unit), assetPath));
+      expect((await run("pva_probe_media", { ...unit, assetPath })).details.probe, assetPath).toMatchObject({ streams: [{ width: 48 }] });
+    }
+  });
+});
+
+describe("clips and sounds joined by a tool", () => {
+  /** Lists FFmpeg follows by itself: a script of a file reached beside it through a linked folder, and playlists. */
+  const lists = (file: string) => ({ script: "ffconcat version 1.0\nfile away/theirs.ts\n", "named-in-full": `ffconcat version 1.0\nfile '${file}'\n`, playlist: playlist(file) });
+
+  it("are the clips named, never what a list under a clip's name lists", async () => {
+    const dir = dirOf(EPISODE);
+    const clip = (file: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=0.5:s=64x64:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+    clip(join(outside, "theirs.ts"));
+    symlinkSync(outside, join(dir, "away"), "dir");
+    for (const [name, text] of Object.entries(lists(join(outside, "theirs.ts")))) {
+      writeFileSync(join(dir, `${name}.mp4`), text);
+      const { isError, text: said } = await run("pva_stitch_video_clips", { ...EPISODE, clipPaths: [`${name}.mp4`] });
+      expect([name, isError, said]).toEqual([name, true, expect.stringMatching(/FFmpeg clip assembly failed/)]);
+    }
+    expect(existsSync(join(dir, "assets/animation/visuals.mp4"))).toBe(false);
+    for (const name of ["one.mp4", "it's..2 50%02d.mp4"]) clip(join(dir, name));
+    const made = await run("pva_stitch_video_clips", { ...EPISODE, clipPaths: ["one.mp4", "it's..2 50%02d.mp4"] });
+    expect(made.isError, made.text).toBeUndefined();
+    expect((await measure(join(dir, "assets/animation/visuals.mp4"))).durationSeconds).toBeCloseTo(1, 1);
+  }, 60_000);
+
+  it("are the takes named, on a shot's track and under a clip", async () => {
+    const dir = dirOf(EPISODE);
+    tone(join(outside, "theirs.ts"), "-c:a", "aac");
+    symlinkSync(outside, join(dir, "away"), "dir");
+    writeFileSync(join(dir, "followed.wav"), lists("").script);
+    expect(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=format_name", "-of", "csv=p=0", join(dir, "followed.wav")], { encoding: "utf8" }).trim(), "a bare input follows it").toBe("concat");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=s=64x64:d=1", join(dir, "a.mp4")]);
+    for (const [name, text] of Object.entries(lists(join(outside, "theirs.ts")))) {
+      writeFileSync(join(dir, `${name}.wav`), text);
+      await expect(speechTrack([{ audio: join(dir, `${name}.wav`), at: 0 }], 1, join(scratch, "track.wav")), name).rejects.toThrow();
+      const cueSheet = { version: 1, episode: "one", fps: 24, cues: [{ id: "a", kind: "foley", startFrame: 0, durationFrames: 12, gain: 1, purpose: "a sound", assetPath: `${name}.wav` }] };
+      await expect(composeMultitrackVideo({ episodeDir: dir, videoPath: join(dir, "a.mp4"), cueSheet: cueSheet as never }), name).rejects.toThrow(/ffmpeg exited/);
+    }
+    await expect(speechTrack([{ audio: dir, at: 0 }], 1, join(scratch, "track.wav"))).rejects.toThrow(NotAFileError);
+  }, 60_000);
 });
 
 it("a measure, and a probe, end when they are stopped", async () => {

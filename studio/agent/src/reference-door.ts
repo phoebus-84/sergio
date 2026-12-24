@@ -38,7 +38,7 @@ import { TOOL_ROLES } from "./tool-roles.js";
 export const LET_THROUGH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pva_save_reference_picture: { file: "keeps the picture as a reference: that is what it is for" },
   pva_inspect_media: { path: "looks at a file: what it writes is a contact sheet of a video, to be read" },
-  pva_probe_media: { assetPath: "answers with a file's size and streams, and makes nothing of it: that a path given it can run a command is a defect of its own (issue 309), not a use of the picture" },
+  pva_probe_media: { assetPath: "answers with the size and streams of a file inside the unit, and makes nothing of it" },
   pva_add_research_source: { file: "names the document a source is, and does not read it" },
   pva_estimate_cost: { "params.*": "another tool's parameters, which it prices and does not run: the call itself is held" },
   pva_comfyui_run: { folder: "where the outputs go", "batch[].folder": "where the outputs go" },

@@ -18,7 +18,7 @@
 // uploaded, not streamed from disk.
 // ---------------------------------------------------------------------------
 
-import { fileInput } from "@av/media-input";
+import { fileInput, listOfFiles } from "@av/media-input";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
@@ -398,15 +398,16 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           let t0 = Date.now();
           const loops = Math.ceil(durationSeconds / master.duration);
           const videoList = join(staging, "video.txt");
-          writeFileSync(videoList, Array.from({ length: loops }, () => concatLine(join(ws.dir, masterPath!))).join("\n") + "\n");
+          const looped = listOfFiles(Array.from({ length: loops }, () => join(ws.dir, masterPath!)));
+          writeFileSync(videoList, looped.text);
           const output = join(staging, `${base}.mp4`);
           progress("Muxing", 0.55);
           await run(
             FFMPEG(),
             [
               "-hide_banner", "-nostats", "-y", "-progress", "pipe:1",
-              "-f", "concat", "-safe", "0", "-i", videoList,
-              "-i", soundtrack,
+              ...looped.input(videoList),
+              ...fileInput(soundtrack),
               "-map", "0:v:0", "-map", "1:a:0",
               "-c", "copy",
               "-t", String(durationSeconds), "-f", "mp4", output,

@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -239,6 +239,33 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("what a file is,
       expect((await run(unit, "pva_probe_media", { assetPath })).body, assetPath).toMatchObject({ state: "failed", error: expect.stringMatching(why) });
     }
   });
+});
+
+/** Whether this FFmpeg reads a graph from a file, as @av/audio-edit asks it to (`-/filter_complex`, FFmpeg 7). */
+const readsGraphs = (() => {
+  const at = mkdtempSync(join(tmpdir(), "gw-graph-"));
+  try {
+    writeFileSync(join(at, "g"), "anullsrc=d=0.1[a]");
+    return spawnSync(process.env.FFMPEG_PATH || "ffmpeg", ["-v", "error", "-/filter_complex", join(at, "g"), "-map", "[a]", "-f", "null", "-"]).status === 0;
+  } finally { rmSync(at, { recursive: true, force: true }); }
+})();
+
+describe.skipIf(!readsGraphs)("a sound a person edits", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is made with its record and its peaks, in the unit and its history: %s", async (_what, unit, folder) => {
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "tone..1.wav")]);
+    const recipe = { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "tone..1.wav" }, at: 0 }] }] };
+    const { status, body } = await run(unit, "pva_edit_audio", { recipe });
+    expect(status, JSON.stringify(body)).toBe(202);
+    const ended = await vi.waitFor(async () => {
+      const now = (await gateway.app.inject({ method: "GET", url: `${unit}/tool-runs/${body.id}`, headers: operator })).json() as ToolRun;
+      expect(now.state).not.toBe("running");
+      return now;
+    }, { timeout: 30_000, interval: 10 });
+    expect([ended.state, ended.error]).toEqual(["completed", null]);
+    expect(readdirSync(join(folder(), "assets/sounds")).filter((name) => name.startsWith("mix.")).sort()).toEqual(["mix.wav", "mix.wav.edit.json", "mix.wav.peaks.json"]);
+    const lines = parseJournal(readFileSync(join(folder(), JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === body.id && line.type === "file-changed");
+    expect(lines).toHaveLength(3);
+  }, 60_000);
 });
 
 describe("what a call would cost, asked first", () => {

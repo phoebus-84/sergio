@@ -17,7 +17,7 @@ import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
-import { fileInput, refusedAsList } from "@av/media-input";
+import { fileInput, refusedAsList, listOfFiles } from "@av/media-input";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
@@ -1291,12 +1291,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         await withStaging(dir, async (staging) => {
           const listFile = join(staging, "concat.txt");
           const made = join(staging, "joined.mp4");
-          writeFileSync(listFile, concatText);
+          // The list is written here, and its files are the caller's: each is opened alone.
+          const list = listOfFiles(resolvedClips);
+          writeFileSync(listFile, list.text);
           const ffmpeg = spawnSync("ffmpeg", [
             "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", listFile,
+            ...list.input(listFile),
             "-an",
             "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p",
             "-c:v", "libx264",

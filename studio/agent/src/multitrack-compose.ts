@@ -6,6 +6,7 @@
 // canonical output/current.json pointer and sibling report.
 // ---------------------------------------------------------------------------
 
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
@@ -63,7 +64,7 @@ export function parseSoundCueSheet(value: unknown): SoundCueSheet {
     if (cue.kind !== "silence" && (typeof cue.assetPath !== "string" || !cue.assetPath.trim())) {
       throw new Error(`Cue ${cue.id} requires assetPath`);
     }
-    if (cue.assetPath && (path.isAbsolute(cue.assetPath) || cue.assetPath.includes("..") || cue.assetPath.includes("\0"))) {
+    if (cue.assetPath && (path.isAbsolute(cue.assetPath) || climbs(cue.assetPath) || cue.assetPath.includes("\0"))) {
       throw new Error(`Cue ${cue.id} assetPath must remain relative to the episode`);
     }
   }
@@ -113,7 +114,7 @@ interface LoudnessMeasurement {
 
 async function measureLoudness(filePath: string, signal?: AbortSignal): Promise<LoudnessMeasurement> {
   const result = await run("ffmpeg", [
-    "-hide_banner", "-i", filePath,
+    "-hide_banner", ...fileInput(filePath),
     "-af", "loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json",
     "-f", "null", "-",
   ], signal);
@@ -210,7 +211,7 @@ export async function composeMultitrackVideo(options: {
     }
 
     const finalArgs = [
-      "-y", "-i", videoPath, "-i", finalAudioPath,
+      "-y", ...fileInput(videoPath), "-i", finalAudioPath,
       "-map", "0:v:0", "-map", "1:a:0",
       "-c:v", "copy",
     ];
