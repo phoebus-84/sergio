@@ -238,7 +238,14 @@ told by its name; any other file in those folders is counted in nothing, left, a
   0.3 s, and a disk that did not answer held the gateway.) `/health`, 0.7 s at rest in such a library, is no slower beside any.
   A link to a disk of 101,000 files in 1,000 folders adds 0.04 s to a plan, and one of 1,000,000 in
   10,000 folders 0.4 to 0.5 s; the plan and the run each look, being two requests, and each once. The
-  most folders that are looked in took 4 s. A test holds the looking to less than the rest of the plan.
+  most folders that are looked in took 4 s.
+  *Amended, 24 December 2026:* this said that a test holds the looking to less than the rest of the
+  plan. Measured in turns, that is not so: in a library of some 3,000 folders, looking is about half of
+  a small film's plan (66 of 135 ms, 49%). Most of it is the hand-off of each listing to a file thread
+  and back: a bare listing of the same folders, three at once, takes 51 ms, and 12 ms where nothing is
+  handed off. A test holds the looking to less than 1.7 times such a bare listing, measured in turns
+  with it; it says nothing of the share of a plan. A walk in a thread of its own would cost less
+  (some 52 ms where the looking took 79), and is left open: it goes round the gate.
   The review measured it as it first was, a folder at a time, on a library of the same size: the dry
   run went from 0.7 to 1.6 to 1.9 s with no links, 8.5 s with 10 and 10 to 11 s with 200 chained;
   the looking alone 0.5 s warm and 2.3 s cold. Links **into** the film cost what
