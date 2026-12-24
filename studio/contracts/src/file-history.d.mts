@@ -157,8 +157,8 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   allow?: (at: { real: string }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
-/** What a file is to hold: one of its kept contents, these bytes, those of a file on disk (copied), or null, no file. */
-export type FilePut = { id: string } | { content: Uint8Array } | { file: string } | null;
+/** What a file is to hold: one of its kept contents, these bytes, or null, no file. `as`: it is not changed, and must be at that revision still. */
+export type FilePut = { id: string } | { content: Uint8Array } | { as: string } | null;
 
 export interface FileToChange {
   /** Where, in the level's folder; not through a link. */

@@ -296,6 +296,24 @@ for (const [what, unit] of UNITS) {
     assert.match(whyNot(other), /outside the unit's history/);
     assert.deepEqual(await all(), { ...now(2), [RECORD]: "by hand" });
   });
+
+  test(`a choice whose files move between its reading and its locks is refused, and never made in part: ${what}`, async (t) => {
+    const { history, run, all, lines } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    // As a reader sees it between another step's two renames: picture 2 beside record 1. Then the other writes record 2.
+    await writeFiles(history, [{ path: RECORD, content: Buffer.from('{"n":1}') }]);
+    const count = async () => (await lines()).filter(({ type }) => type === "result-chosen").length;
+    const chosen = await chooseResult(history, {
+      asset: ASSET, run: first, makes: none,
+      alongside: async () => { await writeFiles(history, [{ path: RECORD, content: Buffer.from('{"n":2}') }]); return null; },
+    });
+    assert.deepEqual([chosen.outcome, chosen.path], ["stale", RECORD]);
+    assert.deepEqual([await all(), await count()], [now(2), 0]);
+    assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
+    assert.deepEqual(await all(), now(1, 2));
+  });
+
 }
 
 test("a content kept and not put in place is not taken for what the file holds when the agent's turn ends", async (t) => {

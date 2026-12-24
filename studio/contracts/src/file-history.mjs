@@ -632,16 +632,13 @@ export async function deleteFile(history, { path: asked, named = asked, expected
 const revisionIn = (id) => /__([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
 
 /** What a file is to hold after `changeTogether`; null for no file. */
-async function revisionToBe(put) {
-  if (put === null) return null;
-  if (put.id !== undefined) return revisionIn(put.id);
-  return put.content === undefined ? revisionOfFile(put.file) : revisionOf(put.content);
-}
+const revisionToBe = (put) => (put === null ? null : put.as ?? (put.id === undefined ? revisionOf(put.content) : revisionIn(put.id)));
 
 /**
  * Change several files of a unit together, or none (ADR-0106): each is to
- * hold a kept content of its own (`put: { id }`), bytes given (`{ content }`),
- * those of a file on disk, copied (`{ file }`), or is to be gone (`null`).
+ * hold a kept content of its own (`put: { id }`), or bytes given (`{ content }`),
+ * or is to be gone (`null`). One that the step only counts on is named by the
+ * revision it is at (`{ as }`): it is not changed, and must be so still.
  *
  * Every one is decided under all their locks: one that is not at the revision
  * `expected` (null, no file; undefined, no guard), or whose kept content is
@@ -673,7 +670,8 @@ export async function changeTogether(history, changes, { lines = [], what = "res
       const there = await fs.lstat(place.real).catch(() => null);
       if (there && !there.isFile()) return { outcome: "not-a-file", path: named };
       const now = there ? await revisionOfFile(place.real) : null;
-      one.revision = await revisionToBe(put);
+      if (put?.as !== undefined && now !== put.as) return { outcome: "stale", path: named, stale: { message: `File changed since it was read (expected ${put.as}, found ${now ?? "none"})`, currentRevision: now } };
+      one.revision = revisionToBe(put);
       if (now === one.revision) continue;
       const stale = await staleAgainst(place.real, expected);
       if (stale) return { outcome: "stale", path: named, stale };
@@ -713,9 +711,7 @@ export async function changeTogether(history, changes, { lines = [], what = "res
         const { put, place } = one;
         one.previous = await recordRevision(place.store, place.real, put === null ? "delete" : put.id !== undefined ? "restore" : "edit");
         if (put === null) continue;
-        await makeReady(one, put.content ?? one.from ?? put.file);
-        // What is said is what is put: a file given can have been written since it was hashed.
-        if (put.file !== undefined) one.revision = await revisionOfFile(one.ready);
+        await makeReady(one, put.content ?? one.from);
       }
       record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: place.key, from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
       await writeStep(levelDir, record);

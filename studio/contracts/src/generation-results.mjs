@@ -166,7 +166,7 @@ async function bytesAt(state, revision) {
  * the asset's file in place as the caller saw it, null for none; undefined
  * asks for no guard. `makes` says whether the run a line began (its data) is
  * asked for the asset: while one is at work, nothing is chosen. `alongside`
- * is handed the files put and says what else the step changes with them (the
+ * is handed the file put and says what else the step changes with them (the
  * take a narration is).
  */
 export async function chooseResult(history, { asset, run, result = 1, expected, makes, alongside }) {
@@ -199,7 +199,7 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
     const id = state?.ids.get(revision);
     const there = state?.revision === revision;
     if (!there && id === undefined) return !needed;
-    changes.push({ path: name, put: there ? { file: state.place.real } : { id }, expected: state.revision, there });
+    changes.push({ path: name, put: there ? { as: revision } : { id }, expected: state.revision, there });
     return true;
   };
   for (const file of [...chosen.files, ...(chosen.record ? [chosen.record] : [])]) if (!(await put(file, true))) return { outcome: "not-kept", path: file.path };
