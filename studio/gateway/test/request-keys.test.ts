@@ -376,6 +376,40 @@ describe("one key, one piece of work", () => {
     expect(readdirSync(join(unit, "reviews"))).toHaveLength(100);
   });
 
+  it("a run that generates an asset: requests at once are one run, one start and one end in the journal, one generation and one spend", async () => {
+    const [key, body] = [newRequestKey(), { tool: "pva_generate_image", params: { prompt: "a gull", sceneId: "gull" } }];
+    const lines = (type: string) => (parseJournal(readFileSync(join(episode, JOURNAL_RELATIVE_PATH), "utf-8")) as unknown as { type: string; data: Record<string, unknown> }[]).filter((event) => event.type === type);
+    const spent = () => lines("spend-reserved").length;
+    const before = [lines("tool-run-started").length, lines("tool-run").length, spent()];
+    const sent = await Promise.all(Array.from({ length: 8 }, () => post(`${EPISODE}/tool-runs`, body, { key })));
+    expect(sent.map(({ status }) => status)).toEqual(Array(8).fill(202));
+    expect(new Set(sent.map(({ text }) => text)).size).toBe(1);
+    const id = sent[0]!.json.id as string;
+    await vi.waitFor(() => expect(events.some((event) => /^tool-run\.(completed|failed)$/.test(event.type) && event.data.run === id)).toBe(true));
+    // Long after it ended, too.
+    expect((await post(`${EPISODE}/tool-runs`, body, { key })).text).toBe(sent[0]!.text);
+    expect([lines("tool-run-started").length, lines("tool-run").length, spent()]).toEqual(before.map((count) => count + 1));
+    const listed = await (await fetch(`${one.base}${EPISODE}/generations`, { headers: { authorization: `Bearer ${one.operator}` } })).json() as { generations: { run: string | null }[] };
+    expect(listed.generations.filter(({ run }) => run === id)).toHaveLength(1);
+  });
+
+  it("a run refused beside another frees its key, and its request starts one once the other has ended", async () => {
+    const [url, body] = ["/api/channels/tide/series/010-shore/episodes/010-sky/tool-runs", { tool: "pva_render_cut", params: { deaf: true } }];
+    const [first, second] = [await post(url, body, { key: newRequestKey() }), newRequestKey()];
+    expect(first.status).toBe(202);
+    const refused = await post(url, body, { key: second });
+    expect([refused.status, refused.json.error, refused.json.retryable]).toEqual([409, "TOOL_RUNNING", true]);
+    const stop = async (id: string) => {
+      await fetch(`${one.base}${url}/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${one.operator}` } });
+      await vi.waitFor(() => expect(events.some((event) => /^tool-run\.(completed|failed)$/.test(event.type) && event.data.run === id)).toBe(true));
+    };
+    await stop(first.json.id);
+    const started = await post(url, body, { key: second });
+    expect([started.status, started.replayed]).toEqual([202, null]);
+    await stop(started.json.id);
+    expect((await post(url, body, { key: second })).text).toBe(started.text);
+  });
+
   it("a tool that only reads is run once too, and has one line in the journal", async () => {
     const [key, before] = [newRequestKey(), journal("tool-run")];
     const [first, second] = [await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key }), await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key })];

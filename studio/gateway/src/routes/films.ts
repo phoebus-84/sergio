@@ -26,7 +26,7 @@ import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
-  FilmError, acceptOutsideCut, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
+  FilmError, acceptOutsideCut, assembleCut, assertSlug, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
   filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
@@ -36,6 +36,7 @@ import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProg
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
 import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
 import { workStarts } from "../requests/keys.js";
@@ -203,6 +204,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       // A style is optional (ADR-0054): when one is asked for, the film takes its format unless it names one, and its own copy of the style.
       const { style, ...input } = request.body as Parameters<typeof createFilm>[1] & { style?: string };
+      // Before the styles of the film's own folder are looked for by it.
+      if (style) assertSlug("film", input.slug);
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
       const created = createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat });
       const applied = chosen && created.createdFiles.length > 0 ? await applyStyle(root, { project: input.slug }, { style: chosen.id }) : null;
@@ -390,6 +393,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         if (value === null) document.delete(key);
         else if (typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) document.set(key, value);
         else return refuse(reply, 400, "bad-input", `"${String(value)}" is not a pipeline id`);
+      }
+      try {
+        writePlaceSync(path.dirname(file), path.dirname(file), file);
+      } catch (error) {
+        if (!(error instanceof PathRefused)) throw error;
+        return refuse(reply, 409, "outside", "pipeline.yaml is a symbolic link that leads out of the unit: it is not written through");
       }
       reportWrite(file, () => writeFileSync(file, document.toString()));
       const keys = changedKeys(before, mappingOf(document.toJS()));
@@ -626,7 +635,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).catch((error: unknown) => {
       const e = error as { code?: string; message?: string; problems?: unknown[] };
       request.log.warn(`render of ${unitLabel(ref)} failed: ${e.message ?? String(error)}`);
-      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
+      // A stop that came while it read what the cut names has the process's name for one: a client is told the same word whenever it came.
+      const code = job.controller.signal.aborted && e.code === "PROCESS_CANCELLED" ? "cancelled" : e.code ?? "render-failed";
+      publish("render.failed", ref, { quality, code, message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });

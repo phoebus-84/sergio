@@ -29,11 +29,12 @@
 //   "workflowDefaults": { "z-image-turbo": { "vae": "ae.safetensors" } }
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import {
   BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, probeWorkflow, requiredModels, runWorkflow, serverInfo,
@@ -52,6 +53,9 @@ import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
+import { wordsOfInputs } from "../mcp/made-assets.mjs";
+import type { AssetKind } from "@studio/contracts/src/generation-assets.mjs";
+import { sayAssets, sayNotMade } from "./generations.js";
 import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
@@ -241,7 +245,8 @@ export function listGeneratedMusic(dir: string): GeneratedMusic[] {
 
 /** A file's length as FFprobe reads it; null without FFprobe or for a still picture. */
 function mediaSeconds(file: string): number | null {
-  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", ...fileInput(file)], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
   const seconds = Number.parseFloat(probe.stdout ?? "");
   return probe.status === 0 && Number.isFinite(seconds) ? Math.round(seconds * 1000) / 1000 : null;
 }
@@ -307,6 +312,17 @@ export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
   return writeComfyUiRun(prepared, run, machine ? { machine } : {});
 }
 
+/** The asset each run prepared is of, once its folder is known. */
+const placed = new WeakMap<RunRequest, string>();
+/** What a workflow makes, by its kind and what its first output is. */
+const kindMade = (workflow: DeclaredWorkflow, role: string): AssetKind =>
+  (workflow.kind === "music" ? "music" : workflow.kind === "speech" ? "voice" : role === "image" || role === "video" ? role : "sound");
+/** One of several runs was not made: said of its asset, since the others go on. */
+const notMade = (r: RunRequest, error: unknown): void => {
+  const asset = placed.get(r);
+  if (asset) sayNotMade(r.libraryRoot, asset, error, r.signal);
+};
+
 /** Every check a run can fail before a server is asked, and where its outputs go. */
 export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
   if (!NAME.test(r.name)) throw new Error(`name "${r.name}": letters, digits, _ and -, as a scene id or a take's name`);
@@ -349,6 +365,13 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
     for (const stale of present.filter((f) => f.endsWith(".tmp"))) rmSync(join(r.ws.dir, folder, stale), { force: true });
     const taken = present.find((f) => !f.endsWith(".tmp"));
     if (taken) throw new Error(`${folder}/${taken} already exists: generated media are not overwritten, pick another name`);
+  }
+  // Where it goes is known now, and nothing is asked yet: which asset it is, and the words it is made from (ADR-0105).
+  const [first] = folders;
+  if (r.ws.kind === "episode" && first) {
+    const asset = `${first[1]}/${r.name}`;
+    placed.set(r, asset);
+    await sayAssets(r.libraryRoot, r.ws.dir, [{ asset, kind: kindMade(workflow, workflow.outputs[first[0]]!), text: wordsOfInputs(r.inputs) }]);
   }
   return { request: r, entry, workflow, values, files, folders };
 }
@@ -600,6 +623,7 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
         }
         const ok = batch.results.filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
         const failed = batch.results.filter((r): r is Extract<typeof r, { ok: false }> => !r.ok);
+        for (const one of failed) for (const r of runs) if (r.name === one.name && r.workflow === one.workflow) notMade(r, one.error);
         const lines = [
           `${failed.length === 0 ? "✅" : ok.length === 0 ? "❌" : "⚠️"} ${ok.length} of ${batch.results.length} run(s) on the rented ${rentedSummaryLine(batch.rented)}`,
           `   estimate was ${estimateLine(batch.estimate, "runs")}; installed ${batch.installed.models.length} model(s)${batch.installed.packs.length ? ` and packs ${batch.installed.packs.join(", ")}` : ""}`,
@@ -628,6 +652,7 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
             lines.push(...made.files.map((f) => `  - ${f.path} (${made.entry.name}, ${f.role}, ${(f.bytes / 1024).toFixed(0)} KB) + ${basename(f.receiptPath)}`));
             progress(`${r.name}: ${made.files.map((f) => f.path).join(", ")}`);
           } catch (e) {
+            notMade(r, e);
             failed.push({ name: r.name, error: e instanceof Error ? e.message : String(e) });
             lines.push(`  ❌ ${r.name} (${r.workflow}): ${e instanceof Error ? e.message : String(e)}`);
           }

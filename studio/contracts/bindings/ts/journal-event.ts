@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -143,20 +143,68 @@ export interface ToolRunData {
   outcome: "completed" | "failed" | "cancelled";
   /** The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only. */
   correlationId: string;
-  /** The parameters as they were sent: the prompt a person typed. */
+  /** The parameters as they were sent: the prompt a person typed. A text too long for a line is not there, and `left` says it. */
   params: Record<string, unknown>;
+  left?: LeftOut;
+  waitsFor?: WaitsFor;
+  /** When it started, as its `tool-run-started` line says; absent when it left none (a tool that generates no asset, and a run made before there were any). */
+  startedAt?: string;
   /** When it was asked to stop, whatever came of it; absent when it was not. */
   cancelRequestedAt?: string;
   /** Why it did not complete; absent when it did. */
   error?: string;
-  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
+  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088), but for the prompts it was given (`assets`). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
   files?: number;
+  /** The assets the run was asked to make (ADR-0105), whatever became of it. Absent from a line written before it was said, and of a run whose tool makes no asset by a name it is given. */
+  assets?: RunAsset[];
   /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
   partial?: string[];
   /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none. */
   recovered?: string[];
   /** What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none. */
   lost?: LostFile[];
+}
+
+export interface ToolRunStartedData {
+  tool: string;
+  origin: Origin;
+  /** The parameters as they were sent, as the `tool-run` line has them. */
+  params: Record<string, unknown>;
+  left?: LeftOut;
+  /** The assets it is asked to make, as far as the parameters say them. Absent when they say none yet (a workflow's folder). */
+  assets?: RunAsset[];
+}
+
+export type WaitsFor = "cost-approval";
+
+export type LeftOut = {
+    /** Where it was: `$.images[0].prompt`; `$` for all of them. */
+    at: string;
+    bytes: number;
+    sha256: string;
+    /** The file that has it, at the revision that is the first 16 digits of `sha256`: the asset's prompt when it is that, else beside it (`prompts/<asset>.<parameter>.txt`), or the run's own when it makes no asset by name (`prompts/runs/<run>.<parameter>.txt`); all of them, for `$`, in one `.params.json`. Absent when it could not be kept. */
+    path?: string;
+  }[];
+
+export type AssetKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "unknown";
+
+export interface RunAsset {
+  /** Where it is in the unit, without its extension: `assets/images/s1`. */
+  asset: string;
+  kind?: AssetKind;
+  /** What became of this one, of a run that makes several, when it was not made. Absent for one that was, and when the run's own outcome is all there is to say. */
+  outcome?: "failed" | "cancelled";
+  /** Why it was not made: with `outcome`, 1,000 characters at most. */
+  error?: string;
+  /** The file of the unit that held the text when the run started. Absent when the asset is made from none, and when the text could not be put there. */
+  prompt?: {
+    /** `prompts/<asset>.txt`; for a piece of music, its code. */
+    path: string;
+    /** The revision of the file that is the text sent. */
+    revision: string;
+    /** Whether the run wrote it; false when the file held that text already. */
+    written: boolean;
+  };
 }
 
 export interface LostFile {

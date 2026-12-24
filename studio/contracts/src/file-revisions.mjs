@@ -191,6 +191,24 @@ async function listRevisionsAt(
 }
 
 /**
+ * Of the contents of a file whose bytes are kept, the id of each by its
+ * revision; of one kept at several times, the latest. Told by the names in
+ * its store alone: one reading of a folder, however many there are.
+ */
+export async function keptIdsOf(places) {
+  const ids = new Map();
+  for (const { levelDir, key } of places) {
+    const store = await storeFor(levelDir, key);
+    if (!store) continue;
+    for (const entry of await fs.readdir(store, { withFileTypes: true }).catch(() => [])) {
+      const revision = entry.isFile() ? ID.exec(entry.name)?.[5] : undefined;
+      if (revision !== undefined && !(ids.get(revision) > entry.name)) ids.set(revision, entry.name);
+    }
+  }
+  return ids;
+}
+
+/**
  * Where one snapshot's bytes are, with their size; null when there is no such
  * snapshot, or only its record was kept (a file over 8 MiB, before ADR-0084).
  * For a reader that streams them rather than holding them (#234).

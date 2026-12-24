@@ -296,6 +296,8 @@ The compatibility route currently completes inline but retains its historical `2
 }
 ```
 
+`model_source` says which checkpoint was loaded, by its files and not by its folder: `{"repository", "revision", "verified"}`. `verified` is true when the files' SHA-256 are those a catalogue pins, and the repository and revision are that entry's. When it is false they are only what the folder's `.download.json` says, or `null`. It is `null` in fake mode. A clone synthesis says the same; its `model_revision` is the one asked for.
+
 A live result is completed only after the output is verified as uncompressed mono PCM16 at 24 kHz with non-empty frames and RMS above -50 dBFS. Failed output is not persisted.
 
 ### `GET /synthesize/{job_id}`

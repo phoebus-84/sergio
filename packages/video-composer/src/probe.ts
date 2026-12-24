@@ -2,6 +2,7 @@
 // Media probe and normalization
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import { runProcess } from "./process-runner.js";
 
 export interface MediaProbe {
@@ -65,7 +66,7 @@ export async function probeMedia(
 ): Promise<MediaProbe> {
   const result = await runProcess("ffprobe", [
     "-v", "quiet", "-print_format", "json",
-    "-show_format", "-show_streams", filePath,
+    "-show_format", "-show_streams", ...fileInput(filePath),
   ]);
 
   const empty: MediaProbe = {
@@ -156,7 +157,7 @@ export async function normalizeMedia(
   const args: string[] = [];
 
   if (probe.type === "image" || probe.type === "video") {
-    args.push("-i", assetPath);
+    args.push(...fileInput(assetPath));
     if (probe.width !== tw || probe.height !== th) {
       args.push("-vf", `scale=${tw}:${th}:force_original_aspect_ratio=increase,crop=${tw}:${th}`);
     }
@@ -166,7 +167,7 @@ export async function normalizeMedia(
       else { args.push("-vf", `fps=${tfps}`); }
     }
   } else if (probe.type === "audio") {
-    args.push("-i", assetPath, "-ar", String(tsr));
+    args.push(...fileInput(assetPath), "-ar", String(tsr));
   }
 
   args.push("-y", outPath);

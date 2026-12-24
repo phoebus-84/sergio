@@ -82,6 +82,8 @@ export function record(request: RecordRequest, options: RecorderOptions = {}): R
   const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   const outputPath = resolve(request.outputPath);
+  // Its name is written into the tape, where a line is a command.
+  if (/[\r\n]/.test(basename(outputPath))) throw new TerminalRecorderError("RECORDER_FAILED", "the recording's name has a line break in it: it is written into the tape, a command a line");
   const outputDir = dirname(outputPath);
   mkdirSync(outputDir, { recursive: true });
 

@@ -214,6 +214,15 @@
       "requires": {},
       "docs": "docs/packages/public-fetch.md"
     },
+    "media-input": {
+      "path": "packages/media-input",
+      "kind": "node",
+      "standalone": true,
+      "summary": "How a media file somebody named is opened with FFmpeg and FFprobe: the file itself and nothing it names, by the protocols and the formats the program is told it may open.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/media-input.md"
+    },
     "media-measure": {
       "path": "packages/media-measure",
       "kind": "node",
@@ -407,6 +416,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "media-input",
         "jobs",
         "face",
         "render-worker",
@@ -455,6 +465,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "media-input",
         "jobs",
         "face",
         "render-worker",
@@ -500,6 +511,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "media-input",
         "jobs",
         "face",
         "render-worker",
@@ -548,6 +560,7 @@
         "infographics",
         "media-measure",
         "public-fetch",
+        "media-input",
         "video-composer",
         "remotion-composer"
       ],

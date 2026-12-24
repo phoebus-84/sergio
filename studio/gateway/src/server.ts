@@ -39,6 +39,8 @@ import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
 import { registerModelRoutes } from "./routes/models.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
+import { registerGenerationRoutes } from "./routes/generations.js";
+import { moneyOfRun } from "./generations/spends.js";
 import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
@@ -537,6 +539,7 @@ export async function createGateway(
   // rpc/claude-manager.ts): the library, this gateway, the keys' file.
   const toolRuns = new ToolRuns({
     root: libraryRoot,
+    moneyOf: (ref, run) => moneyOfRun(journals, libraryRoot, ref, run),
     bus: events.bus,
     log: app.log,
     open: async () => {
@@ -556,6 +559,8 @@ export async function createGateway(
     },
   });
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
+  // How a unit's assets were made, each time, whoever asked (ADR-0105).
+  registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
   // What a unit takes on disk, and freeing it (ADR-0094).
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).

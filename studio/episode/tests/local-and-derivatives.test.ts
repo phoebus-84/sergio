@@ -126,6 +126,22 @@ describe.skipIf(!hasFfmpeg)("local derivatives", () => {
     const rec = JSON.parse(readFileSync(join(second, reused.recordPath), "utf-8"));
     verifyMediaEvidence(rec, readFileSync(join(second, rec.evidence.path), "utf-8"));
   }, 120_000);
+  it("makes nothing from a list of other files, under a video's name and with its record", async () => {
+    const { dir, record } = await aVideo();
+    const outside = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    try {
+      expect(spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:s=64x64:r=15", join(outside, "theirs.ts")]).status).toBe(0);
+      const lists = [`ffconcat version 1.0\nfile '${join(outside, "theirs.ts")}'\n`, `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${join(outside, "theirs.ts")}\n#EXT-X-ENDLIST\n`];
+      for (const [k, list] of lists.entries()) {
+        writeFileSync(join(dir, "assets/video/src.mp4"), list);
+        writeFileSync(join(dir, "assets/video/src.source.json"), JSON.stringify({ ...record, file: { ...record.file, hash: mediaHash(list), bytes: list.length } }));
+        await expect(deriveMedia(dir, "assets/video/src.mp4", `made-${k}`, { durationSeconds: 0.5 })).rejects.toThrow(/failed/);
+      }
+      expect(readdirSync(join(dir, "assets/video")).sort()).toEqual(["src.mp4", "src.source.json"]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
   it("recursively validates a chain even if the outer evidence hash has been recomputed", async () => {
     const { dir } = await aVideo();
     const one = await deriveMedia(dir, "assets/video/src.mp4", "one", { quality: lowQuality });

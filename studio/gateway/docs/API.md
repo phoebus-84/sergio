@@ -1608,7 +1608,7 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly }] }` |
+| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly, units }] }` |
 | `POST {unit}/tool-runs` (operator only) | `ToolRunRequest`: `{ tool, params? }` | `202 ToolRun`, started; `200 ToolRun`, ended, for a `readOnly` tool |
 | `GET {unit}/tool-runs` | — | `200 ToolRuns`: `{ runs }`, latest first |
 | `GET {unit}/tool-runs/:run` | — | `200 ToolRun` |
@@ -1621,7 +1621,7 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   in it, and why some that would belong are not yet (`LEFT_OUT`), in
   `studio/agent/mcp/operator-tools.ts`. `kind` is `image`, `video`, `voice`,
   `music`, `sound`, `model3d`, `edit`, `research` or `read`; `parameters` is the tool's own
-  JSON Schema. The first request that needs the tools loads them, which takes
+  JSON Schema; `units` where it works: `episode`, `film` (its scenes and shots too), or both. The first request that needs the tools loads them, which takes
   some seconds.
 - **The unit is the address's.** The parameters that name it (`channel`,
   `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
@@ -1647,7 +1647,9 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   the run's own `tool-run` line and no other.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
   startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
-  result, error }`. `params` as sent; `updates` what the tool said so far (the latest
+  result, error, reserved, settled }`. `params` as sent; `reserved` and `settled`
+  what it put aside and what it cost, by its ledger, once it ended (null while it
+  runs, and when it has nothing there or it is not known); `updates` what the tool said so far (the latest
   500); `result` its `content` and `details` as it gave them; `error` why it
   did not complete. A path of the library in what a tool says is from the
   library's top. `cut` names what was too large to keep whole: `updates`,
@@ -1675,24 +1677,82 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `correlationId` (the run's id), `params` as sent, `files` (how many it
   changed), `error` when it did not complete and `partial` (those it had
   changed all the same), `recovered` and `lost` (what it made and could not
-  put there), `cancelRequestedAt` when a stop had been asked. It has no `undo`:
+  put there), `assets` (what it was asked to make, and the version of the
+  prompt of each), `cancelRequestedAt` when a stop had been asked. It has no `undo`:
   the lines of the files it made, which carry the same id (the event's own
   `correlationId` on both), have theirs. What the tool spends is on the unit's ledger with
-  the actor `human`.
+  the actor `human`. The agent's call of a tool that makes files leaves the same
+  line, `origin` `agent` (ADR-0105). A run that generates an asset has a line when it
+  starts too, `tool-run-started`, before the `202`. A text over 16 KiB, or what is
+  over 64 KiB together, is not in `params`: `left` says its place, length and hash, and the
+  file of the unit that has it (`path`), written as the run starts. A read-only tool's line has all of them.
+- **Waiting for a person.** `waitsFor` is `cost-approval` on a run that made nothing because
+  what a rented machine may cost is to be approved first: here, on its line and in the
+  listing of generations alike. Read it, not the state (`completed` here, `failed` in the
+  journal) nor the words. Absent from any other run.
 - **In memory.** The gateway holds the runs, the latest 200 that ended and,
   apart, the latest 20 of read-only tools; a restart forgets them.
 - **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
   token, which the agent holds; `404 UNIT_NOT_FOUND`; `400 BAD_REQUEST`;
   `404 TOOL_NOT_RUNNABLE` for a tool `GET /api/tools` does not list;
   `400 UNIT_MISMATCH` and `400 BAD_PARAMS`, with `details.problems`;
-  `409 TOOL_RUNNING` while the same tool runs on the unit, `details.run` its
+  `409 TOOL_RUNNING` while a run on the unit makes the same asset, whatever its
+  tool, or, of a tool that names none (a cut's render), while it runs on the unit at all, `details.run` its
   id, `retryable` (never for a read-only tool, which may run several times at
-  once); `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
+  once); `409 TOO_MANY_RUNS` while 4 runs of the tool are at work on the unit for
+  other assets, `details.runs` their ids, `retryable`: what they put aside is
+  asked of the budget one at a time, so together they never pass it; `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
   `503 TOOLS_UNAVAILABLE` when the tools could not be loaded (the log says
   why); `503 GATEWAY_NOT_READY` while the gateway stops.
 
 What is not checked: whether the agent works on the same unit, a claim, a
 lease or a stage. The tools check none when the agent calls them.
+
+### How a unit's assets were made (authenticated)
+
+`GET {unit}/generations` answers each time an asset of the unit was made, or
+asked for, newest first, by a person and by the agent alike (ADR-0105). Its
+query, answer and refusal have a schema in `@studio/contracts`,
+`generations.schema.json`, held with `validateGenerations`. It is read from the
+journal, the records and the kept versions, so it is the same after a restart.
+
+| Query | |
+|---|---|
+| `asset` | only this asset's: its path in the unit with no extension, `assets/images/s1` |
+| `kind` | only assets of this kind: `image`, `video`, `voice`, `music`, `sound`, `model3d`, `unknown` |
+| `limit` | 1 to 100, 20 by default; a page may hold fewer, or none, and have more after it |
+| `before` | what `earlier` named, for the page after |
+
+- **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
+  `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
+  `unknown`: it began, and whoever ran it is gone with no word), `error`,
+  `prompt` (`text`; `path` and `textRevision`, the file and the version of it
+  that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
+  now), `params`, `seed`,
+  `references`, `binding`, `reserved` and `settled` with `spendOf` (`asset`, or
+  `run` when several assets were paid for together), and `results`. A run that makes
+  several assets has one for each, with its own state, reason and cost.
+- **Order and pages.** By when each began, and one keeps its place when it ends.
+  Go on while `earlier` is not null, however few a page holds: it ends once it has
+  looked at 3,000 lines of the journal, or holds half a mebibyte.
+- **A long text** (over 16 KiB) is not in the answer: `textLeftOut` and `textBytes` say it,
+  and it is read at `path`, in the file or as `GET {unit}/revisions?path=&id=<keptId>`.
+  `paramsLeftOut` says the same of any other parameter: `at` (`$.instruct`), `bytes`, `path`, `keptId`.
+- **A result** is a file: `path`, `revision`, `inPlace` when the file holds those
+  bytes now, else `keptId`, which `GET {unit}/revisions?path=&id=` answers them by;
+  `available: false` when neither has them (a person freed the space); and the
+  `record` beside it, said the same way.
+- **`assets`**: each asset of the page, and the one asked, as it stands: its `files`
+  (`twin` when two have one name: `s1.jpg` and `s1.png`), its `prompt` file, and
+  `plan`, what the file the pipeline reads says for it, with `differs`.
+- **A prompt** is `prompts/<asset>.txt`, a file of the unit like any: written by
+  the file routes, or by the agent, it is a new version and nothing is
+  generated. A run writes there the text it was given as it starts, so one that
+  fails has its version too.
+- What an older engine did not say is null: the agent's runs before this left no
+  line, and are known by the records they wrote.
+- **Refused** (`GenerationsRefusal`): `400 BAD_REQUEST`, `404 UNIT_NOT_FOUND`,
+  `500 JOURNAL_UNREADABLE`.
 
 ## Error Responses
 

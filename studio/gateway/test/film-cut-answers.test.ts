@@ -4,9 +4,10 @@
 // schema its route has in FILM_CUT_ROUTES; the refusals met on the way to
 // film-units' FilmRefusal.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +63,33 @@ async function gateway() {
 
 const SKY = "/api/films/tide/units/010-shore/010-sky/cut";
 const SHORE = "/api/films/tide/units/010-shore/_/cut";
+
+it.skipIf(!hasFfmpeg)("a render stopped while it reads what its cut names is said cancelled, as one stopped later is", async () => {
+  const { app, root, events, answer } = await gateway();
+  const ref = shotUnit("tide", "010-shore", "010-sky");
+  const video = join(root, "tide/scenes/010-shore/shots/010-sky/assets/video");
+  spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=1", join(video, "a.mp4")]);
+  editCut(root, ref, [{ op: "add-clip", track: "v1", clip: { id: "a", source: { path: "assets/video/a.mp4" }, duration: 24 } }]);
+  // An ffprobe that says it started, and never ends.
+  const bin = await mkdtemp(join(tmpdir(), "gw-film-bin-"));
+  roots.push(bin);
+  await writeFile(join(bin, "ffprobe"), `#!/bin/sh\n: > '${join(bin, "started")}'\nexec sleep 60\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    await answer("POST /api/films/:film/units/:scene/:shot/cut/render", `${SKY}/render`, {}, 202);
+    await vi.waitFor(() => expect(existsSync(join(bin, "started"))).toBe(true), { timeout: 20_000, interval: 5 });
+    expect((await app.inject({ method: "DELETE", url: "/api/films/tide/render" })).statusCode).toBe(200);
+    const failed = await vi.waitFor(() => {
+      const event = events.find((one) => JSON.stringify(one).includes("render.failed"));
+      expect(event).toBeDefined();
+      return event;
+    }, { timeout: 20_000, interval: 5 });
+    expect(JSON.stringify(failed)).toContain('"code":"cancelled"');
+  } finally {
+    process.env.PATH = path;
+  }
+}, 60_000);
 
 describe("a unit's cut", () => {
   it("answers a unit with no cut, a cut written by ops and whole, and a cut that is not one, as CutAnswer says", async () => {

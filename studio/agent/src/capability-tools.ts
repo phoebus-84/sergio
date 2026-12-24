@@ -11,15 +11,18 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
-import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
+import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
+import { assetsAsked } from "../mcp/made-assets.mjs";
+import { sayNotMade } from "./generations.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 import { runsApart } from "./apart.js";
 import { referenceGuide } from "./reference-guidance.js";
@@ -62,7 +65,7 @@ import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
 import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
 import { falId } from "./model-runs.js";
-import { WORKER_PROVIDER, alignerFor, alignsHere, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type VoiceAsk } from "./speech-model.js";
+import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type LoadedCheckpoint, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -105,6 +108,20 @@ import {
 
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
+
+/** What FFprobe says of a file of the unit: the file alone, no shell, for as long as the caller waits. */
+function probeAsset(file: string, asked: string, signal?: AbortSignal): Promise<any> {
+  return new Promise((resolve, reject) => {
+    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
+      { encoding: "utf-8", windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal } : {}) },
+      (error, stdout, stderr) => {
+        if (signal?.aborted) return reject(signal.reason);
+        if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return reject(new Error("ffprobe was not found: install FFmpeg"));
+        if (error) return reject(new Error(`${asked} cannot be read: ${refusedAsList(stderr) ?? (stderr.trim().split("\n").pop()?.replace(file, asked) || error.message)}`));
+        try { resolve(JSON.parse(stdout)); } catch { reject(new Error(`ffprobe said nothing readable of ${asked}`)); }
+      });
+  });
+}
 
 /** An episode as a person reads it. */
 const unitName = (unit: { channel: string; series: string; episode: string }) => `${unit.channel}/${unit.series}/${unit.episode}`;
@@ -289,6 +306,7 @@ interface WorkerSynthesis {
   actual_speaker?: string | null;
   model_path?: string | null;
   model_identity_sha256?: string | null;
+  model_source?: LoadedCheckpoint | null;
   created_at?: string;
   completed_at?: string | null;
   runtime?: Record<string, unknown> | null;
@@ -359,6 +377,7 @@ interface CloneSynthesis {
   model_profile: string;
   model_revision?: string | null;
   model_identity_sha256?: string | null;
+  model_source?: LoadedCheckpoint | null;
   reference_audio_sha256: string;
   reference_text_sha256: string;
   seed?: number | null;
@@ -369,6 +388,9 @@ interface CloneSynthesis {
   warning?: string | null;
   runtime?: Record<string, unknown> | null;
 }
+
+/** Which model spoke, when its record cannot say: why, for the answer. */
+const undeclared = ({ declared, note }: ModelBinding): string => (declared || !note ? "" : ` ⚠️ ${note}`);
 
 const CLONE_LANGUAGES: Record<string, string> = { auto: "auto", italian: "italian", english: "english", german: "german", french: "french", spanish: "spanish", portuguese: "portuguese", russian: "russian", japanese: "japanese", korean: "korean", chinese: "chinese" };
 
@@ -555,7 +577,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     return episodePath(LIBRARY_ROOT, channel, series, episode);
   }
   /** What a timing says of its aligner, once it has said its model. */
-  const alignedWith = (binding: ModelBinding) => (model: string): ModelBinding => (binding.provider === "local" ? heldBy(LIBRARY_ROOT, binding, { path: model }) : binding);
+  const alignedWith = (binding: ModelBinding) => (model: string): ModelBinding => (binding.provider === "local" ? heldBy(LIBRARY_ROOT, binding, { used: model }) : binding);
   /** The episode or channel source a tool works in (avg-dcf.2). */
   const where = (params: WorkspaceParams) => workspaceOf(LIBRARY_ROOT, params);
 
@@ -902,14 +924,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       binding,
       prompt: params.prompt,
       ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
-      ...(plan.provider === "fal" ? { aspectRatio: plan.aspectRatio } : {}),
+      ...(plan.provider === "fal" && plan.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
       ...(result.seed !== undefined ? { seed: result.seed } : {}),
       references,
       request: plan.request,
       // What happened is above, whole; here is only what this tool takes back for this provider and model.
       again: {
         provider, model, prompt: params.prompt,
-        ...(plan.provider === "fal" && plan.takes.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
+        ...(plan.provider === "fal" && plan.takes.aspectRatio && plan.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
         ...(plan.takes.seed && result.seed !== undefined ? { seed: result.seed } : {}),
         ...(params.referenceImagePaths?.length ? { referenceImagePaths: references.filter((r) => !r.reference?.byId).map((r) => r.path) } : {}),
         ...(params.referenceIds?.length ? { referenceIds: params.referenceIds } : {}),
@@ -1040,6 +1062,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         try {
           // Each fails on its own, and answers for what was made for it.
           return await answeringFor(() => generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx));
+        } catch (error) {
+          for (const { asset } of assetsAsked("pva_generate_images", { images: [image] })) if (asset !== null) sayNotMade(LIBRARY_ROOT, asset, error, signal);
+          throw error;
         } finally {
           done += 1;
           onUpdate?.({
@@ -1282,12 +1307,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         await withStaging(dir, async (staging) => {
           const listFile = join(staging, "concat.txt");
           const made = join(staging, "joined.mp4");
-          writeFileSync(listFile, concatText);
+          // The list is written here, and its files are the caller's: each is opened alone.
+          const list = listOfFiles(resolvedClips);
+          writeFileSync(listFile, list.text);
           const ffmpeg = spawnSync("ffmpeg", [
             "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", listFile,
+            ...list.input(listFile),
             "-an",
             "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p",
             "-c:v", "libx264",
@@ -1499,7 +1524,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             text: params.text,
             voiceId: params.voiceId!,
             apiKey,
-            ...(params.model ? { model: params.model } : {}),
+            model: elevenLabsSpeaks(params, speaker),
             ...(params.languageCode ? { languageCode: params.languageCode } : {}),
             ...(params.seed !== undefined ? { seed: params.seed } : {}),
             ...(params.voiceSettings ? { voiceSettings: params.voiceSettings as Record<string, number | boolean> } : {}),
@@ -1527,7 +1552,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const receipt = {
             provider: WORKER_PROVIDER,
             method: "voice-clone",
-            binding: heldBy(LIBRARY_ROOT, binding, { revision: c.model_revision }),
+            binding: heldBy(LIBRARY_ROOT, binding, { source: c.model_source, fake: c.provider_mode === "fake" }),
             synthesisId: c.synthesis_id,
             voice: { id: c.voice_id, revisionSha256: c.voice_revision_sha256, referenceAudioSha256: c.reference_audio_sha256, referenceTextSha256: c.reference_text_sha256 },
             model: { profile: c.model_profile, size: c.model_size, revision: c.model_revision ?? null, identitySha256: c.model_identity_sha256 ?? null },
@@ -1546,7 +1571,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           };
           await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
           return {
-            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}` }],
+            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}${undeclared(receipt.binding)}` }],
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
           };
         }
@@ -1558,7 +1583,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const r = result.result;
         const receipt = {
           provider: WORKER_PROVIDER,
-          binding: heldBy(LIBRARY_ROOT, binding, { path: r.model_path }),
+          binding: heldBy(LIBRARY_ROOT, binding, { source: r.model_source, folder: r.model_path, fake: r.provider_mode === "fake" }),
           jobId: r.job_id,
           model: r.model_path ? r.model_path.split("/").pop() : null,
           modelIdentitySha256: r.model_identity_sha256 ?? null,
@@ -1581,7 +1606,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}`,
+            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${undeclared(receipt.binding)}`,
           }],
           details: { audioPath: destPath, durationSec: result.durationSec, receiptPath, receipt },
         };
@@ -2485,15 +2510,21 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (params.tapeContent) {
           tape = { content: params.tapeContent };
         } else if (params.tapePath) {
-          tape = { path: join(dir, params.tapePath) };
+          const held = await guardPath(dir, params.tapePath, "its unit");
+          if (!held.allowed) throw new Error(held.reason ?? `Tape path rejected: ${params.tapePath}`);
+          tape = { path: held.resolved! };
         } else {
           throw new Error("Either tapeContent or tapePath is required");
         }
 
+        // The recording and its tape are named by the scene: each held in the unit before its folder is made (ADR-0104).
+        const outputPath = await writePlace(dir, dir, join(dir, "assets", "tapes", `${params.sceneId}.mp4`));
+        await writePlace(dir, dir, join(dir, "assets", "tapes", `${params.sceneId}.tape`));
+
         const { record } = await import("@av/terminal-recorder");
         const recording = record({
           tape,
-          outputPath: join(dir, "assets", "tapes", `${params.sceneId}.mp4`),
+          outputPath,
         });
 
         // Probing is the media.probe capability, provided by the composer.
@@ -2545,18 +2576,13 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...WORKSPACE_PARAMS,
       assetPath: Type.String({ description: "Relative path within episode (e.g. assets/images/s1.jpg)" }),
     }),
-    async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal) {
       try {
         const dir = where(params).dir;
-        const fullPath = join(dir, params.assetPath);
-        const { execSync } = await import("node:child_process");
-
-        const out = execSync(
-          `ffprobe -v quiet -print_format json -show_format -show_streams "${fullPath}"`,
-          { encoding: "utf-8" },
-        ).toString();
-
-        const meta = JSON.parse(out);
+        const held = await guardPath(dir, params.assetPath, "its unit");
+        if (!held.allowed) throw new Error(held.reason ?? `Asset path rejected: ${params.assetPath}`);
+        const fullPath = held.resolved!;
+        const meta = await probeAsset(fullPath, params.assetPath, signal);
         const summary = {
           path: fullPath,
           exists: existsSync(fullPath),
@@ -2574,12 +2600,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         return {
           content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }],
-          details: { probe: summary },
+          details: { probe: summary } as Record<string, unknown>,
         };
       } catch (err) {
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
-          details: {},
+          details: {} as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }
@@ -2635,8 +2661,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // FFmpeg
       try {
-        const { execSync } = await import("node:child_process");
-        const ver = execSync("ffmpeg -version 2>&1 | head -1", { encoding: "utf-8" }).toString().trim();
+        const asked = spawnSync("ffmpeg", ["-version"], { encoding: "utf-8", windowsHide: true });
+        if (asked.error) throw asked.error;
+        const ver = asked.stdout.split("\n")[0]!.trim();
         caps["video-composition"] = { available: true, detail: ver || "ffmpeg available" };
       } catch {
         caps["video-composition"] = { available: false, detail: "ffmpeg not found" };
@@ -2669,8 +2696,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // Deterministic rigged vector animation
       try {
-        const { execSync } = await import("node:child_process");
-        execSync("magick -version", { stdio: "ignore" });
+        const asked = spawnSync("magick", ["-version"], { stdio: "ignore", windowsHide: true });
+        if (asked.status !== 0) throw asked.error ?? new Error("magick failed");
         caps["vector-animation"] = { available: true, detail: "SVG rigs via ImageMagick + FFmpeg" };
       } catch {
         caps["vector-animation"] = { available: false, detail: "ImageMagick not found" };

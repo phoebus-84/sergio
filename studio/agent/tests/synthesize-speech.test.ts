@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gatherModels } from "../src/model-list.js";
 
 /**
  * pva_synthesize_speech (avg-vzb): the worker's speakers named, the language
@@ -90,6 +91,23 @@ describe("pva_synthesize_speech", () => {
     });
     expect(receipt.wavSha256).toBe(createHash("sha256").update(readFileSync(join(narration(), "guida-1.wav"))).digest("hex"));
     expect(result.content[0].text).toContain("serena (italian)");
+  });
+
+  it("names in the record the checkpoint the worker loaded, and says in the answer when it cannot", async () => {
+    const { runs, id } = gatherModels(root, { provider: "local" }).models[0]!;
+    const original = answer;
+    const says = (source: unknown) => { answer = (body) => { const [status, out] = original(body); Object.assign((out as { result: object }).result, { model_source: source }); return [status, out]; }; };
+    const bindingOf = (name: string) => JSON.parse(readFileSync(join(narration(), `${name}.synthesis.json`), "utf-8")).binding;
+    says({ repository: runs.name, revision: runs.version, verified: true });
+    const known = await synthesize({ sceneId: "known", text: "Hello." });
+    expect(bindingOf("known")).toMatchObject({ model: id, revision: runs.version, declared: true });
+    expect(known.content[0].text).not.toContain("⚠️");
+    // The folder is the same: only the files are others.
+    says({ repository: "someone/before", revision: "r0", verified: false });
+    const other = await synthesize({ sceneId: "other", text: "Hello." });
+    expect(bindingOf("other")).toMatchObject({ declared: false });
+    expect(bindingOf("other").model).not.toBe(id);
+    expect(other.content[0].text).toMatch(/⚠️ the files the voice worker loaded from qwen3-tts-1\.7b-customvoice-8bit are not those .*someone\/before@r0.*proves no model/);
   });
 
   it("preserves the portable runtime and forwards an explicit preset seed", async () => {

@@ -16,6 +16,8 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { existsSync, statSync } from "node:fs";
+import * as path from "node:path";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { byOf } from "../journal/edits.js";
 import { MusicError, checkMusic, listMusic, musicReadiness, renderMusic, type MusicCheckRequest, type MusicRequest } from "@studio/episode";
 import { levelRoot, resolveInside, type Level } from "./workspace-files.js";
@@ -51,6 +53,13 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     const dir = typeof within === "string" && within !== "" ? resolveInside(levelDir, within) : levelDir;
     if (!dir) {
       void refuse(reply, 403, "forbidden", "within leads out of the workspace", { within: String(within) });
+      return null;
+    }
+    try {
+      if (dir !== path.resolve(levelDir)) writePlaceSync(levelDir, levelDir, dir);
+    } catch (error) {
+      if (!(error instanceof PathRefused)) throw error;
+      void refuse(reply, 403, "forbidden", "within leads out of the workspace through a symbolic link", { within: String(within) });
       return null;
     }
     if (!existsSync(dir) || !statSync(dir).isDirectory()) {

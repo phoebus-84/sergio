@@ -26,6 +26,7 @@ import {
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
 import {
@@ -88,6 +89,18 @@ function accepted(drift: CutDrift, by: CutWriter | "render"): OutsideChange {
     touched: drift.touched,
     accepted: drift.touched.length === 0 ? "nothing-locked" : by === "person" && drift.mode !== "free" ? "person" : "free",
   };
+}
+
+/** Where the cut is written, and its record beside it: refused when a link leads out of the unit, before its lock or anything else is made there (ADR-0104). */
+function cutToWrite(root: string, ref: UnitRef): string {
+  const path = cutPath(root, ref);
+  try {
+    for (const file of [path, recordPath(root, ref)]) writePlaceSync(unitDir(root, ref), unitDir(root, ref), file);
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    throw new FilmError(`the cut of ${unitLabel(ref)} was not written: a symbolic link leads it out of the unit`, "bad-input");
+  }
+  return path;
 }
 
 /** Write the record of a cut whose bytes are `text`. The caller holds the cut's lock. */
@@ -218,7 +231,7 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
   const before = readCut(root, ref);
   if (!before.exists || !before.cut || before.hash === null) return null;
   if (!before.outside && readCutRecord(root, ref)) return null;
-  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
     const stored = readCut(root, ref);
     if (!stored.cut || stored.hash === null) return null;
     const known = readCutRecord(root, ref);
@@ -251,7 +264,7 @@ export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent
   const before = readCut(root, ref);
   if (!before.exists || !before.cut || before.hash === null) return null;
   if (!before.outside && readCutRecord(root, ref)) return null;
-  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
     const stored = readCut(root, ref);
     if (!stored.cut || stored.hash === null) return null;
     const known = readCutRecord(root, ref);
@@ -274,7 +287,7 @@ export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent
  */
 export function writeCut(root: string, ref: UnitRef, cut: CutTimeline, options: WriteCutOptions = {}): CutTimeline {
   existingUnitDir(root, ref);
-  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld, options.by ?? "person"), options);
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld, options.by ?? "person"), options);
 }
 
 /** The unit's cut, or an empty one in the film's format when it has none yet. */
@@ -508,7 +521,7 @@ export function editCut(
 ): EditCutResult {
   existingUnitDir(root, ref);
   const editor = options.editor ?? "person";
-  const written = withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+  const written = withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
     // Before the operations are applied: on a cut that is held, what they
     // would be refused for is beside the point.
     refuseHeld(ref, readCut(root, ref), editor);

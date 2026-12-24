@@ -31,6 +31,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `packages/jobs/` (`@av/jobs`): A kit's tool declared once as a job (a `<name>.job.yaml`: install recipe, inputs, typed params, command, outputs, final step), checked so that no value runs as code, and run unit by unit on any machine @av/machines reaches: here, a fixed workstation or a rented one, in lanes sized on its CPUs and GPUs, files streamed both ways
 - `packages/machines/` (`@av/machines`): The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them
 - `packages/media-index/` (`@av/media-index`): Pictures and moments of video found by what they show: an index of vectors on disk that answers by description, like this one, and the most different of a list, and a multilingual picture and text model run on the CPU
+- `packages/media-input/` (`@av/media-input`): How a media file somebody named is opened with FFmpeg and FFprobe: the file itself and nothing it names, by the protocols and the formats the program is told it may open
 - `packages/media-measure/` (`@av/media-measure`): What can be said of a delivered video or sound file by measuring it: whether it is what was promised (streams, size, length, loudness), its defects with their timecodes (black, frozen picture, silence, clipping), how much of it changed between two versions outside a window, word error rate and caption timing over a transcript the caller supplies, and how close pictures stay to the references they were made from, as a calibrated index
 - `packages/public-fetch/` (`@av/public-fetch`): A fetch for addresses that came from somebody else (a provider's answer, a redirect): over https, only to public addresses, only to the hosts named when they are, each redirect checked before it is asked, a key kept to its host, and an answer read up to a size
 - `packages/reference-stills/` (`@av/reference-stills`): Stills of films to look at, found by words, film, director, cinematographer, year or genre in sites that show them, each with its page and the film's credits, and one saved with them
@@ -74,5 +75,5 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 
 ## Elsewhere
 
-- `tools/`: composition, checks, doc generation; `docs/`: this site, ADRs in `docs/adr/`
+- `tools/`: composition, checks, doc generation; `docs/`: this site, ADRs in `docs/adr/`, how to add a model in `docs/how-to/add-a-model.md`
 - `bench/`: evaluation specifications; `library/`: production data, a link, never committed

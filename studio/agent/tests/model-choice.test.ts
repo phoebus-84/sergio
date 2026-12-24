@@ -377,22 +377,31 @@ describe("what a voice worker's answer says of its model", () => {
   const held = (said: Parameters<typeof heldBy>[2]) => { const { model, declared, note } = heldBy("/nowhere", binding as never, said); return [model, declared, note]; };
   const local = gatherModels("/nowhere", { provider: "local" }).models;
 
-  it("is the checkpoint, by its revision or by the folder it is read from", () => {
+  const loaded = (repository: string, revision: string | undefined, verified = true) => ({ repository, revision: revision ?? null, verified });
+
+  it("is the checkpoint whose files it loaded, wherever they were", () => {
     for (const { id, runs } of local) {
-      expect(held({ revision: runs.version })).toEqual([id, true, undefined]);
-      expect(held({ path: `/cache/models/snapshots/${runs.version}` })).toEqual([id, true, undefined]);
-      expect(held({ path: `/models/${runs.name.split("/")[1]}` })).toEqual([id, true, undefined]);
-      // The folder the worker makes for it (ModelSpec.directory_name, in packages/voice).
-      const [, size, kind] = /-12Hz-([\d.]+B)-(CustomVoice|Base|VoiceDesign)/.exec(runs.name)!;
-      expect(held({ path: `/models/qwen3-tts-${size!.toLowerCase()}-${kind!.toLowerCase()}-${id.endsWith("-8bit") ? "8bit" : "torch"}` })).toEqual([id, true, undefined]);
+      expect(held({ source: loaded(runs.name, runs.version) })).toEqual([id, true, undefined]);
+      expect(held({ source: loaded(runs.name, runs.version), folder: "/models/any-name" })).toEqual([id, true, undefined]);
     }
     // What is not known of the unit's pipeline is no less so once the worker has said its model.
-    expect(heldBy("/nowhere", { ...binding, note: `${WORKERS[0]!.note}; there is no pipeline "gone"` } as never, { path: "/models/qwen3-tts-1.7b-customvoice-8bit" }).note).toBe('there is no pipeline "gone"');
-    expect(held({ path: "/models/qwen3-tts-1.7b-customvoice-8bit" })).toEqual(["local:mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit", true, undefined]);
+    const [{ runs }] = local as [typeof local[number]];
+    expect(heldBy("/nowhere", { ...binding, note: `${WORKERS[0]!.note}; there is no pipeline "gone"` } as never, { source: loaded(runs.name, runs.version) }).note).toBe('there is no pipeline "gone"');
+  });
+  it("and never one told by the folder, or by a download record nobody checked", () => {
+    const [{ runs }] = local as [typeof local[number]];
+    const folder = "/models/qwen3-tts-1.7b-customvoice-8bit";
+    expect(held({ folder })).toEqual([undefined, false, "the voice worker does not say which checkpoint it loaded from qwen3-tts-1.7b-customvoice-8bit: update it and start it again to have it said"]);
+    expect(held({ folder, source: loaded("someone/before", "r0", false) })).toEqual([undefined, false,
+      "the files the voice worker loaded from qwen3-tts-1.7b-customvoice-8bit are not those of a checkpoint in its catalogue (their download record says someone/before@r0), so this proves no model: install the catalogue's again to have it said"]);
+    for (const source of [loaded(runs.name, runs.version, false), { repository: null, revision: null, verified: false }]) expect(held({ folder, source }).slice(0, 2)).toEqual([undefined, false]);
+    // The worker's catalogue is of another day than the studio's.
+    expect(held({ source: loaded(runs.name, "another-revision") })).toEqual([undefined, false, `the voice worker loaded ${runs.name}@another-revision, which no profile declares`]);
   });
   it("or that it is not known, and why", () => {
-    expect(held({})).toEqual([undefined, false, WORKERS[0]!.note]);
-    expect(held({ path: "/models/mine" })).toEqual([undefined, false, "the voice worker says it used mine, which no profile declares"]);
+    for (const said of [{}, { source: null }]) expect(held(said)).toEqual([undefined, false, "the voice worker does not say which checkpoint it loaded: update it and start it again to have it said"]);
+    expect(held({ source: null, fake: true })).toEqual([undefined, false, "the voice worker is in fake mode: no model spoke"]);
+    expect(held({ used: "someone/an-aligner" })).toEqual([undefined, false, "the voice worker says it used an-aligner, which no profile declares"]);
   });
 });
 

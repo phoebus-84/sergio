@@ -116,6 +116,10 @@ _Avoid_: Visual Bible, asset manifest
 An immutable generation result together with the exact inputs, provider parameters, provenance, cost, and source revisions that produced it. One or more attempts may exist for the same production role.
 _Avoid_: Asset revision, overwritten asset
 
+**Generation**:
+One time an asset was made, or asked for, by a person or by the agent: the prompt it was given, by its version, what it cost and what it made, whether or not that is the file in the asset's place. One run of a tool; several, when it makes several assets.
+_Avoid_: Render, job, take
+
 **Selected Asset**:
 The asset attempt currently chosen to fulfill a production role in the edit timeline. Selection may change without deleting or rewriting prior attempts.
 _Avoid_: Latest asset, final asset

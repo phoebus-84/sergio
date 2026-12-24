@@ -6,11 +6,13 @@
 // canonical output/current.json pointer and sibling report.
 // ---------------------------------------------------------------------------
 
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
-import { writePlace } from "./trust-guards.js";
+import { fileInput, regularFile } from "@av/media-input";
+import { guardPath, writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
 export interface AudioCue {
@@ -62,7 +64,7 @@ export function parseSoundCueSheet(value: unknown): SoundCueSheet {
     if (cue.kind !== "silence" && (typeof cue.assetPath !== "string" || !cue.assetPath.trim())) {
       throw new Error(`Cue ${cue.id} requires assetPath`);
     }
-    if (cue.assetPath && (path.isAbsolute(cue.assetPath) || cue.assetPath.includes("..") || cue.assetPath.includes("\0"))) {
+    if (cue.assetPath && (path.isAbsolute(cue.assetPath) || climbs(cue.assetPath) || cue.assetPath.includes("\0"))) {
       throw new Error(`Cue ${cue.id} assetPath must remain relative to the episode`);
     }
   }
@@ -93,7 +95,7 @@ async function probe(filePath: string, signal?: AbortSignal): Promise<{ duration
     "-v", "error",
     "-show_entries", "format=duration,size",
     "-of", "json",
-    filePath,
+    ...fileInput(filePath),
   ], signal);
   const parsed = JSON.parse(result.stdout) as { format?: { duration?: string; size?: string } };
   return {
@@ -112,7 +114,7 @@ interface LoudnessMeasurement {
 
 async function measureLoudness(filePath: string, signal?: AbortSignal): Promise<LoudnessMeasurement> {
   const result = await run("ffmpeg", [
-    "-hide_banner", "-i", filePath,
+    "-hide_banner", ...fileInput(filePath),
     "-af", "loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json",
     "-f", "null", "-",
   ], signal);
@@ -132,10 +134,18 @@ export async function composeMultitrackVideo(options: {
   const videoPath = path.resolve(options.videoPath);
   if (videoPath !== episodeDir && !videoPath.startsWith(`${episodeDir}${path.sep}`)) throw new Error("Video path escapes the episode workspace");
   await stat(videoPath);
+  regularFile(videoPath);
   const cueSheet = parseSoundCueSheet(options.cueSheet);
   const audioCues = cueSheet.cues.filter((cue) => cue.kind !== "silence");
   const silenceCues = cueSheet.cues.filter((cue) => cue.kind === "silence");
-  for (const cue of audioCues) await stat(path.join(episodeDir, cue.assetPath!));
+  // A cue's file is the caller's word: where it really is, inside the episode (ADR-0104).
+  const cueFiles = new Map<AudioCue, string>();
+  for (const cue of audioCues) {
+    const place = await guardPath(episodeDir, cue.assetPath!, "the episode");
+    if (!place.allowed) throw new Error(`Cue ${cue.id}: ${place.reason}`);
+    await stat(place.resolved!);
+    cueFiles.set(cue, regularFile(place.resolved!));
+  }
 
   const label = options.label?.trim() || "wordless-short";
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(label)) throw new Error("label must be a lowercase kebab-case value of at most 40 characters");
@@ -162,7 +172,7 @@ export async function composeMultitrackVideo(options: {
         "-t", sourceMedia.durationSeconds.toFixed(6),
       );
     } else {
-      for (const cue of audioCues) mixArgs.push("-i", path.join(episodeDir, cue.assetPath!));
+      for (const cue of audioCues) mixArgs.push(...fileInput(cueFiles.get(cue)!));
       const chains: string[] = [];
       audioCues.forEach((cue, index) => {
         const duration = cue.durationFrames / cueSheet.fps;
@@ -202,7 +212,7 @@ export async function composeMultitrackVideo(options: {
     }
 
     const finalArgs = [
-      "-y", "-i", videoPath, "-i", finalAudioPath,
+      "-y", ...fileInput(videoPath), "-i", finalAudioPath,
       "-map", "0:v:0", "-map", "1:a:0",
       "-c:v", "copy",
     ];

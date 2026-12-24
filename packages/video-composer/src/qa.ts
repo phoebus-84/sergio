@@ -6,7 +6,8 @@
 // Uses ffprobe (from ffmpeg-full) for media inspection and ffmpeg
 // loudnorm for audio loudness measurement.
 
-import { execSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { fileInput } from "@av/media-input";
 import { statSync, existsSync, readFileSync } from "node:fs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -96,8 +97,8 @@ interface FfprobeOutput {
 }
 
 function probe(ffprobePath: string, videoPath: string): FfprobeOutput {
-  const out = execSync(
-    `${ffprobePath} -v quiet -print_format json -show_format -show_streams "${videoPath}"`,
+  const out = execFileSync(
+    ffprobePath, ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(videoPath)],
     { encoding: "utf-8", timeout: 10_000 },
   );
   return JSON.parse(out) as FfprobeOutput;
@@ -129,13 +130,14 @@ function checkBlankFrames(
   for (let i = 1; i <= numSamples; i++) {
     const t = interval * i;
     try {
-      // Extract frame and check for uniform color (blank detection)
-      execSync(
-        `${ffprobePath} -v quiet -f lavfi -i "movie='${videoPath}':seek_point=${t}" ` +
-        `-frames:v 1 -f null - 2>&1 || true`,
+      // Ask for the frame there. What it exits with is not looked at, as it never was: only
+      // a probe that does not answer in time, or cannot be started, makes the sample undecodable.
+      const asked = spawnSync(
+        ffprobePath,
+        ["-v", "quiet", "-select_streams", "v:0", "-read_intervals", `${t}%+#1`, "-show_entries", "frame=pts_time", "-of", "json", ...fileInput(videoPath)],
         { encoding: "utf-8", timeout: 5_000 },
       );
-      // If the frame can be decoded, it's not blank
+      if (asked.error) throw asked.error;
       details.push(`t=${t.toFixed(1)}s: decodable`);
     } catch {
       blankCount++;
@@ -160,17 +162,14 @@ function measureLoudness(
   videoPath: string,
 ): LoudnessResult | null {
   try {
-    execSync(
-      `${ffmpegPath} -i "${videoPath}" -af loudnorm=print_format=json -f null /dev/null`,
-      { encoding: "utf-8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] },
+    // The loudnorm filter prints its JSON to standard error.
+    const measured = spawnSync(
+      ffmpegPath, ["-nostdin", ...fileInput(videoPath), "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+      { encoding: "utf-8", timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
     );
-    // The loudnorm filter prints JSON to stderr, execSync returns stdout.
-    // We need to capture stderr via redirection.
-    const result = execSync(
-      `${ffmpegPath} -i "${videoPath}" -af loudnorm=print_format=json -f null /dev/null 2>&1`,
-      { encoding: "utf-8", timeout: 30_000 },
-    );
-    // Find JSON block in combined output
+    if (measured.error || measured.status !== 0) return null;
+    const result = measured.stderr;
+    // Find JSON block in its output
     const jsonStart = result.indexOf("{");
     const jsonEnd = result.lastIndexOf("}");
     if (jsonStart >= 0 && jsonEnd > jsonStart) {

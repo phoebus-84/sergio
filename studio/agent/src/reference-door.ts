@@ -38,7 +38,7 @@ import { TOOL_ROLES } from "./tool-roles.js";
 export const LET_THROUGH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pva_save_reference_picture: { file: "keeps the picture as a reference: that is what it is for" },
   pva_inspect_media: { path: "looks at a file: what it writes is a contact sheet of a video, to be read" },
-  pva_probe_media: { assetPath: "answers with a file's size and streams, and makes nothing of it: that a path given it can run a command is a defect of its own (issue 309), not a use of the picture" },
+  pva_probe_media: { assetPath: "answers with the size and streams of a file inside the unit, and makes nothing of it" },
   pva_add_research_source: { file: "names the document a source is, and does not read it" },
   pva_estimate_cost: { "params.*": "another tool's parameters, which it prices and does not run: the call itself is held" },
   pva_comfyui_run: { folder: "where the outputs go", "batch[].folder": "where the outputs go" },
@@ -183,6 +183,12 @@ const isFolder = (path: string): boolean => {
   }
 };
 
+/** Refuse what is there and is neither a file nor a folder, before anything opens it: whoever opens a pipe waits for its other end. */
+function refuseNoFile(path: string, called: string): void {
+  const there = statSync(path, { throwIfNoEntry: false });
+  if (there && !there.isFile() && !there.isDirectory()) throw new Error(`${called} is not a file: a pipe, a device or a socket is not opened`);
+}
+
 /** How many files one folder, one list or one numbered name is looked into for: past it, it is not said to be clean. */
 const MOST_FILES = 20_000;
 /** How far a look goes, and what it does with what it cannot tell: refuse it, or leave it to a door that comes after. */
@@ -292,7 +298,11 @@ function listed(file: string): string[] | string | null {
   return paths.map((path) => (isAbsolute(path) ? path : join(dirname(file), path)));
 }
 
-/** Why a file is not to be handed over: itself, one a list names, one a numbered name counts, however they lead to each other. */
+/**
+ * Why a file is not to be handed over: itself, one a list names, one a numbered
+ * name counts, however they lead to each other. Throws for one of them that is
+ * a pipe, a device or a socket, before it is opened.
+ */
 export function refusalOfFile(refusal: (file: string, named: string) => string | null, file: string, named: string, { unsure = "refuse" }: Reach = {}): string | null {
   let left = MOST_FILES;
   const open: string[] = [];
@@ -308,6 +318,7 @@ export function refusalOfFile(refusal: (file: string, named: string) => string |
       }
     }
     if (!existsSync(path) || isFolder(path)) return null;
+    refuseNoFile(path, called);
     const real = realpathSync(path);
     if (open.includes(real)) return unseen(from, "a list that names itself");
     if (done.has(real)) return null;
@@ -369,7 +380,13 @@ export function refuseReferencesGiven(root: string, tool: string, params: Record
         // One word that is a folder's name too is a word (a search for "assets"), unless the parameter is a folder's.
         if (!/[\\/]/.test(path) && !/(dir|folder|path)(\[\])?$/i.test(param)) continue;
         kept = refusalInFolder({ refusal: (one, called = text) => refusal(one, called) }, file, text, reach);
-      } else kept = refusalOfFile(refusal, file, text, reach);
+      } else {
+        try {
+          kept = refusalOfFile(refusal, file, text, reach);
+        } catch (error) {
+          throw new Error(`${param}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        }
+      }
       // One whose record cannot be read guides nothing: what is made could not say which it was.
       if (!kept || (guides && guidance === "allowed" && named.some((project) => lookOf(project).reference(file)))) continue;
       throw new Error(guides ? `${param}: ${kept}. ${GUIDANCE_REFUSED}` : `${param}: ${kept}. What is made from it would be it`);

@@ -12,6 +12,7 @@
 // changed in one place does the work of that place.
 // ---------------------------------------------------------------------------
 
+import { openedAlone } from "@av/media-input";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -20,7 +21,7 @@ import { runProcess } from "../process-runner.js";
 import { n } from "./effects.js";
 import { mixJob, pictureEncoding, pictureJob, soundJob, type Job } from "./graph.js";
 import { fileIdentity } from "./identity.js";
-import { measureLoudness, probeFile, MediaError, type Tools } from "./media.js";
+import { measureLoudness, probeFile, requireDecodes, MediaError, type Tools } from "./media.js";
 import { buses, cutFiles, cutFrames, divide, trackEdges, validateCut, SAMPLE_RATE, type Window } from "./plan.js";
 import type { Cut, CutProblem, LoudnessReport, MediaInfo, RenderCutOptions, RenderCutResult, RenderProgress } from "./types.js";
 
@@ -56,7 +57,9 @@ export async function probeCut(cut: Cut, tools: Tools = {}): Promise<{ media: Ma
   const problems: CutProblem[] = [];
   for (const file of cutFiles(cut)) {
     try {
-      media.set(file, await probeFile(file, tools));
+      const info = await probeFile(file, tools);
+      await requireDecodes(info, tools);
+      media.set(file, info);
     } catch (error) {
       if (!(error instanceof MediaError)) throw error;
       problems.push({ code: error.code, path: "$", message: error.message, severity: "error" });
@@ -127,7 +130,8 @@ async function piece(
   // Written beside its name and moved into it: a render that stops halfway leaves no piece that looks whole.
   const partial = path.join(runner.pieces, `${key}.partial${extension}`);
   try {
-    await run(runner, [...job.args, ...encoding, partial], what);
+    // What the job names is a caller's file, or a piece made here: each is opened alone. Its key is the job's own.
+    await run(runner, [...openedAlone(job.args, job.files), ...encoding, partial], what);
     await rename(partial, file);
   } catch (error) {
     await rm(partial, { force: true });
@@ -353,6 +357,6 @@ export async function renderCutFrame(
   const job = pictureJob(cut, [at, at + 1], media, { width, height, resolveFile: options.resolveFile ?? ((file) => file) });
   await mkdir(path.dirname(output), { recursive: true });
   const runner: Runner = { ffmpeg: options.ffmpegPath ?? "ffmpeg", signal: options.signal, pieces: "", used: new Set() };
-  await run(runner, [...job.args, "-q:v", "3", output], `frame ${at}`);
+  await run(runner, [...openedAlone(job.args, job.files), "-q:v", "3", output], `frame ${at}`);
   return output;
 }

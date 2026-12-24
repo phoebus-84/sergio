@@ -68,8 +68,7 @@
     "qwen-model-identity-v2": 1
   },
   "packages/voice/src/qwen_tts_worker/models/catalog.py": {
-    "Qwen3-TTS": 1,
-    "qwen3-tts": 1
+    "Qwen3-TTS": 1
   },
   "packages/voice/src/qwen_tts_worker/models/diagnostics.py": {
     "Qwen3-TTS": 1,

@@ -17,7 +17,7 @@ import {
 } from "@studio/contracts/src/character.mjs";
 import { readCharacter, serializeYaml, writeAtomically, type Problem } from "./characters.js";
 import { verifyRelease } from "./forms.js";
-import { CastError, assertSlug, castingOwners, ownerLabel, productionDir, productionLabel, type Owner, type Production } from "./owners.js";
+import { CastError, assertSlug, castWritePlace, castingOwners, ownerLabel, productionDir, productionLabel, productionOwner, type Owner, type Production } from "./owners.js";
 
 export const castPath = (root: string, production: Production): string => join(productionDir(root, production), CAST_MANIFEST);
 
@@ -144,7 +144,7 @@ export function castRole(root: string, production: Production, input: CastRoleIn
   else cast.roles.push(role);
   const problems = validateCast(cast);
   if (problems.length > 0) throw new CastError(`the cast was not written: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cast", problems);
-  writeAtomically(castPath(root, production), serializeYaml(cast));
+  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
   return { cast, role };
 }
 
@@ -154,7 +154,7 @@ export function uncastRole(root: string, production: Production, role: string): 
   const index = cast.roles.findIndex((entry) => entry.role === role);
   if (index < 0) throw new CastError(`${productionLabel(production)} has no role "${role}"`, "no-role");
   cast.roles.splice(index, 1);
-  writeAtomically(castPath(root, production), serializeYaml(cast));
+  writeAtomically(castWritePlace(root, productionOwner(production), castPath(root, production)), serializeYaml(cast));
   return cast;
 }
 

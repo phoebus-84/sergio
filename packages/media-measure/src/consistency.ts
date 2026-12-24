@@ -9,6 +9,7 @@
 // unrelated (the floor) and against the references' own likeness (the
 // ceiling), the same number can be read, compared and held to a threshold.
 
+import { fileInput } from "@av/media-input";
 import { MeasureError, ffmpegOf, round, run, span, stream, type Span, type Tools } from "./run.js";
 
 /** A picture as an embedder gets it: RGB, three bytes a pixel, rows from the top. */
@@ -167,7 +168,7 @@ const scaled = (size: { width: number; height: number }): string => `scale=${siz
 
 /** An image file (or a video's first frame) at an embedder's size. */
 export async function loadPicture(file: string, size: { width: number; height: number }, tools: Tools = {}): Promise<Picture> {
-  const done = await run(ffmpegOf(tools), ["-v", "error", "-i", file, "-frames:v", "1", "-vf", scaled(size), "-f", "rawvideo", "-"], tools.signal);
+  const done = await run(ffmpegOf(tools), ["-v", "error", ...fileInput(file), "-frames:v", "1", "-vf", scaled(size), "-f", "rawvideo", "-"], tools.signal);
   const bytes = size.width * size.height * 3;
   if (done.code !== 0 || done.stdout.length < bytes) throw new MeasureError("unreadable", `ffmpeg could not read a picture from ${file}: ${done.stderr.trim().slice(-300) || "no frame"}`);
   return { ...size, rgb: new Uint8Array(done.stdout.subarray(0, bytes)) };
@@ -182,7 +183,7 @@ export async function videoPictures(file: string, every: number, size: { width: 
   const pending: Promise<void>[] = [];
   // The first failure of `onPicture`, kept as it happens: it may come long before the stream ends, and nothing else waits on it until then.
   let failed: { error: unknown } | null = null;
-  const done = await stream(ffmpegOf(tools), ["-v", "error", "-i", file, "-map", "0:v:0",
+  const done = await stream(ffmpegOf(tools), ["-v", "error", ...fileInput(file), "-map", "0:v:0",
     "-vf", `select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,${every})',${scaled(size)}`, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], (chunk) => {
     rest = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
     while (rest.length >= bytes) {

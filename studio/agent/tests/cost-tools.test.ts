@@ -7,6 +7,8 @@
 // and reaches no provider.
 // ---------------------------------------------------------------------------
 
+import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
+import { assetsAsked } from "../mcp/made-assets.mjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -156,6 +158,25 @@ describe("nothing, and not known", () => {
     expect((await estimate("pva_generate_avatar_speech", { ...REF, audioPath: "assets/none.wav" })).details.reason).toMatch(/there is no assets\/none\.wav yet/);
   });
 
+  it("refused on a machine the studio does not know, in the tool's own sentence", async () => {
+    for (const [tool, more] of [["pva_blender_render", {}], ["pva_rig_sheet", { rigPath: "assets/models/body.glb" }], ["pva_comfyui_run", { workflow: "w" }]] as const) {
+      expect((await estimate(tool, { ...REF, ...more, machine: "../../x" })).details, tool).toMatchObject({ answer: "would-be-refused", reason: 'there is no machine "../../x" in the library\'s machines file' });
+    }
+    // A render may name a host the machines file does not hold: it is not said to be unknown.
+    expect((await estimate("pva_compose_video", { ...REF, host: "desk-in-render-hosts" })).details).toMatchObject({ answer: "nothing" });
+  });
+
+  it("stopped while it measures a sound, not answered", async () => {
+    const slow = join(root, "ffprobe");
+    writeFileSync(slow, "#!/bin/sh\nexec sleep 25\n", { mode: 0o755 });
+    vi.stubEnv("FFPROBE_PATH", slow);
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    const asked = { tool: "pva_generate_avatar_speech", params: { ...REF, shotId: "a", imagePath: "assets/face.png", audioPath: "assets/line.wav", likenessConsentPath: "consent.json" } };
+    await expect(tools.get("pva_estimate_cost")!.execute("call", asked, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    vi.unstubAllEnvs();
+  }, 20_000);
+
   it("not known on a rented machine, nothing on the operator's own, whoever names it", async () => {
     mkdirSync(join(root, ".render"), { recursive: true });
     writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: {
@@ -214,7 +235,14 @@ describe("nothing, and not known", () => {
     expect(said.replace(/^❌ (Failed: )?/, "")).toBe(found.details.reason);
     expect(found.content[0]!.text).toContain(found.details.reason);
     expect(fetched).not.toHaveBeenCalled();
-    expect(events()).toEqual([]);
+    // Nothing is on the ledger. That the agent asked and was refused is said, with the prompts the call named well, and no other file (ADR-0105).
+    const asked = params.episode ? assetsAsked(tool, params) : [];
+    const lines = events().map((e) => [e.type, e.type === "file-changed" ? e.data.path : e.data.outcome ?? null]);
+    expect(lines).toEqual(!params.episode ? [] : [
+      ...(asked.length > 0 ? [["tool-run-started", null]] : []),
+      ...asked.flatMap(({ asset, text }) => (asset !== null && text !== undefined ? [["file-changed", promptPathOf(asset)]] : [])),
+      ["tool-run", "failed"],
+    ]);
   });
 
   it("a batch with a picture it would refuse is priced for the others, as the tool draws them", async () => {

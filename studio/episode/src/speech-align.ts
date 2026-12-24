@@ -9,6 +9,7 @@
 // every provider, measured on a real recital in the spike (ADR-0038).
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -226,8 +227,8 @@ export async function measureSilences(audioPath: string): Promise<{ silences: [n
   let stderr: string;
   let durationSeconds: number;
   try {
-    ({ stderr } = await exec("ffmpeg", ["-hide_banner", "-nostats", "-i", audioPath, "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audioPath]);
+    ({ stderr } = await exec("ffmpeg", ["-hide_banner", "-nostats", ...fileInput(audioPath), "-af", `silencedetect=noise=${SILENCE.noise}:d=${SILENCE.seconds}`, "-f", "null", "-"], { maxBuffer: 16 * 1024 * 1024 }));
+    const { stdout } = await exec("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(audioPath)]);
     durationSeconds = Number(stdout.trim());
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
@@ -265,7 +266,7 @@ const ENERGY_PERCENTILE = 0.95;
 export async function measureEnergy(audioPath: string, durationSeconds: number): Promise<{ rate: number; values: number[] }> {
   let pcm: Buffer;
   try {
-    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", audioPath, "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
+    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-ac", "1", "-ar", String(ENERGY_SAMPLE_RATE), "-f", "s16le", "-"],
       { encoding: "buffer", maxBuffer: 1024 * 1024 * 1024 }));
   } catch (error) {
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);

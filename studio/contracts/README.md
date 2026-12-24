@@ -60,6 +60,7 @@ ADR-0090).
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
+| `generations.schema.json` | How a unit's assets were made, each time, by a person and by the agent (`GET {unit}/generations`): the prompt and its version, what was spent, the results and where each is now, and how the route refuses (ADR-0105); `validateGenerations`, `GENERATIONS_ROUTES` and `GENERATIONS_PAGE_LIMIT` in `src/generations.mjs`; how an asset is named and where its prompt is, in `src/generation-assets.mjs` |
 | `unit-space.schema.json` | What a unit takes on disk beside its files, a film with its scenes and shots (`GET {unit}/space`), what frees some of it (`POST {unit}/space/free`), what went or would go, and how both refuse (ADR-0094); `validateUnitSpace`, `UNIT_SPACE_ROUTES`, `UNIT_SPACE_BODIES` and `UNIT_SPACE_TOOLS` in `src/unit-space-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 | `series-answers.schema.json` | What a client sends and reads to make an episode, change its record, and ask a series what waits for a person and what happened (ADR-0098); `src/series-answers.mjs` |
@@ -283,6 +284,17 @@ the schemas being closed:
   and `stage`; a choice may have `standing` and `chosenBy`;
 - the outcome of a person's approval may have `pairings`: what it proved, and what it did not;
 - a refusal's code may be `on-trial`, and a file that is refused of the record `pairings`.
+
+**0.29.0** (ADR-0105) has a unit's generations (`generations.schema.json`), and what a run says of
+them in the journal: a line when it starts (`tool-run-started`), its assets, each with its kind, its
+prompt's version and its own end, what of its parameters is in a file (`left`), and what it waits for
+(`waitsFor`). A `ToolRun` may say `reserved`, `settled` and `waitsFor`, a tool its `units`, and a refusal
+be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malformed.
+
+**0.30.0** (ADR-0104) has where a tool writes: `src/write-place.mjs`, the place of a file of a unit
+with its links followed, or a refusal, for whoever waits and for whoever cannot. A clip brought in
+again may say `made`, what it lacked and has now (`footage-answers.schema.json`). **What breaks for a
+client**, the schemas being closed: a validator of an earlier version refuses an answer that says it.
 
 **0.31.0** (ADR-0103) has the key of a request that starts paid or long work (`RequestKey` and
 its refusals in `gateway-error.schema.json`, `src/request-key.mjs`). **What breaks for a client**,
@@ -574,6 +586,10 @@ given: `guardPath(root, path)` refuses it by its text and by where it really
 leads, links followed, and answers the place to read or write. The agent's
 tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
 `@studio/film` a film's.
+
+`src/write-place.mjs` (ADR-0104) is that guard as whoever writes asks it:
+`writePlace(library, unit, target)`, and `writePlaceSync` where nothing can
+wait, answer where to write, or throw `PathRefused`, before anything is made.
 
 ## The names that address a unit
 

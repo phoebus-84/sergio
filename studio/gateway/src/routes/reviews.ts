@@ -18,6 +18,7 @@ import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -102,6 +103,19 @@ export function threadFilePath(root: string, channel: string, series: string, ep
   const legacy = path.join(legacyThreadsDir(root, channel, series, episode), `${threadId}.json`);
   return existsSync(current) || !existsSync(legacy) ? current : legacy;
 }
+
+/** Whether a thread's file, in the episode's folder or where threads used to be, is really elsewhere (ADR-0104). */
+function leadsOut(filePath: string): boolean {
+  try {
+    writePlaceSync(path.dirname(path.dirname(filePath)), path.dirname(path.dirname(filePath)), filePath);
+    return false;
+  } catch (error) {
+    if (error instanceof PathRefused) return true;
+    throw error;
+  }
+}
+
+const refuseLinked = (reply: FastifyReply) => refuse(reply, 409, "outside", "the episode's reviews lead out of it through a symbolic link: nothing is written there");
 
 function makeId(): string {
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -258,6 +272,7 @@ export function registerReviewRoutes(
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
+    if (leadsOut(filePath)) return refuseLinked(reply);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
@@ -334,6 +349,7 @@ export function registerReviewRoutes(
 
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
+    if (leadsOut(filePath)) return refuseLinked(reply);
     reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
@@ -404,6 +420,7 @@ export function registerReviewRoutes(
     if (request.body.body) thread.messages[msgIdx]!.body = request.body.body;
     thread.updatedAt = new Date().toISOString();
 
+    if (leadsOut(filePath)) return refuseLinked(reply);
     reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {
@@ -455,6 +472,7 @@ export function registerReviewRoutes(
       msg.status = "resolved";
     }
     thread.updatedAt = new Date().toISOString();
+    if (leadsOut(filePath)) return refuseLinked(reply);
     reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
 
     if (bus) {

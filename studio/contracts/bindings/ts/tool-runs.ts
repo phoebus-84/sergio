@@ -5,7 +5,8 @@
  */
 
 import type { UnitKey } from "./agent-session.js";
-import type { Origin } from "./journal-event.js";
+import type { Origin, WaitsFor } from "./journal-event.js";
+import type { Money } from "./identity.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
@@ -23,6 +24,8 @@ export interface RunnableTool {
   kind: ToolKind;
   /** It writes no file and spends nothing: the route that runs it answers when it has ended (200), not before. */
   readOnly: boolean;
+  /** The units it works on: a series' episode, a film's (the film itself, its scenes, its shots), or both (ADR-0105). On another it is refused `UNIT_MISMATCH`. Absent from an engine that does not say it. */
+  units?: ("episode" | "film")[];
 }
 
 export interface RunnableTools {
@@ -82,6 +85,11 @@ export interface ToolRun {
   result: ToolRunResult | null;
   /** Why it did not complete; null while it runs and when it did. */
   error: string | null;
+  /** What it put aside on the ledger, all its calls together (ADR-0105), once it ended: null while it runs, when it put nothing aside, and when a price was not known. Absent from an engine that does not say it. */
+  reserved?: Money | null;
+  /** What it cost, as the ledger closed it, once it ended: null while it runs, when it has nothing on the ledger, and when something put aside is still open. Absent from an engine that does not say it. */
+  settled?: Money | null;
+  waitsFor?: WaitsFor;
 }
 
 export type ToolRunAnswer = ToolRun;
@@ -90,7 +98,7 @@ export interface ToolRuns {
   runs: ToolRun[];
 }
 
-export type ToolRunErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "TOOL_NOT_RUNNABLE" | "UNIT_MISMATCH" | "BAD_PARAMS" | "TOOL_RUNNING" | "RUN_NOT_FOUND" | "RUN_ENDED" | "TOOLS_UNAVAILABLE" | "GATEWAY_NOT_READY" | "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
+export type ToolRunErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "TOOL_NOT_RUNNABLE" | "UNIT_MISMATCH" | "BAD_PARAMS" | "TOOL_RUNNING" | "TOO_MANY_RUNS" | "RUN_NOT_FOUND" | "RUN_ENDED" | "TOOLS_UNAVAILABLE" | "GATEWAY_NOT_READY" | "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
 
 export type ToolRunRefusal = GatewayError & {
   error?: ToolRunErrorCode;

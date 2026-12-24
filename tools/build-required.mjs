@@ -21,7 +21,7 @@ import { listWorkspaces } from "./workspaces.mjs";
 const ROOT = resolve(import.meta.dirname, "..");
 
 /** Workspaces whose `exports` resolve into `dist/`. */
-const REQUIRED = ["packages/public-fetch", "packages/archive-media", "packages/reference-stills", "packages/audio-edit", "packages/strudel", "packages/fal-media", "packages/worldlabs-atlas", "packages/elevenlabs", "packages/comfyui", "packages/comfyui-speech", "packages/media-index", "packages/media-measure", "packages/video-composer", "packages/remotion-composer", "studio/series", "studio/episode", "studio/film", "studio/cast", "studio/style", "studio/runtime", "studio/adapters"];
+const REQUIRED = ["packages/public-fetch", "packages/media-input", "packages/archive-media", "packages/reference-stills", "packages/audio-edit", "packages/strudel", "packages/fal-media", "packages/worldlabs-atlas", "packages/elevenlabs", "packages/comfyui", "packages/comfyui-speech", "packages/media-index", "packages/media-measure", "packages/video-composer", "packages/remotion-composer", "studio/series", "studio/episode", "studio/film", "studio/cast", "studio/style", "studio/runtime", "studio/adapters"];
 
 /**
  * Nothing must depend on a `dist/` that install does not build.

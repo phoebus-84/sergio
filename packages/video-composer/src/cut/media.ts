@@ -7,6 +7,7 @@
 // review it in a browser, and the levels of its sound.
 // ---------------------------------------------------------------------------
 
+import { fileInput, refusedAsList } from "@av/media-input";
 import { stat, mkdir, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { runProcess } from "../process-runner.js";
@@ -50,11 +51,11 @@ export async function probeFile(file: string, tools: Tools = {}): Promise<MediaI
   }
   if (!info.isFile()) throw new MediaError(`${file} is not a file`, "missing-file", file);
   const result = await runProcess(tools.ffprobePath ?? "ffprobe", [
-    "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file,
+    "-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(file),
   ], tools.signal ? { signal: tools.signal } : {});
   // Ended by the stop, it said nothing of the file: the same error as a stop asked before it started.
   if (result.exitCode !== 0 && result.cancelled) throw new ProcessCancelledError("aborted");
-  if (result.exitCode !== 0) throw new MediaError(`${file} is not media FFmpeg can read: ${result.stderr.trim().split("\n").pop() ?? ""}`, "unreadable-media", file);
+  if (result.exitCode !== 0) throw new MediaError(`${file} is not media FFmpeg can read: ${refusedAsList(result.stderr) ?? result.stderr.trim().split("\n").pop() ?? ""}`, "unreadable-media", file);
   let raw: { streams?: Record<string, unknown>[]; format?: Record<string, unknown> };
   try {
     raw = JSON.parse(result.stdout);
@@ -104,6 +105,26 @@ async function ffmpeg(args: string[], tools: Tools, what: string): Promise<strin
   return result.stderr;
 }
 
+/** The pictures seen to decode by this process, by the file they were. */
+const decoded = new Set<string>();
+
+/**
+ * Refuse a picture FFmpeg reads the size of and cannot decode
+ * (`unreadable-media`). Held as a still it is asked for again and again, and a
+ * render of it would not end. Looked at once for each file as it is.
+ */
+export async function requireDecodes(info: MediaInfo, tools: Tools = {}): Promise<void> {
+  if (info.kind !== "image" || decoded.has(info.identity)) return;
+  const result = await runProcess(tools.ffmpegPath ?? "ffmpeg", [
+    "-hide_banner", "-nostdin", "-v", "error", ...fileInput(info.file), "-frames:v", "1", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-",
+  ], tools.signal ? { signal: tools.signal } : {});
+  if (result.cancelled) throw new ProcessCancelledError("aborted");
+  if (result.exitCode !== 0 || result.stdout.length === 0) {
+    throw new MediaError(`${info.file} is a picture FFmpeg cannot decode: ${result.stderr.trim().split("\n").pop() || "it shows nothing"}`, "unreadable-media", info.file);
+  }
+  decoded.add(info.identity);
+}
+
 /**
  * One frame of a picture file as a JPEG or PNG (by the output's extension),
  * `width` pixels wide. Refused when FFmpeg made none (an instant past the
@@ -117,7 +138,7 @@ export async function extractStill(file: string, atSeconds: number, output: stri
   const seek = atSeconds > 0 ? ["-ss", String(atSeconds)] : [];
   await rm(output, { force: true });
   try {
-    await ffmpeg([...seek, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
+    await ffmpeg([...seek, ...fileInput(file), "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
   } catch (error) {
     // A failed or cancelled FFmpeg may have opened its output: nothing of it is left to be taken for a still.
     await rm(output, { force: true });
@@ -164,12 +185,12 @@ export async function contactSheet(
     `tile=${columns}x${rows}:padding=4:margin=4:color=0x111111`,
   ].join(",");
   try {
-    await ffmpeg(["-i", file, "-vf", filter, "-frames:v", "1", "-q:v", "3", output], options, `a contact sheet of ${path.basename(file)}`);
+    await ffmpeg([...fileInput(file), "-vf", filter, "-frames:v", "1", "-q:v", "3", output], options, `a contact sheet of ${path.basename(file)}`);
   } catch (error) {
     // An FFmpeg built without a font renderer still makes the sheet, unstamped.
     if (!(error instanceof MediaError) || error.code !== "ffmpeg-failed") throw error;
     const plain = filter.split(",").filter((f) => !f.startsWith("drawtext")).join(",");
-    await ffmpeg(["-i", file, "-vf", plain, "-frames:v", "1", "-q:v", "3", output], options, `a contact sheet of ${path.basename(file)}`);
+    await ffmpeg([...fileInput(file), "-vf", plain, "-frames:v", "1", "-q:v", "3", output], options, `a contact sheet of ${path.basename(file)}`);
   }
   return { output, columns, rows, instants };
 }
@@ -193,7 +214,7 @@ export async function detectSegments(
   if (info.kind !== "video" || !info.duration) throw new MediaError(`${file} is not a video`, "not-video", file);
   const threshold = options.threshold ?? 0.3;
   const stderr = await ffmpeg(
-    ["-i", file, "-an", "-vf", `select='gt(scene,${threshold})',showinfo`, "-f", "null", "-"],
+    [...fileInput(file), "-an", "-vf", `select='gt(scene,${threshold})',showinfo`, "-f", "null", "-"],
     options, `finding the cuts of ${path.basename(file)}`,
   );
   const minSeconds = options.minSeconds ?? 0.5;
@@ -214,7 +235,7 @@ export async function detectSegments(
 export async function makeProxy(file: string, output: string, options: Tools & { height?: number } = {}): Promise<string> {
   await mkdir(path.dirname(output), { recursive: true });
   const info = await probeFile(file, options);
-  const args = ["-i", file];
+  const args = fileInput(file);
   if (info.hasVideo && info.kind !== "audio") {
     args.push("-vf", `scale=-2:${options.height ?? 540}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "24");
   }
@@ -240,7 +261,7 @@ const finite = (value: unknown): number | null => {
 /** A sound file's loudness (EBU R128): integrated LUFS, true peak dBTP, range LU. Null for silence. */
 export async function measureLoudness(file: string, tools: Tools = {}): Promise<Loudness> {
   const stderr = await ffmpeg(
-    ["-i", file, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+    [...fileInput(file), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
     tools, `measuring ${path.basename(file)}`,
   );
   const start = stderr.lastIndexOf("{");

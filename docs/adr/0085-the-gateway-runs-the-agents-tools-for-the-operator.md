@@ -4,7 +4,8 @@
 
 Proposed; accepted when the change that implements it is merged. Amended by
 [ADR-0093](0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.md): a tool that holds its
-process while it works is called in one of its own. Amends
+process while it works is called in one of its own, and by
+[ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md): `pva_probe_media` is offered. Amends
 [ADR-0027](0027-the-gateway-never-produces-artifacts.md) and
 [ADR-0048](0048-tools-written-once-served-to-any-harness.md), as said below. Builds on
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md) (the answers are
@@ -46,9 +47,9 @@ the constant `pi`.
   route, says no event and hears no stop. A tool with one of them is left out, with why, in
   `LEFT_OUT` beside the list. The agent still has it. `pva_ingest_footage` is listed though its
   files are anywhere on the machine: bringing them in is what it does, and the footage route
-  already takes them so. A link already in the library is not held by all of them: where
-  `footage/` is itself a link, `pva_ingest_footage` writes its media and the catalog in the
-  link's target; `pva_edit_audio` writes through a linked output (issue 311, the same family).
+  already takes them so. A link already in
+  the library that leads out of the unit is held by the guard each asks before it writes
+  ([ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md)).
 - **Only the operator runs and stops** (`403 OPERATOR_REQUIRED`). The agent has its own way to
   its tools, and a run is a person's to answer for. Either credential reads.
 - **The unit is the address's.** One route, `{unit}/tool-runs`, under
@@ -120,10 +121,9 @@ same registration, for a person instead of a model.
   one unit together. What a tool or a package locks itself (a film's render, a cut, a budget)
   still holds, for both.
 - **Left open: the tools a person cannot run yet**, each to be mended and moved to the list:
-  - `pva_probe_media` builds a shell command from a path it does not hold (#309);
-  - `pva_render_terminal` types its tape's commands into a real terminal, and neither
-    `tapePath` nor `sceneId` is held inside the unit;
-  - `pva_register_take` writes a temporary file at a place made from `take` before it checks it;
+  - `pva_render_terminal` types its tape's commands into a real terminal;
+  - `pva_register_take` writes the take's audio and the takes document with nothing kept of what
+    they replace;
   - `pva_release_model` writes into the character it is told, which may be another channel's;
   - `pva_blender_create_scene` runs a unit's Python with no sandbox, in a process whose
     environment holds the gateway's token and may name the operator's key;

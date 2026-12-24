@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { writeEditTimeline } from "../src/episode-render.js";
+import { TimelineBuildError, writeEditTimeline } from "../src/episode-render.js";
 import { proposeReference } from "../src/references.js";
 import { editSpec, specEpisode } from "../src/testing.js";
 
@@ -124,5 +124,26 @@ describe("proposeReference", () => {
     rendered();
     writeFileSync(join(dirname(dirname(dir())), "templates/poetry-short/1.0.0/FORMAT.md"), "A quiet change of style.\n");
     expect(codes(proposeReference(dir(), { episodeRef: REF, referenceId: "morning-v1" }))).toEqual(["hash-mismatch"]);
+  });
+});
+
+describe("a file that leads out of the episode", () => {
+  it("is not written, and is a problem in the maker's own shape: a reference, and a timeline", () => {
+    rendered();
+    const outside = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    try {
+      symlinkSync(outside, at("reviews"), "dir");
+      expect(proposeReference(dir(), { episodeRef: REF, referenceId: "morning-v1" })).toMatchObject({ ok: false, problems: [{ code: "outside", path: "reviews/references/morning-v1", message: expect.stringMatching(/symbolic link/) }] });
+      const text = readFileSync(at("artifacts/edit-timeline.json"));
+      rmSync(at("artifacts/edit-timeline.json"));
+      symlinkSync(join(outside, "timeline.json"), at("artifacts/edit-timeline.json"));
+      const refused = (() => { try { writeEditTimeline(dir(), { episodeRef: REF }); return null; } catch (error) { return error as TimelineBuildError; } })();
+      expect(refused).toBeInstanceOf(TimelineBuildError);
+      expect(refused!.problems).toEqual([{ code: "outside", path: "artifacts/edit-timeline.json", message: expect.stringMatching(/symbolic link/) }]);
+      expect(readdirSync(outside)).toEqual([]);
+      expect(text.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

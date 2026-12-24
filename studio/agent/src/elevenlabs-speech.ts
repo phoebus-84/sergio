@@ -38,7 +38,7 @@ export function elevenLabsSpeechTerms(): string {
 
 /** The call and its price: by the characters of the text, whatever the model. */
 export function elevenLabsSpeechPrice(text: string, model: string = ELEVENLABS_PROFILES.speechSynthesis.defaultModel): PaidPrice {
-  return pricedInUsd({ capability: "speech.synthesize", provider: ELEVENLABS_PROVIDER, model }, speechSynthesisUsd(text.length), ELEVENLABS_SPEECH_PROFILE);
+  return pricedInUsd({ capability: "speech.synthesize", provider: ELEVENLABS_PROVIDER, model }, speechSynthesisUsd(text.length, model), ELEVENLABS_SPEECH_PROFILE);
 }
 
 export interface ElevenLabsSpeechRequest {
@@ -70,7 +70,7 @@ export interface ElevenLabsSpeechResult {
 }
 
 export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Promise<ElevenLabsSpeechResult> {
-  const estimatedCostUsd = speechSynthesisUsd(r.text.length);
+  const estimatedCostUsd = speechSynthesisUsd(r.text.length, r.model);
   // Placed before anything is spent, and again at each write: a name linked out of the workspace is refused for free.
   const narrationDir = await writePlace(r.dir, r.dir, join(r.dir, "artifacts", "narration"));
   const audioPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.wav`));

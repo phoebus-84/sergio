@@ -46,6 +46,9 @@ export async function realPathOf(target, depth = 0) {
   }
 }
 
+/** Whether one of a path's segments is `..`, by either separator; a name with two dots in it (`take..2.mp4`) is a name. */
+export const climbs = (target) => target.split(/[\\/]/).includes("..");
+
 /** Whether `inner` is `outer` or below it; both absolute, compared by their parts, on any platform. */
 export function isWithin(outer, inner) {
   const rel = path.relative(outer, inner);
@@ -90,7 +93,7 @@ export async function guardPath(libraryRoot, targetPath, within = "library root"
   }
 
   // Check for suspicious patterns
-  if (targetPath.includes("\0") || targetPath.includes("..")) {
+  if (targetPath.includes("\0") || climbs(targetPath)) {
     return {
       allowed: false,
       reason: `Path "${targetPath}" contains suspicious patterns`,

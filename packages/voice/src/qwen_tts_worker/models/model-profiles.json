@@ -2,6 +2,7 @@
   "backends": {
     "mlx": {
       "catalog": "mlx-catalog.json",
+      "folder": "qwen3-tts-{size}-{kind}-8bit",
       "description": "for Apple Silicon (MLX)",
       "places": [
         "this-machine"
@@ -9,6 +10,7 @@
     },
     "torch": {
       "catalog": "torch-catalog.json",
+      "folder": "qwen3-tts-{size}-{kind}-torch",
       "description": "for a CPU, CUDA or ROCm (PyTorch)",
       "places": [
         "this-machine",

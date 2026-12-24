@@ -14,12 +14,14 @@
 // edit from the takes' timings, so an edited take needs no new alignment.
 // ---------------------------------------------------------------------------
 
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quietestPoint, renderRecipe, scan, type Clip, type Master, type Recipe, type Track } from "@av/audio-edit";
 import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { EDIT_SUFFIX, PEAKS_SUFFIX, validateAudioEdit, type AudioEditPlacement, type AudioEditRecord } from "@studio/contracts/src/audio-edits.mjs";
+import { PathRefused, writePlace } from "@studio/contracts/src/write-place.mjs";
 
 export type WordRef = number | string | { word: number | string; occurrence?: number };
 export interface WordAnchor { word: number | string; occurrence?: number; edge: "start" | "end" }
@@ -75,6 +77,7 @@ function inside(dir: string, path: string, where: string): string {
   const full = resolve(dir, path);
   if (isAbsolute(path) || !existsSync(full)) throw new EditError("bad-recipe", `${where}: ${path} is not a file of this workspace`, where);
   const real = realpathSync(full);
+  if (!statSync(real).isFile()) throw new EditError("bad-recipe", `${where}: ${path} is not a file of this workspace`, where);
   if (!real.startsWith(realpathSync(dir) + sep)) throw new EditError("bad-recipe", `${where}: ${path} leads out of this workspace`, where);
   return real;
 }
@@ -153,8 +156,15 @@ function roomTone(take: TakeInfo, concerns: string[]): [number, number] {
  * files, words to seconds, pauses to splices and room tone.
  */
 export async function resolveEdit(dir: string, recipe: EditRecipe): Promise<{ resolved: Recipe; takes: Map<string, TakeInfo>; clipTakes: Map<string, string>; roomOf: Map<string, string>; pieceOf: Map<string, string>; inputs: Record<string, string>; concerns: string[]; reshaped: { take: string; word: string; before: number; after: number; p: number; delta: number }[] }> {
-  if (!recipe?.output?.path || !OUTPUT_DIRS.some((d) => recipe.output.path.startsWith(d)) || recipe.output.path.includes("..")) {
+  if (!recipe?.output?.path || !OUTPUT_DIRS.some((d) => recipe.output.path.startsWith(d)) || climbs(recipe.output.path)) {
     throw new EditError("bad-recipe", `$.output.path: an edit writes into ${OUTPUT_DIRS.join(", ")}`, "$.output.path");
+  }
+  // Where the file and its records go, links followed: asked before a take is read or anything is rendered (ADR-0104).
+  for (const suffix of ["", EDIT_SUFFIX, PEAKS_SUFFIX]) {
+    await writePlace(dir, dir, join(dir, `${recipe.output.path}${suffix}`)).catch((error: unknown) => {
+      if (!(error instanceof PathRefused)) throw error;
+      throw new EditError("bad-recipe", `$.output.path: ${recipe.output.path}${suffix} leads out of this workspace through a symbolic link`, "$.output.path");
+    });
   }
   if (!Array.isArray(recipe.tracks) || recipe.tracks.length === 0 || !recipe.tracks.every((t) => t && Array.isArray(t.clips))) {
     throw new EditError("bad-recipe", "$.tracks: a list of tracks, each with its clips", "$.tracks");

@@ -21,6 +21,7 @@ import {
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { referenceLook, researchLevel } from "@studio/contracts/src/research.mjs";
+import { guardPath } from "./trust-guards.js";
 import { resolveConfig } from "./config.js";
 import { refusalInFolder } from "./reference-door.js";
 
@@ -260,7 +261,10 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         }
         if (release) {
           // A form's files are what a production shows of the character: none is a picture kept as a reference only (ADR-0095). One named by path is looked at before; this is where they are when none is.
-          const folder = join(researchLevel(library, { channel: owner[0], ...(owner[1] ? { series: owner[1] } : {}) }).dir, "characters", id, release.path ?? join("forms", release.form, release.release));
+          const characters = join(researchLevel(library, { channel: owner[0], ...(owner[1] ? { series: owner[1] } : {}) }).dir, "characters");
+          const place = await guardPath(characters, join(id, release.path ?? join("forms", release.form, release.release)), "the characters' folder");
+          if (!place.allowed) throw new CastError(`the release was not recorded: ${place.reason}`, "bad-input");
+          const folder = place.resolved!;
           const kept = existsSync(folder) ? refusalInFolder(referenceLook(library, owner[0]), folder, release.path ?? `forms/${release.form}/${release.release}`) : null;
           if (kept) throw new CastError(`the release was not recorded: ${kept}`, "reference-only");
           const recorded = releaseForm(library, owner, id, release);

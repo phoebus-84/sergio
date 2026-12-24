@@ -89,7 +89,7 @@ describe("the list of a person's tools", () => {
 
   it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands, or that writes in the unit unkept", () => {
     expect(Object.keys(LEFT_OUT).sort()).toEqual([
-      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_terminal",
+      "pva_blender_create_scene", "pva_register_take", "pva_release_model", "pva_render_terminal",
     ]);
     for (const [name, why] of Object.entries(LEFT_OUT)) {
       expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
