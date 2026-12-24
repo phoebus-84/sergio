@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { climbs } from "../src/path-guard.mjs";
 import { PathRefused, writePlace, writePlaceSync } from "../src/write-place.mjs";
 
 test("a file about to be written has its real place in the unit, or a refusal, in both forms", async (t) => {
@@ -28,6 +29,9 @@ test("a file about to be written has its real place in the unit, or a refusal, i
   };
   assert.equal(await ask(unit, "new/a.png"), path.join(unit, "new", "a.png"));
   assert.equal(await ask(unit, "same/a.png"), path.join(unit, "kept", "a.png"));
+  // Two dots in a name are a name; a part of the path that is `..` climbs, even where it would come back.
+  for (const name of ["take..2.mp4", "a..b/..c", "same/x..y.wav"]) assert.equal(typeof await ask(unit, name), "string", name);
+  assert.deepEqual(["take..2.mp4", "..a/b..", "a/../b", "a\\..\\b", ".."].map(climbs), [false, false, true, true, true]);
   for (const [dir, target, code] of [[unit, "away/a.png", "PATH_LINK_ESCAPE"], [unit, "dangling", "PATH_LINK_ESCAPE"], [unit, "../a.png", "PATH_TRAVERSAL"], [path.join(library, "moved"), "a.png", "PATH_LINK_ESCAPE"]]) {
     const refused = await ask(dir, target);
     assert.ok(refused instanceof PathRefused, target);

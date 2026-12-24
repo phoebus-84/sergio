@@ -9,6 +9,7 @@
 // writes.
 // ---------------------------------------------------------------------------
 
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -111,11 +112,11 @@ function takesOf(dir: string, ref: EpisodeRef | { channel: string; source: strin
   const doc = readJson(join(dir, TAKES));
   if (!doc || !Array.isArray(doc.takes)) return { units: [], takes: [] };
   const takes = (doc.takes as any[]).map((take): TakeView => {
-    const timing = typeof take.timing?.path === "string" && !take.timing.path.includes("..") ? readJson(join(dir, take.timing.path)) : null;
+    const timing = typeof take.timing?.path === "string" && !climbs(take.timing.path) ? readJson(join(dir, take.timing.path)) : null;
     const words = Array.isArray(timing?.words)
       ? (timing.words as any[]).filter((w) => typeof w?.text === "string").map((w) => ({ text: w.text as string, start: Number(w.start), end: Number(w.end) }))
       : null;
-    const audioPath = typeof take.audio?.path === "string" && !take.audio.path.includes("..") ? take.audio.path as string : null;
+    const audioPath = typeof take.audio?.path === "string" && !climbs(take.audio.path) ? take.audio.path as string : null;
     return {
       id: take.id,
       text: take.text,

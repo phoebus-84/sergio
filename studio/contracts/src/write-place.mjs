@@ -12,7 +12,7 @@
 
 import { readlinkSync, realpathSync } from "node:fs";
 import * as path from "node:path";
-import { PATH_LINK_ESCAPE, guardPath, isWithin } from "./path-guard.mjs";
+import { PATH_LINK_ESCAPE, climbs, guardPath, isWithin } from "./path-guard.mjs";
 
 /** A path that is not where it must be; `code` is the guard's. */
 export class PathRefused extends Error {
@@ -62,7 +62,7 @@ function placeWithinSync(root, targetPath, within) {
   const normalizedRoot = path.resolve(root);
   const resolved = path.resolve(normalizedRoot, targetPath);
   if (!isWithin(normalizedRoot, resolved)) throw new PathRefused(`Path "${targetPath}" escapes ${within}`, "PATH_TRAVERSAL");
-  if (targetPath.includes("\0") || targetPath.includes("..")) throw new PathRefused(`Path "${targetPath}" contains suspicious patterns`, "SUSPICIOUS_PATH");
+  if (targetPath.includes("\0") || climbs(targetPath)) throw new PathRefused(`Path "${targetPath}" contains suspicious patterns`, "SUSPICIOUS_PATH");
   const realRoot = realPathOfSync(normalizedRoot);
   const real = realPathOfSync(resolved);
   if (!isWithin(realRoot, real)) throw new PathRefused(`Path "${targetPath}" escapes ${within} through a symbolic link`, PATH_LINK_ESCAPE);
