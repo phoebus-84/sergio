@@ -4,7 +4,7 @@
 // anything else asked of the network fails the test.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -56,6 +56,8 @@ beforeAll(async () => {
     }
     if (address.startsWith("https://cdn.example/")) return new Response(PNG);
     if (address.startsWith("https://film-grab.com/")) return filmGrab(address);
+    // The gateway's own question of the runtime on this machine, when its health is asked: none runs here.
+    if (/^http:\/\/127\.0\.0\.1:\d+\/health$/.test(address)) throw new Error("no runtime here");
     elsewhere.push(address);
     throw new Error(`unexpected fetch ${address}`);
   });
@@ -239,6 +241,32 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("what a file is,
       expect((await run(unit, "pva_probe_media", { assetPath })).body, assetPath).toMatchObject({ state: "failed", error: expect.stringMatching(why) });
     }
   });
+});
+
+describe.skipIf(process.platform === "win32" || spawnSync("ffmpeg", ["-version"]).status !== 0)("a pipe named where a file is asked for", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is refused, and the gateway goes on answering: %s", async (_what, unit, folder) => {
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "quiet.wav")]);
+    const from = performance.now();
+    expect(await done(unit, "pva_analyze_audio", { path: "quiet.wav" })).toMatchObject({ state: "completed" });
+    const quiet = performance.now() - from;
+    const pipe = join(folder(), "pipe.wav");
+    execFileSync("mkfifo", [pipe]);
+    // Whoever waits on the pipe is let go after twenty times what a sound takes: by then the gateway is to have answered.
+    const late = join(dir, `late-${unit === FILM ? "film" : "episode"}`);
+    const rescue = spawn("sh", ["-c", 'sleep "$1"; : > "$2"; : > "$3"', "sh", String((quiet * 20) / 1000), late, pipe], { stdio: "ignore", detached: true });
+    try {
+      const asked = done(unit, "pva_analyze_audio", { path: "pipe.wav" });
+      expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+      const ended = await asked;
+      expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+      expect(existsSync(late), "the gateway waited on the pipe").toBe(false);
+      expect(ended).toMatchObject({ state: "failed", error: expect.stringMatching(/pipe\.wav is not a file/) });
+    } finally {
+      try { process.kill(-rescue.pid!, "SIGKILL"); } catch { /* it ended */ }
+      rmSync(pipe);
+      rmSync(join(folder(), "quiet.wav"));
+    }
+  }, 60_000);
 });
 
 /** Whether this FFmpeg reads a graph from a file, as @av/audio-edit asks it to (`-/filter_complex`, FFmpeg 7). */
