@@ -312,13 +312,16 @@ the policy, and compares no schema with the one before.
 **0.32.0** (ADR-0106) has a result chosen and a step undone, finished or dropped as one:
 
 - `generations.schema.json`: the routes `choose`, `undo`, `finish` and `drop` under `{unit}/generations`, what each takes
-  (`GenerationChoice`, `StepToUndo`, `StepToFinish`, `StepToDrop`) and its answer; a result says its number, seed, cost, `address`
+  (`GenerationChoice`, `StepToUndo`, `StepToFinish`, `StepToDrop`) and its answer. They take no `Idempotency-Key`, since a second makes
+  nothing: a client whose first answer was lost sees, on its repeat, `200` with `step: null` (choose), `409 NOTHING_TO_UNDO` (undo) or
+  `404 STEP_NOT_FOUND` (finish, drop) for something that worked, and reads the listing to know; a result says its number, seed, cost, `address`
   and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
 - the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of
   their units, each with the request that finishes it or drops it;
 - a tool says whether it makes `several` results; `TakeRefusal` is why `pva_register_take` registered nothing;
 - `GET /api/tools` lists `pva_register_take`: a person may run it, since what it replaces is kept as one step of the history (ADR-0104 had
-  left it out). It reads a sound of the unit, links followed and `.requests/` refused, and writes the take's audio and the takes
+  left it out). It reads a sound of the unit, links followed and `.requests/` refused (on macOS and Windows a program
+  that swaps a folder for a link and back, twice, at the right instants could have another read), and writes the take's audio and the takes
   document in that unit, and nothing else.
 
 **What breaks for a client**, the schemas being closed and the new fields of the answers required:

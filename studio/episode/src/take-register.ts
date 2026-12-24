@@ -27,6 +27,7 @@ import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { climbs, isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
+import { readCheckedFile, type ReadCheckedOptions } from "@studio/contracts/src/read-checked.mjs";
 import { notWritable } from "./inside.js";
 
 /** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
@@ -38,6 +39,8 @@ function spokenBy(episodeDir: string, hash: string): { binding?: ModelBinding } 
 /** Where a take's audio is kept: named by its content too, so no other take's file is ever overwritten. */
 export const takeAudioPathFor = (takeId: string, hash: string, ext: string) => `assets/takes/${takeId}.${hash.replace(/^sha256:/, "").slice(0, 8)}${ext}`;
 const AUDIO = new Set([".wav", ".mp3", ".m4a"]);
+/** The longest audio a take is made of: a gibibyte, over an hour as a studio records it. */
+const MOST_BYTES = 1024 ** 3;
 
 export class RegisterTakeError extends Error {
   /** Whether the same may pass asked again. */
@@ -69,6 +72,8 @@ export interface RegisterTakeOptions {
   unit?: { id: string; pauseBefore?: number; position?: number };
   /** Who asked, and the step it is of: the agent, in one of its own, by default. */
   by?: ChangeBy;
+  /** For its tests: how the audio is read. */
+  read?: Pick<ReadCheckedOptions, "beforeOpen" | "kernelPlace">;
 }
 
 export interface RegisteredTake {
@@ -103,14 +108,18 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   if (outside(episodeDir, source) || !existsSync(source) || outside(root, realpathSync(source)) || !statSync(source).isFile()) {
     throw new RegisterTakeError("bad-audio", `${options.audio} is not a file of this episode`);
   }
-  if (isEngineOnly(root, realpathSync(source)) || isEngineOnly(resolve(episodeDir), source)) throw new RegisterTakeError("bad-audio", `${options.audio} is in a folder only the engine reads`);
+  const real = realpathSync(source);
+  if (isEngineOnly(root, real) || isEngineOnly(resolve(episodeDir), source)) throw new RegisterTakeError("bad-audio", `${options.audio} is in a folder only the engine reads`);
   const ext = extname(source).toLowerCase();
   if (!AUDIO.has(ext)) throw new RegisterTakeError("bad-audio", `${options.audio} is not audio this studio takes (${[...AUDIO].join(", ")})`);
 
   const takesDir = join(episodeDir, "assets", "takes");
   if (existsSync(takesDir) && outside(root, realpathSync(takesDir))) throw new RegisterTakeError("bad-audio", "assets/takes leads out of this episode");
   // Read once: the bytes hashed are the bytes measured and kept, whatever the speech tool does to its file meanwhile.
-  const bytes = readFileSync(source);
+  // They are those of the file that was opened, held to the episode then: its path may lead elsewhere since it was checked (ADR-0104).
+  const bytes = await readCheckedFile(root, real, { ...options.read, maxBytes: MOST_BYTES }).catch((error: Error) => {
+    throw new RegisterTakeError("bad-audio", `${options.audio} is not read: ${error.message.replaceAll(real, options.audio)}`);
+  });
   const hash = sha256(bytes);
   const audioPath = takeAudioPathFor(options.take, hash, ext);
   // Asked before anything is made: its own file, and the document (ADR-0104).
@@ -127,7 +136,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   });
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
-  const from = relative(root, realpathSync(source)).split(sep).join("/");
+  const from = relative(root, real).split(sep).join("/");
   for (let i = 1; ; i += 1) {
     try {
       return await registerOver(episodeDir, options, { bytes, audio, from });
@@ -207,12 +216,15 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
   // The new file, the document that names it, and the old file gone when nothing names it any more: together, or not at all, each kept.
   const removed = unnamed(episodeDir, doc, [previous?.audio?.path]);
   const links = removed.filter((old) => isLink(episodeDir, old));
+  const own = reallyAt(episodeDir, audioPath);
+  const gone = removed.filter((old) => !links.includes(old)).map((old) => reallyAt(episodeDir, old));
+  // The file it is registered from is still the one read, whether the step counts on it, writes it again or takes it away.
+  const asRead = revisionOf(bytes);
   await changeOutputs(episodeDir, [
-    // The file it is registered from is still the one read; one of the take's own, or hidden, is no line.
-    ...(from === reallyAt(episodeDir, audioPath) || removed.some((old) => reallyAt(episodeDir, old) === from) || from.split("/").some((name) => name.startsWith(".")) ? [] : [{ path: from, put: { as: revisionOf(bytes) } }]),
-    { path: reallyAt(episodeDir, audioPath), put: { content: bytes } },
+    ...(from === own || gone.includes(from) ? [] : [{ path: from, put: { as: asRead } }]),
+    { path: own, put: { content: bytes }, ...(from === own ? { expected: asRead } : {}) },
     { path: reallyAt(episodeDir, TAKES_PATH), put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
-    ...removed.filter((old) => !isLink(episodeDir, old)).map((old) => ({ path: reallyAt(episodeDir, old), put: null })),
+    ...gone.map((old) => ({ path: old, put: null, ...(old === from ? { expected: asRead } : {}) })),
   ], options.by, "take");
   // A link is removed as it is, never what it leads to: it holds nothing to keep.
   for (const old of links) rmSync(join(episodeDir, old), { force: true });

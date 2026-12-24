@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alignTake } from "../src/take-align.js";
-import { registerTake, RegisterTakeError, takesFollowing } from "../src/take-register.js";
+import { registerTake, RegisterTakeError, takesFollowing, type RegisterTakeOptions } from "../src/take-register.js";
 import { sha256 } from "../src/testing.js";
 
 /**
@@ -83,6 +83,56 @@ describe("registerTake", () => {
       expect([readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readdirSync(at("assets/takes"))]).toEqual(was);
       tone("artifacts/narration/n1.wav", 0.2, 300);
     }
+  });
+
+  describe("whose file is swapped after it was checked", () => {
+    const elsewhere = () => mkdtempSync(join(tmpdir(), "take-elsewhere-"));
+    const ask = (read: RegisterTakeOptions["read"], audio = "artifacts/narration/n1.wav") => registerTake(root, { take: "t1", audio, text: "a", voice: QWEN, read });
+    const nothingWritten = () => expect([existsSync(at("artifacts/narration/takes.json")), existsSync(at("assets"))]).toEqual([false, false]);
+
+    // Where the system says where an open file is (Linux), and as where it does not.
+    it.each([[undefined], [false]])("for a link to a file outside, the file's own or a folder's, is refused, with nothing of it registered (%s)", async (kernelPlace) => {
+      const outside = elsewhere();
+      try {
+        tone("artifacts/narration/n1.wav", 0.2, 300);
+        tone("theirs.wav", 0.4, 500);
+        renameSync(at("theirs.wav"), join(outside, "n1.wav"));
+        const file = () => { rmSync(at("artifacts/narration/n1.wav")); symlinkSync(join(outside, "n1.wav"), at("artifacts/narration/n1.wav")); };
+        await expect(ask({ kernelPlace, beforeOpen: file })).rejects.toMatchObject({ code: "bad-audio" });
+        nothingWritten();
+        rmSync(at("artifacts/narration/n1.wav"));
+        tone("artifacts/narration/n1.wav", 0.2, 300);
+        const folder = () => { renameSync(at("artifacts/narration"), at("artifacts/before")); symlinkSync(outside, at("artifacts/narration"), "dir"); };
+        await expect(ask({ kernelPlace, beforeOpen: folder })).rejects.toMatchObject({ code: "bad-audio" });
+        expect([existsSync(at("artifacts/before/takes.json")), existsSync(at("assets")), readdirSync(outside)]).toEqual([false, false, ["n1.wav"]]);
+      } finally {
+        rmSync(outside, { recursive: true });
+      }
+    });
+
+    it("for a pipe is refused, and nobody waits on it", async () => {
+      tone("artifacts/narration/n1.wav", 0.2);
+      await expect(ask({ beforeOpen: () => { rmSync(at("artifacts/narration/n1.wav")); execFileSync("mkfifo", [at("artifacts/narration/n1.wav")]); } })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("not a regular file") });
+      nothingWritten();
+    });
+
+    it("and back again before it is looked at is refused by the sound that is there, a line's or the take's own", async () => {
+      tone("artifacts/narration/n1.wav", 0.2, 300);
+      const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+      const doc = takes();
+      renameSync(at(audioPath), at("assets/takes/t1.wav"));
+      doc.takes[0].audio.path = "assets/takes/t1.wav";
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+      const was = readFileSync(at("artifacts/narration/takes.json"), "utf-8");
+      tone("theirs.wav", 0.4, 500);
+      for (const audio of ["artifacts/narration/n1.wav", "assets/takes/t1.wav"]) {
+        const mine = readFileSync(at(audio));
+        // What the read got is another file's; by the time the step looks, the first is back.
+        const by = meanwhile(() => writeFileSync(at(audio), mine));
+        await expect(registerTake(root, { take: "t1", audio, text: "b", voice: QWEN, by, read: { beforeOpen: () => writeFileSync(at(audio), readFileSync(at("theirs.wav"))) } }), audio).rejects.toMatchObject({ code: "line-changed" });
+        expect([readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readFileSync(at(audio))]).toEqual([was, mine]);
+      }
+    });
   });
 
   it("is registered when only the document moved meanwhile, and the other take with it", async () => {

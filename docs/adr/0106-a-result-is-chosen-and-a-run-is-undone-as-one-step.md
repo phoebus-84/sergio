@@ -82,7 +82,10 @@ place is told by the file's bytes, as before.
   kept. It is now, in one step that is undone as any other, so it is on the list. What a person reaches through it:
   - **It reads** one sound (`.wav`, `.mp3`, `.m4a`) of the unit the request names, wherever in the unit it is, a record only the engine
     writes among them, as the file routes read those. The place is asked with its links followed: a file really outside the unit is
-    refused, and so is one in `.requests/`, which only the engine reads.
+    refused, and so is one in `.requests/`, which only the engine reads. The bytes are those of the file that was opened, up to a
+    gibibyte, held to the unit once it is open (`readCheckedFile`), and compared with what is at its place as the take is written.
+    What is left: on macOS and Windows, which do not say where an open file is, a program of the same machine that swaps a folder
+    for a link and back, at the read and again at that last look, could have a file outside read. A hard link in the unit is a file of the unit.
   - **It writes** the take's own audio, `assets/takes/<take>.<hash>.<ext>`, and `artifacts/narration/takes.json`, and takes away the
     audio the take had, in `assets/takes/`. Each place is asked before anything is made. A take's id is a name and no path.
   - **It cannot** write, replace or remove any other file but the history's own records, leave the unit's folder (a film's
