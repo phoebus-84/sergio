@@ -97,7 +97,7 @@ export default function (pi: Api): void {
   // "Spends", on the unit's ledger and nowhere else.
   pi.registerTool({
     name: "pva_generate_image", label: "Fake image", description: "Spends.",
-    parameters: unitTool({ prompt: { type: "string" }, sceneId: { type: "string" } }, ["prompt"]),
+    parameters: unitTool({ prompt: { type: "string" } }, ["prompt"]),
     async execute(_id: string, params: { channel: string; series: string; episode: string }) {
       await paidCall({ libraryRoot: library, ...params }, {
         capability: "image.generate", provider: "fake", model: "fake", purpose: "image s1",

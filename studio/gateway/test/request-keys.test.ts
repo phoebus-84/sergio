@@ -8,6 +8,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,8 @@ import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
+import { journalChange } from "@studio/contracts/src/file-history.mjs";
+import type { Generations } from "@studio/contracts/bindings/ts/generations.ts";
 import type { GatewayEvent } from "../src/events/bus.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
@@ -39,7 +42,7 @@ vi.mock("@studio/episode", async (original) => {
 });
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
-const FAKE = new URL("./support/fake-tools.ts", import.meta.url).href;
+const FAKE = new URL("./support/keyed-tools.ts", import.meta.url).href;
 const EPISODE = "/api/channels/kitchen/series/basics/episodes/ep-one";
 const OTHER = "/api/channels/kitchen/series/basics/episodes/ep-two";
 const SKY = "/api/films/tide/units/010-shore/010-sky";
@@ -213,6 +216,14 @@ describe("every route where a repeat is a second piece of work takes a key", () 
   }
 });
 
+/** Once the gateway has said that a run ended: by its event, however long the machine takes. */
+const ended = (id: string) => vi.waitFor(() => expect(events.some((event) => /^tool-run\.(completed|failed)$/.test(event.type) && event.data.run === id)).toBe(true), { timeout: 50_000 });
+/** Ask a run to stop, and wait for its end. */
+async function stop(url: string, id: string): Promise<void> {
+  await fetch(`${one.base}${url}/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${one.operator}` } });
+  await ended(id);
+}
+
 describe("one key, one piece of work", () => {
   const render = `${EPISODE}/music/render`;
   const piece = (cycles = 1) => ({ path: "music/a.strudel", cycles });
@@ -385,7 +396,7 @@ describe("one key, one piece of work", () => {
     expect(sent.map(({ status }) => status)).toEqual(Array(8).fill(202));
     expect(new Set(sent.map(({ text }) => text)).size).toBe(1);
     const id = sent[0]!.json.id as string;
-    await vi.waitFor(() => expect(events.some((event) => /^tool-run\.(completed|failed)$/.test(event.type) && event.data.run === id)).toBe(true));
+    await ended(id);
     // Long after it ended, too.
     expect((await post(`${EPISODE}/tool-runs`, body, { key })).text).toBe(sent[0]!.text);
     expect([lines("tool-run-started").length, lines("tool-run").length, spent()]).toEqual(before.map((count) => count + 1));
@@ -399,15 +410,43 @@ describe("one key, one piece of work", () => {
     expect(first.status).toBe(202);
     const refused = await post(url, body, { key: second });
     expect([refused.status, refused.json.error, refused.json.retryable]).toEqual([409, "TOOL_RUNNING", true]);
-    const stop = async (id: string) => {
-      await fetch(`${one.base}${url}/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${one.operator}` } });
-      await vi.waitFor(() => expect(events.some((event) => /^tool-run\.(completed|failed)$/.test(event.type) && event.data.run === id)).toBe(true));
-    };
-    await stop(first.json.id);
+    await stop(url, first.json.id);
     const started = await post(url, body, { key: second });
     expect([started.status, started.replayed]).toEqual([202, null]);
-    await stop(started.json.id);
+    await stop(url, started.json.id);
     expect((await post(url, body, { key: second })).text).toBe(started.text);
+  });
+
+  it("a run refused because as many are at work as may be frees its key, and the same key starts it later, once", { timeout: 60_000 }, async () => {
+    const url = `${EPISODE}/tool-runs`;
+    const picture = (sceneId: string) => ({ tool: "pva_generate_image", params: { prompt: "a buoy", sceneId, holds: true } });
+    const held: string[] = [];
+    for (const scene of ["b1", "b2", "b3", "b4"]) {
+      const begun = await post(url, picture(scene), { key: newRequestKey() });
+      expect(begun.status, begun.text).toBe(202);
+      held.push(begun.json.id);
+    }
+    const [key, before] = [newRequestKey(), journal("tool-run-started")];
+    const refused = await post(url, picture("b5"), { key });
+    expect([refused.status, refused.json.error, refused.json.retryable, refused.replayed]).toEqual([409, "TOO_MANY_RUNS", true, null]);
+    expect(journal("tool-run-started")).toBe(before);
+    await stop(url, held.shift()!);
+    const later = await Promise.all(Array.from({ length: 4 }, () => post(url, picture("b5"), { key })));
+    expect(later.map(({ status }) => status)).toEqual([202, 202, 202, 202]);
+    expect(new Set(later.map(({ text }) => text)).size).toBe(1);
+    for (const id of [...held, later[0]!.json.id as string]) await stop(url, id);
+    expect((await post(url, picture("b5"), { key })).text).toBe(later[0]!.text);
+    expect(journal("tool-run-started")).toBe(before + 1);
+  });
+
+  it("pva_probe_media run by a person with a key: one run, one line in the journal, and the same answer again", async () => {
+    const [key, before, body] = [newRequestKey(), journal("tool-run"), { tool: "pva_probe_media", params: { assetPath: "assets/images/s1.png" } }];
+    const first = await post(`${EPISODE}/tool-runs`, body, { key });
+    expect([first.status, first.json.state, first.replayed], first.text).toEqual([200, "completed", null]);
+    await ended(first.json.id);
+    const second = await post(`${EPISODE}/tool-runs`, body, { key });
+    expect([second.status, second.text, second.replayed]).toEqual([200, first.text, "true"]);
+    expect(journal("tool-run")).toBe(before + 1);
   });
 
   it("a tool that only reads is run once too, and has one line in the journal", async () => {
@@ -498,6 +537,53 @@ describe("where the keys are kept", () => {
       rmSync(join(episode, "notes-link"));
       rmSync(join(episode, "note.json"));
     }
+  });
+
+  it("the listing of a unit's generations shows and reads nothing of them, named in a prompt's path or through a link", async () => {
+    const said = async (folder: string) => {
+      const ref = { channel: "kitchen", series: "listed", episode: folder.replace(".", "") };
+      const unit = join(library, "kitchen/series/listed/episodes", ref.episode);
+      mkdirSync(join(unit, folder), { recursive: true });
+      const kept = JSON.stringify({ scenes: [{ sceneId: "s1", prompt: "KEPT-ANSWER" }], answer: "KEPT-ANSWER" });
+      const file = `${folder}/${"0".repeat(64)}.json`;
+      writeFileSync(join(unit, file), kept);
+      writeFileSync(join(unit, folder, "shown.mp4"), "KEPT-ANSWER");
+      for (const [link, to] of [["prompts/assets/images/s1.txt", file], ["artifacts/art-direction.json", file], ["assets/clips", folder]]) {
+        mkdirSync(join(unit, link!, ".."), { recursive: true });
+        symlinkSync(join(unit, to!), join(unit, link!));
+      }
+      const sha256 = createHash("sha256").update(kept).digest("hex");
+      for (const [n, path] of [file, "prompts/assets/images/s1.txt"].entries()) {
+        const written = await journalChange(library, ref, {
+          type: "tool-run",
+          data: {
+            tool: "pva_generate_image", origin: "agent", outcome: "completed", correlationId: `run_01KCAW2Q000000000000000${n}G1`, params: { sceneId: "s1" },
+            left: [{ at: "$.prompt", bytes: kept.length, sha256, path }], assets: [{ asset: "assets/images/s1", kind: "image", prompt: { path, revision: sha256.slice(0, 16), written: false } }],
+          },
+        } as Parameters<typeof journalChange>[2], { correlationId: `run_01KCAW2Q000000000000000${n}G1` });
+        expect(written).toBe(true);
+      }
+      const ask = async (query: string) => {
+        const answer = await fetch(`${one.base}/api/channels/kitchen/series/listed/episodes/${ref.episode}/generations${query}`, { headers: { authorization: `Bearer ${one.operator}` } });
+        expect(answer.status).toBe(200);
+        return await answer.json() as Generations;
+      };
+      return { all: await ask(""), clips: await ask(`?asset=${encodeURIComponent("assets/clips/shown")}`) };
+    };
+    // The same unit with the same links into a folder of its own: there each is read, so the test would see it.
+    const open = await said("notes");
+    expect(open.all.generations).toHaveLength(2);
+    for (const { prompt, paramsLeftOut } of open.all.generations) expect([prompt!.text, paramsLeftOut[0]!.available]).toEqual([expect.stringContaining("KEPT-ANSWER"), true]);
+    expect(open.all.assets[0]!.prompt!.text).toContain("KEPT-ANSWER");
+    expect(open.all.assets[0]!.plan).toMatchObject({ path: "artifacts/art-direction.json", text: "KEPT-ANSWER" });
+    expect(open.clips.assets[0]!.files).toEqual(["assets/clips/shown.mp4"]);
+
+    const shut = await said(".requests");
+    expect(shut.all.generations).toHaveLength(2);
+    for (const { prompt, paramsLeftOut } of shut.all.generations) expect([prompt!.text, prompt!.available, paramsLeftOut[0]!.available]).toEqual([null, false, false]);
+    expect(shut.all.assets[0]).toMatchObject({ prompt: null, plan: null });
+    expect(shut.clips.assets[0]!.files).toEqual([]);
+    expect(JSON.stringify(shut)).not.toContain("KEPT-ANSWER");
   });
 
   it("a link there is refused, and nothing is started, written or read through it", async () => {
