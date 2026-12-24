@@ -107,10 +107,14 @@ downloadable assets.
 
 ### Vector, emoji and animation
 
-SVG is active XML in a browser. `fetch` never writes provider SVG: it is read as
-XML, written again with what it holds (its links into itself, the pictures it carries
-as data), drawn with `@resvg/resvg-wasm`, which has no way to a file or to the
-network, in a process of its own with a bound on its memory and its time, and
+SVG is active XML in a browser. `fetch` never writes provider SVG. Nothing of it
+is read in the process that asks: one of its own (`src/draw-child.mjs`) reads it as
+XML, writes it again with what it holds (its links into itself, the pictures it
+carries as data) and draws that with `@resvg/resvg-wasm`, which has no way to a
+file or to the network. It has bounds on what it reads (`LIMITS` in
+`src/svg-reading.mjs`), on its memory and on its time. What is refused says why
+(`names a file`, `nested more than 256 deep`), and `leftOut` of what was fetched
+says which pictures are not in the drawing. An SVG is
 emitted as an inert PNG at least as large as the quality floor. A vector that
 cannot be rasterized is refused, never saved raw. Icons carry their icon set's
 software licence (`provider:mit`, `provider:ofl-1.1`, CC BY…); brand/logo sets

@@ -10,13 +10,17 @@ import { drawSvg } from "../src/drawn.js";
 import { sizeOf } from "../src/image-size.js";
 import { licenceFromName } from "../src/licence.js";
 import type { ArchiveItem, Provider } from "../src/types.js";
+import { fakePng } from "./support/pictures.js";
+
+// Some start the process that draws.
+vi.setConfig({ testTimeout: 60_000 });
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "archive-previews-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const svg = (inside: string, size = 'width="10" height="10"') => `<svg xmlns="http://www.w3.org/2000/svg" ${size}>${inside}</svg>`;
-const RED = await drawSvg(Buffer.from(svg('<rect width="10" height="10" fill="red"/>')), { width: 10 });
+const RED = await drawSvg(Buffer.from(svg('<rect width="10" height="10" fill="red"/>')), { width: 10 }).then(({ png }) => png);
 const SMALL = "https://small.example/1.png";
 const provider = (over: Partial<Provider> = {}): Provider => ({
   id: "museum", label: "A Museum", mediaTypes: ["image"], keyEnv: "MUSEUM_KEY", hosts: ["api.example"], downloadHosts: ["files.example"], previewHosts: ["small.example"],
@@ -162,6 +166,29 @@ describe("an SVG that is fetched", () => {
   it("is drawn as a drawing program writes it", async () => {
     const body = `<!DOCTYPE svg [<!ENTITY ns_svg "http://www.w3.org/2000/svg">]><svg xmlns="&ns_svg;" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><a xlink:href="/wiki/Foo"><rect width="10" height="10" fill="red"/></a></svg>`;
     await expect(drawing(body).fetch("museum", "1", { dir, name: "drawn" })).resolves.toMatchObject({ mime: "image/png", width: 2048, height: 2048 });
+  });
+
+  it("that is not drawn says why, each reason in its own words", async () => {
+    const wrap = (inside: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${inside}</svg>`;
+    const huge = (side: number) => `data:image/png;base64,${fakePng(side).toString("base64")}`;
+    const said = new Set<string>();
+    for (const [body, words] of [
+      [wrap('<image href="/etc/x.png"/>'), /names a file/], [wrap(`<image href="${huge(9000)}"/>`), /64 million pixels/], [wrap("<g>".repeat(300) + "</g>".repeat(300)), /256 deep/],
+      [wrap("<g>"), /not well-formed XML/], ['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="100000"/>', /larger than 64 million/], [wrap(`<desc>${"x".repeat(33 * 1024 * 1024)}</desc>`), /over 32 MiB/],
+    ] as const) {
+      const error = await drawing(body).fetch("museum", "1", { dir, name: "drawn" }).catch((one: Error) => one) as Error;
+      expect(error.message).toMatch(words);
+      expect(error.message).not.toContain("/etc");
+      said.add(error.message);
+      nothingLeft();
+    }
+    expect(said.size).toBe(6);
+  });
+
+  it("says which of the pictures in it were left out, and why", async () => {
+    const got = await drawing('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="https://museum.example/1.png"/><image href="data:image/avif;base64,AAAA"/></svg>').fetch("museum", "1", { dir, name: "drawn" });
+    expect(got.leftOut).toEqual([expect.stringMatching(/^1 picture .*web/), expect.stringMatching(/^1 picture .*kind/)]);
+    expect((await drawing('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>').fetch("museum", "1", { dir, name: "whole" })).leftOut).toBeUndefined();
   });
 
   it("stops being drawn when the fetch is told to stop, which is what is said, and nothing is left", async () => {

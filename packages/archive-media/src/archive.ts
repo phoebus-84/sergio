@@ -6,9 +6,10 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { ArchiveError } from "./errors.js";
 import { createHttp, type ArchiveHttp, type HttpOptions } from "./http.js";
-import { asDrawn, drawSvg, type DrawnPicture } from "./drawn.js";
+import { asDrawn, drawSvg, NotDrawn, type DrawnPicture } from "./drawn.js";
 import { imageSize } from "./image-size.js";
 import { sniffMedia } from "./media-sniff.js";
 import { sanitizeLottie } from "./lottie.js";
@@ -97,6 +98,8 @@ export interface FetchResult {
   durationSeconds?: number;
   /** When the record was read and the file downloaded. */
   retrievedAt: string;
+  /** Of an SVG that was drawn: the pictures in it that are not in the drawing, by why, each in a sentence. Absent when it is whole. */
+  leftOut?: string[];
 }
 
 const hashFile = (file: string) => {
@@ -289,16 +292,21 @@ export function createArchive(options: ArchiveOptions) {
       }
     }
     // SVG is active XML in browsers. Never persist provider SVG: it is read and drawn apart (drawn.ts), and what is kept is the PNG.
+    let leftOut: string[] = [];
     if (item.mediaType === "image" && (got.mime === "image/svg+xml" || /\.svg(?:$|[?#])/i.test(item.fileUrl))) {
       try {
-        if (statSync(staging).size > MAX_SVG_BYTES) throw new Error("too large");
+        if (statSync(staging).size > MAX_SVG_BYTES) throw new ArchiveError("too-large", `its SVG is over ${MAX_SVG_BYTES / 1024 / 1024} MiB`);
         // Rasterize large enough that the resulting PNG still meets the quality floor; the vector is not persisted.
-        const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) }, { withinMs: 60_000, ...(opts.signal ? { signal: opts.signal } : {}) });
-        writeFileSync(staging, png);
+        const drawn = await drawSvg(await readFile(staging), { width: Math.max(2048, quality.minImageLongSide) }, { withinMs: 60_000, ...(opts.signal ? { signal: opts.signal } : {}) });
+        await writeFile(staging, drawn.png);
         got = { ...hashFile(staging), mime: "image/png" };
-      } catch {
+        const pictures = (count: number) => `${count} picture${count === 1 ? "" : "s"} in the SVG ${count === 1 ? "was" : "were"} left out:`;
+        const { web, unknown } = drawn.leftOut;
+        leftOut = [...(web ? [`${pictures(web)} on the web, which is not asked`] : []), ...(unknown ? [`${pictures(unknown)} of a kind that is not recognised`] : [])];
+      } catch (error) {
         rmSync(staging, { force: true });
-        throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG could not be safely rasterized`);
+        if (error instanceof NotDrawn) throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG was not drawn: ${error.message}`);
+        throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label} ${id}: ${error.message}`) : error;
       }
     }
     const refuse = (code: "wrong-type" | "too-small", message: string): never => {
@@ -345,7 +353,7 @@ export function createArchive(options: ArchiveOptions) {
     }
     const file = join(opts.dir, `${opts.name}${extensionOf(mime, item.fileUrl)}`);
     renameSync(staging, file);
-    return { item, file, sha256: got.sha256, bytes: got.bytes, mime, ...(width ? { width } : {}), ...(height ? { height } : {}), ...(durationSeconds ? { durationSeconds } : {}), retrievedAt };
+    return { item, file, sha256: got.sha256, bytes: got.bytes, mime, ...(width ? { width } : {}), ...(height ? { height } : {}), ...(durationSeconds ? { durationSeconds } : {}), retrievedAt, ...(leftOut.length > 0 ? { leftOut } : {}) };
   }
 }
 

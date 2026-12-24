@@ -2,11 +2,11 @@
 // bytes. An SVG is a document, so it is drawn here and what goes on is a PNG.
 
 import { spawn } from "node:child_process";
-import { createRequire } from "node:module";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { ArchiveError } from "./errors.js";
 import { sizeOf } from "./image-size.js";
-import { readSvg } from "./svg-reading.js";
+import { LIMITS } from "./svg-reading.mjs";
 
 /** What a preview is once saved, by its bytes. */
 export interface DrawnPicture { mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp"; width: number; height: number; bytes: number }
@@ -20,54 +20,57 @@ const DRAWN: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image
 /** An SVG by how it begins: a declaration, comments and a doctype may come first. */
 const isSvg = (text: string): boolean => /^\uFEFF?\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*(?:<!DOCTYPE\s+svg\b|<svg[\s>])/i.test(text.slice(0, 4096));
 
-/** How long an SVG is drawn for: a few kB can keep the renderer busy for minutes. */
+/** How long an SVG is read and drawn for: a few kB can keep the renderer busy for minutes. */
 const DRAW_WITHIN_MS = 5_000;
 /** The most pixels one is drawn on, 256 MiB of them. */
 const MAX_PIXELS = 64 * 1024 * 1024;
-/** The most memory the renderer may take, in its pages of 64 KiB: 1 GiB, the picture and those it carries, each at its largest, with as much again to work in. */
-const MAX_MEMORY_PAGES = 16 * 1024;
+/** The memory an SVG is read in. */
+const HEAP_MB = 256;
+/**
+ * What the process that draws is started with. The renderer may take 1 GiB, in
+ * pages of 64 KiB: the picture and those it carries, each at its largest, with
+ * as much again to work in. Node has had that bound since before 18; on one
+ * that has not, nothing is drawn.
+ */
+export const CHILD_FLAGS: readonly string[] = [`--wasm-max-mem-pages=${16 * 1024}`, `--max-old-space-size=${HEAP_MB}`];
+/** What Node ends with when it does not know an option it is started with. */
+const UNKNOWN_OPTION = 9;
+/** And, on Windows, when its memory is over: elsewhere it is a signal. */
+const ABORTED = 134;
 /** The drawings at work at once. */
 const AT_ONCE = 2;
 
-/**
- * What draws, on a thread of its own process: resvg as WebAssembly, which has
- * no way to a file or to the network, and no more memory than it is told.
- */
-const DRAWS = `
-const { parentPort, workerData } = require("node:worker_threads");
-const { readFileSync } = require("node:fs");
-const { initWasm, Resvg } = require(workerData.renderer);
-initWasm(readFileSync(workerData.wasm)).then(() => {
-  const { svg, fit } = workerData;
-  const { width, height } = new Resvg(svg);
-  const mode = fit.side && height > width ? "height" : "width", value = fit.side || fit.width;
-  const other = value * (mode === "width" ? height / width : width / height);
-  if (!(value * other <= fit.most)) throw new Error("too large");
-  parentPort.postMessage(new Resvg(svg, { fitTo: { mode, value } }).render().asPng());
-});`;
+/** Why an SVG is not drawn, each in a sentence that says nothing of what it holds. */
+const WHY = {
+  "names-a-file": "a picture in it names a file, which is not in it, whether or not the file is there",
+  "too-many-pixels": "the pictures it carries have more than 64 million pixels together",
+  "too-large-a-picture": "it would be drawn larger than 64 million pixels",
+  "too-deep": `its elements are nested more than ${LIMITS.depth} deep`,
+  "too-many-attributes": `one of its elements has more than ${LIMITS.attributes} attributes`,
+  "too-many-elements": "it has more than a million elements and texts",
+  entities: "it has entities that are not plain text, or that come to too much",
+  "not-xml": "it is not well-formed XML",
+  "too-much-memory": `reading it takes more than ${HEAP_MB} MiB`,
+  "too-slow": "it takes too long to read and to draw",
+  "no-bound": `this Node (${process.version}) cannot bound the memory a drawing takes, so none is drawn`,
+  "not-drawn": "the renderer could not draw it, or not in the 1 GiB it may take",
+} as const;
 
-/**
- * The process: it takes the SVG from its input, and stays free while the thread
- * draws, so that it ends itself, whatever the thread is at, when its time is
- * over or when its input closes, as it does when the process that asked is gone.
- */
-const WATCHES = `
-const { Worker } = require("node:worker_threads");
-const { draws, within, ...told } = JSON.parse(process.argv[1]);
-const end = () => process.kill(process.pid, "SIGKILL");
-setTimeout(end, within);
-const parts = [];
-let length = 0, drawing = false;
-process.stdin.on("data", (part) => {
-  parts.push(part);
-  length += part.length;
-  if (drawing || length < told.bytes) return;
-  drawing = true;
-  const thread = new Worker(draws, { eval: true, workerData: { ...told, svg: Buffer.concat(parts).toString("utf-8") } });
-  thread.on("error", () => process.exit(1));
-  thread.on("message", (png) => process.stdout.write(png, () => process.exit(0)));
-});
-process.stdin.on("close", end).on("error", end);`;
+export class NotDrawn extends Error {
+  constructor(readonly why: keyof typeof WHY) {
+    super(WHY[why]);
+    this.name = "NotDrawn";
+  }
+}
+
+/** An SVG drawn, and how many of the pictures in it were left out: at an address of the web, or of no kind that is drawn. */
+export interface Drawing {
+  png: Buffer;
+  leftOut: { web: number; unknown: number };
+}
+
+/** Set once a Node was found to have no bound. */
+let unbounded = false;
 
 let drawing = 0;
 const waiting: (() => void)[] = [];
@@ -89,18 +92,18 @@ async function takePlace(signal?: AbortSignal): Promise<void> {
 
 /**
  * An SVG drawn as a PNG, `width` px wide or, with `side`, that long on its long
- * side, with what it holds and nothing else. It is read as XML and written again
- * with what may be drawn (svg-reading.ts); what draws that has no way to a file
- * or to the network, no font and no script. It is a process of its own, given no
- * setting of this one and a bound on its memory, which is ended, or ends
+ * side, with what it holds and nothing else. Nothing of it is read here: a
+ * process of its own (draw-child.mjs) reads it as XML, writes it again with what
+ * may be drawn (svg-reading.mjs) and draws that where there is no way to a file
+ * or to the network, no font and no script (svg-drawing.mjs). It is given no
+ * setting of this one and a bound on its memory, and it is ended, or ends
  * itself, when it takes longer than `withinMs`, when `signal` says so and when
- * this process is gone.
+ * this process is gone. Rejects with a NotDrawn, or the signal's reason.
  */
-export async function drawSvg(svg: Buffer, fit: { width: number } | { side: number }, { withinMs = DRAW_WITHIN_MS, signal }: { withinMs?: number; signal?: AbortSignal } = {}): Promise<Buffer> {
-  const text = await readSvg(svg.toString("utf-8"), MAX_PIXELS);
+export async function drawSvg(svg: Buffer, fit: { width: number } | { side: number }, { withinMs = DRAW_WITHIN_MS, signal }: { withinMs?: number; signal?: AbortSignal } = {}): Promise<Drawing> {
   await takePlace(signal);
   try {
-    return await drawnApart(text, fit, withinMs, signal);
+    return await drawnApart(svg, fit, withinMs, signal);
   } finally {
     // Its place goes to the next that waits, if one does.
     const next = waiting.shift();
@@ -109,22 +112,19 @@ export async function drawSvg(svg: Buffer, fit: { width: number } | { side: numb
   }
 }
 
-/** The drawing alone, of an SVG as `readSvg` wrote it. */
-export function drawnApart(text: string, fit: { width: number } | { side: number }, withinMs: number, signal?: AbortSignal): Promise<Buffer> {
+/** The process alone, with other limits than an SVG's own when a test gives them. */
+export function drawnApart(svg: Buffer, fit: { width: number } | { side: number }, withinMs: number, signal?: AbortSignal, limits: typeof LIMITS = LIMITS): Promise<Drawing> {
+  if (unbounded) return Promise.reject(new NotDrawn("no-bound"));
+  if (svg.length === 0) return Promise.reject(new NotDrawn("not-xml"));
   return new Promise((resolve, reject) => {
-    const find = createRequire(import.meta.url);
-    const svg = Buffer.from(text);
-    const told = {
-      draws: DRAWS, renderer: find.resolve("@resvg/resvg-wasm"), wasm: find.resolve("@resvg/resvg-wasm/index_bg.wasm"), bytes: svg.length, fit: { ...fit, most: MAX_PIXELS },
-      // After this process would have ended it.
-      within: withinMs + 500,
-    };
+    // It ends itself after this process would have ended it.
+    const told = { bytes: svg.length, fit, limits, most: MAX_PIXELS, within: withinMs + 500 };
     // Windows starts no program without its own folder.
     const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
-    const child = spawn(process.execPath, [`--wasm-max-mem-pages=${MAX_MEMORY_PAGES}`, "--max-old-space-size=256", "-e", WATCHES, JSON.stringify(told)], { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-    let why: unknown = new Error("it could not be drawn");
+    const child = spawn(process.execPath, [...CHILD_FLAGS, fileURLToPath(new URL("./draw-child.mjs", import.meta.url)), JSON.stringify(told)], { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    let why: unknown = new NotDrawn("not-drawn");
     const end = (reason: unknown) => { why = reason; child.kill("SIGKILL"); };
-    const late = setTimeout(() => end(new Error("it takes too long to draw")), withinMs);
+    const late = setTimeout(() => end(new NotDrawn("too-slow")), withinMs);
     const stop = () => end(signal!.reason);
     if (signal?.aborted) stop();
     signal?.addEventListener("abort", stop, { once: true });
@@ -133,11 +133,21 @@ export function drawnApart(text: string, fit: { width: number } | { side: number
     child.stdin.on("error", () => undefined); // It ended before it had read all: its end says so.
     child.on("error", () => undefined);
     // Answered once the process is gone, never before.
-    child.on("close", (code) => {
+    child.on("close", (code, killed) => {
       clearTimeout(late);
       signal?.removeEventListener("abort", stop);
-      if (code === 0 && parts.length > 0) resolve(Buffer.concat(parts));
-      else reject(why);
+      if (code === UNKNOWN_OPTION) {
+        unbounded = true;
+        return reject(new NotDrawn("no-bound"));
+      }
+      // As Node ends when its heap is full, by itself or by its thread.
+      if (killed === "SIGABRT" || code === ABORTED) return reject(new NotDrawn("too-much-memory"));
+      const said = Buffer.concat(parts);
+      const line = code === 0 ? said.indexOf("\n") : -1;
+      if (line < 0) return reject(why);
+      const { why: refused, leftOut } = JSON.parse(said.toString("utf-8", 0, line)) as { why?: keyof typeof WHY; leftOut?: Drawing["leftOut"] };
+      if (leftOut) resolve({ png: said.subarray(line + 1), leftOut });
+      else reject(new NotDrawn(refused ?? "not-drawn"));
     });
     // Left open: that it closes is how the child knows that this process is gone.
     child.stdin.write(svg);
@@ -150,10 +160,10 @@ export async function asDrawn(file: string, signal?: AbortSignal): Promise<Drawn
   if (isSvg(bytes.toString("utf-8", 0, 4096))) {
     if (statSync(file).size > MAX_SVG_BYTES) throw new ArchiveError("too-large", `its SVG is over ${MAX_SVG_BYTES / 1024 / 1024} MiB`);
     try {
-      bytes = await drawSvg(bytes, { side: PREVIEW_SIDE }, signal ? { signal } : {});
+      ({ png: bytes } = await drawSvg(bytes, { side: PREVIEW_SIDE }, signal ? { signal } : {}));
     } catch (error) {
-      if (signal?.aborted) throw error;
-      throw new ArchiveError("wrong-type", "its SVG could not be drawn safely");
+      if (!(error instanceof NotDrawn)) throw error;
+      throw new ArchiveError("wrong-type", `its SVG was not drawn: ${error.message}`);
     }
     writeFileSync(file, bytes);
   }
