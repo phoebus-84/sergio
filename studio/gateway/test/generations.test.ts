@@ -39,6 +39,21 @@ let operator: Record<string, string>;
 let drawn = 0;
 /** Prompts that hold "slow" wait here until they are let go, or stopped. */
 let letGo: (() => void)[] = [];
+/** The runs whose end the gateway has said. */
+const over = new Set<string>();
+/**
+ * What a test waits for is looked at again each time the gateway says that a
+ * run ended and each time a prompt comes to wait, and never by the clock: how
+ * long a run takes is the machine's, and one that never ends is the test's own
+ * limit to find.
+ */
+let looks: (() => void)[] = [];
+const look = () => { looks.forEach((again) => again()); };
+const when = (so: () => boolean) => new Promise<void>((resolve) => {
+  const again = () => { if (so()) { looks = looks.filter((one) => one !== again); resolve(); } };
+  looks.push(again);
+  again();
+});
 /** The tools as an agent's harness has them. */
 let agents: { call(tool: string, ref: Ref, params: Record<string, unknown>): Promise<{ isError: boolean; content?: unknown }> };
 
@@ -72,7 +87,7 @@ beforeAll(async () => {
     if (address.startsWith("https://fal.run/")) {
       const { prompt } = JSON.parse(init!.body!) as { prompt: string };
       if (prompt.includes("refused")) return new Response(JSON.stringify({ detail: "not this" }), { status: 422 });
-      if (prompt.includes("slow")) await new Promise<void>((resolve, reject) => { letGo.push(resolve); init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); });
+      if (prompt.includes("slow")) await new Promise<void>((resolve, reject) => { letGo.push(resolve); look(); init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); });
       return new Response(JSON.stringify({ images: [{ url: `https://cdn.example/${++drawn}.png` }], seed: 7 }));
     }
     // Each picture its own bytes, as a model draws another each time.
@@ -80,6 +95,7 @@ beforeAll(async () => {
     throw new Error(`unexpected fetch ${address}`);
   });
   gateway = await open();
+  gateway.events.bus.subscribe({ send: ({ type, data }) => { if (/^tool-run\.(completed|failed)$/.test(type)) { over.add(String(data.run)); look(); } }, close: () => {}, isAlive: () => true });
   await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator });
   const { createToolHost, runHostedTool } = await import("@studio/agent/mcp/host.ts" as string) as any;
   const { default: extension } = await import("@studio/agent/extensions/index.ts" as string) as any;
@@ -118,19 +134,18 @@ async function start(ref: Ref, tool: string, params: Record<string, unknown>) {
   return { status: res.statusCode, body: res.json() as ToolRun & { error: string; details: Record<string, unknown> } };
 }
 async function ended(ref: Ref, id: string): Promise<ToolRun> {
-  return vi.waitFor(async () => {
-    const run = (await gateway.app.inject({ method: "GET", url: `${unit(ref)}/tool-runs/${id}`, headers: operator })).json() as ToolRun;
-    expect(run.state).not.toBe("running");
-    expect(validateToolRuns("ToolRunAnswer", run)).toEqual([]);
-    return run;
-  }, { timeout: 10_000, interval: 5 });
+  await when(() => over.has(id));
+  const run = (await gateway.app.inject({ method: "GET", url: `${unit(ref)}/tool-runs/${id}`, headers: operator })).json() as ToolRun;
+  expect(run.state).not.toBe("running");
+  expect(validateToolRuns("ToolRunAnswer", run)).toEqual([]);
+  return run;
 }
 async function person(ref: Ref, params: Record<string, unknown>, tool = "pva_generate_image"): Promise<ToolRun> {
   const { status, body } = await start(ref, tool, params);
   expect(status, JSON.stringify(body)).toBe(202);
   return ended(ref, body.id);
 }
-const waiting = (n: number) => vi.waitFor(() => expect(letGo).toHaveLength(n), { timeout: 10_000, interval: 5 });
+const waiting = (n: number) => when(() => letGo.length === n);
 const usd = (micros: number) => ({ currency: "USD", micros });
 const journal = (ref: Ref) => parseJournal(readFileSync(at(ref, JOURNAL_RELATIVE_PATH), "utf-8")) as JournalEvent[];
 
@@ -250,11 +265,11 @@ describe("a unit's generations", () => {
 
   it("are asked by asset, by kind and by page, and none is lost or said twice", async () => {
     for (const [sceneId, prompt] of [["s1", "a"], ["s2", "b"], ["s1", "c"], ["s2", "d"], ["s1", "e"]]) await agents.call("pva_generate_image", EPISODE, { sceneId, prompt });
-    await person(EPISODE, { soundId: "surf", kind: "wind", durationSeconds: 0.5 }, "pva_synthesize_sound");
+    await person(EPISODE, { cueId: "surf", emotion: "excitement", durationSeconds: 0.5 }, "pva_synthesize_nonverbal_audio");
     const texts = ({ generations }: Generations) => generations.map(({ prompt }) => prompt?.text ?? null);
     expect(texts(await list(EPISODE))).toEqual([null, "e", "d", "c", "b", "a"]);
     expect(texts(await list(EPISODE, "?asset=assets/images/s1"))).toEqual(["e", "c", "a"]);
-    expect((await list(EPISODE, "?kind=sound")).generations).toMatchObject([{ asset: "assets/sounds/surf", reserved: null, settled: null, spendOf: null, results: [{ inPlace: true }] }]);
+    expect((await list(EPISODE, "?kind=sound")).generations).toMatchObject([{ asset: "assets/audio/surf", reserved: null, settled: null, spendOf: null, results: [{ inPlace: true }] }]);
     const paged: (string | null)[] = [];
     let before: string | null = null;
     do {
@@ -264,7 +279,7 @@ describe("a unit's generations", () => {
       before = page.earlier;
     } while (before);
     expect(paged).toEqual(["e", "d", "c", "b", "a"]);
-  }, 30_000);
+  });
 
   it("say what space freed took away, and what a delete took out of place", async () => {
     await person(EPISODE, { sceneId: "s1", prompt: "a lamp" });
@@ -545,6 +560,16 @@ describe("a run is listed from its first trace", () => {
 });
 
 describe("a kind is the tool's to say", () => {
+  // A tool that runs in a process of its own (ADR-0093) loads the engine there, and the first to do so on a machine
+  // compiles it too, which is nearly all of its time. It is paid here, by a run that is held to what it made.
+  beforeAll(async () => {
+    mkdirSync(at(EPISODE), { recursive: true });
+    const run = await person(EPISODE, { soundId: "surf", kind: "wind", durationSeconds: 0.5 }, "pva_synthesize_sound");
+    expect([run.state, run.error]).toEqual(["completed", null]);
+    expect((await list(EPISODE)).generations).toMatchObject([{ run: run.id, asset: "assets/sounds/surf", kind: "sound", prompt: null, reserved: null, settled: null, results: [{ inPlace: true }] }]);
+    rmSync(at(EPISODE), { recursive: true, force: true });
+  });
+
   it("a piece of music is music, wherever it is put, and its code's version is said of a person's run too", async () => {
     mkdirSync(at(EPISODE, "music"), { recursive: true });
     writeFileSync(at(EPISODE, "music/theme.strudel"), "sound(");
@@ -552,7 +577,7 @@ describe("a kind is the tool's to say", () => {
     expect(run.state).toBe("failed");
     const { generations } = await list(EPISODE, "?kind=music");
     expect(generations).toMatchObject([{ run: run.id, kind: "music", state: "failed", prompt: { path: "music/theme.strudel", text: "sound(", textRevision: revisionOf("sound(") } }]);
-  }, 60_000);
+  });
 
   it("a motion that failed is a model's, and a workflow nobody found is of no known kind", async () => {
     await agents.call("pva_generate_motion", EPISODE, { rigPath: "assets/models/none.glb", name: "walk", prompt: "walks" });
