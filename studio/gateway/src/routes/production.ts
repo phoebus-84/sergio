@@ -599,7 +599,7 @@ export function registerProductionRoutes(
     // `source`: whether the stages were read from the episode's files (a spec-driven series episode, avg-qwc) or the journal.
     // Its answer is StatusAnswer of production-answers.schema.json (#195): the
     // gateway's tests hold it there, where a response schema would strip.
-    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } } satisfies StatusAnswer;
+    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages, ...(status.value.hold ? { hold: status.value.hold } : {}) } } satisfies StatusAnswer;
   });
 
   // ── What waits for a review (#209) ───────────────────────────────────────

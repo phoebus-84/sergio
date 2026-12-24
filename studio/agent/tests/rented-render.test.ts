@@ -22,6 +22,8 @@ import { fakeAws, noSleep } from "@av/machines/testing/cloud-fakes";
 import { remotionRecipe } from "@av/render-worker";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
+import { decideSpec } from "@studio/episode/testing";
 import { setMachineDeps } from "../src/machines.js";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
@@ -58,6 +60,8 @@ let running: number;
 let most: number;
 let failEpisode: string | null;
 let failPrepare: boolean;
+/** What happens while an episode is drawn. */
+let during: (() => void) | null = null;
 const saved: Record<string, string | undefined> = {};
 
 const runs = () => aws.calls.filter((c) => c[2] === "run-instances");
@@ -89,6 +93,7 @@ const fakeRenderer: RentedRenderDeps["renderer"] = ((options: Parameters<RentedR
   const own = options.engines?.["cloud-render"] ?? Object.values(options.engines ?? {})[0];
   rendered.push({ key: options.key, hosts: options.hosts, ...(options.assembleOn ? { assembleOn: options.assembleOn } : {}), engines: Object.keys(options.engines ?? {}), ...(own?.target.port ? { port: own.target.port } : {}) });
   await new Promise((r) => setTimeout(r, 15));
+  during?.();
   clock += 60_000;
   running--;
   if (failEpisode && options.key.endsWith(`/${failEpisode}`)) throw Object.assign(new Error("the browser crashed"), { code: "engine-failed" });
@@ -133,6 +138,7 @@ beforeEach(() => {
   most = 0;
   failEpisode = null;
   failPrepare = false;
+  during = null;
   const exec: Exec = async (_destination, command) => {
     shell.push(command);
     if (command.includes("nproc")) return { code: 0, stdout: "96\n", stderr: "" };
@@ -161,21 +167,32 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** A person sends the episode's spec back. */
+const sendBack = (name: string) => {
+  const dir = episodePath(root, CH, SER, name);
+  writeFileSync(join(dir, "pipeline.yaml"), "pipeline: series-production\n");
+  const file = join(dir, "episode-spec.json");
+  writeFileSync(file, "{}");
+  decideSpec(dir, { channel: CH, series: SER, episode: name }, "rejected", "Shorter.");
+  // These episodes are built without a spec: what is held is asked of the decision alone.
+  rmSync(file);
+};
+
 type ToolResult = { isError?: boolean; content: { text: string }[]; details: Record<string, unknown> };
 
-async function batchTool(params: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+async function batchTool(params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: () => void): Promise<ToolResult> {
   const { registerRentedRenderTools } = await import("../src/rented-render-tools.js");
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
   registerRentedRenderTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
   // the operator's cap, unless the test says otherwise: a rented machine starts only with one
-  return tools.get("pva_compose_videos")!.execute("call-1", { approvedUsd: 20, ...params }, signal, undefined, undefined);
+  return tools.get("pva_compose_videos")!.execute("call-1", { approvedUsd: 20, ...params }, signal, onUpdate, undefined);
 }
 
-async function composeTool(params: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+async function composeTool(params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: () => void): Promise<ToolResult> {
   const { registerCapabilityTools } = await import("../src/capability-tools.js");
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
   registerCapabilityTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
-  return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, approvedUsd: 20, ...params }, signal, undefined, undefined);
+  return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, approvedUsd: 20, ...params }, signal, onUpdate, undefined);
 }
 
 /** What `sergio machines image` and `build-image` run (rented-admin.ts). */
@@ -293,6 +310,27 @@ describe("a batch of episodes on one rented machine start", () => {
     expect(result.content[0]!.text).toMatch(/ep-empty: ❌ not rendered \(nothing started for it\)/);
     expect(runs()).toHaveLength(0);
     expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
+  });
+
+  it("an episode whose spec was sent back is refused before a machine is paid for, and the others render; one sent back while it renders ends (ADR-0107)", async () => {
+    for (const name of ["ep-a", "ep-b"]) episode(name);
+    sendBack("ep-a");
+    during = () => sendBack("ep-b");
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.isError).toBeUndefined();
+    const { episodes } = result.details as { episodes: { ref: { episode: string }; ok: boolean; hold?: unknown }[] };
+    expect(episodes.find(({ ref }) => ref.episode === "ep-a")).toMatchObject({ ok: false, refused: true, code: "spec-sent-back" });
+    expect(validateProductionAnswer("SpecHold", episodes.find(({ ref }) => ref.episode === "ep-a")!.hold)).toEqual([]);
+    expect(result.content[0]!.text).toMatch(/ep-a: ❌ not rendered \(nothing started for it\): spec-sent-back: /);
+    expect(current("ep-a")).toBeNull();
+    expect(current("ep-b")).not.toBeNull();
+    expect(runs()).toHaveLength(1);
+    during = null;
+    const again = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(again.isError).toBe(true);
+    const one = await composeTool({ episode: "ep-b", host: "cloud-render" });
+    expect(one).toMatchObject({ isError: true, details: { code: "spec-sent-back", note: "Shorter." } });
+    expect(runs()).toHaveLength(1);
   });
 
   it("states the estimate first and starts nothing (estimateOnly)", async () => {
@@ -468,6 +506,27 @@ describe("the turn is taken before anything that costs", () => {
     }
     // Its turn come, it renders.
     expect((await ask(new AbortController().signal)).isError).toBeUndefined();
+  });
+
+  it.each([
+    ["one episode", (onUpdate: () => void) => composeTool({ episode: "ep-a", host: "cloud-render" }, undefined, onUpdate)],
+    ["a batch with it", (onUpdate: () => void) => batchTool({ channel: CH, series: SER, machine: "cloud-render" }, undefined, onUpdate)],
+  ])("a spec sent back while %s waits its turn: no machine starts, nothing is reserved (ADR-0107)", async (_what, ask) => {
+    for (const ep of ["ep-a", "ep-b"]) episode(ep);
+    let done!: () => void;
+    const other = withFileLocks([`turn:${join(episodePath(root, CH, SER, "ep-a"), "output", "current.json")}`], () => new Promise<void>((resolve) => { done = resolve; }));
+    let checked!: () => void;
+    // Its plan is said once the episodes were checked, and before it takes its turn.
+    const planned = new Promise<void>((resolve) => { checked = resolve; });
+    const asked = ask(() => checked());
+    await planned;
+    sendBack("ep-a");
+    done();
+    await other;
+    const refused = await asked;
+    expect(refused).toMatchObject({ isError: true, details: { code: "spec-sent-back", unit: `${CH}/${SER}/ep-a` } });
+    expect([runs().length, leases(), rendered]).toEqual([0, [], []]);
+    expect((await ledger("ep-b")).rentedMachines).toEqual([]);
   });
 
   it("nor where one of the units cannot be worked in: no machine for any, nothing reserved", async () => {

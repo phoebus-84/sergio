@@ -5,9 +5,11 @@
 // real ones.
 
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { buildGateReview, REVIEW_EVENT_FOR, type GateDecision, type GateReview } from "@studio/contracts/src/gate-review.mjs";
+import { buildJournalEvent, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { buildSheetReview, LAYOUT_SHEET_REPORT, SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { inventory } from "@studio/contracts/src/source-pins.mjs";
@@ -111,6 +113,27 @@ export function approveSheet(episodeDir: string, episodeRef: { channel: string; 
   return review;
 }
 
+/**
+ * Put a decision on the episode's spec in its journal, signed with a test key
+ * when it is a person's, as the execution service does (ADR-0099); or what
+ * the agent writes when it asks (`requested`). Returns the record.
+ */
+export function decideSpec(episodeDir: string, episodeRef: { channel: string; series: string; episode: string }, decision: GateDecision, note?: string, key = "test-operator-key"): GateReview {
+  const asked = decision === "requested";
+  const bytes = readFileSync(join(episodeDir, "episode-spec.json"));
+  const review = buildGateReview({
+    stageId: "spec", decision, origin: asked ? "agent" : "human", actor: "runtime",
+    binding: { planHash: "0".repeat(64), outputs: [{ path: "episode-spec.json", sha256: sha256(bytes).slice("sha256:".length) }] },
+    episode: `${episodeRef.channel}/${episodeRef.series}/${episodeRef.episode}`,
+    ...(note !== undefined ? { note } : {}),
+    ...(asked ? {} : { reviewOf: null }),
+  });
+  const record = asked ? review : signReceipt(review, key) as GateReview;
+  const file = join(episodeDir, JOURNAL_RELATIVE_PATH);
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(buildJournalEvent({ type: REVIEW_EVENT_FOR[decision], actor: "runtime", episode: episodeRef, data: { ...record } }))}\n`);
+  return record;
+}
 
 /**
  * specEpisode, with its release running its own code (avg-d1x): the

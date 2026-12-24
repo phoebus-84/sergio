@@ -48,6 +48,7 @@ import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
+import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
@@ -125,7 +126,8 @@ async function say(history, data) {
  * Why a change made against `expected` is refused; null when it is not. A
  * revision, or several any of which will do: the file is at it. `"*"`:
  * something is there. `null`: nothing is. Undefined, or an empty list: no
- * guard.
+ * guard. What is there and is no file is at no revision, and is refused too:
+ * it is `noFile`, which each change says in its own way (`refusedAgainst`).
  */
 async function staleAgainst(target, expected) {
   if (expected === null) return presentAt(target);
@@ -143,13 +145,20 @@ async function staleAgainst(target, expected) {
     if (error.code === "ENOENT") {
       return { message: `File is gone since it was read at ${expected}`, currentRevision: null };
     }
-    return null; // not a file's path: the write answers that
+    if (isNoFile(error)) return { noFile: true, message: `What is there is not the file read at ${expected}`, currentRevision: null };
+    throw error;
   }
   const any = typeof expected === "string" ? [expected] : expected;
   return any.includes(actual)
     ? null
     : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
+
+/** Whether a file was not read since there is none at its path: a folder, a pipe, a socket or a device is; or none can be, the path going through a file, leading to itself, or having too long a name. */
+const isNoFile = (error) => error instanceof NotRegularFile || ["EISDIR", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(error.code);
+
+/** The refusal of a change over what is not as it was read; `stale` when its file moved on. */
+const refusedAgainst = ({ noFile, ...stale }, named) => (noFile ? { outcome: "not-a-file", path: named } : { outcome: "stale", path: named, stale });
 
 /**
  * A change asked over no file (the undo of a delete) refused when something
@@ -163,7 +172,10 @@ async function presentAt(target) {
     if (error.code === "ENOENT") return null;
     throw error;
   }
-  const currentRevision = stat.isFile() ? await revisionOfFile(target) : null;
+  const currentRevision = stat.isFile() ? await revisionOfFile(target).catch((error) => {
+    if (isNoFile(error) || error.code === "ENOENT") return null; // it is something else by now
+    throw error;
+  }) : null;
   return { message: "A file is at this path now: the restore asked that none be", currentRevision };
 }
 
@@ -470,7 +482,7 @@ export async function writeFiles(history, files) {
       if (place.key) await clear(history, levelDir, held, leftOf(place), look); // the level's own folder is refused below
       if (file.create && (await fs.lstat(place.real).then(() => true, () => false))) return { outcome: "exists", path: named };
       const stale = await staleAgainst(place.real, file.expected);
-      if (stale) return { outcome: "stale", path: named, stale };
+      if (stale) return refusedAgainst(stale, named);
       if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     }
     const turns = new Map(); // what is read of the open turns, once for the step
@@ -546,7 +558,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     await clear(history, levelDir, held, leftOf(place));
     // Refused as a write is when the file moved on from the state the caller saw (#239).
     const stale = await staleAgainst(place.real, expected);
-    if (stale) return { outcome: "stale", path: named, stale };
+    if (stale && !stale.noFile) return refusedAgainst(stale, named);
     const kept = await revisionFile(place.store, id);
     if (!kept) {
       const dropped = await noLongerKept(place.store, id);
@@ -555,7 +567,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
     const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
     if (refusal) return { outcome: "refused", path: named, refusal };
-    if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+    if (stale || !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     const revision = await revisionOfFile(kept.file);
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "restore");
@@ -599,7 +611,8 @@ export async function deleteFile(history, { path: asked, named = asked, expected
       const stale = there && !there.isFile()
         ? { message: `What is at this path is not the file read at ${expected}`, currentRevision: null }
         : await staleAgainst(place.real, expected);
-      if (stale) return { outcome: "stale", path: named, stale };
+      if (!there && stale?.noFile) return { outcome: "missing", path: named };
+      if (stale) return { outcome: "stale", path: named, stale: { message: stale.message, currentRevision: stale.currentRevision } };
     }
     // A path that is itself a link: the link is removed, never what it names.
     if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
@@ -678,12 +691,17 @@ export async function changeTogether(history, changes, { lines = [], what = "res
       await clear(history, levelDir, held, leftOf(place), look);
       const there = await fs.lstat(place.real).catch(() => null);
       if (there && !there.isFile()) return { outcome: "not-a-file", path: named };
-      const now = there ? await revisionOfFile(place.real) : null;
+      // Looked at again as it is opened: one that became a pipe since is refused, and never waited on under these locks.
+      const now = there ? await revisionOfFile(place.real).catch((error) => {
+        if (isNoFile(error)) return undefined;
+        throw error;
+      }) : null;
+      if (now === undefined) return { outcome: "not-a-file", path: named };
       if (put?.as !== undefined && now !== put.as) return { outcome: "stale", path: named, stale: { message: `File changed since it was read (expected ${put.as}, found ${now ?? "none"})`, currentRevision: now } };
       one.revision = revisionToBe(put);
       if (now === one.revision) continue;
       const stale = await staleAgainst(place.real, expected);
-      if (stale) return { outcome: "stale", path: named, stale };
+      if (stale) return refusedAgainst(stale, named);
       if (put?.id !== undefined) {
         const kept = await revisionFile(place.store, put.id);
         if (!kept) {

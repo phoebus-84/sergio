@@ -30,12 +30,13 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  * written. One more is looked at here before it is there.
  */
 const APART = {
-  "disk.mjs": ["the wrapper", "close createReadStream×2 lstatSync×2 open read readdir readlinkSync"],
+  "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat lstatSync×2 open read readdir readlinkSync"],
   "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
   "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
-  "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of", "readFileSync"],
+  "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
+  "regular-file.mjs": ["of sheet-reviews.mjs", "closeSync fstatSync openSync readFileSync"],
   "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
   "series-references.mjs": ["of journal.mjs", "existsSync×5 readFileSync×4 realpathSync×2 statSync"],
 };

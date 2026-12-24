@@ -10,11 +10,13 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { verifySheetReview } from "@studio/contracts/src/sheet-reviews.mjs";
+import { fileURLToPath } from "node:url";
+import { buildSheetReview, verifySheetReview } from "@studio/contracts/src/sheet-reviews.mjs";
 import { registerSeriesEpisodeRoutes } from "../src/routes/series-episode.js";
 
 const KEY = "operator-key-for-series-episode-routes";
@@ -264,5 +266,99 @@ describe("channel sources and audio edits (avg-8hs.5)", () => {
     ]);
     expect(body.edits[0].record.report.normalization).toBe("gain");
     expect(body.invalid).toEqual(["assets/sounds/broken.wav.edit.json"]);
+  });
+});
+
+/**
+ * A pipe where the engine's own file was, and a process that gives the file's
+ * content to whoever reads it: a gateway that waits on it is let go, and answers
+ * as if the file were there, which a test sees. Nothing is timed.
+ */
+function pipeAt(file: string): () => Promise<void> {
+  const content = readFileSync(file);
+  rmSync(file);
+  execFileSync("mkfifo", [file]);
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../../contracts/scripts/lib/fed-pipe.mjs", import.meta.url)), file, content.toString("base64")], { stdio: "ignore" });
+  const over = new Promise<void>((resolve) => { child.on("close", () => resolve()); });
+  return () => { child.kill("SIGKILL"); return over; };
+}
+
+describe.skipIf(process.platform === "win32")("a pipe where a file of the unit should be is not read, and holds nobody", () => {
+  /** The answer of a route once `file` is a pipe; another request, asked just after, is answered too. */
+  async function withPipe(lib: ReturnType<typeof library>, file: string, route: string) {
+    const app = await appOn(lib.root);
+    const stop = pipeAt(join(lib.dir, file));
+    try {
+      const [asked, other] = await Promise.all([app.inject({ url: `${BASE}/${route}` }), app.inject({ url: `${BASE.replace("il-lampo", "another")}/${route}` })]);
+      expect([asked.statusCode, other.statusCode], asked.body).toEqual([200, 200]);
+      return asked.json();
+    } finally {
+      await stop();
+      await app.close();
+    }
+  }
+  const TAKE = { id: "t1", text: "A line.", voice: { provider: "a" }, audio: { path: "assets/takes/t1.wav", durationSeconds: 1 }, timing: { path: "artifacts/timing/t1.json" } };
+  const takes = (lib: ReturnType<typeof library>) => {
+    lib.write(REF, "artifacts/narration/takes.json", JSON.stringify({ takes: [TAKE], units: [{ id: "u" }] }));
+    lib.write(REF, "artifacts/timing/t1.json", JSON.stringify({ words: [{ text: "A", start: 0, end: 1 }] }));
+  };
+
+  it("sheet.json: there is no sheet, and something is in its way", async () => {
+    const lib = library();
+    laySheet(lib);
+    expect(await withPipe(lib, "artifacts/layout-sheet/sheet.json", "layout-sheet")).toEqual({ specDriven: true, sheet: null, timelineChanged: false, review: { state: "invalid", message: expect.stringContaining("is no file") } });
+  });
+
+  it("what the sheet names: the grid is not the one described, the review is none, and the timeline has changed", async () => {
+    for (const [file, said] of [
+      ["artifacts/layout-sheet/sheet.jpg", { timelineChanged: false, review: { state: "no-sheet", message: expect.stringContaining("is not the one") } }],
+      ["artifacts/layout-sheet/review.json", { timelineChanged: false, review: { state: "invalid" } }],
+      ["artifacts/edit-timeline.json", { timelineChanged: true, review: { state: "approved" } }],
+    ] as const) {
+      const lib = library();
+      const hash = laySheet(lib);
+      const app = await appOn(lib.root);
+      const signed = await app.inject({ method: "POST", url: `${BASE}/layout-sheet/review`, headers: { "x-test-principal": "operator" }, payload: { decision: "approved", sheetHash: hash } });
+      expect(signed.statusCode, signed.body).toBe(200);
+      await app.close();
+      expect(await withPipe(lib, file, "layout-sheet"), file).toMatchObject(said);
+    }
+  });
+
+  it("the settings that say whose reading of a sheet counts, a series' or a channel's: only a person's does", async () => {
+    for (const settings of ["../../settings.yaml", "../../../../settings.yaml"]) {
+      const lib = library();
+      const hash = laySheet(lib);
+      lib.write(REF, settings, "sheet:\n  approval: auto\n");
+      const report = readFileSync(join(lib.dir, "artifacts/layout-sheet/sheet.json"));
+      // The agent's reading, which these settings let count.
+      lib.write(REF, "artifacts/layout-sheet/review.json", JSON.stringify(buildSheetReview({
+        episode: `${REF.channel}/${REF.series}/${REF.episode}`, inputsHash: sha("inputs"), sheet: { path: "sheet.jpg", hash }, report: { path: "sheet.json", hash: sha(report) }, decision: "approved", at: "2026-12-24T10:00:00.000Z", origin: "policy",
+      })));
+      const app = await appOn(lib.root);
+      expect((await app.inject({ url: `${BASE}/layout-sheet` })).json()).toMatchObject({ review: { state: "approved" } });
+      await app.close();
+      expect(await withPipe(lib, settings, "layout-sheet"), settings).toMatchObject({ review: { state: "invalid" } });
+    }
+  });
+
+  it("takes.json: there are no takes, as when it is missing; a take's timing: it has no words", async () => {
+    const lib = library();
+    takes(lib);
+    expect(await withPipe(lib, "artifacts/timing/t1.json", "narration-takes")).toMatchObject({ takes: [{ id: "t1", words: null }] });
+    expect(await withPipe(lib, "artifacts/narration/takes.json", "narration-takes")).toMatchObject({ units: [], takes: [] });
+  });
+
+  it("an edit's record is named among those that cannot be read, and an edit whose peaks are no file has none", async () => {
+    const lib = library();
+    lib.write(REF, "assets/sounds/mix.wav.edit.json", JSON.stringify({ kind: "AudioEdit", output: { path: "assets/sounds/mix.wav" } }));
+    lib.write(REF, "assets/sounds/mix.wav.peaks.json", JSON.stringify({ peaks: [1] }));
+    expect(await withPipe(lib, "assets/sounds/mix.wav.peaks.json", "audio-edits")).toMatchObject({ edits: [{ peaks: null }], invalid: [] });
+    expect(await withPipe(lib, "assets/sounds/mix.wav.edit.json", "audio-edits")).toEqual({ edits: [], invalid: ["assets/sounds/mix.wav.edit.json"] });
+    // A folder of that name is named so too.
+    rmSync(join(lib.dir, "assets/sounds/mix.wav.edit.json"));
+    mkdirSync(join(lib.dir, "assets/sounds/mix.wav.edit.json"));
+    const app = await appOn(lib.root);
+    expect((await app.inject({ url: `${BASE}/audio-edits` })).json()).toEqual({ edits: [], invalid: ["assets/sounds/mix.wav.edit.json"] });
   });
 });

@@ -1109,7 +1109,8 @@ sentence `stateReason`, a stage carries:
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked), `budget` (no budget guard, or the guard
   refuses), `stale` (what it was built on changed after it ran),
-  `retry-limit` (a failed stage that may not be retried). Absent when
+  `retry-limit` (a failed stage that may not be retried), `spec-sent-back` (it
+  is built from a spec a person sent back, ADR-0107). Absent when
   nothing holds it, and when the stages follow a series episode's files
   (`source: "files"`).
 - `attended: true` on a stage that declares `autopilot: false`, whoever asks.
@@ -1187,10 +1188,27 @@ A spec changed after a decision writes no line in the journal: it is said as
 `decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
 that does not load, is `blocked` with the reason.
 
-**What that approval gates is the status, and nothing else.** A spec sent back, or changed
-since it was approved, does not stop the tools that build the timeline, make the layout
-sheet or render: a later stage reads `completed` when its files are there, and is not
-held. `dependenciesMet: false` says that the spec under it is not accepted. The render asks
+**A spec sent back holds the building of its episode**
+([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a
+person approves it: an edit of the spec, a request for its review, the agent's approval, another
+pipeline or another name for the episode does not free it. While it holds, the status' `data` and its
+`spec` stage have `hold` (`SpecHold` of the contracts): `code` `spec-sent-back`, `unit`, `stage`,
+`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, and `message`, a
+sentence to show. A client offers no build then, and says why.
+
+- `POST …/stages/spec/approve`, with the operator's key and the hold's `reviewOf`, frees it. It is taken
+  whatever the unit's pipeline is by then, also where it has no such stage, asks no review of it, or
+  cannot be read. With the gateway's token it is recorded as a request.
+
+- A claim or a run of a held stage (`timeline` and what depends on it) is `blocked`, `reasonCode:
+  "spec-sent-back"`, whoever asks. A stage of another name that builds is refused as it starts:
+  `failed`, by the same `reasonCode`, and an attempt of it is spent.
+- A person's run of `pva_layout_sheet` or `pva_compose_video` (`…/tool-runs`) is taken and ends `failed`,
+  its `result.details` the same `SpecHold`. The agent's call is answered with the same.
+- A run under way when the spec is sent back ends. What was built before stays, and a later stage
+  still reads as its files show it, with `dependenciesMet: false`.
+
+A spec changed since it was approved, or that nobody decided on, holds nothing: the render then asks
 for the layout sheet's approval alone, and with `sheet.approval: auto` for no one's.
 
 A decision recorded by this gateway cannot be read by an older one

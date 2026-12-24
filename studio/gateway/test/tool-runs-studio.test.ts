@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { filmGrabFetch } from "@av/reference-stills/testing";
 import { createFilm, createScene, createShot, ingestFootage } from "@studio/film";
+import { decideSpec, specEpisode } from "@studio/episode/testing";
 import { validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
 import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -217,6 +218,22 @@ describe("a picture a person makes", () => {
     expect(await run(EPISODE, "pva_generate_images", { images: [{ sceneId: "s4", prompt: "a", seed: 1, episode: "ep-two" }] }))
       .toMatchObject({ status: 400, body: { error: "UNIT_MISMATCH", details: { problems: [{ path: "$.images[0].episode" }] } } });
     expect(sent).toEqual([]);
+  });
+});
+
+describe("an episode whose spec a person sent back (ADR-0107)", () => {
+  it("is not built by a person's run of a tool either: refused by the code and in the words of the status", async () => {
+    const ref = { channel: "sample", series: "poetry", episode: "morning" };
+    const unit = `/api/channels/${ref.channel}/series/${ref.series}/episodes/${ref.episode}`;
+    const folder = join(library, ref.channel, "series", ref.series, "episodes", ref.episode);
+    specEpisode(folder, ref);
+    writeFileSync(join(folder, "pipeline.yaml"), "pipeline: series-production\n");
+    decideSpec(folder, ref, "rejected", "Shorter.");
+    const ended = await finished(unit, "pva_compose_video", {});
+    expect(ended).toMatchObject({ state: "failed", error: expect.stringContaining("spec-sent-back"), result: { details: { code: "spec-sent-back", unit: "sample/poetry/morning", note: "Shorter." } } });
+    const { data } = (await gateway.app.inject({ method: "GET", url: `${unit}/status`, headers: operator })).json();
+    expect(ended.result!.details).toEqual(data.hold);
+    expect(existsSync(join(folder, "output"))).toBe(false);
   });
 });
 

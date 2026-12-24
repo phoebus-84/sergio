@@ -2,6 +2,7 @@
 // Execution service types
 // ---------------------------------------------------------------------------
 
+import type { SpecHold } from "./spec-hold.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { Result } from "../result.js";
 
@@ -374,10 +375,13 @@ export type StageState =
  * - `holder`: a completion's or a release's alone (#216, ADR-0068): the
  *   claim is not the caller's to close: the operator took the attended
  *   stage for themselves, or the lease named is not the open one.
+ * - `spec-sent-back`: a person sent the unit's spec back, and its timeline
+ *   and what is built on it wait for a person's approval (ADR-0107), whoever
+ *   asks. See `spec-hold.ts`.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
-  | "operator" | "changed" | "holder";
+  | "operator" | "changed" | "holder" | "spec-sent-back";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a
@@ -486,6 +490,11 @@ export interface StageStatusReport {
    * this is polled; `takes()` hashes every file.
    */
   take?: TakeSummary;
+  /**
+   * On the `spec` stage alone, while a person's rejection of it stands: what
+   * waits for a person's approval (ADR-0107).
+   */
+  hold?: SpecHold;
 }
 
 /** Where the review of a stage that follows the unit's files stands (ADR-0099). */
@@ -602,6 +611,8 @@ export interface EpisodeStatus {
   stages: StageStatusReport[];
   /** Where the stages' states come from: the journal, or the episode's files (avg-qwc). */
   source?: "journal" | "files";
+  /** While a person's rejection of the unit's spec stands (ADR-0107), whatever stages the pipeline has. */
+  hold?: SpecHold;
 }
 
 export interface ExecutionError {

@@ -7,7 +7,9 @@ Proposed; accepted when the change that implements it is merged. Extends
 removed through the gateway, and a pin can be removed),
 [ADR-0069](0069-a-decision-names-what-it-is-about.md) (a decision on a stage that follows
 the unit's files) and [ADR-0050](0050-a-film-is-produced-at-three-levels.md) (the
-footage log is a unit's, not only a film's).
+footage log is a unit's, not only a film's). Amended by
+[ADR-0107](0107-a-spec-sent-back-holds-the-building-of-its-episode.md): a spec sent back holds the
+building of its episode.
 
 ## Context
 
@@ -213,7 +215,7 @@ alike. The body that brings files into an episode is held to
   timeline, make the sheet and render ran with the spec sent back; the render asks for the
   sheet's approval, and with `sheet.approval: auto` no person is asked at all. The status
   says so in its words: the later stages are not held. Whether they should be is the
-  library's owner's to decide.
+  library's owner's to decide. *Decided: ADR-0107.*
 - The other stages of `series-production` that declare a person's review (`pictures`,
   `takes`, `check`, `render`) still answer that they have not completed. Each needs its
   files named, as the spec's are.

@@ -41,6 +41,8 @@ import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
 import { provenBy } from "./pairings.js";
 import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
+import { decisionTime, isSpecSentBack, journalLines, personsRejection } from "@studio/contracts/src/spec-hold.mjs";
+import { attemptDecided, SPEC_STAGE, specHold, specUnderReview, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
@@ -283,16 +285,6 @@ async function reviewOfNow(
   return reviewOfTake(take.attemptNumber, files);
 }
 
-/**
- * The attempt a decision is about, by its number: the take's; for an old
- * completion that names none, the last that succeeded; 0 when none of them has
- * one. The one rule of the status and the takes' listing, which say it, and of
- * `review()`, which compares what is sent back with it.
- */
-function attemptDecided(selected: { attemptNumber?: number } | null, attempts: readonly { outcome?: string; number?: number }[]): number {
-  return selected?.attemptNumber ?? attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
-}
-
 export class ExecutionService {
   constructor(private readonly options: ExecutionServiceOptions) {}
 
@@ -333,8 +325,8 @@ export class ExecutionService {
         produces: (stage.definition.produces ?? []).map((artifact) => artifact.label),
       };
     });
-    await this.reviewsOfFiles(ref, stages, reports, episodeDir);
-    return ok({ ref, pipeline, stages: reports, source: "files" });
+    const hold = await this.reviewsOfFiles(ref, stages, reports, episodeDir);
+    return ok({ ref, pipeline, stages: reports, source: "files", ...(hold ? { hold } : {}) });
   }
 
   /**
@@ -345,28 +337,53 @@ export class ExecutionService {
    * show: that is there whatever is decided, and only `dependenciesMet` says
    * that what they are built on is not accepted.
    */
-  private async reviewsOfFiles(ref: EpisodeRef, stages: ResolvedStage[], reports: StageStatusReport[], episodeDir: string): Promise<void> {
+  private async reviewsOfFiles(ref: EpisodeRef, stages: ResolvedStage[], reports: StageStatusReport[], episodeDir: string): Promise<SpecHold | null> {
+    const events = await this.readJournal(episodeDir);
+    const hold = await this.holdOf(ref, stages, events.ok ? events.value : null);
     const waiting = new Set<string>();
     for (const [i, stage] of stages.entries()) {
       const paths = this.options.stageEvidence!.reviewed?.(stage.definition.id);
-      if (!paths || stage.definition.gates.review === "none") continue;
+      // A person's rejection of the spec stands whatever the pipeline asks of it now (ADR-0107).
+      const sentBack = stage.definition.id === SPEC_STAGE ? hold : null;
+      if (!paths || (stage.definition.gates.review === "none" && !sentBack)) continue;
       const report = reports[i]!;
-      const events = await this.readJournal(episodeDir);
       const review = events.ok
         ? await this.reviewOfFiles(ref, stage, stages.map((s) => s.definition.id), episodeDir, paths, events.value)
         : { state: "invalid" as const, files: [], reason: events.error.message };
       report.review = review;
-      if (report.state !== "completed" || review.state === "unreviewed" || review.state === "approved") continue;
+      // Said whatever the files show of the spec: one sent back, then half rewritten, holds all the same.
+      if (sentBack) report.hold = sentBack;
+      if (report.state !== "completed" || (!sentBack && (review.state === "unreviewed" || review.state === "approved"))) continue;
       report.state = "awaiting_review";
       report.stateReasonCode = "review";
       report.stateReason = `"${stage.definition.id}" ${
         review.state === "requested" ? "is awaiting review"
           : review.state === "rejected" ? `was sent back: ${review.note ?? "no note given"}`
-          : review.reason}. What the files show of the later stages stands: the later stages are not held for it, nor are the tools that build and render`;
+          : review.reason ?? "was sent back by a person, and no person has approved it since"}. ${sentBack
+        ? `What was built before stays; ${sentBack.stages.map((id) => `"${id}", `).join("")}and the tools that build and render are held until a person approves it`
+        : "What the files show of the later stages stands: the later stages are not held for it, nor are the tools that build and render"}`;
       waiting.add(stage.definition.id);
     }
     for (const report of reports) {
       if (report.dependsOn.some((id) => waiting.has(id))) report.dependenciesMet = false;
+    }
+    return hold;
+  }
+
+  /** What a spec sent back holds of the unit (ADR-0107); `events` null: a journal the service could not read strictly, read for this alone. */
+  private async holdOf(ref: EpisodeRef, stages: ResolvedStage[], events: JournalEvent[] | null): Promise<SpecHold | null> {
+    const asked = { libraryRoot: this.options.libraryRoot, ref, stages, key: this.options.operatorKey ?? null };
+    // Not readable at all: the status says so already, in the stage's review.
+    return events ? specHold({ ...asked, events }) : specHold(asked).catch(() => null);
+  }
+
+  /** The person's rejection of the unit's spec that stands, or null (ADR-0107). */
+  private rejectionOf(ref: EpisodeRef, episodeDir: string): GateReview | null {
+    try {
+      return personsRejection(journalLines(episodeDir), { unit: episodeSlug(ref), key: this.options.operatorKey ?? null });
+    } catch {
+      // A journal that cannot be read at all: the reading below refuses for it.
+      return null;
     }
   }
 
@@ -562,6 +579,9 @@ export class ExecutionService {
     // Which completed stages are stale, computed once: the report below says
     // so of the stage itself, and `whyBlocked` refuses its dependents for it.
     const stale = staleStages(events.value, stages, derived, pinned);
+    // What a spec sent back holds (ADR-0107), read once: said of the `spec`
+    // stage, and what refuses the stages it holds.
+    const hold = await this.holdOf(ref, stages, events.value);
 
     // The budget guard's verdict, as a claim asks it below the gates: a read
     // since avg-91o (the spend is reserved by the paid call itself), so a
@@ -595,7 +615,7 @@ export class ExecutionService {
       let stateReasonCode: StageReasonCode | null = null;
       if (instance.status === "pending") {
         try {
-          const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+          const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
           stateReason = refusal?.reason ?? null;
           stateReasonCode = refusal?.code ?? null;
         } catch (e) {
@@ -633,7 +653,7 @@ export class ExecutionService {
           state = "stale";
           stateReasonCode = "stale";
           stateReason = staleness.reason;
-        } else if (stage.definition.gates.review === "none") {
+        } else if (stage.definition.gates.review === "none" && !(hold && stage.definition.id === SPEC_STAGE)) {
           state = "completed";
         } else {
           // avg-qr4.3 defined what an approval is, so status no longer has to
@@ -685,7 +705,7 @@ export class ExecutionService {
         // sentence the claim gives.
         let refusal: { reason: string; code: StageReasonCode } | null = null;
         try {
-          refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+          refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
         } catch {
           refusal = null;
         }
@@ -758,6 +778,7 @@ export class ExecutionService {
             ...(drift.length > 0 ? { drift } : {}),
           },
         } : {}),
+        ...(hold && stage.definition.id === SPEC_STAGE ? { hold } : {}),
       });
     }
 
@@ -767,7 +788,7 @@ export class ExecutionService {
       if (holds[report.stageId]) report.holds = holds[report.stageId];
     }
 
-    return ok({ ref, pipeline, stages: reports });
+    return ok({ ref, pipeline, stages: reports, ...(hold ? { hold } : {}) });
   }
 
   /** Pin shared material for this episode (avg-7zp.5): inventory it and write source/pins/<id>.json. */
@@ -926,10 +947,19 @@ export class ExecutionService {
     stale: Map<string, Staleness>,
     episodeDir: string,
     reviewCtx: ReviewContext,
+    hold: SpecHold | null,
     verdicts?: Map<string, ReviewVerdict>,
     principal: Principal = "agent",
   ): Promise<Refusal | null> {
     const stageId = stage.definition.id;
+
+    // ── A spec sent back ──────────────────────────────────────────────────
+    // Before everything else, and whoever asks: a stage two steps below the
+    // spec depends on stages that completed and were accepted, and none of
+    // the gates below looks further than those (ADR-0107).
+    if (hold?.stages.includes(stageId)) {
+      return { code: hold.code, reason: `"${stageId}" cannot run: ${hold.message}` };
+    }
 
     // A dependency is satisfied when it completed AND its review, if one is
     // required, is not outstanding. Completion is what happened; acceptance is
@@ -1219,7 +1249,8 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) },
+      await this.holdOf(ref, stages, events.value), undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 
     const ctx: DispatchContext = {
@@ -2022,16 +2053,25 @@ export class ExecutionService {
     }
     // A note of nothing but spaces says nothing: a rejection with one has none.
     const note = input.note?.trim() || undefined;
+    const episodeDir = this.episodeDir(ref);
+    // A spec a person sent back is a person's to approve, whatever the
+    // pipeline asks of it now (ADR-0107): the agent's approval is a request, as
+    // on a human gate, and a person decides on it from any pipeline, also one
+    // with no such stage or that cannot be read. No other thing frees it, so
+    // this always can.
+    const sentBack = stageId === SPEC_STAGE ? this.rejectionOf(ref, episodeDir) : null;
+    const always = sentBack !== null && input.principal === "operator" && input.decision !== "requested";
     const resolved = await this.resolve(pipeline, ref);
-    if (!resolved.ok) return resolved;
-    const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
-    if (!stage) {
+    if (!resolved.ok && !always) return resolved;
+    const pipelineStages = resolved.ok ? resolved.value.stages : [];
+    const stage = pipelineStages.find((s) => s.definition.id === stageId);
+    if (!stage && !always) {
       return err({ code: "STAGE_UNKNOWN", message: `Pipeline "${pipeline}" declares no stage "${stageId}"` });
     }
     const blocked = (reason: string): Result<StageOutcome, ExecutionError> =>
       ok({ stageId, status: "blocked", reason, outputs: [], durationMs: Date.now() - startedAt });
 
-    const level = stage.definition.gates.review;
+    const level = sentBack ? "human" : stage!.definition.gates.review;
     if (level === "none") return blocked(`"${stageId}" declares no review, so there is nothing to decide`);
 
     // #210: a rejection of a human gate by anyone but the operator is refused,
@@ -2053,19 +2093,29 @@ export class ExecutionService {
       return blocked(`no operator key is configured to sign with, so a human decision about "${stageId}" cannot be recorded`);
     }
 
-    const episodeDir = this.episodeDir(ref);
-    const stageIds = resolved.value.stages.map((s) => s.definition.id);
+    const stageIds = stage ? pipelineStages.map((s) => s.definition.id) : [stageId];
     // A stage that follows the episode's files (ADR-0099): no claim completes
     // it, so whether there is something to decide, and what, is asked of the
     // files, as `status` asks them.
     const evidence = this.options.stageEvidence?.appliesTo({ ref, episodeDir, stageIds }) ? this.options.stageEvidence : null;
     const ownFiles = evidence?.reviewed?.(stageId) ?? null;
+    /** Whether what is decided on is the spec as it was sent back, and not as the pipeline has it. */
+    let bySpec = false;
     /** The journal replayed and what of the stage is under review, or the answer that there is nothing to decide. */
     const read = async (): Promise<
       { events: JournalEvent[]; instance: Pick<StageInstance, "attempts" | "outputArtifacts"> } | { answer: Result<StageOutcome, ExecutionError> }
     > => {
       const events = await this.readJournal(episodeDir);
       if (!events.ok) return { answer: events };
+      // The spec sent back, where the pipeline has no way to say it is finished: its files say whether it is.
+      const asSentBack = async () => {
+        const { paths, attempts } = specUnderReview(events.value, sentBack!, { unit: episodeSlug(ref), key: this.options.operatorKey ?? null, now: this.now() });
+        const verdict = await this.options.stageEvidence?.stages({ ref, episodeDir, operatorKey: this.options.operatorKey ?? null }).then((all) => all[stageId], () => undefined);
+        if (verdict && verdict.state !== "completed") return { answer: blocked(`"${stageId}" is not finished, so there is nothing to review: ${verdict.reason}`) };
+        bySpec = true;
+        return { events: events.value, instance: { attempts: attempts as StageInstance["attempts"], outputArtifacts: paths } };
+      };
+      if (!stage) return asSentBack();
       if (ownFiles) {
         let verdict: StageEvidenceVerdict | undefined;
         try {
@@ -2082,9 +2132,11 @@ export class ExecutionService {
       try {
         derived = deriveExecutionState(events.value, stageIds, this.now());
       } catch (e) {
+        if (always) return asSentBack();
         return { answer: err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` }) };
       }
       const instance = derived.get(stageId)!;
+      if (always && instance.status !== "completed" && instance.status !== "running") return asSentBack();
       if (instance.status !== "completed") {
         return { answer: blocked(`"${stageId}" has not completed, so there is nothing to review`) };
       }
@@ -2123,7 +2175,7 @@ export class ExecutionService {
       const selected = deriveTakes(fresh.events, stageIds, {
         key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
       }).get(stageId)!.selected;
-      const reviewed = selected?.outputs && !ownFiles ? selected.paths : instance.outputArtifacts;
+      const reviewed = selected?.outputs && !ownFiles && !bySpec ? selected.paths : instance.outputArtifacts;
       const attemptNumber = attemptDecided(selected, instance.attempts);
 
       let outputs;
@@ -2164,7 +2216,7 @@ export class ExecutionService {
       if (decision === "requested" && origin === "agent" && this.options.review) {
         let verdict;
         try {
-          verdict = await this.options.review.isOutstanding(stageId, episodeDir, stage, { episode: episodeSlug(ref) });
+          verdict = sentBack ? undefined : await this.options.review.isOutstanding(stageId, episodeDir, stage, { episode: episodeSlug(ref) });
         } catch {
           // A gate that cannot answer is not evidence of an approval; the
           // request is written, which can only make the stage wait.
@@ -2186,7 +2238,10 @@ export class ExecutionService {
           stageId, decision,
           origin,
           actor: "runtime",
-          binding: { planHash: planHashOf(stage.definition), outputs },
+          // A person's decision on the spec, of either kind, is dated after every one before it,
+          // also on a clock put back since: they are told by when they were signed (ADR-0107).
+          ...(stageId === SPEC_STAGE && origin === "human" && decision !== "requested" ? { at: decisionTime(fresh.events) } : {}),
+          binding: { planHash: planHashOf(stage?.definition ?? { id: stageId }), outputs },
           // Signed with the decision (avg-qr4.3 final review), so the receipt
           // cannot be carried into a sibling episode that shares its plan.
           episode: episodeSlug(ref),
@@ -2210,7 +2265,7 @@ export class ExecutionService {
 
     // What a person's approval proves of the models that made the files
     // (ADR-0102): here alone, so whoever asks for the approval makes the same.
-    const pairings = decision === "approved" && origin === "human"
+    const pairings = decision === "approved" && origin === "human" && stage
       ? await provenBy({ libraryRoot: this.options.libraryRoot, ref, episodeDir, stage, outputs: signed, approvedAt: written.at })
       : undefined;
 
@@ -2221,7 +2276,7 @@ export class ExecutionService {
     // A request (`decision === "requested"`) is never signed and never
     // changes what a dependent accepted, so it triggers nothing here.
     // Nor on a stage of files: what its change makes stale is read from them.
-    if (decision !== "requested" && !ownFiles) {
+    if (decision !== "requested" && !ownFiles && !bySpec && resolved.ok) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 
@@ -2567,7 +2622,8 @@ export class ExecutionService {
       const reason = failed.value.reason === message
         ? message
         : `${failed.value.reason} (it then threw: ${message})`;
-      return ok({ ...failed.value, reason, durationMs: Date.now() - startedAt });
+      // A stage that builds, whatever its name, refuses a spec a person sent back as it starts (ADR-0107): by the code a claim has.
+      return ok({ ...failed.value, reason, ...(isSpecSentBack(e) ? { reasonCode: e.code } : {}), durationMs: Date.now() - startedAt });
     }
 
     // The claimer closes its own claim: an operator's run of an attended

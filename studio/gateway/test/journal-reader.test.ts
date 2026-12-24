@@ -81,14 +81,17 @@ describe("a film over the reader's bound (#228)", () => {
     createFilm(root, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
     createScene(root, { film: "tide", slug: "010-shore", title: "The shore" });
     const files: string[] = [];
-    const pad = "x".repeat(200);
+    // Long lines among short ones: half a megabyte a journal, eight times what is read at once, in 300 lines. The
+    // test's time is its pages, one for each seven lines and asked of two readers, and nothing it holds needs more lines.
+    const LINES = 300;
+    const pads = ["x".repeat(200), "x".repeat(2500)];
     for (let n = 0; n < 6; n += 1) {
       const shot = `0${n}0-shot`;
       createShot(root, { film: "tide", scene: "010-shore", slug: shot, title: shot, source: "generated" });
       const ref = { channel: "tide", series: "010-shore", episode: shot };
       const lines = [];
-      for (let i = 0; i < 1000; i += 1) {
-        lines.push(JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, correlationId: `step_${i % 100 === 7 ? "rare" : "often"}`, data: { stageId: "plan", note: `${n}-${i}-${pad}` } })));
+      for (let i = 0; i < LINES; i += 1) {
+        lines.push(JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, correlationId: `step_${i % 30 === 7 ? "rare" : "often"}`, data: { stageId: "plan", note: `${n}-${i}-${pads[i % 2]}` } })));
       }
       const file = join(root, "tide", "scenes", "010-shore", "shots", shot, "journal", "events.jsonl");
       await writeFile(file, `${lines.join("\n")}\n`);
@@ -131,7 +134,7 @@ describe("a film over the reader's bound (#228)", () => {
         if (!a.earlier) break;
         cursor = `&before=${encodeURIComponent(a.earlier)}`;
       }
-      expect(seen[0]).toHaveLength(6000);
+      expect(seen[0]).toHaveLength(6 * LINES);
     }
     // The events of one step alone, page after page, are each of them once, whether the lines are kept or not.
     for (const app of apps) {

@@ -62,6 +62,22 @@ describe("workspace file API", () => {
     await fs.writeFile(join(TMP, "acme", "characters", "hero.md"), "# Hero\n");
   });
 
+  it("a change made against a revision, at a path no file can be at, is told as a wrong path and not as a failure", async () => {
+    await fs.symlink("loop.md", join(TMP, "acme", "loop.md"));
+    const expectedRevision = revisionOf("one");
+    const id = "2026-01-01T00-00-00-000Z__0123456789abcdef";
+    const ask = async (method: string, path: string, body?: object) => (await fetch(`${ch()}${path}`, { method, headers: { ...auth(), "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).status;
+    const long = `${"n".repeat(300)}.md`;
+    expect([
+      await ask("PUT", "/files", { path: "loop.md", content: "two", expectedRevision }),
+      await ask("POST", "/revisions/restore", { path: "loop.md", id, expectedRevision }),
+      await ask("POST", "/revisions/restore", { path: long, id, expectedRevision }),
+      await ask("DELETE", `/files?path=${long}&expectedRevision=${expectedRevision}`),
+      // A path that goes through a file.
+      await ask("DELETE", `/files?path=channel.md/x.md&expectedRevision=${expectedRevision}`),
+    ]).toEqual([400, 404, 404, 404, 404]);
+  });
+
   // ── Path safety (unit) ────────────────────────────────────────────────
 
   describe("resolveInside", () => {

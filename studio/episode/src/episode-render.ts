@@ -30,6 +30,7 @@ import {
 } from "./edit-timeline-builder.js";
 import { checkEpisode, compileEpisode, isSpecDriven, libraryKitsOf, sharedRootsOf, type SeriesFinding } from "./series-compile.js";
 import { requireSheetReview } from "./sheet-review.js";
+import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
 import { notWritable } from "./inside.js";
@@ -206,6 +207,7 @@ function refuseReferences(episodeDir: string, timeline: EditTimelineDoc): void {
  * it breaks its series' rules, in which case nothing is written.
  */
 export function writeEditTimeline(episodeDir: string, options: BuildOptions): WrittenTimeline {
+  requireNotSentBack(episodeDir, options.episodeRef);
   const built = produceTimeline(episodeDir, options);
   if (!built.ok) throw new TimelineBuildError(built.problems);
   refuseReferences(episodeDir, built.timeline);
@@ -361,6 +363,7 @@ function applyDecision(episodeDir: string, decision: TimelineDecision): CurrentT
 
 /** The timeline to render, rebuilt and written when its material changed (see decideEditTimeline). */
 export function currentEditTimeline(episodeDir: string, options: BuildOptions): CurrentTimeline {
+  requireNotSentBack(episodeDir, options.episodeRef);
   return applyDecision(episodeDir, decideEditTimeline(episodeDir, options));
 }
 
@@ -383,6 +386,11 @@ export interface EpisodeRenderOptions extends BuildOptions {
    */
   sheetApproval?: "review" | "pipeline-gate";
   onProgress?: (progress: number) => void;
+  /**
+   * The caller asked whether a person sent the spec back (ADR-0107) when the
+   * work this render is part of started: on a rented machine, before it did.
+   */
+  specAsked?: true;
   /**
    * What renders the timeline: renderTimeline on this machine (the default),
    * or another one that gives the same file — an engine over SSH
@@ -440,6 +448,8 @@ export interface EpisodeRender {
 export async function renderEpisode(episodeDir: string, options: EpisodeRenderOptions): Promise<EpisodeRender> {
   const label = options.label ?? "render";
   if (!LABEL.test(label)) throw new Error(`label "${label}" must be lowercase kebab-case`);
+  // Asked as the render starts, and never after: one under way ends (ADR-0107).
+  if (!options.specAsked) requireNotSentBack(episodeDir, options.episodeRef);
   const stored = join(episodeDir, EDIT_TIMELINE_PATH);
   const before = existsSync(stored) ? readFileSync(stored) : null;
   const decision = decideEditTimeline(episodeDir, options);

@@ -195,10 +195,31 @@ export function list(at, done) {
   else call(done);
 }
 
-/** A file read a piece at a time, each piece asked for by itself: a long one is waited for as long as it comes. */
+/** A pipe, a socket or a device was where a file should be: it was not read. */
+export class NotRegularFile extends Error {
+  constructor(at) {
+    super(`Path "${at}" is not a regular file: a FIFO, a socket or a device is not read`);
+    this.name = "NotRegularFile";
+    this.code = "NOT_A_REGULAR_FILE";
+  }
+}
+
+/** Open a file to read it, without waiting: a pipe with nobody at its other end would be waited on for good. What was opened is looked at, and only a file is handed on; a folder too, whose read says what it is. */
+function openToRead(file, _flags, mode, done) {
+  fs.open(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0), mode, (error, fd) => {
+    // A socket, and a device with nothing behind it, are refused by the open itself.
+    if (error) return void done(error.code === "ENXIO" ? new NotRegularFile(file) : error);
+    fs.fstat(fd, (failed, stat) => {
+      if (!failed && (stat.isFile() || stat.isDirectory())) return void done(null, fd);
+      fs.close(fd, () => done(failed ?? new NotRegularFile(file)));
+    });
+  });
+}
+
+/** A file read a piece at a time, each piece asked for by itself: a long one is waited for as long as it comes. What is no regular file is refused (`NotRegularFile`), and not waited on. */
 export function createReadStream(at, options = {}) {
   const one = asking.getStore();
-  if (!one) return fs.createReadStream(at, options);
+  if (!one) return fs.createReadStream(at, { ...options, fs: { open: openToRead, read: fs.read, close: fs.close } });
   // What was opened is closed, whatever ended the reading, once the disk is done with it: it waits for its place.
   let out = null;
   const close = (fd) => ask({ at: Symbol("a file that is closed"), link: () => nameOf(one, at), patient: true }, (done) => fs.close(fd, done), () => undefined);
@@ -214,7 +235,7 @@ export function createReadStream(at, options = {}) {
   return fs.createReadStream(at, {
     ...options,
     fs: {
-      open: (file, flags, mode, done) => through(one, at, asked((answer) => fs.open(file, flags, mode, answer), close), (error, values) => done(error, ...(values ?? []))),
+      open: (file, flags, mode, done) => through(one, at, asked((answer) => openToRead(file, flags, mode, answer), close), (error, values) => done(error, ...(values ?? []))),
       read: (fd, buffer, offset, length, position, done) => through(one, at, asked((answer) => fs.read(fd, buffer, offset, length, position, answer)), (error, values) => done(error, ...(values ?? []))),
       close: (fd, done) => {
         if (out) void out.then(() => close(fd));
