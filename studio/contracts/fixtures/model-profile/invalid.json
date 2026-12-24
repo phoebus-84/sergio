@@ -49,5 +49,10 @@
   {"name": "a pairing with no revision", "definition": "ModelPairing", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
   {"name": "a pairing with a price nobody settled", "definition": "ModelPairing", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/evidence/spend/micros"}]},
   {"name": "an own machine that charges", "definition": "ModelPairing", "base": 1, "code": "false schema", "patch": [{"op": "add", "path": "/evidence/spend/micros", "value": 1}]},
-  {"name": "a request id with a place in it", "definition": "ModelPairing", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/evidence/requestId", "value": "/home/someone/req"}]}
+  {"name": "a request id with a place in it", "definition": "ModelPairing", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/evidence/requestId", "value": "/home/someone/req"}]},
+  {"name": "a metered model that cost only a machine's time", "definition": "ModelPairing", "base": 0, "code": "spend", "patch": [{"op": "replace", "path": "/evidence/spend", "value": {"basis": "own-machine"}}]},
+  {"name": "a model of the operator's machine with a price", "definition": "ModelPairing", "base": 1, "code": "spend", "patch": [{"op": "replace", "path": "/evidence/spend", "value": {"basis": "provider", "currency": "USD", "micros": 1}}]},
+  {"name": "a shipped pairing with a request's id as it is", "definition": "ShippedPairing", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/evidence/requestId", "value": "a-name"}]},
+  {"name": "a shipped pairing with a name for a digest", "definition": "ShippedPairing", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/evidence/requestDigest", "value": "a-name"}]},
+  {"name": "a shipped list with one that is not of a shipped one's shape", "definition": "ModelPairings", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/pairings/0/evidence/requestId", "value": "a-name"}]}
 ]

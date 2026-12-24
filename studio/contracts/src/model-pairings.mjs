@@ -54,7 +54,26 @@ function readOne(file, id) {
   return pairingId(pairing) === id ? { pairing } : { problem: "its name is not the one of what it proves" };
 }
 
-/** The library's own pairings, by id; `problems`, the files that are none and why. A `.pairings` that is a link is not followed. */
+/**
+ * The library's own pairing of one model in one stage, `null` when it has
+ * none, or the `problem` of the file that should be it. It opens that file
+ * alone, by its name, so it costs the same however many a library holds.
+ */
+export function readLibraryPairing(libraryRoot, proves) {
+  const id = pairingId(proves);
+  const file = `${PAIRINGS_DIR}/${id}.json`;
+  let folder;
+  try {
+    folder = engineFolderSync(libraryRoot, PAIRINGS_DIR);
+  } catch (error) {
+    return { file: PAIRINGS_DIR, problem: error.code === "ENGINE_FOLDER" ? "it is a link, or no folder, and is not followed" : "it cannot be read" };
+  }
+  if (folder === null || !lstatSync(path.join(folder, `${id}.json`), { throwIfNoEntry: false })) return null;
+  const { pairing, problem } = readOne(path.join(folder, `${id}.json`), id);
+  return pairing ? { pairing } : { file, problem };
+}
+
+/** Every pairing of the library's own, by id, for who lists them; `problems`, the files that are none and why. A `.pairings` that is a link is not followed. */
 export function readLibraryPairings(libraryRoot) {
   const problems = [];
   const pairings = [];
@@ -75,6 +94,11 @@ export function readLibraryPairings(libraryRoot) {
   return { pairings, problems };
 }
 
+/** A library's pairing as it may be shipped: the provider's id of the request, a text that may be anybody's word, by its digest. */
+export function asShipped({ evidence: { requestId, ...evidence }, ...pairing }) {
+  return { ...pairing, evidence: { ...evidence, ...(requestId === undefined ? {} : { requestDigest: createHash("sha256").update(requestId).digest("hex") }) } };
+}
+
 let written = 0;
 
 /**
@@ -88,7 +112,8 @@ export function keepPairing(libraryRoot, pairing) {
   const id = pairingId(pairing);
   const folder = makeEngineFolderSync(libraryRoot, PAIRINGS_DIR);
   const file = path.join(folder, `${id}.json`);
-  if (readOne(file, id).pairing) return { id, made: false };
+  const kept = readOne(file, id).pairing;
+  if (kept) return { id, made: false, approvedAt: kept.evidence.approvedAt };
   // Whole under a name nobody reads, then given its own: a rename takes the place of a link, and never writes through it.
   const temporary = path.join(folder, `.${id}.${process.pid}.${written++}.tmp`);
   try {
@@ -98,7 +123,13 @@ export function keepPairing(libraryRoot, pairing) {
     rmSync(temporary, { force: true });
     throw error;
   }
-  return { id, made: true };
+  return { id, made: true, approvedAt: pairing.evidence.approvedAt };
+}
+
+/** Take back a pairing just kept, whose making could not be said in the journal. */
+export function dropPairing(libraryRoot, id) {
+  const folder = engineFolderSync(libraryRoot, PAIRINGS_DIR);
+  if (folder !== null) rmSync(path.join(folder, `${id}.json`), { force: true });
 }
 
 /**
@@ -121,6 +152,17 @@ export function standingOf({ role, model, revision, stages, shipped, library }) 
  * Whether what `heldBack` says is refused. Not yet: with no pairing made, it
  * would stop every kind of work with no default. When it is turned on is the
  * owner's decision (ADR-0102, Left open); this is the line that does it.
+ *
+ * To be decided before it is, as each is refused to an agent the day it is:
+ * - every model of the kinds of work that have no default and that a stage
+ *   asks: still-from-references, clip-from-prompt, clip-from-first-frame,
+ *   clip-between-frames, music-from-words;
+ * - the role's default when the call names it, which is then a call's choice;
+ * - the model a channel's or a series' file says, or a pipeline: nobody knows
+ *   whose choice it is;
+ * - what a call names and no pairing can ever prove: a model no profile
+ *   declares, the voice worker, a run on a rented machine;
+ * - what such a call would cost: pva_estimate_cost chooses as the tool does.
  */
 export const PAIRINGS_DECIDE = false;
 

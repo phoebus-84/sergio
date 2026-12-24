@@ -272,7 +272,9 @@ pins (`source-answers.schema.json`), and an episode's footage (`footage-answers.
 - what is said of a film's clip is held to its fields: another is `400`.
 
 **0.28.0** (ADR-0102) has the proven pairing (`ModelPairing` in `model-profile.schema.json`)
-and what reads, keeps and judges it (`src/model-pairings.mjs`). **What breaks for a client**,
+and what reads, keeps and judges it (`src/model-pairings.mjs`); `ShippedPairing` is the one
+Sergio may ship, with a request's id as a digest alone. What a pipeline and a stage are called
+has one definition each, `PipelineId` and `StageId` of `pipeline-manifest.schema.json`. **What breaks for a client**,
 the schemas being closed:
 
 - a journal has a new kind of line, `pairing-made`, which an earlier reader counts as malformed;

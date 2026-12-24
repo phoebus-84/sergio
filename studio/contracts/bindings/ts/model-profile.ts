@@ -4,6 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { PipelineId, StageId } from "./pipeline-manifest.js";
 import type { Capability } from "./vocabulary.js";
 
 export type ModelProvider = "fal" | "comfyui" | "codex" | "local" | "elevenlabs" | "atlas";
@@ -267,9 +268,9 @@ export interface ModelQuery {
   /** With series: the episode, or the film's shot. _ for the scene, or the film, itself. */
   episode?: string;
   /** With stage and role: the pipeline whose stage is asked about. Read as the unit named reads it; with none, the studio's and the library's. */
-  pipeline?: string;
+  pipeline?: PipelineId;
   /** With pipeline and role: the stage in which each model is proven, or on trial. */
-  stage?: string;
+  stage?: StageId;
 }
 
 export type Place = "cloud" | "this-machine" | "own-server" | "rented";
@@ -420,17 +421,49 @@ export interface ModelPairing {
   apiVersion: "studio.video/v1alpha1";
   kind: "ModelPairing";
   /** The pipeline the stage is declared in: one that inherits the stage unchanged shares it. */
-  pipeline: string;
-  stage: string;
+  pipeline: PipelineId;
+  /** As its pipeline calls it. */
+  stage: StageId;
   /** The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again. */
   stagePlan: Digest;
   role: RoleId;
   /** The profile's id. */
   model: string;
   revision: ModelRevision;
+  /** The run. */
   evidence: PairingEvidence;
 }
 
 export interface ModelPairings {
-  pairings: ModelPairing[];
+  pairings: ShippedPairing[];
+}
+
+export interface ShippedPairing {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "ModelPairing";
+  /** The pipeline the stage is declared in: one that inherits the stage unchanged shares it. */
+  pipeline: PipelineId;
+  /** As its pipeline calls it. */
+  stage: StageId;
+  /** The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again. */
+  stagePlan: Digest;
+  role: RoleId;
+  /** The profile's id. */
+  model: string;
+  revision: ModelRevision;
+  evidence: ShippedEvidence;
+}
+
+export interface ShippedEvidence {
+  ranAt: string;
+  approvedAt: string;
+  /** The kind of actor. An agent's approval proves nothing. */
+  approvedBy: "human";
+  /** The SHA-256 of the provider's id of the request; absent when it gave none. */
+  requestDigest?: Digest;
+  spend: PairingSpend;
+  /** The files it was given, as its record has them. */
+  inputs: Digest[];
+  /** What it made and the person approved. */
+  outputs: Digest[];
 }

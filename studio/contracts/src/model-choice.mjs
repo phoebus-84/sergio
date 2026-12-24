@@ -37,7 +37,10 @@ export const WORKERS = Object.freeze([
 
 const PLACE = { fal: "cloud", codex: "cloud", elevenlabs: "cloud", atlas: "cloud", comfyui: "own-server", local: "this-machine" };
 const MODEL_ID = new RegExp(`^(${Object.keys(PLACE).join("|")}):\\S+$`);
-const providerOf = (id) => id.slice(0, id.indexOf(":"));
+/** Who runs a model, by its id. */
+export const providerOf = (id) => id.slice(0, id.indexOf(":"));
+/** Where a provider's models run, when nothing says it nearer: `cloud` is where they are charged for. */
+export const placeOf = (id) => PLACE[providerOf(id)];
 
 /** The ids of what would do a kind of work, but for one: `runs` and `here` as chooseModel's. */
 export function wouldDo({ role, models, runs = () => null, here = () => null, but }) {
