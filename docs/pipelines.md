@@ -145,7 +145,7 @@ pipeline's.
 | `render` → `output.mp4` | adapter `series-render` (`video.compose`, Remotion); refuses a missing or stale sheet. The person's approval of the `sheet` stage at its gate is the sheet's review here; outside the pipeline a render needs `vpr sheet approve` (avg-3th.2) | human |
 
 A `spec` a person sent back holds `timeline` and every stage after it, and the
-tools that do the same work, until the spec is decided on again
+tools that do the same work, until a person approves it
 ([ADR-0107](adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)).
 
 A series extends it and replaces stages by id (ADR-0001). The example

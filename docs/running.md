@@ -1626,9 +1626,11 @@ from those files (`"source": "files"`):
 ([ADR-0107](adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)): `pva_build_timeline`,
 `pva_layout_sheet`, `pva_compose_video` and `pva_compose_videos` are refused
 `spec-sent-back`, and so are the stages from `timeline` on, for the agent and
-for a person, until the spec is decided on again (`vpr approve … spec`, or the
-application). Mending the spec, or asking for its review, does not free them;
-what was built before stays. The status says it in the `spec` stage's `hold`.
+for a person, until a person approves it (`vpr approve … spec`, or the
+application). Mending the spec, asking for its review, naming another pipeline
+or renaming the episode does not free them; what was built before stays. The
+status says it as `hold`. An episode sent back before the update that brought
+this, and not approved since, is held from the update on.
 
 A changed file makes its stage stale by itself. Each stage's `stateReason`
 says what is missing and which tool makes it. The stage panel offers no run,

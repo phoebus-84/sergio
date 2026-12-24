@@ -21,54 +21,63 @@ completed, was not.
 
 ## Decision
 
-**A spec sent back holds the building of its episode until a person decides on it again.** The
-decision is the library's owner's.
+**A rejection of the spec signed by a person holds the building of its episode until an approval
+signed by a person, later than it. Nothing else ends it.** That a spec sent back holds is the
+decision of the library's owner.
 
-- **What holds is the last decision, when it is that the spec goes back.** Two things change where
-  the review stands and decide nothing, so neither ends it: an edit of the spec (the status says
-  `changed`), and a request for its review (the status says `requested`). Otherwise the agent would
-  free the build by asking, and a person by beginning to mend the text. The status shows both beside the
-  hold, as ADR-0099 has them. A new attempt of the stage is no decision either, and one on an attempt
-  before the one sent back is refused or passed over. Sent back twice, the newest note is the one
-  said. An approval frees at once; the hold's `message` says that it alone does.
-- **One function says it**, `specHold` (`studio/runtime/src/execution/spec-hold.ts`). The status
-  puts its answer on the `spec` stage, the execution service refuses a claim or a run by it, and the
-  tools ask it when their work starts. The gateway hosts those tools unchanged, so a person's run and
-  the agent's call are one path. Which decision stands is `standingDecision` (contracts), of the
-  journal's lines alone.
-- **It reads the same with the operator's key and without.** The tools hold no key, wherever they
-  run. A signature is asked to be there and is not verified by it, so that the status, which has the
-  key, cannot say one thing and a tool do another. An earlier approval put again after the rejection,
-  one signed for another episode, an unsigned one and the agent's own are no decision. A line forged
-  with an invented signature is not told from a real one here, as it is not by the render's reading of
-  the sheet's approval (avg-qr4.8); the claims still verify the direct dependencies' approvals.
-- **It follows the unit's pipeline.** Where the pipeline has no `spec` stage, or asks no review of
-  it, nothing is held: nobody could decide again. Where the pipeline cannot be read, what was sent
-  back stays held. A damaged line of the journal does not free it.
-- **The refusal has a code of its own, `spec-sent-back`**, and says what is held, why and what frees
-  it: `SpecHold` in `production-answers.schema.json`. It is the `details` of a tool's refusal, the
-  `hold` of the status' `spec` stage, and, by its code, a stage outcome's `reasonCode`.
+- **What does not end it**: an edit of the spec, a request for its review, a new attempt of the
+  stage, the agent's approval, what the unit's pipeline asks of a spec today, another name for the
+  episode's folder, and a line of the journal moved or put again. The status shows the edit and the
+  request beside the hold, as ADR-0099 has them. Sent back twice, the newest note is the one said.
+- **A person can always end it.** The approve and reject routes, and `vpr`, take a person's decision
+  on a spec sent back whatever the pipeline has become: one that asks no review of it, that has no
+  such stage, or that cannot be read. The decision is then on the files the rejection was made on, as
+  they are now. While the hold stands the review is a person's: the agent's approval is recorded as a
+  request, as on a human gate.
+- **It is a person's rejection.** The agent's own, on a stage whose review it may give, holds nothing
+  by this: the gate makes of it what it did.
+- **Told by when each was signed.** `at` is among what is signed, so the place of a line says
+  nothing. A decision made on a clock put back since is dated just after the rejection it answers. An
+  approval is of the attempt that stands when it is given: the route refuses one that names another
+  (`409`, ADR-0069).
+- **An approval is for the episode it names, a rejection for the journal it is in.** An episode
+  renamed is the one that was sent back. One that was sent back, approved and then renamed is held
+  under its new name too, until a person approves it there: its approval is of another name, as
+  every gate reads it.
+- **One rule**, `personsRejection` (`studio/contracts/src/spec-hold.mjs`). The functions that build
+  ask it before they write (`writeEditTimeline`, `currentEditTimeline`, `makeLayoutSheet` and
+  `renderEpisode` of `@studio/episode`), so every tool, stage and adapter that builds goes through
+  it, whatever its name. `specHold` (`studio/runtime/src/execution/spec-hold.ts`) says what it holds,
+  for the status, the claims and the tools' answers. The gateway hosts the agent's tools unchanged: a
+  person's run and the agent's call are one path.
+- **Where the operator's key is held, an approval that does not verify frees nothing**: the status
+  and the claims, in the gateway and in `vpr`. The tools hold no key, in the agent's process or in the
+  gateway's, and ask that a signature is there.
+- **The refusal has a code of its own, `spec-sent-back`**, and says what is held, why, since when and
+  how a person frees it: `SpecHold` in `production-answers.schema.json`, with the `reviewOf` that an
+  approval sends. It is the `details` of a tool's refusal, the `hold` of the status and of its `spec`
+  stage, and, by its code, a stage outcome's `reasonCode`.
 - **A run under way ends.** It is asked when the work starts and never after. A call that waits its
   turn behind another has not started: it is asked when its turn comes. Of a render on a rented
   machine it is asked before a machine starts, and not again on it; a batch of which one is sent back
-  while it waits its turn is refused whole, since nothing has started, and is asked again without it. A stage claimed before is
-  completed as it would have been. The next one is refused.
+  while it waits its turn is refused whole, since nothing has started, and is asked again without it.
+  A stage claimed before is completed as it would have been. The next one is refused.
 - **What was built stays.** Nothing is deleted, and nothing is marked stale.
 
 ### What builds from the spec
 
-Held, by the tool that does it:
+Held, by the functions every build goes through, and so by the tools that call them:
 
-| Tool | Where it asks |
+| Tool | Where it is refused |
 |---|---|
-| `pva_build_timeline` | `studio/agent/src/capability-tools.ts:1997` |
-| `pva_layout_sheet` | `studio/agent/src/capability-tools.ts:2284` |
-| `pva_compose_video`, here, on another machine or on a rented one, its estimate too | `studio/agent/src/capability-tools.ts:2051`, and in its turn `:2132` and `:2160` |
+| `pva_build_timeline` | `studio/episode/src/episode-render.ts:210` |
+| `pva_layout_sheet` | `studio/episode/src/layout-sheet.ts:105` |
+| `pva_compose_video`, here, on another machine or on a rented one, its estimate too | before a machine is asked, `studio/agent/src/capability-tools.ts:2049`; as the render starts, `studio/episode/src/episode-render.ts:452`; before a rented machine starts, `capability-tools.ts:2130` |
 | `pva_compose_videos`, each episode by itself: the others render | `studio/agent/src/rented-render.ts:516`, and in its turn `studio/agent/src/rented-render-tools.ts:103` |
 
 Held, by the stage: `timeline` and every stage that depends on it, directly or not (`check`, `sheet`
 and `render` of `series-production`, and what a series adds after them), at
-`studio/runtime/src/execution/service.ts:956`. Every way to start one goes through there:
+`studio/runtime/src/execution/service.ts:960`. Every way to start one goes through there:
 
 | Route or command | Where |
 |---|---|
@@ -83,15 +92,15 @@ Not held:
 | What | Where | Why |
 |---|---|---|
 | `pva_init_spec`, `pva_upgrade_spec`, and a write of the spec by either's hand | `studio/agent/src/capability-tools.ts:1883`, `:1917`; `studio/gateway/src/routes/workspace-files.ts:657` | they mend the spec |
-| Pictures, takes and their timing, pins, footage; the `pictures` and `takes` stages keep the refusal they had (`review`) | `capability-tools.ts:1083`, `:2400`, `:2518`; `studio/gateway/src/routes/sources.ts` | what a person mends with, and none is made of the spec's text by itself |
-| `pva_check_episode` | `capability-tools.ts:2223` | reads, and writes nothing. It is how a spec is mended: it says whether the rewritten text loads, compiles and keeps the series' rules, before a person is asked to read it. The stage `check` does the same reading and is held, because it does more: it writes `series-check.json`, which a person reviews and which the sheet and the render stages go by, so it would put the refused text one step on |
-| `pva_record_sheet_reading`, and the sheet's review by a person | `capability-tools.ts:2316`; `studio/gateway/src/routes/series-episode.ts:217` | a decision on a sheet that is there; the render is held whatever it says |
+| Pictures, takes and their timing, pins, footage; the `pictures` and `takes` stages keep the refusal they had (`review`) | `capability-tools.ts:1083`, `:2394`, `:2512`; `studio/gateway/src/routes/sources.ts` | what a person mends with, and none is made of the spec's text by itself |
+| `pva_check_episode` | `capability-tools.ts:2220` | reads, and writes nothing. It is how a spec is mended: it says whether the rewritten text loads, compiles and keeps the series' rules, before a person is asked to read it. The stage `check` does the same reading and is held, because it does more: it writes `series-check.json`, which a person reviews and which the sheet and the render stages go by, so it would put the refused text one step on |
+| `pva_record_sheet_reading`, and the sheet's review by a person | `capability-tools.ts:2310`; `studio/gateway/src/routes/series-episode.ts:217` | a decision on a sheet that is there; the render is held whatever it says |
 | `pva_propose_reference` | `capability-tools.ts:1948` | copies what was rendered for a person to sign, and makes nothing of the episode |
-| `pva_compare_versions`, `pva_extend_episode`, `pva_compose_multitrack_video` | `capability-tools.ts:2347`, `:1829`; `studio/agent/src/long-extend-tools.ts:205` | work on videos and sounds that are there, and read no spec |
+| `pva_compare_versions`, `pva_extend_episode`, `pva_compose_multitrack_video` | `capability-tools.ts:2341`, `:1829`; `studio/agent/src/long-extend-tools.ts:205` | work on videos and sounds that are there, and read no spec |
 | Completing a stage claimed before; choosing among takes kept | `studio/gateway/src/routes/production.ts:399`, `:861` | a run under way ends; nothing is built |
 
-A test reads the sources of the agent's tools: one that calls what builds a timeline, a sheet or a
-render and is not in the list, or does not ask, fails it.
+A test holds that nothing in `studio/` or `integrations/` calls the renderer of a timeline or of its
+sheet but those functions, and another that each of them refuses.
 
 ### What does not change
 
@@ -112,17 +121,29 @@ render and is not in the list, or does not ask, fails it.
 
 - `StageReasonCode` has `spec-sent-back`: a claim or a run of a held stage, asked by whoever, is
   `blocked` by it, where `timeline` was by `review` and the later ones were not refused.
-- The `spec` stage of a status may have `hold`. While it does, a client offers no build and shows
-  `hold.message`; `hold.stages` and `hold.tools` say what is held.
+- A status may have `hold`, and its `spec` stage the same. While it does, a client offers no build
+  and shows `hold.message`; `hold.stages` and `hold.tools` say what is held.
 - A tool run a person starts ends `failed`, with `result.details.code` `spec-sent-back` and the whole
-  `SpecHold` there. The request that starts it is taken (`202`) as before: the refusal is the tool's.
+  `SpecHold` there, its `reviewOf` included, for the approval to send. The request that starts it is taken (`202`) as before: the refusal is the tool's.
 - Contracts 0.33.0. The schemas are closed: a validator of an earlier version refuses a status with
   a `hold` and an outcome with the new code.
 
 ## Consequences
 
-- An episode whose spec was sent back before this change, and was never decided on again, is held
-  when the engine is updated. Approving its spec frees it.
-- The agent cannot free itself. It mends the spec, asks for the review and waits.
-- A series that replaces the `timeline` stage by one of another id has its tools held, and none of
-  its stages by this rule.
+- An episode whose spec was sent back before this change, and never approved since, is held from the
+  update on. Approving its spec frees it.
+- The agent cannot free itself through the studio. It mends the spec, asks for the review and waits.
+- A series that replaces the `timeline` stage by one of another id has no stage refused at its claim
+  by this rule. One that builds fails as it starts, by the same code, in its attempt.
+- After the operator's key is replaced, an episode approved with the old one after it was sent back
+  reads as held in the status and the claims, as its approval reads as invalid: a person approves it
+  again.
+
+## Left open
+
+- **A line written by hand.** A program with the user's own rights, the agent's shell among them, can
+  write in the journal or take it away. Where no key is held, in the tools, an approval invented there
+  is not told from a real one; the status and the claims tell it. That is the isolation of avg-qr4.8,
+  as for every receipt.
+- **A copy is another episode.** One made anew with the text of a spec sent back has a journal of its
+  own, where nobody sent anything back.

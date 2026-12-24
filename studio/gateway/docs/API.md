@@ -1190,10 +1190,15 @@ that does not load, is `blocked` with the reason.
 
 **A spec sent back holds the building of its episode**
 ([ADR-0107](../../../docs/adr/0107-a-spec-sent-back-holds-the-building-of-its-episode.md)) until a
-person decides on it again: an edit of the spec, or a request for its review, does not free it. While
-it holds, the `spec` stage of the status has `hold` (`SpecHold` of the contracts): `code`
-`spec-sent-back`, `unit`, `stage`, `at`, `note?`, the `stages` and the `tools` held, and `message`, a
+person approves it: an edit of the spec, a request for its review, the agent's approval, another
+pipeline or another name for the episode does not free it. While it holds, the status' `data` and its
+`spec` stage have `hold` (`SpecHold` of the contracts): `code` `spec-sent-back`, `unit`, `stage`,
+`origin` (`human`), `at`, `note?`, `reviewOf?`, the `stages` and the `tools` held, and `message`, a
 sentence to show. A client offers no build then, and says why.
+
+- `POST …/stages/spec/approve`, with the operator's key and the hold's `reviewOf`, frees it. It is taken
+  whatever the unit's pipeline is by then, also where it has no such stage, asks no review of it, or
+  cannot be read. With the gateway's token it is recorded as a request.
 
 - A claim or a run of a held stage (`timeline` and what depends on it) is `blocked`, `reasonCode:
   "spec-sent-back"`, whoever asks.
