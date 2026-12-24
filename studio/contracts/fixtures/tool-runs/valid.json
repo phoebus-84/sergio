@@ -125,7 +125,8 @@
       "settled": {
         "currency": "USD",
         "micros": 25000
-      }
+      },
+      "waitsFor": "cost-approval"
     },
     {
       "id": "run_01KCAW2Q000000000000000001",

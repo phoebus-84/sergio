@@ -81,7 +81,9 @@ const sizeOf = (value) => Buffer.byteLength(JSON.stringify(value) ?? "");
  * A run's parameters as a line keeps them: whole, but for the texts that are
  * too long, or that together are, the longest first. Each of those is taken
  * out, and said in `left` by its place, its bytes and their SHA-256. When
- * what is left is still too much, it is left out whole (`$`).
+ * what is left is still too much, it is left out whole (`$`). `texts` is what
+ * was taken out, by its place, for the caller to keep (run-texts.mjs); all of
+ * the parameters, as JSON, at `$`.
  */
 export function boundedParams(params) {
   let size = sizeOf(params);
@@ -98,7 +100,7 @@ export function boundedParams(params) {
     out.set(one.at, one);
     size -= sizeOf(one.value);
   }
-  if (out.size === 0 && size <= MAX_LINE_PARAMS) return { params, left: [] };
+  if (out.size === 0 && size <= MAX_LINE_PARAMS) return { params, left: [], texts: new Map() };
   const said = (at, text) => ({ at, bytes: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex") });
   const without = (value, at) => {
     if (Array.isArray(value)) return value.map((item, i) => (out.has(`${at}[${i}]`) ? null : without(item, `${at}[${i}]`)));
@@ -107,8 +109,11 @@ export function boundedParams(params) {
   };
   const kept = without(params, "$");
   const left = [...out.values()].map(({ at, value }) => said(at, value)).sort((a, b) => (a.at < b.at ? -1 : 1));
-  if (left.length <= 100 && sizeOf(kept) + sizeOf(left) <= 2 * MAX_LINE_PARAMS) return { params: kept, left };
-  return { params: {}, left: [said("$", JSON.stringify(params))] };
+  if (left.length <= 100 && sizeOf(kept) + sizeOf(left) <= 2 * MAX_LINE_PARAMS) {
+    return { params: kept, left, texts: new Map(left.map(({ at }) => [at, out.get(at).value])) };
+  }
+  const whole = JSON.stringify(params);
+  return { params: {}, left: [said("$", whole)], texts: new Map([["$", whole]]) };
 }
 
 /**

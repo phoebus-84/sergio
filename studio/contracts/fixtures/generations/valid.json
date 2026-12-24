@@ -4,6 +4,65 @@
       "unit": "kitchen/basics/one",
       "generations": [
         {
+          "run": "run_01K0000000000000000000000C",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": "pva_generate_image",
+          "by": "human",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": "2026-01-02T03:04:15.000Z",
+          "state": "failed",
+          "error": "Its cost is to be approved first",
+          "prompt": {
+            "text": "a lamp in the fog",
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "textRevision": "0123456789abcdef",
+            "textLeftOut": false,
+            "textBytes": 17,
+            "keptId": null,
+            "available": true
+          },
+          "params": {
+            "sceneId": "s1",
+            "prompt": "a lamp in the fog"
+          },
+          "seed": 7,
+          "references": [
+            {
+              "path": "assets/images/lamp.png",
+              "sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          ],
+          "binding": {
+            "role": "still-from-prompt",
+            "rule": "default",
+            "provider": "fal",
+            "declared": true
+          },
+          "reserved": null,
+          "settled": null,
+          "spendOf": null,
+          "results": [],
+          "paramsLeftOut": [
+            {
+              "at": "$.instruct",
+              "bytes": 20480,
+              "path": "prompts/assets/images/s1.instruct.txt",
+              "keptId": null,
+              "available": true
+            },
+            {
+              "at": "$.notes",
+              "bytes": 20480,
+              "path": null,
+              "keptId": null,
+              "available": false
+            }
+          ],
+          "waitsFor": "cost-approval"
+        },
+        {
           "run": "run_01K0000000000000000000000B",
           "asset": "assets/images/s1",
           "kind": "image",

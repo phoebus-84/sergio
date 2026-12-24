@@ -146,6 +146,7 @@ export interface ToolRunData {
   /** The parameters as they were sent: the prompt a person typed. A text too long for a line is not there, and `left` says it. */
   params: Record<string, unknown>;
   left?: LeftOut;
+  waitsFor?: WaitsFor;
   /** When it started, as its `tool-run-started` line says; absent when it left none (a tool that generates no asset, and a run made before there were any). */
   startedAt?: string;
   /** When it was asked to stop, whatever came of it; absent when it was not. */
@@ -174,11 +175,15 @@ export interface ToolRunStartedData {
   assets?: RunAsset[];
 }
 
+export type WaitsFor = "cost-approval";
+
 export type LeftOut = {
     /** Where it was: `$.images[0].prompt`; `$` for all of them. */
     at: string;
     bytes: number;
     sha256: string;
+    /** The file that has it, at the revision that is the first 16 digits of `sha256`: the asset's prompt when it is that, else beside it (`prompts/<asset>.<parameter>.txt`), or the run's own when it makes no asset by name (`prompts/runs/<run>.<parameter>.txt`); all of them, for `$`, in one `.params.json`. Absent when it could not be kept. */
+    path?: string;
   }[];
 
 export type AssetKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "unknown";

@@ -248,6 +248,7 @@
         "correlationId": { "type": "string", "minLength": 1, "description": "The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only." },
         "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed. A text too long for a line is not there, and `left` says it." },
         "left": { "$ref": "#/$defs/LeftOut" },
+        "waitsFor": { "$ref": "#/$defs/WaitsFor" },
         "startedAt": { "type": "string", "format": "date-time", "description": "When it started, as its `tool-run-started` line says; absent when it left none (a tool that generates no asset, and a run made before there were any)." },
         "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
         "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." },
@@ -274,10 +275,15 @@
         "assets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RunAsset" }, "description": "The assets it is asked to make, as far as the parameters say them. Absent when they say none yet (a workflow's folder)." }
       }
     },
+    "WaitsFor": {
+      "type": "string",
+      "enum": ["cost-approval"],
+      "description": "The run made nothing, because it waits for a person: `cost-approval`, to approve what a rented machine may cost (ADR-0060). Asked again with the approval, it is another run. The same field, with the same value, is on the gateway's `ToolRun`, on the run's line and on its entry in the listing of generations, whatever the state of each says (ADR-0105). Absent from any other run."
+    },
     "LeftOut": {
       "type": "array",
       "minItems": 1,
-      "description": "What of the parameters is too long for a line: a text over 16 KiB, or the longest ones when together they are over 64 KiB. A prompt's own is whole in its file (`assets[].prompt`). Absent when nothing was left out.",
+      "description": "What of the parameters is too long for a line: a text over 16 KiB, or the longest ones when together they are over 64 KiB. Each is whole in the file of the unit that `path` names. Absent when nothing was left out.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -285,7 +291,8 @@
         "properties": {
           "at": { "type": "string", "pattern": "^\\$", "description": "Where it was: `$.images[0].prompt`; `$` for all of them." },
           "bytes": { "type": "integer", "minimum": 0 },
-          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "path": { "type": "string", "minLength": 1, "description": "The file that has it, at the revision that is the first 16 digits of `sha256`: the asset's prompt when it is that, else beside it (`prompts/<asset>.<parameter>.txt`), or the run's own when it makes no asset by name (`prompts/runs/<run>.<parameter>.txt`); all of them, for `$`, in one `.params.json`. Absent when it could not be kept." }
         }
       }
     },

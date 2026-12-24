@@ -64,6 +64,8 @@ test("a run's line says the assets it was asked for and the prompt each was made
   assert.equal(isJournalEvent(line({})), true);
   assert.equal(isJournalEvent(line({ assets: [{ asset: "assets/images/s1", prompt }, { asset: "assets/sounds/surf" }] })), true);
   assert.equal(isJournalEvent(line({ assets: [{ asset: "assets/images/s1", prompt: { path: prompt.path } }] })), false);
+  assert.equal(isJournalEvent(line({ outcome: "failed", error: "x", waitsFor: "cost-approval" })), true);
+  assert.equal(isJournalEvent(line({ outcome: "failed", error: "x", waitsFor: "an answer" })), false);
 });
 
 test("a name is held while its work goes on, and a kept content is found by its revision", async (t) => {
@@ -94,11 +96,12 @@ test("a name a tool takes is letters, digits, _ and -, up to its length", () => 
 
 test("a line keeps parameters whole, but for the texts that are too long, which it says by place, length and hash", () => {
   const small = { sceneId: "s1", prompt: "a lamp" };
-  assert.deepEqual(boundedParams(small), { params: small, left: [] });
+  assert.deepEqual(boundedParams(small), { params: small, left: [], texts: new Map() });
   const long = "x".repeat(MAX_LINE_TEXT + 1);
-  const { params, left } = boundedParams({ images: [{ sceneId: "s1", prompt: long }, { sceneId: "s2", prompt: "a" }], list: [long, "b"] });
+  const { params, left, texts } = boundedParams({ images: [{ sceneId: "s1", prompt: long }, { sceneId: "s2", prompt: "a" }], list: [long, "b"] });
   assert.deepEqual(params, { images: [{ sceneId: "s1" }, { sceneId: "s2", prompt: "a" }], list: [null, "b"] });
   assert.deepEqual(left.map(({ at, bytes }) => [at, bytes]), [["$.images[0].prompt", long.length], ["$.list[0]", long.length]]);
+  assert.deepEqual([...texts], [["$.images[0].prompt", long], ["$.list[0]", long]]);
   assert.match(left[0].sha256, /^[0-9a-f]{64}$/);
   // Many that each fit, and together do not: the longest go until the rest fits.
   const many = boundedParams({ images: Array.from({ length: 20 }, (_, i) => ({ prompt: "y".repeat(10_000 + i) })) });

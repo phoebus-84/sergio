@@ -4,7 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
-import type { Origin, AssetKind } from "./journal-event.js";
+import type { Origin, WaitsFor, AssetKind } from "./journal-event.js";
 import type { ToolName } from "./tool-runs.js";
 import type { Money } from "./identity.js";
 import type { UnitKey } from "./agent-session.js";
@@ -103,8 +103,9 @@ export interface Generation {
   spendOf: "asset" | "run" | null;
   /** What it made for the asset, in the order it was put there. Empty for one that made nothing. */
   results: GenerationResult[];
-  /** What of `params` was too long to keep and is not there, by its place (`$.prompt`); empty when they are whole. */
-  paramsLeftOut: string[];
+  /** What of `params` is too long to be here; empty when they are whole. Of a run of several assets, this one's and what the call says for all. */
+  paramsLeftOut: ParamLeftOut[];
+  waitsFor?: WaitsFor;
 }
 
 export interface PromptFile {
@@ -168,3 +169,14 @@ export type GenerationsErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_U
 export type GenerationsRefusal = GatewayError & {
   error?: GenerationsErrorCode;
 };
+
+export interface ParamLeftOut {
+  /** Its place in the parameters of the whole call: `$.instruct`, `$.images[1].prompt`; `$` for all of them, as JSON. */
+  at: string;
+  bytes: number;
+  /** The file of the unit that has it. Null when none does: an older run's is whole in its line of the journal, and one that could not be kept is nowhere. */
+  path: string | null;
+  keptId: string | null;
+  /** Whether that version can be read, from the file or from what is kept. */
+  available: boolean;
+}

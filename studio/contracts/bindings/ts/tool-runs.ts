@@ -5,7 +5,7 @@
  */
 
 import type { UnitKey } from "./agent-session.js";
-import type { Origin } from "./journal-event.js";
+import type { Origin, WaitsFor } from "./journal-event.js";
 import type { Money } from "./identity.js";
 import type { GatewayError } from "./gateway-error.js";
 
@@ -89,6 +89,7 @@ export interface ToolRun {
   reserved?: Money | null;
   /** What it cost, as the ledger closed it, once it ended: null while it runs, when it has nothing on the ledger, and when something put aside is still open. Absent from an engine that does not say it. */
   settled?: Money | null;
+  waitsFor?: WaitsFor;
 }
 
 export type ToolRunAnswer = ToolRun;

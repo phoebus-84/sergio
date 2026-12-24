@@ -448,10 +448,12 @@
         "paramsLeftOut": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/$defs/ParamLeftOut"
           },
-          "description": "What of `params` was too long to keep and is not there, by its place (`$.prompt`); empty when they are whole."
+          "description": "What of `params` is too long to be here; empty when they are whole. Of a run of several assets, this one's and what the call says for all."
+        },
+        "waitsFor": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/WaitsFor"
         }
       }
     },
@@ -684,6 +686,56 @@
       "properties": {
         "error": {
           "$ref": "#/$defs/GenerationsErrorCode"
+        }
+      }
+    },
+    "ParamLeftOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "bytes",
+        "path",
+        "keptId",
+        "available"
+      ],
+      "description": "A text of the parameters that is not in the answer, and where to read it: at `path`, in the file when `keptId` is null, else as `GET {unit}/revisions?path=&id=<keptId>`.",
+      "properties": {
+        "at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its place in the parameters of the whole call: `$.instruct`, `$.images[1].prompt`; `$` for all of them, as JSON."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file of the unit that has it. Null when none does: an older run's is whole in its line of the journal, and one that could not be kept is nowhere."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether that version can be read, from the file or from what is kept."
         }
       }
     }

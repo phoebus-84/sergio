@@ -329,6 +329,9 @@
             }
           ],
           "description": "What it cost, as the ledger closed it, once it ended: null while it runs, when it has nothing on the ledger, and when something put aside is still open. Absent from an engine that does not say it."
+        },
+        "waitsFor": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/WaitsFor"
         }
       }
     },

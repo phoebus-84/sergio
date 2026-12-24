@@ -285,6 +285,12 @@ the schemas being closed:
 - the outcome of a person's approval may have `pairings`: what it proved, and what it did not;
 - a refusal's code may be `on-trial`, and a file that is refused of the record `pairings`.
 
+**0.29.0** (ADR-0105) has a unit's generations (`generations.schema.json`), and what a run says of
+them in the journal: a line when it starts (`tool-run-started`), its assets, each with its kind, its
+prompt's version and its own end, what of its parameters is in a file (`left`), and what it waits for
+(`waitsFor`). A `ToolRun` may say `reserved`, `settled` and `waitsFor`, a tool its `units`, and a refusal
+be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malformed.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
