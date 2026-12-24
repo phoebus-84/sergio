@@ -61,6 +61,7 @@ import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } 
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
+import { requireBuildable, sentBackAnswer } from "./spec-hold.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
@@ -2013,6 +2014,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           details: { path: EDIT_TIMELINE_PATH, timeline, warnings, compiledBy, validation } as Record<string, unknown>,
         };
       } catch (err) {
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
+        if (held) return held;
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
           details: {} as Record<string, unknown>,
@@ -2040,6 +2043,15 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodeDir(params.channel, params.series, params.episode);
+      const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
+      // Before a machine is asked anything. The render asks again as it starts, since it may have waited for its turn.
+      try {
+        requireBuildable(LIBRARY_ROOT, episodeRef);
+      } catch (err) {
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
+        if (held) return held;
+        throw err;
+      }
       let host = params.host?.trim();
       let hosts = params.hosts?.map((h) => h.trim()).filter(Boolean);
       let assembleOn = params.assembleOn?.trim() || undefined;
@@ -2091,7 +2103,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         },
         ...(signal ? { signal } : {}),
       };
-      const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       const speedsFile = process.env.AVG_RENDER_SPEEDS || join(LIBRARY_ROOT, ".render", "render-speeds.json");
       try {
         if (host && hosts?.length) throw new Error("host or hosts, not both");
@@ -2115,7 +2126,10 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
             ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
-            turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, task, { signal }),
+            turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, async () => {
+              requireBuildable(LIBRARY_ROOT, episodeRef);
+              return task();
+            }, { signal }),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
             onProgress(_ref, progress) {
               const line = bar(progress, Date.now());
@@ -2189,7 +2203,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         });
       } catch (err) {
         // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
-        const waiting = approvalAnswer(err);
+        const waiting = approvalAnswer(err) ?? await sentBackAnswer(LIBRARY_ROOT, err);
         if (waiting) return waiting;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
@@ -2279,6 +2293,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ];
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: sheet as unknown as Record<string, unknown> };
       } catch (err) {
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
+        if (held) return held;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {

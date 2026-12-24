@@ -19,6 +19,7 @@ import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { decideEditTimeline, SeriesRulesError, type TimelineDecision } from "./episode-render.js";
 import { EDIT_TIMELINE_PATH, type BuildOptions } from "./edit-timeline-builder.js";
+import { requireNotSentBack } from "@studio/contracts/src/spec-hold.mjs";
 import { isSpecDriven, libraryKitsOf, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { sheetInstants, type SheetRules } from "./sheet-instants.js";
 
@@ -101,6 +102,7 @@ function inputsOf(episodeDir: string, options: BuildOptions, decision: TimelineD
  * was. Writes nothing else: a rebuilt timeline is written by the render.
  */
 export async function makeLayoutSheet(episodeDir: string, options: BuildOptions & { by?: ChangeBy }): Promise<LayoutSheet> {
+  requireNotSentBack(episodeDir, options.episodeRef);
   const decision = decideEditTimeline(episodeDir, options);
   const errors = decision.validation?.findings.filter((f) => f.severity === "error") ?? [];
   if (errors.length > 0) {

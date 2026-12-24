@@ -12,7 +12,29 @@ export interface UnitRef {
 
 export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
 
-export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder";
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder" | "spec-sent-back";
+
+export interface SpecHold {
+  code: "spec-sent-back";
+  /** `<channel>/<series>/<episode>`. */
+  unit: string;
+  /** The stage whose decision holds, and frees. */
+  stage: "spec";
+  /** Who sent it back: a person. The agent's own rejection holds nothing by this. */
+  origin: "human";
+  /** When the spec was sent back. */
+  at: string;
+  /** What the person who sent it back said. */
+  note?: string;
+  /** What an approval made now is about, sent with it to the approve route: it is there also where the pipeline has no `spec` stage to say it. Absent when the spec cannot be read. */
+  reviewOf?: ReviewOf;
+  /** The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline has none of them, or cannot be read. */
+  stages: string[];
+  /** The tools refused on the unit, by name. */
+  tools: string[];
+  /** What is held, why, and what frees it: a sentence to show. */
+  message: string;
+}
 
 export type ClaimKind = "first" | "retry" | "rerun";
 
@@ -74,7 +96,7 @@ export interface StageStatusReport {
     /** The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's. */
     leaseId?: string;
   };
-  /** Whether what the stage is built on is done and accepted. On a stage that follows the unit's files, false beside `completed` does not hold it: its files are there, and the spec under it is not accepted (ADR-0099). */
+  /** Whether what the stage is built on is done and accepted. On a stage that follows the unit's files, false beside `completed` does not hide it: its files are there, and the spec under it is not accepted (ADR-0099). What is held is in the `spec` stage's `hold`. */
   dependenciesMet: boolean;
   state: StageState;
   /** Why the stage is in its state, a sentence to show; absent when there is nothing to say. */
@@ -87,6 +109,8 @@ export interface StageStatusReport {
   reviewOf?: ReviewOf;
   /** Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says. */
   review?: StageReview;
+  /** On the `spec` stage alone, while a person's rejection of it stands: what waits for a person's approval (ADR-0107). Nothing else ends it. */
+  hold?: SpecHold;
   dependsOn: string[];
   /** On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise. */
   holds?: string[];
@@ -101,6 +125,8 @@ export interface StatusAnswer {
   ok: true;
   data: {
     pipeline: string;
+    /** While a person's rejection of the unit's spec stands (ADR-0107): the same as its `spec` stage's, said here because the pipeline may have no such stage. */
+    hold?: SpecHold;
     /** Whether the stages follow the unit's journal or its files (a spec-driven series episode). */
     source: "journal" | "files";
     stages: StageStatusReport[];

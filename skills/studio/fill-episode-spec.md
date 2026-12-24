@@ -43,6 +43,11 @@ supplies only the content. This is the `spec` stage of the
    until nothing but warnings remains.
 5. **Hand it over** at the stage's review gate: say what you filled and why,
    and quote every warning.
+6. **When it is sent back**, building stops: `pva_build_timeline`,
+   `pva_layout_sheet` and the renders answer `spec-sent-back` with the
+   person's note. Mend the spec by the note, check it, ask for its review
+   (`pva_request_approval`, stage `spec`) and wait: asking does not free them,
+   the person's approval does.
 
 ## Never
 
