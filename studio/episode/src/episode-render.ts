@@ -20,6 +20,7 @@ import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Out
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import {
   buildEditTimeline,
   DEFAULT_PROFILE,
@@ -111,6 +112,7 @@ function writeAtomically(path: string, text: string): void {
  */
 function replaceTimeline(episodeDir: string, text: string): string | null {
   const path = join(episodeDir, EDIT_TIMELINE_PATH);
+  writePlaceSync(episodeDir, episodeDir, path);
   let backup: string | null = null;
   if (existsSync(path)) {
     const previous = readFileSync(path);

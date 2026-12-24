@@ -22,6 +22,7 @@ import { ELEVENLABS_PROFILES, ElevenLabsError, forcedAlignment } from "@av/eleve
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences, type RawWord } from "./speech-align.js";
 
 export const TAKES_PATH = "artifacts/narration/takes.json";
@@ -201,6 +202,7 @@ async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audi
 export async function alignTake(episodeDir: string, options: AlignTakeOptions): Promise<AlignedTake> {
   const provider = options.provider ?? "qwen-local";
   const takesPath = join(episodeDir, TAKES_PATH);
+  writePlaceSync(episodeDir, episodeDir, takesPath);
   let doc: any;
   try {
     doc = JSON.parse(readFileSync(takesPath, "utf-8"));
@@ -258,7 +260,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   }
 
   const path = take.timing?.path ?? timingPathFor(take.id);
-  const timingFile = inEpisode(episodeDir, path, "timing");
+  const timingFile = writePlaceSync(episodeDir, episodeDir, inEpisode(episodeDir, path, "timing"));
   const text = `${JSON.stringify(timing, null, 2)}\n`;
   // takes.json as it is now — another take may have been aligned meanwhile —
   // with only this take's timing set; and only if this take is still the one aligned.

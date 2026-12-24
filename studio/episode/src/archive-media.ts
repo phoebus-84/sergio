@@ -5,6 +5,7 @@
 // artifacts/provenance/<sha256>.json as evidence; ATTRIBUTIONS.md is made
 // again from every record. checkProvenance says when any of it no longer holds.
 
+import { fileInput } from "@av/media-input";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import {
   ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, renderAttributions, validateMediaProvenance, type MediaProvenance,
 } from "@studio/contracts/src/media-provenance.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 export const MEDIA_DIRS: Record<MediaType, string> = {
   image: "assets/images", video: "assets/video", audio: "assets/sounds", animation: "assets/animations", font: "assets/fonts",
@@ -55,6 +57,8 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
   const selectedRendition = options.rendition ? item.renditions?.find((rendition) => rendition.id === options.rendition) : undefined;
   const folder = MEDIA_DIRS[selectedRendition?.mediaType ?? item.mediaType];
   const dir = join(workspaceDir, folder);
+  // Where it writes, before the archive is asked for the file (ADR-0104).
+  for (const one of [folder, EVIDENCE_DIR]) writePlaceSync(workspaceDir, workspaceDir, join(workspaceDir, one));
   const taken = namesakes(dir, options.name);
   if (taken.length > 0 && !options.replace) {
     throw new ArchiveError("bad-response", `${folder} already has ${taken.join(", ")}: choose another name, or replace it`);
@@ -125,7 +129,7 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
 
 /** A video's or a sound's size and length, by ffprobe; null when it cannot say. */
 export function probeMedia(file: string): { width?: number; height?: number; durationSeconds?: number } | null {
-  const run = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", file], { encoding: "utf-8", timeout: 30_000 });
+  const run = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(file)], { encoding: "utf-8", timeout: 30_000 });
   if (run.status !== 0 || !run.stdout) return null;
   try {
     const info = JSON.parse(run.stdout) as { streams?: { codec_type?: string; width?: number; height?: number }[]; format?: { duration?: string } };

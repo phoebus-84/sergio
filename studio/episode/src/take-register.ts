@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
@@ -80,8 +81,23 @@ const outside = (base: string, full: string) => {
   return rel === "" || rel.startsWith("..") || isAbsolute(rel);
 };
 
+/** The id of a take, as narration-takes.schema.json has it. */
+const TAKE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Refuse a file of the episode that a link leads out of it, by the studio's one guard, before anything is made there (ADR-0104). */
+function placeOf(episodeDir: string, file: string): void {
+  try {
+    writePlaceSync(episodeDir, episodeDir, file);
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    throw new RegisterTakeError("bad-audio", `${relative(episodeDir, file)} leads out of this episode`);
+  }
+}
+
 /** Register (or replace) a take in artifacts/narration/takes.json. */
 export async function registerTake(episodeDir: string, options: RegisterTakeOptions): Promise<RegisteredTake> {
+  // Its audio is named by it, and is written before the document that holds the id is checked.
+  if (!TAKE_ID.test(options.take)) throw new RegisterTakeError("bad-take", `a take's id is letters, digits, dots, dashes and underscores, and starts with a letter or a digit: ${JSON.stringify(options.take)}`);
   const root = realpathSync(episodeDir);
   const source = resolve(episodeDir, options.audio);
   if (outside(episodeDir, source) || !existsSync(source) || outside(root, realpathSync(source)) || !statSync(source).isFile()) {
@@ -94,10 +110,10 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   const bytes = readFileSync(source);
   const hash = sha256(bytes);
   const audioPath = takeAudioPathFor(options.take, hash, ext);
-  const takesDir = join(episodeDir, "assets", "takes");
-  mkdirSync(takesDir, { recursive: true });
-  if (outside(root, realpathSync(takesDir))) throw new RegisterTakeError("bad-audio", "assets/takes leads out of this episode");
   const target = join(episodeDir, audioPath);
+  const takesFile = join(episodeDir, TAKES_PATH);
+  for (const file of [target, takesFile]) placeOf(episodeDir, file);
+  mkdirSync(dirname(target), { recursive: true });
   const temp = `${target}.${process.pid}.${temporaries++}.tmp${ext}`;
   writeFileSync(temp, bytes);
   let durationSeconds: number;
@@ -109,7 +125,6 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   }
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
-  const takesFile = join(episodeDir, TAKES_PATH);
   const doc: any = existsSync(takesFile)
     ? JSON.parse(readFileSync(takesFile, "utf-8"))
     : { apiVersion: "studio.video/v1alpha1", kind: "NarrationTakes", takes: [], units: [] };
@@ -165,7 +180,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   renameSync(temp, target);
   writeAtomically(takesFile, `${JSON.stringify(doc, null, 2)}\n`);
   const old = previous?.audio?.path;
-  if (typeof old === "string" && old !== audioPath && old.startsWith("assets/takes/") && !doc.takes.some((t: { audio?: { path?: string } }) => t.audio?.path === old)) {
+  if (typeof old === "string" && old !== audioPath && old.startsWith("assets/takes/") && !old.split(/[\\/]/).includes("..") && !doc.takes.some((t: { audio?: { path?: string } }) => t.audio?.path === old)) {
     rmSync(join(episodeDir, old), { force: true });
   }
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };

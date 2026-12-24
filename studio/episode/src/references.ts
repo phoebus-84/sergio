@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contracts/src/series-references.mjs";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
 import { checkEpisode, isSpecDriven } from "./series-compile.js";
@@ -104,6 +105,7 @@ export function proposeReference(
   }
 
   // Freeze. The directory is created exclusively: a concurrent proposal of the same id fails.
+  writePlaceSync(episodeDir, episodeDir, join(episodeDir, snapshotDir));
   mkdirSync(join(episodeDir, REFERENCE_SNAPSHOT_DIR), { recursive: true });
   try {
     mkdirSync(join(episodeDir, snapshotDir));

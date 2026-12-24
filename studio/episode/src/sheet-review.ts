@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { load as parseYaml } from "js-yaml";
 import {
   buildSheetReview,
@@ -162,7 +163,7 @@ export function recordSheetReading(episodeDir: string, options: BuildOptions, re
     ...(decision === "rejected" ? { note: problems.join("; ") } : {}),
     origin: "policy",
   });
-  const path = join(episodeDir, SHEET_REVIEW_PATH);
+  const path = writePlaceSync(episodeDir, episodeDir, join(episodeDir, SHEET_REVIEW_PATH));
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(review, null, 2)}\n`, "utf-8");
   renameSync(temp, path);
