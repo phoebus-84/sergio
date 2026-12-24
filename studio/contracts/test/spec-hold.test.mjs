@@ -2,9 +2,14 @@
 
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildGateReview } from "../src/gate-review.mjs";
 import { signReceipt } from "../src/receipt.mjs";
-import { decisionTime, personsRejection, sentBack } from "../src/spec-hold.mjs";
+import { decisionTime, personsRejection, requireNotSentBack, sentBack } from "../src/spec-hold.mjs";
 
 const UNIT = "chan/series/ep1";
 const KEY = "the operator's";
@@ -128,5 +133,27 @@ describe("what is said of it", () => {
     assert.match(said([sent, approved], "chan/series/renamed"), /approved since as chan\/series\/ep1: .* approve it again under this one/);
     assert.match(said([sent, line("approved", "11", { key: "another" })], UNIT, KEY), /signature does not verify: the operator's key may have been replaced since .* approve it again/);
     assert.equal(sentBack([sent, approved], { unit: UNIT }), null);
+  });
+});
+
+describe("the journal it is read from", () => {
+  const [channel, series, episode] = UNIT.split("/");
+  const ask = (dir) => requireNotSentBack(dir, { channel, series, episode });
+
+  it("is a unit's, or none; one that is no regular file is not waited on, and nothing is built past it", { skip: process.platform === "win32" }, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "spec-hold-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    ask(dir);
+    const file = path.join(dir, "journal", "events.jsonl");
+    mkdirSync(path.dirname(file));
+    writeFileSync(file, `${JSON.stringify(sent)}\n`);
+    assert.throws(() => ask(dir), { code: "spec-sent-back" });
+    rmSync(file);
+    execFileSync("mkfifo", [file]);
+    // Whoever waits on the pipe is let go with an approval after the rejection: it would build.
+    const feed = spawn(process.execPath, [fileURLToPath(new URL("../scripts/lib/fed-pipe.mjs", import.meta.url)), file, Buffer.from(`${JSON.stringify(approved)}\n`).toString("base64")], { stdio: "ignore" });
+    t.after(() => feed.kill());
+    await new Promise((resolve) => feed.once("spawn", resolve));
+    assert.throws(() => ask(dir), { code: "NOT_A_REGULAR_FILE" });
   });
 });
