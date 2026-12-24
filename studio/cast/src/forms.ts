@@ -8,13 +8,13 @@
 
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
-import { join, posix, relative, sep } from "node:path";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import {
   CHARACTER_MANIFEST, FORMS_DIR, currentReleaseOf, validateCharacter,
   type CharacterForm, type CharacterManifest, type FormLicence, type FormMaker, type FormRelease, type ReleaseTree,
 } from "@studio/contracts/src/character.mjs";
 import { existingCharacter, readCharacter, serializeYaml, writeAtomically, type Problem } from "./characters.js";
-import { CastError, assertSlug, ownerLabel, type Owner } from "./owners.js";
+import { CastError, assertSlug, castWritePlace, ownerLabel, type Owner } from "./owners.js";
 
 /** Files a desktop leaves behind: not part of what was released. */
 const IGNORED = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
@@ -90,6 +90,7 @@ export function releaseForm(root: string, owner: Owner, id: string, input: Relea
   const path = (input.path ?? `${FORMS_DIR}/${input.form}/${input.release}`).replace(/\/+$/, "");
   const folder = join(dir, ...path.split("/"));
   if (path.split("/").includes("..") || path.startsWith("/")) throw new CastError(`a release is a folder inside the character's own: ${path} is not`, "bad-input");
+  if (input.entry !== undefined && (input.entry.split(/[\\/]/).includes("..") || isAbsolute(input.entry))) throw new CastError(`the entry file is one of the release's folder: ${input.entry} is not`, "bad-input");
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new CastError(`there is no folder ${path} in ${ownerLabel(owner)}/characters/${id}: put the form's files there first`, "no-release-folder");
   if (input.entry !== undefined && !existsSync(join(folder, ...input.entry.split("/")))) {
     throw new CastError(`the entry file ${input.entry} is not in ${path}`, "no-entry");
@@ -110,7 +111,7 @@ export function releaseForm(root: string, owner: Owner, id: string, input: Relea
 
   const problems = validateCharacter(next);
   if (problems.length > 0) throw new CastError(`the release was not recorded: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-character", problems);
-  writeAtomically(join(dir, CHARACTER_MANIFEST), serializeYaml(next));
+  writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
   return { manifest: next, release };
 }
 
