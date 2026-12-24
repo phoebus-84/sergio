@@ -6,7 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -83,14 +83,20 @@ describe("the table of which tool makes which asset", () => {
     expect(assetsAsked("pva_music_render", { path: "music/theme.strudel", output: "music/a.wav" })).toMatchObject([{ asset: "music/a" }]);
   });
 
-  it("tells whether two calls are for one asset, and says when it cannot", () => {
-    const of = (sceneId: string) => ({ sceneId, prompt: "a" });
-    expect(sameAsset("pva_generate_image", of("s1"), of("s2"))).toBe(false);
-    expect(sameAsset("pva_generate_image", of("s1"), of("S1"))).toBe(true);
-    expect(sameAsset("pva_generate_images", { images: [of("s1"), of("s2")] }, { images: [of("s2")] })).toBe(true);
-    expect(sameAsset("pva_comfyui_run", { workflow: "w", name: "a" }, { workflow: "w", name: "a", folder: "assets/images" })).toBe(true);
-    expect(sameAsset("pva_render_cut", {}, {})).toBeNull();
-    for (const tool of GENERATING_TOOLS) expect(sameAsset(tool, {}, {}), tool).toBeNull();
+  it("tells whether two calls are for one asset, whatever their tools, and says when it cannot", () => {
+    const image = (sceneId: string) => ({ tool: "pva_generate_image", params: { sceneId, prompt: "a" } });
+    const batch = (...ids: string[]) => ({ tool: "pva_generate_images", params: { images: ids.map((sceneId) => ({ sceneId, prompt: "a" })) } });
+    const flow = (name: string, folder?: string) => ({ tool: "pva_comfyui_run", params: { workflow: "w", name, ...(folder ? { folder } : {}) } });
+    expect(sameAsset(image("s1"), image("s2"))).toBe(false);
+    expect(sameAsset(image("s1"), image("S1"))).toBe(true);
+    expect(sameAsset(image("s2"), batch("s1", "s2"))).toBe(true);
+    expect(sameAsset(flow("a"), flow("a", "assets/images"))).toBe(true);
+    // Its folder not told, a workflow's may be any of its name.
+    expect(sameAsset(flow("s1"), image("s1"))).toBe(true);
+    expect(sameAsset(flow("s1", "assets/audio"), image("s1"))).toBe(false);
+    expect(sameAsset({ tool: "pva_generate_wan_video", params: { name: "s1", prompt: "a" } }, image("s1"))).toBe(false);
+    expect(sameAsset({ tool: "pva_render_cut", params: {} }, image("s1"))).toBeNull();
+    for (const tool of GENERATING_TOOLS) expect(sameAsset({ tool, params: {} }, { tool, params: {} }), tool).toBeNull();
   });
 });
 
@@ -100,12 +106,13 @@ describe("the agent's call of a making tool", () => {
     const all = journal(ref);
     expect(all.every(isJournalEvent)).toBe(true);
     expect(all.map((line) => [line.type, line.actor, line.data.path ?? null])).toEqual([
-      ["file-changed", "pi", "prompts/assets/images/s1.txt"], ["file-changed", "pi", "assets/images/s1.jpg"], ["tool-run", "pi", null],
+      ["tool-run-started", "pi", null], ["file-changed", "pi", "prompts/assets/images/s1.txt"], ["file-changed", "pi", "assets/images/s1.jpg"], ["tool-run", "pi", null],
     ]);
+    expect(all[0]!.data).toEqual({ tool: "pva_generate_image", origin: "agent", params: { sceneId: "s1", prompt: "a lamp" }, assets: [{ asset: "assets/images/s1", kind: "image" }] });
     expect(new Set(all.map((line) => line.correlationId)).size).toBe(1);
-    expect(all[2]!.data).toEqual({
-      tool: "pva_generate_image", origin: "agent", outcome: "completed", correlationId: all[0]!.correlationId, params: { sceneId: "s1", prompt: "a lamp" }, files: 1,
-      assets: [{ asset: "assets/images/s1", prompt: { path: "prompts/assets/images/s1.txt", revision: revisionOf("a lamp"), written: true } }],
+    expect(all[3]!.data).toEqual({
+      tool: "pva_generate_image", origin: "agent", outcome: "completed", correlationId: all[0]!.correlationId, params: { sceneId: "s1", prompt: "a lamp" }, files: 1, startedAt: expect.any(String),
+      assets: [{ asset: "assets/images/s1", kind: "image", prompt: { path: "prompts/assets/images/s1.txt", revision: revisionOf("a lamp"), written: true } }],
     });
   });
 
@@ -136,7 +143,7 @@ describe("the agent's call of a making tool", () => {
       expect(await isNameHeld(library, runName(id))).toBe(true);
       return answer;
     })("1", { ...EPISODE, sceneId: "s1", prompt: "a" });
-    expect(id).toMatch(/^step_/);
+    expect(id).toMatch(/^run_/);
     expect(await isNameHeld(library, runName(id))).toBe(false);
   });
 
@@ -175,7 +182,7 @@ describe("the text a generating tool is given", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     symlinkSync(out, join(dirOf(EPISODE), "prompts"));
     await registered("pva_generate_image", draws(EPISODE))("1", { ...EPISODE, sceneId: "s1", prompt: "a" });
-    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "completed", assets: [{ asset: "assets/images/s1" }] });
+    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "completed", assets: [{ asset: "assets/images/s1", kind: "image" }] });
     expect((lines(EPISODE, "tool-run")[0]!.data.assets as object[])[0]).not.toHaveProperty("prompt");
     expect(existsSync(join(out, "assets"))).toBe(false);
     rmSync(out, { recursive: true });
@@ -185,7 +192,53 @@ describe("the text a generating tool is given", () => {
     mkdirSync(join(dirOf(EPISODE), "music"), { recursive: true });
     writeFileSync(join(dirOf(EPISODE), "music/theme.strudel"), "sound('bd')");
     await registered("pva_music_render", async () => answer)("1", { ...EPISODE, path: "music/theme.strudel" });
-    expect(lines(EPISODE, "tool-run")[0]!.data.assets).toEqual([{ asset: "assets/sounds/theme", prompt: { path: "music/theme.strudel", revision: revisionOf("sound('bd')"), written: false } }]);
+    expect(lines(EPISODE, "tool-run")[0]!.data.assets).toEqual([{ asset: "assets/sounds/theme", kind: "music", prompt: { path: "music/theme.strudel", revision: revisionOf("sound('bd')"), written: false } }]);
     expect(lines(EPISODE, "file-changed")).toEqual([]);
+  });
+});
+
+describe("a call its tool refuses", () => {
+  it("in a unit that is a link out of the library leaves nothing there, nor in the library", async () => {
+    const out = mkdtempSync(join(tmpdir(), "elsewhere-"));
+    symlinkSync(out, join(library, "kitchen/series/basics/episodes/linked"));
+    const before = readdirSync(library, { recursive: true }).sort();
+    const refuses = registered("pva_generate_image", async () => { throw new Error("outside the library"); });
+    await expect(refuses("1", { ...EPISODE, episode: "linked", sceneId: "s1", prompt: "a" })).rejects.toThrow(/outside/);
+    expect(readdirSync(out)).toEqual([]);
+    expect(readdirSync(library, { recursive: true }).sort()).toEqual(before);
+    rmSync(out, { recursive: true });
+  });
+
+  it.each(["a/b", "a b", "a.b", "-a", "x".repeat(65)])("for a name no tool takes (%s) leaves no prompt", async (sceneId) => {
+    const refuses = registered("pva_generate_image", async () => { throw new Error("sceneId must contain only letters"); });
+    await expect(refuses("1", { ...EPISODE, sceneId, prompt: "a" })).rejects.toThrow();
+    expect(existsSync(join(dirOf(EPISODE), "prompts"))).toBe(false);
+  });
+});
+
+describe("a run that asks for a cost to be approved", () => {
+  it("made nothing, and its line says that it did not go on, and why", async () => {
+    const asks = registered("pva_synthesize_speech", async () => ({ content: [{ type: "text", text: "{}" }], details: { started: false, approval: "needed", next: "Nothing was reserved or started: tell the operator" } }));
+    await asks("1", { ...EPISODE, sceneId: "s1", text: "hello" });
+    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "failed", error: "Nothing was reserved or started: tell the operator" });
+  });
+});
+
+describe("the name a run holds", () => {
+  it("is let go only once its line is written: it never reads as gone in between", async () => {
+    const seen: [boolean, boolean][] = [];
+    let id = "";
+    const run = registered("pva_generate_image", async () => { id = runBy().correlationId; return answer; })("1", { ...EPISODE, sceneId: "s1", prompt: "a" });
+    let over = false;
+    void run.then(() => { over = true; });
+    while (!over) {
+      if (id) {
+        const held = await isNameHeld(library, runName(id));
+        seen.push([held, lines(EPISODE, "tool-run").length > 0]);
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(seen.filter(([held, written]) => !held && !written)).toEqual([]);
+    expect(await isNameHeld(library, runName(id))).toBe(false);
   });
 });

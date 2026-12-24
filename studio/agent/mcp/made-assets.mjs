@@ -15,19 +15,18 @@
 // two lists to what the engine registers.
 // ---------------------------------------------------------------------------
 
-import { assetOfFile, isAsset } from "@studio/contracts/src/generation-assets.mjs";
+import { assetOfFile, isAsset, isGivenName } from "@studio/contracts/src/generation-assets.mjs";
 import places from "./made-assets.json" with { type: "json" };
 
-/** @typedef {{ asset: string | null, key: string, text?: string, code?: string, params: Record<string, unknown> }} Asked */
+/** @typedef {{ asset: string | null, kind: string, key: string, text?: string, code?: string, params: Record<string, unknown> }} Asked */
 
 const text = (value) => (typeof value === "string" && value !== "" ? value : undefined);
 
-/** One asset in a folder, named by one parameter; its text by another. */
-const named = ({ folder, by, text: says }) => (params) => {
-  const name = text(params[by]);
-  if (name === undefined) return [];
-  const asset = `${folder}/${name}`;
-  return isAsset(asset) ? [{ asset, key: asset, ...(says && text(params[says]) !== undefined ? { text: params[says] } : {}), params }] : [];
+/** One asset in a folder, named by one parameter, as its tool takes a name; its text by another. */
+const named = ({ kind, folder, by, longest, text: says }) => (params) => {
+  if (!isGivenName(params[by], longest)) return [];
+  const asset = `${folder}/${params[by]}`;
+  return [{ asset, kind, key: asset, ...(says && text(params[says]) !== undefined ? { text: params[says] } : {}), params }];
 };
 
 /** Each of a list's items as a call of its own, with what the call says beside the list; the call itself when it has none. */
@@ -41,13 +40,14 @@ export const wordsOfInputs = (inputs) => (inputs && typeof inputs === "object" ?
 
 /** A workflow says the folder of what it makes, which its file has: known here only when the call names one. The tool says the asset once it has read it. */
 const workflow = (params) => {
-  const name = text(params.name);
-  if (name === undefined) return [];
+  const { name } = params;
+  if (!isGivenName(name)) return [];
   const folder = text(params.folder)?.replace(/\\/g, "/").replace(/\/+$/, "");
   const asset = folder !== undefined && isAsset(`${folder}/${name}`) ? `${folder}/${name}` : null;
   const says = wordsOfInputs(params.inputs);
   // By its name alone: a call that says the folder and one that does not may be for one file.
-  return [{ asset, key: name, ...(says !== undefined ? { text: says } : {}), params }];
+  // What it makes is the workflow's to say: the tool does, once it has read it.
+  return [{ asset, kind: "unknown", key: name, ...(says !== undefined ? { text: says } : {}), params }];
 };
 
 /** A piece's render: where it goes unless the call says (@studio/episode's `outputPath`), made from the piece's code. */
@@ -55,7 +55,7 @@ const piece = (params) => {
   const path = text(params.path)?.replace(/\\/g, "/");
   if (path === undefined) return [];
   const asset = assetOfFile(text(params.output)?.replace(/\\/g, "/") ?? `assets/sounds/${path.split("/").at(-1).replace(/\.strudel$/, "")}.wav`);
-  return isAsset(asset) ? [{ asset, key: asset, ...(isAsset(assetOfFile(path)) ? { code: path } : {}), params }] : [];
+  return isAsset(asset) ? [{ asset, kind: "music", key: asset, ...(isAsset(assetOfFile(path)) ? { code: path } : {}), params }] : [];
 };
 
 /** What each tool that generates an asset is asked for, from its parameters: where it puts what it makes and which parameter names it (made-assets.json), and two that say it otherwise. */
@@ -93,9 +93,30 @@ export function assetsAsked(tool, params) {
   return generates(tool) && params && typeof params === "object" ? ASKED[tool](params) : [];
 }
 
-/** Whether two calls of a tool are asked for one asset. By letters alone: a file system may not tell their case apart. Null when either's are not known. */
-export function sameAsset(tool, one, other) {
-  const [these, those] = [one, other].map((params) => assetsAsked(tool, params).map(({ key }) => key.toLowerCase()));
+/**
+ * Whether two calls, each `{ tool, params }`, are asked for one asset,
+ * whatever their tools. By letters alone: a file system may not tell their
+ * case apart. One whose folder is not known yet is taken for any of its name.
+ * Null when either's assets are not known.
+ */
+export function sameAsset(one, other) {
+  const [these, those] = [one, other].map(({ tool, params }) => assetsAsked(tool, params).map(({ asset, key }) => ({ asset: asset?.toLowerCase(), name: key.split("/").at(-1).toLowerCase() })));
   if (these.length === 0 || those.length === 0) return null;
-  return these.some((key) => those.includes(key));
+  return these.some((a) => those.some((b) => (a.asset === undefined || b.asset === undefined ? a.name === b.name : a.asset === b.asset)));
+}
+
+/**
+ * Why a run did not go on, when its tool answered only that a person is to
+ * approve a cost first (a rented machine's, ADR-0060): it is no failure of the
+ * tool's, and it made nothing. Null for any other answer.
+ */
+export function waitsForApproval(details) {
+  return details && typeof details === "object" && details.started === false && typeof details.approval === "string"
+    ? text(details.next) ?? "It was not started: its cost is to be approved first" : null;
+}
+
+/** What is known of a run's assets, by their place, with what its tool says of one now: a prompt once kept stays the one it was made from. */
+export function noted(assets, said) {
+  const before = assets.get(said.asset);
+  assets.set(said.asset, { ...before, ...said, ...(before?.prompt ? { prompt: before.prompt } : {}), ...(said.kind === "unknown" && before?.kind ? { kind: before.kind } : {}) });
 }

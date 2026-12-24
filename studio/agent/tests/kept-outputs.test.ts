@@ -26,6 +26,8 @@ import { UNIT_SPACE_TOOLS, validateUnitSpace } from "@studio/contracts/src/unit-
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
+import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
+import { assetsAsked } from "../mcp/made-assets.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
 import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
@@ -237,10 +239,15 @@ function tree(dir: string): Map<string, string> {
 const changed = (a: Map<string, string>, b: Map<string, string>) => [...new Set([...a.keys(), ...b.keys()])].filter((name) => a.get(name) !== b.get(name)).sort();
 const journal = (dir: string): JournalEvent[] => parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true });
 const madeBy = (dir: string, run: string) => journal(dir).filter((event) => event.type === "file-changed" && event.correlationId === run);
-/** The prompt a run was given is kept as it starts, whatever becomes of it (ADR-0105): apart from what the tool made. */
-const isPrompt = (path: unknown) => String(path).startsWith("prompts/");
-const filesOf = (dir: string, run: string) => madeBy(dir, run).filter(({ data }) => !isPrompt((data as { path: string }).path));
-const besidesPrompts = (paths: string[]) => paths.filter((path) => !isPrompt(path));
+/** The prompts a call leaves as it starts, whatever becomes of it (ADR-0105): these files and no other. */
+const promptsOf = (name: string, params: Record<string, unknown>): string[] => assetsAsked(name, params).flatMap(({ asset, text }) => (asset !== null && text !== undefined ? [promptPathOf(asset)] : [])).sort();
+/** Those of each run. */
+const promptsIn = new Map<string, string[]>();
+/** What a run changed besides the prompts it was given: a file under prompts/ that is none of them is its own to answer for. */
+const filesOf = (dir: string, run: string) => {
+  const prompts = promptsIn.get(run) ?? [];
+  return madeBy(dir, run).filter(({ data }) => !prompts.includes((data as { path: string }).path));
+};
 
 let library: string;
 let tools: OperatorTools;
@@ -252,6 +259,7 @@ interface Told { recovered: string[]; lost: { file: string; requestId?: string; 
 async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal, placed?: (path: string) => void, told?: Told) {
   network.next();
   const id = `run_${(runs += 1)}`;
+  promptsIn.set(id, promptsOf(name, params));
   const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id, ...(placed ? { placed } : {}), ...(told ? { recovered: (path: string) => { told.recovered.push(path); }, lost: (file: Told["lost"][number]) => { told.lost.push(file); } } : {}) }, onUpdate: () => undefined });
   return { id, result, said: result.content?.map((part) => String(part.text)).join("\n") ?? "" };
 }
@@ -625,7 +633,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       expect(stopped.result.isError).toBe(true);
       // Paid for by then: the answer is the way back to it.
       expect(stopped.said).toMatch(/made and paid for.*https:\/\/cdn\.example\/made\.mp4/);
-      expect(besidesPrompts(changed(empty, tree(dir)))).toEqual([]);
+      expect(changed(empty, tree(dir))).toEqual(["prompts/assets/video/flux-3-max/c1.txt"]);
       held.back();
       const again = await run("pva_generate_flux3_max_video", { ...ref, ...FLUX });
       expect(again.result.isError, again.said).toBe(false);
@@ -779,7 +787,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const refused = await run(name, params);
       expect([refused.result.isError, refused.said]).toEqual([true, expect.stringMatching(/\.making is not a folder of its own/)]);
       expect([asked, spentBy(ref, dir, refused.id)]).toEqual([[], []]);
-      expect([besidesPrompts(changed(empty, tree(dir))), readdirSync(outside)]).toEqual([[], []]);
+      expect([changed(empty, tree(dir)), readdirSync(outside)]).toEqual([promptsOf(name, params), []]);
     } finally {
       vi.stubGlobal("fetch", network.fetch);
       rmSync(outside, { recursive: true });
