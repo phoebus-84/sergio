@@ -9,7 +9,7 @@
 import { constants as fsConstants, readlinkSync, realpathSync } from "node:fs";
 import { open, readlink, stat } from "node:fs/promises";
 import * as path from "node:path";
-import { PATH_LINK_ESCAPE, guardPath, isWithin, realPlaceWithin, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
+import { PATH_ENGINE_ONLY, PATH_LINK_ESCAPE, guardPath, isEngineOnly, isWithin, realPlaceWithin, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "../src/config.js";
 
@@ -155,6 +155,7 @@ function placeWithinSync(root: string, targetPath: string, within: string): stri
   const realRoot = realPathOfSync(normalizedRoot);
   const real = realPathOfSync(resolved);
   if (!isWithin(realRoot, real)) throw new PathRefused(`Path "${targetPath}" escapes ${within} through a symbolic link`, PATH_LINK_ESCAPE);
+  if (isEngineOnly(realRoot, real) || isEngineOnly(normalizedRoot, resolved)) throw new PathRefused(`Path "${targetPath}" is in a folder only the engine reads`, PATH_ENGINE_ONLY);
   return path.join(normalizedRoot, path.relative(realRoot, real));
 }
 

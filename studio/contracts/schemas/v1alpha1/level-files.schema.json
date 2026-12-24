@@ -413,7 +413,7 @@
       "type": "object",
       "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
       "required": ["details"],
-      "description": "How every route of a level's files that changes something refuses a record only the engine writes (#264): 403 `ENGINE_RECORD`, to any credential, for a write, a make, an upload, a move from or to, a delete or a restore of one, at any level and through any link or spelling that reaches it, and for a move or a delete of a folder that holds one without its unit (a unit moved or deleted whole takes its records with it). `PUT …/file/*` refuses the same. Nothing is changed; reading the record stays.",
+      "description": "How every route of a level's files that changes something refuses a record only the engine writes (#264): 403 `ENGINE_RECORD`, to any credential, for a write, a make, an upload, a move from or to, a delete or a restore of one, at any level and through any link or spelling that reaches it, and for a move or a delete of a folder that holds one without its unit (a unit moved or deleted whole takes its records with it). `PUT …/file/*` refuses the same. Nothing is changed; reading the record stays, but for `requests`: a level's `.requests` holds what one credential was answered, and every route refuses to read it or list it in this shape too (ADR-0103).",
       "properties": {
         "error": { "const": "ENGINE_RECORD" },
         "details": {

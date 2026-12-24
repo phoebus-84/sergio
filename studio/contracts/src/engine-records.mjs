@@ -90,6 +90,13 @@ export const PAIRINGS_DIR = ".pairings";
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export const REQUESTS_DIR = ".requests";
 
+/**
+ * Whether a path, by its names, is in a folder that only the engine reads: the
+ * answers given to one credential are not another's (ADR-0103). Case is folded
+ * whatever the disk does: a spelling too many is refused, and none gets by.
+ */
+export const isUnread = (parts) => parts.some((part) => foldName(part, true) === REQUESTS_DIR);
+
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */

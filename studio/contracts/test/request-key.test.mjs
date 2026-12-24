@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
+import { PATH_ENGINE_ONLY, guardPath } from "../src/path-guard.mjs";
 import { validateGatewayError } from "../src/gateway-error.mjs";
 import { validateAgentSession } from "../src/agent-session.mjs";
 import { validateToolRuns } from "../src/tool-runs.mjs";
@@ -49,4 +53,18 @@ test("where keys are kept is the engine's, at any level", () => {
   assert.equal(engineRecordAt(["series", "s", ".requests"]), "requests");
   assert.equal(engineRecordAt([".Requests", "x.json"], true), "requests");
   assert.equal(engineRecordAt(["requests", "x.json"]), null);
+});
+
+test("a path into where the keys are is refused to every tool, by its text and by where it leads", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "request-keys-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "unit/.requests"), { recursive: true });
+  await writeFile(path.join(root, "unit/.requests/a.json"), "{}");
+  await writeFile(path.join(root, "unit/requests.json"), "{}");
+  await symlink(path.join(root, "unit/.requests/a.json"), path.join(root, "unit/note.json"));
+  for (const asked of [".requests", ".requests/a.json", ".Requests/a.json", "note.json"]) {
+    assert.equal((await guardPath(path.join(root, "unit"), asked)).code, PATH_ENGINE_ONLY, asked);
+  }
+  assert.equal((await guardPath(root, "unit/.requests/a.json")).code, PATH_ENGINE_ONLY);
+  assert.equal((await guardPath(path.join(root, "unit"), "requests.json")).allowed, true);
 });

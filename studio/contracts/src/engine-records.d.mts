@@ -15,6 +15,8 @@ export declare const STAGING_DIR = ".making";
 export declare const PAIRINGS_DIR: ".pairings";
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export declare const REQUESTS_DIR = ".requests";
+/** Whether a path, by its names, is in a folder that only the engine reads: a level's `.requests` (ADR-0103), its case folded. */
+export declare function isUnread(parts: readonly string[]): boolean;
 /** The case a name is compared in: folded where the file system folds it. */
 export declare const foldName: (name: string, folds: boolean) => string;
 /**
