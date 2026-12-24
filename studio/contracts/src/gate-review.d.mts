@@ -122,15 +122,3 @@ export declare function deriveGateState(
 
 /** The form of a `reviewOf` (#215): `<attempt>:<64 hex digits>`. */
 export declare const REVIEW_OF_PATTERN: RegExp;
-
-/**
- * The last decision that stands on a stage, or null when nobody decided
- * (ADR-0107): a request is looked past, and so is a line that is no decision
- * of this episode's stage, of an origin in `origins`. No key is needed: a
- * human's signature is asked to be there, not verified.
- */
-export declare function standingDecision(
-  events: readonly unknown[],
-  stageId: string,
-  opts: { episode: string; origins: readonly ReviewOrigin[] },
-): GateReview | null;

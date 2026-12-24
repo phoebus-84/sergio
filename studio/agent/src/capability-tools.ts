@@ -1993,10 +1993,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const dir = episodeDir(params.channel, params.series, params.episode);
         const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
         // Queued with pva_compose_video, which may rebuild the same file.
-        const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), `the timeline of ${unitName(params)}`, async () => {
-          await requireBuildable(LIBRARY_ROOT, episodeRef);
-          return writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) });
-        });
+        const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), `the timeline of ${unitName(params)}`, async () =>
+          writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) }));
         const count = (id: string) => timeline.tracks.find((t) => t.id === id)?.items.length ?? 0;
         // The picture track is the lowest visual one: "scenes" from the legacy builder, "panels" from a compiler.
         const picture = timeline.tracks.filter((t) => t.type === "visual").sort((a, b) => Number(a.z) - Number(b.z))[0];
@@ -2016,7 +2014,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           details: { path: EDIT_TIMELINE_PATH, timeline, warnings, compiledBy, validation } as Record<string, unknown>,
         };
       } catch (err) {
-        const held = sentBackAnswer(err);
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
         if (held) return held;
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
@@ -2046,11 +2044,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
-      // Before a machine is asked anything; and again when its turn comes, since it may wait for one.
+      // Before a machine is asked anything. The render asks again as it starts, since it may have waited for its turn.
       try {
-        await requireBuildable(LIBRARY_ROOT, episodeRef);
+        requireBuildable(LIBRARY_ROOT, episodeRef);
       } catch (err) {
-        const held = sentBackAnswer(err);
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
         if (held) return held;
         throw err;
       }
@@ -2129,7 +2127,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
             turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, async () => {
-              await requireBuildable(LIBRARY_ROOT, episodeRef);
+              requireBuildable(LIBRARY_ROOT, episodeRef);
               return task();
             }, { signal }),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
@@ -2157,7 +2155,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         }
         return await inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)}`, async () => {
           if (signal?.aborted) throw new Error("cancelled");
-          await requireBuildable(LIBRARY_ROOT, episodeRef);
           const bar = renderProgressBar(Date.now());
           const render = await renderEpisode(dir, {
             episodeRef,
@@ -2206,7 +2203,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         });
       } catch (err) {
         // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
-        const waiting = approvalAnswer(err) ?? sentBackAnswer(err);
+        const waiting = approvalAnswer(err) ?? await sentBackAnswer(LIBRARY_ROOT, err);
         if (waiting) return waiting;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
@@ -2280,10 +2277,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
         // Queued with pva_compose_video, which may rewrite the timeline this shows.
-        const sheet = await inTurn(join(dir, "output", "current.json"), `the layout sheet of ${unitName(params)}`, async () => {
-          await requireBuildable(LIBRARY_ROOT, episodeRef);
-          return makeLayoutSheet(dir, { episodeRef, by: runBy() });
-        });
+        const sheet = await inTurn(join(dir, "output", "current.json"), `the layout sheet of ${unitName(params)}`, async () => makeLayoutSheet(dir, { episodeRef, by: runBy() }));
         const { report } = sheet;
         const lines = [
           `✅ layout sheet: ${report.frames.length} frames, ${report.sheet.columns}×${report.sheet.rows}, rules ${report.rules.source}`,
@@ -2299,7 +2293,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ];
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: sheet as unknown as Record<string, unknown> };
       } catch (err) {
-        const held = sentBackAnswer(err);
+        const held = await sentBackAnswer(LIBRARY_ROOT, err);
         if (held) return held;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);

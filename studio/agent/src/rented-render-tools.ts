@@ -100,7 +100,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
           speedsFile: process.env.AVG_RENDER_SPEEDS || join(libraryRoot, ".render", "render-speeds.json"),
           turn: (jobs, task) => inTurn(jobs.map((job) => join(job.dir, "output", "current.json")), `the render of ${jobs.map(({ ref }) => `${ref.channel}/${ref.series}/${ref.episode}`).join(", ")} on ${machine}`, async () => {
             // One sent back while they waited for their turn: no machine has started, so nothing does, and the call is asked again.
-            for (const { ref } of jobs) await requireBuildable(libraryRoot, ref);
+            for (const { ref } of jobs) requireBuildable(libraryRoot, ref);
             return task();
           }, { signal }),
           ...(signal ? { signal } : {}), onLog: say,
@@ -125,7 +125,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown>, ...(failedAll ? { isError: true as unknown as boolean } : {}) };
       } catch (err) {
         // no approved cap, or one under the estimate: the estimate and the cap to ask for, nothing started
-        const waiting = approvalAnswer(err) ?? sentBackAnswer(err);
+        const waiting = approvalAnswer(err) ?? await sentBackAnswer(libraryRoot, err);
         if (waiting) return waiting;
         const code = (err as { code?: string }).code;
         return {

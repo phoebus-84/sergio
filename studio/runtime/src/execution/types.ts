@@ -376,7 +376,7 @@ export type StageState =
  *   claim is not the caller's to close: the operator took the attended
  *   stage for themselves, or the lease named is not the open one.
  * - `spec-sent-back`: a person sent the unit's spec back, and its timeline
- *   and what is built on it wait for the next decision (ADR-0107), whoever
+ *   and what is built on it wait for a person's approval (ADR-0107), whoever
  *   asks. See `spec-hold.ts`.
  */
 export type StageReasonCode =
@@ -491,8 +491,8 @@ export interface StageStatusReport {
    */
   take?: TakeSummary;
   /**
-   * On the `spec` stage alone, while the last decision on it is that it goes
-   * back: what waits for the next one (ADR-0107).
+   * On the `spec` stage alone, while a person's rejection of it stands: what
+   * waits for a person's approval (ADR-0107).
    */
   hold?: SpecHold;
 }
@@ -611,6 +611,8 @@ export interface EpisodeStatus {
   stages: StageStatusReport[];
   /** Where the stages' states come from: the journal, or the episode's files (avg-qwc). */
   source?: "journal" | "files";
+  /** While a person's rejection of the unit's spec stands (ADR-0107), whatever stages the pipeline has. */
+  hold?: SpecHold;
 }
 
 export interface ExecutionError {

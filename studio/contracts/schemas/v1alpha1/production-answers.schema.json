@@ -21,20 +21,22 @@
     },
     "StageReasonCode": {
       "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder", "spec-sent-back"],
-      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until the spec is decided on again (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole."
+      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed. `spec-sent-back`: a person sent the episode's spec back, and its timeline and all that is built on it wait until a person approves it (ADR-0107), whoever asks; the `spec` stage's `hold` says it whole."
     },
     "SpecHold": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "unit", "stage", "at", "stages", "tools", "message"],
-      "description": "A spec sent back holds the building of its episode until a person decides on it again (ADR-0107). On the `spec` stage of a status, as `hold`; and the `details` of a tool's refusal, the agent's and a person's alike.",
+      "required": ["code", "unit", "stage", "origin", "at", "stages", "tools", "message"],
+      "description": "A spec a person sent back holds the building of its episode until a person approves it (ADR-0107), whatever the unit's pipeline says of the stage. On a status and on its `spec` stage, as `hold`; and the `details` of a tool's refusal, the agent's and a person's alike.",
       "properties": {
         "code": { "const": "spec-sent-back" },
         "unit": { "type": "string", "minLength": 1, "description": "`<channel>/<series>/<episode>`." },
         "stage": { "const": "spec", "description": "The stage whose decision holds, and frees." },
+        "origin": { "const": "human", "description": "Who sent it back: a person. The agent's own rejection holds nothing by this." },
         "at": { "type": "string", "format": "date-time", "description": "When the spec was sent back." },
         "note": { "type": "string", "minLength": 1, "description": "What the person who sent it back said." },
-        "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline cannot be read." },
+        "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What an approval made now is about, sent with it to the approve route: it is there also where the pipeline has no `spec` stage to say it. Absent when the spec cannot be read." },
+        "stages": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline has none of them, or cannot be read." },
         "tools": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The tools refused on the unit, by name." },
         "message": { "type": "string", "minLength": 1, "description": "What is held, why, and what frees it: a sentence to show." }
       }
@@ -134,7 +136,7 @@
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise." },
         "review": { "$ref": "#/$defs/StageReview", "description": "Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says." },
-        "hold": { "$ref": "#/$defs/SpecHold", "description": "On the `spec` stage alone, while a person's last decision on it is that it goes back: what waits for the next one (ADR-0107). An edit of the spec, or a request for its review, does not end it." },
+        "hold": { "$ref": "#/$defs/SpecHold", "description": "On the `spec` stage alone, while a person's rejection of it stands: what waits for a person's approval (ADR-0107). Nothing else ends it." },
         "dependsOn": { "type": "array", "items": { "type": "string" } },
         "holds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise." },
         "produces": { "type": "array", "items": { "type": "string" }, "description": "The labels the manifest says the stage writes." },
@@ -155,6 +157,7 @@
           "required": ["pipeline", "source", "stages"],
           "properties": {
             "pipeline": { "type": "string", "minLength": 1 },
+            "hold": { "$ref": "#/$defs/SpecHold", "description": "While a person's rejection of the unit's spec stands (ADR-0107): the same as its `spec` stage's, said here because the pipeline may have no such stage." },
             "source": { "enum": ["journal", "files"], "description": "Whether the stages follow the unit's journal or its files (a spec-driven series episode)." },
             "stages": { "type": "array", "items": { "$ref": "#/$defs/StageStatusReport" } }
           }

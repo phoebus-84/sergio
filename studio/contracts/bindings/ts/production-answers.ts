@@ -20,11 +20,15 @@ export interface SpecHold {
   unit: string;
   /** The stage whose decision holds, and frees. */
   stage: "spec";
+  /** Who sent it back: a person. The agent's own rejection holds nothing by this. */
+  origin: "human";
   /** When the spec was sent back. */
   at: string;
   /** What the person who sent it back said. */
   note?: string;
-  /** The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline cannot be read. */
+  /** What an approval made now is about, sent with it to the approve route: it is there also where the pipeline has no `spec` stage to say it. Absent when the spec cannot be read. */
+  reviewOf?: ReviewOf;
+  /** The stages of the unit's pipeline whose claim or run is refused `spec-sent-back`. Empty when the pipeline has none of them, or cannot be read. */
   stages: string[];
   /** The tools refused on the unit, by name. */
   tools: string[];
@@ -105,7 +109,7 @@ export interface StageStatusReport {
   reviewOf?: ReviewOf;
   /** Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says. */
   review?: StageReview;
-  /** On the `spec` stage alone, while a person's last decision on it is that it goes back: what waits for the next one (ADR-0107). An edit of the spec, or a request for its review, does not end it. */
+  /** On the `spec` stage alone, while a person's rejection of it stands: what waits for a person's approval (ADR-0107). Nothing else ends it. */
   hold?: SpecHold;
   dependsOn: string[];
   /** On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise. */
@@ -121,6 +125,8 @@ export interface StatusAnswer {
   ok: true;
   data: {
     pipeline: string;
+    /** While a person's rejection of the unit's spec stands (ADR-0107): the same as its `spec` stage's, said here because the pipeline may have no such stage. */
+    hold?: SpecHold;
     /** Whether the stages follow the unit's journal or its files (a spec-driven series episode). */
     source: "journal" | "files";
     stages: StageStatusReport[];

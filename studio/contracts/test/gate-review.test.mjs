@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { hashArtifacts, buildGateReview, deriveGateState, GATE_DECISIONS, reviewOfTake, standingDecision } from "../src/gate-review.mjs";
+import { hashArtifacts, buildGateReview, deriveGateState, GATE_DECISIONS, reviewOfTake } from "../src/gate-review.mjs";
 import { canonicalJson, signReceipt, planHashOf } from "../src/receipt.mjs";
 
 /**
@@ -513,43 +513,5 @@ describe("gate review records", () => {
         assert.equal(s.state, "invalidated"); assert.match(s.reason, /stage definition changed/);
       });
     });
-  });
-});
-
-describe("the decision that stands on a stage (ADR-0107)", () => {
-  const EP = "chan/series/ep1";
-  const line = (decision, { origin = "human", episode = EP, at, stageId = "spec", signed = true } = {}) => {
-    const review = buildGateReview({
-      stageId, decision, origin, actor: "runtime", episode, note: "Shorter.", ...(at ? { at } : {}),
-      binding: { planHash: "0".repeat(64), outputs: [{ path: "episode-spec.json", sha256: "a".repeat(64) }] },
-    });
-    const type = { requested: "approval-requested", approved: "approval-granted", rejected: "approval-rejected" }[decision];
-    return { type, actor: "runtime", at: review.at, data: origin === "human" && signed && decision !== "requested" ? signReceipt(review, "k") : review };
-  };
-  const stands = (events, origins = ["human"]) => standingDecision(events, "spec", { episode: EP, origins })?.decision ?? null;
-  const [sent, approved] = [line("rejected", { at: "2026-12-10T10:00:00.000Z" }), line("approved", { at: "2026-12-10T11:00:00.000Z" })];
-
-  it("is the last one decided, and none where nobody decided", () => {
-    assert.equal(stands([]), null);
-    assert.equal(stands([line("requested", { origin: "agent" })]), null);
-    assert.equal(stands([sent]), "rejected");
-    assert.equal(stands([sent, approved]), "approved");
-    assert.equal(stands([approved, sent]), "rejected");
-    assert.equal(stands([sent, line("approved", { stageId: "pictures" })]), "rejected");
-  });
-
-  it("is not ended by a request: asking for a review decides nothing", () => {
-    assert.equal(stands([sent, line("requested", { origin: "agent" }), line("requested", { origin: "policy" })]), "rejected");
-  });
-
-  it("is not a line that is no decision here: an earlier one put again, another episode's, one unsigned, re-typed, or of whom the stage does not take", () => {
-    const earlier = line("approved", { at: "2026-12-10T09:00:00.000Z" });
-    assert.equal(stands([earlier, sent, earlier]), "rejected");
-    assert.equal(stands([sent, line("approved", { episode: "chan/series/ep2" })]), "rejected");
-    assert.equal(stands([sent, line("approved", { signed: false })]), "rejected");
-    assert.equal(stands([sent, { ...sent, type: "approval-granted", data: { ...sent.data, signature: "other" } }]), "rejected");
-    assert.equal(stands([sent, line("approved", { origin: "agent" })]), "rejected");
-    assert.equal(stands([sent, line("approved", { origin: "agent" })], ["human", "agent"]), "approved");
-    assert.equal(stands([sent, null, 5, { type: "approval-granted" }]), "rejected");
   });
 });

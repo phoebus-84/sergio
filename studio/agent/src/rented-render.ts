@@ -558,7 +558,7 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
           session.ready();
           const engines = { [machine.name]: { target, exec: session.exec } };
           const settled = await pool(group.episodes, atOnce, (episode) => deps.renderEpisode(episode.dir, {
-            episodeRef: episode.ref, by: runBy(),
+            episodeRef: episode.ref, by: runBy(), specAsked: true,
             ...(request.profile ? { profile: request.profile } : {}),
             ...(request.label ? { label: request.label } : {}),
             render: deps.renderer({

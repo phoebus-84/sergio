@@ -38,5 +38,6 @@
   {"name": "a hold by another code", "definition": "SpecHold", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/code", "value": "review"}]},
   {"name": "a hold that does not say what it holds", "definition": "SpecHold", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/tools"}]},
   {"name": "a hold with a field there is not", "definition": "SpecHold", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/until", "value": "tomorrow"}]},
+  {"name": "a hold of the agent's own making", "definition": "SpecHold", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/origin", "value": "agent"}]},
   {"name": "a stage held by a hold with no sentence", "definition": "StageStatusReport", "base": 8, "code": "required", "patch": [{"op": "remove", "path": "/hold/message"}]}
 ]

@@ -11,6 +11,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -44,10 +45,12 @@ async function setup(ref: typeof EPISODE, evidence?: StageEvidence) {
     await writeFile(join(root, ref.channel, "film.json"), "{}");
   }
   await mkdir(join(root, "pipelines"), { recursive: true });
-  await writeFile(join(root, "pipelines", `${PIPELINE}.yaml`), [
-    "pipeline:", `  id: ${PIPELINE}`, '  version: "1.0.0"', "  stages:", ...stage("spec", [], "human"),
-    ...Object.entries(STAGES).flatMap(([id, on]) => stage(id, on)), "",
+  /** The pipeline as it is, its spec asking for `review`, or with no such stage. */
+  const pipeline = (review: string | null) => writeFile(join(root, "pipelines", `${PIPELINE}.yaml`), [
+    "pipeline:", `  id: ${PIPELINE}`, '  version: "1.0.0"', "  stages:", ...(review ? stage("spec", [], review) : []),
+    ...Object.entries(STAGES).flatMap(([id, on]) => stage(id, on.filter((one) => review || one !== "spec"))), "",
   ].join("\n"));
+  await pipeline("human");
   const dir = episodePath(root, ref.channel, ref.series, ref.episode);
   await mkdir(join(dir, "artifacts"), { recursive: true });
   await writeFile(join(dir, "pipeline.yaml"), `pipeline: ${PIPELINE}\n`);
@@ -68,7 +71,7 @@ async function setup(ref: typeof EPISODE, evidence?: StageEvidence) {
   const decide = async (decision: "approved" | "rejected") => must(await svc.review(ref, PIPELINE, "spec", { decision, principal: "operator", note: "Shorter." }));
   const stages = async () => Object.fromEntries(must(await svc.status(ref, PIPELINE, { principal: "operator" })).stages.map((s) => [s.stageId, s]));
   const make = async (id: string) => complete(id, (await claim(id)).leaseId!);
-  return { root, dir, svc, claim, complete, decide, stages, make };
+  return { root, dir, svc, claim, complete, decide, stages, make, pipeline };
 }
 
 for (const [what, ref] of [["an episode", EPISODE], ["a film's shot whose pipeline has the same stages", SHOT]] as const) {
@@ -134,6 +137,51 @@ for (const [what, ref] of [["an episode", EPISODE], ["a film's shot whose pipeli
       expect((await s.stages()).spec!.hold).toBeUndefined();
     });
 
+    it("holds, and is a person's to approve, when its pipeline comes to ask no review of it, or to have no such stage", async () => {
+      for (const review of ["none", null]) {
+        const s = await setup(ref);
+        await s.make("spec");
+        await s.decide("approved");
+        for (const id of Object.keys(STAGES)) await s.make(id);
+        await s.decide("rejected");
+        const { reviewOf } = (await specHold({ libraryRoot: s.root, ref }))!;
+        await s.pipeline(review);
+        const status = await s.svc.status(ref, PIPELINE, { principal: "operator" });
+        // A journal with a stage the pipeline has no more does not replay: the status says that, as before.
+        if (review) {
+          expect(must(status)).toMatchObject({ hold: { note: "Shorter.", reviewOf } });
+          expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", reviewOf, hold: { reviewOf } });
+          expect(await s.claim("render")).toMatchObject({ reasonCode: "spec-sent-back" });
+        } else expect(status).toMatchObject({ ok: false, error: { code: "REPLAY_INVALID" } });
+        expect(await specHold({ libraryRoot: s.root, ref })).toMatchObject({ reviewOf });
+        const approved = must(await s.svc.review(ref, PIPELINE, "spec", { decision: "approved", principal: "operator", reviewOf, sayWhat: true }));
+        expect(approved).toMatchObject({ status: "approved" });
+        expect(await specHold({ libraryRoot: s.root, ref })).toBeNull();
+      }
+    });
+
+    it("is not ended by an approval that does not verify, where the key is held; and is by a person's on a clock put back", async () => {
+      const s = await setup(ref);
+      await s.make("spec");
+      await s.decide("approved");
+      for (const id of ["pictures", "timeline"]) await s.make(id);
+      const file = join(s.dir, JOURNAL_RELATIVE_PATH);
+      const lines = async () => (await readFile(file, "utf-8")).trim().split("\n").map((line) => JSON.parse(line));
+      const approval = (await lines()).find(({ type }) => type === "approval-granted");
+      await s.decide("rejected");
+      await appendFile(file, `${JSON.stringify({ ...approval, data: signReceipt({ ...approval.data, at: new Date(Date.now() + 1000).toISOString() }, "another key") })}\n`);
+      expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", hold: { code: "spec-sent-back" } });
+      expect(await s.claim("sheet")).toMatchObject({ reasonCode: "spec-sent-back" });
+      // The rejection signed an hour from now, by the clock of then.
+      const ahead = new Date(Date.now() + 3_600_000).toISOString();
+      const all = (await lines()).slice(0, -1).map((line) => (line.type === "approval-rejected" ? { ...line, data: signReceipt({ ...line.data, at: ahead }, KEY) } : line));
+      await writeFile(file, `${all.map((line) => JSON.stringify(line)).join("\n")}\n`);
+      expect((await s.stages()).spec!.hold).toMatchObject({ at: ahead });
+      await s.decide("approved");
+      expect((await s.stages()).spec!.hold).toBeUndefined();
+      expect((await s.stages()).spec!.state).toBe("completed");
+    });
+
     it("lets a stage claimed before it end, and refuses the next claim", async () => {
       const s = await setup(ref);
       await s.make("spec");
@@ -172,7 +220,7 @@ describe("the status of an episode whose stages follow its files", () => {
     await s.decide("rejected");
     const { spec, render } = await s.stages();
     expect(spec).toMatchObject({ state: "awaiting_review", stateReasonCode: "review", hold: { code: "spec-sent-back", stages: ["timeline", "sheet", "render"] } });
-    expect(spec!.stateReason).toContain('"timeline", "sheet", "render" and the tools that build and render are held');
+    expect(spec!.stateReason).toContain('"timeline", "sheet", "render", and the tools that build and render are held until a person approves it');
     expect(spec!.stateReason).not.toContain("not held");
     expect(render!.state).toBe("completed");
     // Rewritten, or asked about again: the review stands elsewhere, and what it holds is the same.

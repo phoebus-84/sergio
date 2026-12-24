@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
+import { NO_MACHINES } from "@av/machines";
 import { approveSheet, decideSpec, editSpec, sha256, specEpisode } from "@studio/episode/testing";
 
 /** What the fake renderer does before it writes. */
@@ -82,7 +84,7 @@ const HELD = ["pva_build_timeline", "pva_layout_sheet", "pva_compose_video"] as 
 function expectHeld(result: any, note = "Shorter."): void {
   expect(result.isError).toBe(true);
   expect(validateProductionAnswer("SpecHold", result.details), JSON.stringify(result)).toEqual([]);
-  expect(result.details).toMatchObject({ code: "spec-sent-back", unit: "sample/poetry/morning", stage: "spec", note, stages: ["timeline", "check", "sheet", "render"] });
+  expect(result.details).toMatchObject({ code: "spec-sent-back", unit: "sample/poetry/morning", stage: "spec", origin: "human", note, stages: ["timeline", "check", "sheet", "render"] });
   expect(result.details.tools).toEqual(expect.arrayContaining([...HELD, "pva_compose_videos"]));
   expect(result.content[0].text).toContain("spec-sent-back");
   expect(result.content[0].text).toContain(result.details.message);
@@ -176,27 +178,13 @@ describe("what a spec's decision does not hold", () => {
     expect((await tool("pva_build_timeline")).isError).toBeFalsy();
   });
 
-  it("a series whose pipeline asks for no review of the spec, or has no such stage: nobody could free it", async () => {
-    decideSpec(dir(), REF, "rejected", "Shorter.");
-    mkdirSync(join(root, "pipelines"), { recursive: true });
-    writeFileSync(join(root, "pipelines", "unread.yaml"), [
-      "pipeline:", "  id: unread", '  version: "1.0.0"', "  extends:", "    pipeline: series-production", '    version: "1.2.0"', "  stages:",
-      "    - id: spec", '      name: "Spec"', "      type: editorial", "      outputs:", "        - contract: episode-spec.json", '          version: "1.0.0"',
-      "      gates:", "        autopilot: true", "        review: none", "        retry_on_failure: 1", "",
-    ].join("\n"));
-    pipeline("pipeline: unread\n");
-    const unread = await tool("pva_build_timeline");
-    expect(unread.isError, unread.content[0].text).toBeFalsy();
-    pipeline("pipeline: narrated-illustrated-video\n");
+  it("the agent's own rejection: only a person sends a spec back", async () => {
+    const record = decideSpec(dir(), REF, "rejected", "Mine.");
+    const file = at(JOURNAL_RELATIVE_PATH);
+    const line = JSON.parse(readFileSync(file, "utf-8"));
+    const { signature: _signature, ...own } = record;
+    writeFileSync(file, `${JSON.stringify({ ...line, data: { ...own, origin: "agent" } })}\n`);
     expect((await tool("pva_build_timeline")).isError).toBeFalsy();
-  });
-
-  it("is not guessed from a pipeline that cannot be read: what was sent back stays held", async () => {
-    decideSpec(dir(), REF, "rejected", "Shorter.");
-    pipeline("pipeline: no-such-pipeline\n");
-    const result = await tool("pva_build_timeline");
-    expect(result.details).toMatchObject({ code: "spec-sent-back", stages: [] });
-    expect(validateProductionAnswer("SpecHold", result.details)).toEqual([]);
   });
 });
 
@@ -228,17 +216,71 @@ describe("a run under way when the spec is sent back", () => {
   });
 });
 
-describe("the list of what is held", () => {
-  it("is of tools there are, and names every tool whose source builds from the spec", async () => {
+describe("pva_compose_video asks twice", () => {
+  it("before anything else, also of an estimate, which goes no further", async () => {
+    decideSpec(dir(), REF, "rejected", "Shorter.");
+    // Without the first ask the estimate would answer that it goes with a rented machine.
+    expectHeld(await tool("pva_compose_video", { estimateOnly: true }));
+  });
+
+  it("and as the render starts: one that waited its turn while the spec was sent back does not render", async () => {
+    await tool("pva_layout_sheet");
+    approveSheet(dir(), REF);
+    let done!: () => void;
+    const turn = `turn:${at("output/current.json")}`;
+    const other = withFileLocks([turn], () => new Promise<void>((resolve) => { done = resolve; }));
+    const { registerCapabilityTools } = await import("../src/capability-tools.js");
+    let compose!: { execute: (...a: unknown[]) => Promise<any> };
+    registerCapabilityTools({ registerTool: (t: { name: string }) => { if (t.name === "pva_compose_video") compose = t as never; } } as never);
+    // It has asked the first time when it reads the machines: they are read after, and before its turn.
+    const machines = await import("../src/machines.js");
+    let asked!: () => void;
+    const past = new Promise<void>((resolve) => { asked = resolve; });
+    const read = vi.spyOn(machines, "studioMachines").mockImplementation(() => { asked(); return NO_MACHINES; });
+    const run = compose.execute("call-1", { ...REF }, undefined, undefined, undefined);
+    await past;
+    decideSpec(dir(), REF, "rejected", "Shorter.");
+    done();
+    await other;
+    expectHeld(await run);
+    expect(work.renders).toBe(0);
+    read.mockRestore();
+  });
+});
+
+describe("every way to build goes through the functions that refuse", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const sources = (folder: string): string[] => readdirSync(join(root, folder), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && /\.(ts|mts|mjs)$/.test(e.name) && !/\.d\.m?ts$/.test(e.name) && !/(^|\/)(node_modules|dist|tests?|fixtures|bindings)(\/|$)/.test(e.parentPath.slice(root.length + 1)))
+    .map((e) => join(e.parentPath, e.name).slice(root.length + 1));
+  const using = (what: RegExp) => ["studio", "integrations"].flatMap(sources)
+    .filter((file) => what.test(readFileSync(join(root, file), "utf-8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ""))).sort();
+
+  it("the renderer of a timeline and of its sheet is called by them alone, and a timeline written by nothing else", () => {
+    // A new file here draws an episode past the hold: build through @studio/episode's renderEpisode or makeLayoutSheet.
+    expect(using(/\brenderTimeline\b/)).toEqual(["studio/episode/src/episode-render.ts"]);
+    expect(using(/\brenderLayoutSheet\b/)).toEqual(["studio/episode/src/layout-sheet.ts"]);
+    expect(using(/\breplaceTimeline\(/)).toEqual(["studio/episode/src/episode-render.ts"]);
+    // What lets a render go on without asking is said by the one that asked before its machine started.
+    expect(using(/\bunderWay\b/)).toEqual(["studio/agent/src/rented-render.ts", "studio/episode/src/episode-render.ts"]);
+  });
+
+  it("each refuses, whoever calls it", async () => {
+    const episode = await import("@studio/episode");
+    decideSpec(dir(), REF, "rejected", "Shorter.");
+    const before = files();
+    for (const build of [
+      () => episode.writeEditTimeline(dir(), { episodeRef: REF }), () => episode.currentEditTimeline(dir(), { episodeRef: REF }),
+      () => episode.makeLayoutSheet(dir(), { episodeRef: REF }), () => episode.renderEpisode(dir(), { episodeRef: REF, sheetApproval: "pipeline-gate" }),
+    ]) await expect((async () => build())()).rejects.toMatchObject({ code: "spec-sent-back", unit: "sample/poetry/morning" });
+    expect(files()).toEqual(before);
+  });
+
+  it("the tools said to be held are those a session has", async () => {
     const { SPEC_HELD_TOOLS } = await import("@studio/runtime/spec-hold");
-    const src = join(import.meta.dirname, "../src");
-    // Each registration's own text: from its name to the next one's.
-    const tools = readdirSync(src).filter((name) => name.endsWith(".ts")).flatMap((name) =>
-      readFileSync(join(src, name), "utf-8").split(/registerTool\(\{\s*name: /).slice(1).map((text) => ({
-        name: /^COMPOSE_BATCH_TOOL/.test(text) ? "pva_compose_videos" : /^"(\w+)"/.exec(text)?.[1], text,
-      })));
-    const builds = tools.filter(({ text }) => /\b(writeEditTimeline|currentEditTimeline|makeLayoutSheet|renderEpisode|renderOnRented)\(/.test(text)).map(({ name }) => name);
-    expect(builds.sort()).toEqual([...SPEC_HELD_TOOLS].sort());
-    for (const { name, text } of tools) if (builds.includes(name)) expect(text, name).toContain("requireBuildable(");
+    const { default: extension } = await import("../extensions/index.js");
+    const names = new Set<string>();
+    await extension(new Proxy({}, { get: (_t, key) => (key === "registerTool" ? (t: { name: string }) => names.add(t.name) : () => undefined) }) as never);
+    expect(SPEC_HELD_TOOLS.filter((name) => !names.has(name))).toEqual([]);
   });
 });
