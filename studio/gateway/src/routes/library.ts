@@ -20,6 +20,11 @@
 // (`<unit>/.cache/previews/`), and a kept version of a file the mount would
 // serve (`<unit>/.revisions/<path>/<id>`, ADR-0106), so that a clip that is
 // not in place is played, from any point, as one that is.
+//
+// One name at the top of the mount is no folder of the library:
+// `/library/.archive-previews/<name>` is the small picture of a result of a
+// search, which previews/previews.ts gives (ADR-0109). It takes the same
+// credentials, so a client signs its address as any other.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { promises as fsp } from "node:fs";
@@ -32,8 +37,10 @@ import {
 import type { LibrarySignatures } from "@studio/contracts/bindings/ts/library-answers.ts";
 import { REVISIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isRevisionId } from "@studio/contracts/src/file-revisions.mjs";
+import { PREVIEW_PREFIX } from "@studio/contracts/src/archives.mjs";
 import { PREVIEWS } from "@studio/film";
-import { ErrorCode, GatewayError } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
+import { PreviewRefused, type Previews } from "../previews/previews.js";
 import { contentTypeFor } from "./workspace-files.js";
 import type { LibrarySigner } from "../auth/library-signature.js";
 
@@ -45,6 +52,8 @@ export interface LibraryMountOptions {
   signer: LibrarySigner;
   /** The principal an Authorization header's value is, or undefined (auth/middleware.ts). */
   principalOf: (authorization: string) => "operator" | "agent" | undefined;
+  /** The small pictures of what the searches found. */
+  previews?: Pick<Previews, "read">;
   /** The clock, in Unix seconds; tests give their own. */
   now?: () => number;
 }
@@ -142,6 +151,20 @@ function single(query: URLSearchParams, name: string): string | null {
   return values.length === 1 ? values[0]! : null;
 }
 
+/** A search's result's picture: a picture by its bytes, given as one and as nothing a page would run. */
+async function servePreview(previews: Pick<Previews, "read">, name: string, request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+  try {
+    const { bytes, mime } = await previews.read(name);
+    return reply.headers({
+      "content-type": mime, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "private, max-age=3600",
+    }).send(bytes);
+  } catch (error) {
+    if (!(error instanceof PreviewRefused)) throw error;
+    request.log.info({ refused: { statusCode: error.status, reason: error.code } }, "Request refused");
+    return refuse(reply, error.status, error.code, error.message, undefined, error.retryable ? { retryable: true } : {});
+  }
+}
+
 export function registerLibraryMount(app: FastifyInstance, options: LibraryMountOptions, fs: MountFs = nodeFs): void {
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
 
@@ -177,6 +200,8 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
       }
     }
 
+    if (options.previews && canonical.startsWith(PREVIEW_PREFIX)) return servePreview(options.previews, canonical.slice(PREVIEW_PREFIX.length), request, reply);
+
     const segments = canonical.slice("/library/".length).split("/");
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
@@ -192,7 +217,7 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
 
   app.get("/library/*", {
     schema: {
-      description: "A file of the library, with ranges. Needs a signed address (`?exp=&sig=`, ADR-0071) or the Authorization header.",
+      description: "A file of the library, with ranges. Needs a signed address (`?exp=&sig=`, ADR-0071) or the Authorization header. Under `/library/.archive-previews/`, the small picture of a result of a search, by the `preview` that result has (ADR-0109).",
       tags: ["library"],
     },
   }, serve);

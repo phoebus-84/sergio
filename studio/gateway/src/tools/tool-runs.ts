@@ -50,6 +50,8 @@ export interface ToolRunsOptions {
   open: () => Promise<OperatorTools>;
   /** What a run put aside and what it cost, by its unit's ledger (ADR-0105). */
   moneyOf?: (ref: UnitRef, run: string) => Promise<Pick<ToolRun, "reserved" | "settled">>;
+  /** What a tool answered, with what the gateway adds to it: the address of each result's preview (ADR-0109). */
+  named?: (tool: string, details: unknown) => Promise<unknown>;
 }
 
 interface Held {
@@ -284,6 +286,13 @@ export class ToolRuns {
       failed = answer.isError;
       stopped = answer.stopped;
       cut = answer.cut;
+      if (!failed && this.options.named) {
+        // Before it is held to its size: what is added is part of it.
+        result.details = await this.options.named(run.tool, result.details).catch((err: unknown) => {
+          log.warn(`the previews of ${run.tool} on ${run.unit} (${run.id}) could not be named: ${err instanceof Error ? err.message : String(err)}`);
+          return result.details;
+        });
+      }
     } catch (error) {
       const words = { type: "text", text: error instanceof Error ? error.message : String(error) };
       result = said<ToolRunResult>({ content: [words], details: null });
