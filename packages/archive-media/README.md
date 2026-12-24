@@ -69,6 +69,18 @@ Passing `onlyAllowed: false` to the agent search explains refusals; it does
 not override them. Missing keys or unknown providers explicitly selected
 by name produce errors instead of misleading empty results.
 
+`providers()` lists them as they declare themselves (`src/types.ts`): the site, the
+media, the key each needs and whether it is there, what a search's text is (words,
+or a place), and the kinds of licence its items can have. `test/declared.test.ts`
+holds each declaration to what the provider's code gives; a provider added without
+a sample there fails.
+
+`preview(provider, previewUrl, { file })` saves a candidate's small picture, for
+whoever shows it by another way than its address: only from the hosts the provider
+declares for its previews (`previewHosts`; none for one that gives no picture), 8
+MiB and 15 seconds at most, asked once, and only a PNG, a JPEG, a GIF or a WebP by its
+bytes. An SVG is drawn as a PNG of 512 px and is never what is given.
+
 `search` additionally accepts `orientation` (portrait/landscape/square),
 `minWidth`, `maxDurationSeconds`, and `diverse` (interleaved providers).
 Explicit size/duration filters exclude records whose metadata cannot prove

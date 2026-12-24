@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ArchiveError } from "./errors.js";
 import { createHttp, type ArchiveHttp, type HttpOptions } from "./http.js";
-import { drawSvg } from "./drawn.js";
+import { asDrawn, drawSvg, type DrawnPicture } from "./drawn.js";
 import { imageSize } from "./image-size.js";
 import { sniffMedia } from "./media-sniff.js";
 import { sanitizeLottie } from "./lottie.js";
@@ -55,6 +55,23 @@ export interface SearchResult {
   candidates: Candidate[];
   /** Providers that failed, by id: one failing never sinks the others. */
   errors: { provider: string; message: string }[];
+}
+
+/**
+ * The most that is read of a preview: 8 MiB. Nearly all are pictures of some
+ * hundred kB at most; the heaviest kind is an animated GIF, of a few MB. That is
+ * from what the providers give as known, not a measure.
+ */
+export const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
+/** How long a preview is waited for, all of it, from when its request leaves. */
+export const PREVIEW_WITHIN_MS = 15_000;
+
+export interface PreviewOptions {
+  /** Where it is written. Nothing is left there when it is refused. */
+  file: string;
+  maxBytes?: number;
+  withinMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface FetchResult {
@@ -130,16 +147,40 @@ export function createArchive(options: ArchiveOptions) {
     return { provider: p, http: reach(p, key), key, enabled, ...(reason ? { reason } : {}) };
   });
 
-  function provider(id: string) {
+  function known(id: string) {
     const entry = status.find((s) => s.provider.id === id);
     if (!entry) throw new ArchiveError("provider-unknown", `no provider "${id}" (known: ${registry.map((p) => p.id).join(", ")})`);
+    return entry;
+  }
+
+  function provider(id: string) {
+    const entry = known(id);
     if (!entry.enabled) throw new ArchiveError("provider-disabled", `${entry.provider.label} is disabled: ${entry.reason}`);
     return entry;
   }
 
   return {
-    /** Every provider, whether it is enabled, and why not. */
-    providers: () => status.map((s) => ({ id: s.provider.id, label: s.provider.label, mediaTypes: s.provider.mediaTypes, enabled: s.enabled, ...(s.reason ? { reason: s.reason } : {}) })),
+    /**
+     * Save the small picture a search gave as an item's `previewUrl`: asked once,
+     * only where the provider says its previews are, and a picture by its bytes.
+     * Whether the provider's key is set does not matter: none is sent.
+     */
+    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
+      const s = known(providerId);
+      if (!s.provider.previewHosts?.length) throw new ArchiveError("no-file", `${s.provider.label} gives no picture to choose by`);
+      await http.download(url, file, { maxBytes, withinMs, retries: 0, allowedHosts: s.provider.previewHosts, ...(signal ? { signal } : {}), ...(s.key ? { key: s.key } : {}) });
+      try {
+        return await asDrawn(file);
+      } catch (error) {
+        rmSync(file, { force: true });
+        throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label}: ${error.message}`) : error;
+      }
+    },
+
+    /** Every provider, as it declares itself, whether it is enabled, and why not. */
+    providers: () => status.map(({ enabled, reason, provider: { id, label, site, mediaTypes, searchedBy, licences, licencePerItem, keyEnv } }) => ({
+      id, label, site, mediaTypes, searchedBy, licences, licencePerItem, enabled, ...(keyEnv ? { keyEnv } : {}), ...(reason ? { reason } : {}),
+    })),
 
     async search(query: string, opts: SearchFilters & { mediaType?: MediaType; limit?: number; providers?: string[]; policy?: LicencePolicy; quality?: Quality } = {}): Promise<SearchResult> {
       const mediaType = opts.mediaType ?? "image";

@@ -55,6 +55,8 @@ export const aic: Provider = {
   mediaTypes: ["image"],
   hosts: ["api.artic.edu"],
   downloadHosts: ["www.artic.edu"],
+  previewHosts: [],
+  site: "https://www.artic.edu", searchedBy: "words", licences: ["public-domain"], licencePerItem: true,
   async search(query, { limit }, http: Http) {
     const params = new URLSearchParams({ q: query, limit: String(limit), fields: FIELDS, "query[term][is_public_domain]": "true" });
     const body: any = await http.json(`${API}/search?${params}`, { headers: { "AIC-User-Agent": http.userAgent } });

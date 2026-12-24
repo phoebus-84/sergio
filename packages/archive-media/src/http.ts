@@ -82,9 +82,18 @@ export interface DownloadResult {
   mime: string;
 }
 
+/** How long and how often one address is asked, when not as any other. */
+export interface Asking {
+  /** The most time from when a request leaves to its last byte. Left out, only silence is bounded. */
+  withinMs?: number;
+  /** How many times it is asked again after it failed. Default 3. */
+  retries?: number;
+  signal?: AbortSignal;
+}
+
 export interface ArchiveHttp extends Http {
   /** `allowedHosts`, checked at every redirect: left out, only the host of `url`. `key`, as for `json`. */
-  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts; key?: string }): Promise<DownloadResult>;
+  download(url: string, file: string, options?: { headers?: Record<string, string>; maxBytes?: number; allowedHosts?: Hosts; key?: string } & Asking): Promise<DownloadResult>;
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
@@ -115,28 +124,30 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
    * read; `abort` stops it (a download aborts when bytes stop coming). None of
    * `keys` is sent to a host that is not `url`'s, in an address or a header.
    */
-  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes }: {
+  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes, withinMs, retries = MAX_RETRIES, signal }: {
     headers?: Record<string, string>; allowedHosts?: Hosts; method?: "GET" | "POST"; body?: string; keys?: string[]; maxBytes: number;
-  }): Promise<{ response: Response; abort: () => void }> {
+  } & Asking): Promise<{ response: Response; abort: () => void }> {
+    const stops = [options.signal, signal].filter((one) => one !== undefined);
+    const throwIfStopped = () => { for (const one of stops) one.throwIfAborted(); };
     for (let attempt = 0; ; attempt++) {
-      options.signal?.throwIfAborted();
+      throwIfStopped();
       await turn(url);
-      options.signal?.throwIfAborted();
+      throwIfStopped();
       let response: Response;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`no answer from ${new URL(url).host} within ${timeoutMs} ms`)), timeoutMs);
       try {
         const asking = {
           method, headers: { "User-Agent": options.userAgent, ...headers }, ...(body === undefined ? {} : { body }), keys, plainHeaders: PLAIN_HEADERS, maxBytes, fetch: doFetch,
-          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+          signal: AbortSignal.any([controller.signal, ...stops, ...(withinMs ? [AbortSignal.timeout(withinMs)] : [])]),
         };
         response = await (allowedHosts === "any-public" ? fetchPublic(url, asking) : fetchFrom(allowedHosts, url, asking));
       } catch (failed) {
         const error = own(failed);
         clearTimeout(timer);
-        options.signal?.throwIfAborted();
-        if (error instanceof ArchiveError && !(mayPass(failed) && attempt < MAX_RETRIES)) throw error;
-        if (attempt < MAX_RETRIES) {
+        throwIfStopped();
+        if (error instanceof ArchiveError && !(mayPass(failed) && attempt < retries)) throw error;
+        if (attempt < retries) {
           await sleep(1000 * 2 ** attempt);
           continue;
         }
@@ -144,7 +155,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       }
       clearTimeout(timer);
       if (response.ok) return { response, abort: () => controller.abort(new Error(`${new URL(url).host} stopped sending for ${timeoutMs} ms`)) };
-      if (RETRY.has(response.status) && attempt < MAX_RETRIES) {
+      if (RETRY.has(response.status) && attempt < retries) {
         const wait = retryAfter(response.headers.get("retry-after"), now()) ?? 1000 * 2 ** attempt;
         if (wait <= MAX_WAIT_MS) {
           await response.body?.cancel().catch(() => undefined);
@@ -200,8 +211,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
-    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts, key } = {}) {
-      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes, keys: keysOf(url, headers, key) });
+    async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts, key, ...asking } = {}) {
+      if (allowedHosts) mayAsk(url, allowedHosts); // Before anything reads the address as one.
+      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes, keys: keysOf(url, headers, key), ...asking });
       if (!response.body) throw new ArchiveError("bad-response", `${publicUrl(url)} sent no body`);
       mkdirSync(dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;

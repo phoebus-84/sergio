@@ -101,7 +101,7 @@ describe("search", () => {
   it("leaves out providers whose key is missing, and says so", () => {
     const keyed: Provider = { ...provider(item()), id: "keyed", label: "Keyed", keyEnv: "KEYED_API_KEY" };
     const archive = createArchive({ userAgent: "ua", registry: [keyed], env: {} });
-    expect(archive.providers()).toEqual([{ id: "keyed", label: "Keyed", mediaTypes: ["image", "video"], enabled: false, reason: "needs KEYED_API_KEY" }]);
+    expect(archive.providers()).toEqual([expect.objectContaining({ id: "keyed", label: "Keyed", mediaTypes: ["image", "video"], keyEnv: "KEYED_API_KEY", enabled: false, reason: "needs KEYED_API_KEY" })]);
   });
 });
 

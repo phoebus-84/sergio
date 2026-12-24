@@ -1,6 +1,6 @@
-import { licenceFromUrl } from "../licence.js";
+import { licenceFromUrl, OPEN_KINDS } from "../licence.js";
 import type { ArchiveItem, Licence, Provider } from "../types.js";
-import { platform, requiredItem, safeUrl, softwareLicence, stockItem } from "./stock-common.js";
+import { platform, requiredItem, safeUrl, softwareLicence, stockItem, SOFTWARE_KINDS } from "./stock-common.js";
 
 const ICONIFY = "https://api.iconify.design";
 const ICON_HOSTS = ["api.iconify.design"];
@@ -45,6 +45,8 @@ async function iconSearch(provider: "iconify" | "emoji", query: string, limit: n
 }
 export const iconify: Provider = {
   id: "iconify", label: "Iconify", mediaTypes: ["image"], hosts: ICON_HOSTS, downloadHosts: ICON_HOSTS,
+  previewHosts: ICON_HOSTS,
+  site: "https://icon-sets.iconify.design", searchedBy: "words", licences: [...SOFTWARE_KINDS, ...OPEN_KINDS], licencePerItem: true,
   search: async (q, { limit }, http) => iconSearch("iconify", q, limit, http),
   async item(id, http) {
     const m = /^([a-z0-9-]+):([a-z0-9-]+)$/.exec(id);
@@ -74,6 +76,8 @@ function notoAnimated(x: any): ArchiveItem | null {
 }
 export const emoji: Provider = {
   id: "emoji", label: "Fluent, Noto and OpenMoji", mediaTypes: ["image"], hosts: [...ICON_HOSTS, "googlefonts.github.io"], downloadHosts: [...ICON_HOSTS, ...NOTO_HOSTS],
+  previewHosts: [...ICON_HOSTS, ...NOTO_HOSTS],
+  site: "https://icon-sets.iconify.design", searchedBy: "words", licences: [...SOFTWARE_KINDS, ...OPEN_KINDS], licencePerItem: true,
   async search(q, { limit }, http) {
     const staticItems = await iconSearch("emoji", q, limit, http);
     const index: any = await http.json(NOTO);
@@ -132,6 +136,8 @@ async function gql(http: Parameters<Provider["item"]>[1], query: string, variabl
 }
 export const lottie: Provider = {
   id: "lottie", label: "LottieFiles", mediaTypes: ["video", "animation"], hosts: ["graphql.lottiefiles.com"], downloadHosts: LOTTIE_HOSTS,
+  previewHosts: LOTTIE_HOSTS,
+  site: "https://lottiefiles.com", searchedBy: "words", licences: ["provider:lottie"], licencePerItem: false,
   async search(q, { limit, mediaType }, http) {
     const d = await gql(http, `query($q:String!,$n:Int){searchPublicAnimations(query:$q,first:$n){edges{node{${fields}}}}}`, { q, n: Math.min(60, limit * 3) });
     const make = mediaType === "animation" ? lottieJsonItem : lottieItem;

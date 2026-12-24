@@ -2,7 +2,7 @@
 // licence in `extmetadata` (License, LicenseShortName, LicenseUrl).
 
 import { ArchiveError } from "../errors.js";
-import { licenceFromName, licenceFromUrl, unknownLicence } from "../licence.js";
+import { licenceFromName, licenceFromUrl, OPEN_KINDS, unknownLicence } from "../licence.js";
 import { creditLine, plainText } from "../text.js";
 import type { ArchiveItem, Http, MediaType, Provider } from "../types.js";
 
@@ -69,6 +69,8 @@ export const commons: Provider = {
   mediaTypes: ["image", "audio", "video"],
   hosts: ["commons.wikimedia.org"],
   downloadHosts: ["upload.wikimedia.org"],
+  previewHosts: ["thumb.wikimedia.org", "upload.wikimedia.org"],
+  site: "https://commons.wikimedia.org", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   async search(query, { mediaType, limit }, http: Http) {
     const body: any = await http.json(commonsQuery({ generator: "search", gsrsearch: `${query} filetype:${FILETYPE[mediaType]!}`, gsrnamespace: "6", gsrlimit: String(limit) }));
     const pages: any[] = body?.query?.pages ?? [];
