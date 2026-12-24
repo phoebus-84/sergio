@@ -197,3 +197,26 @@ test("a file given as its own new content, by its name or a hard link, stays", a
   await assert.rejects(stat(path.join(root, "same.tmp")));
   assert.deepEqual((await readdir(dir)).filter((name) => /sergio-/.test(name)), []);
 });
+
+test("a file is moved inside its unit, wherever a link leads, and a link is moved as it is (ADR-0104)", async (t) => {
+  const { root, dir, history, lines, text } = await library(t);
+  const outside = path.join(root, "elsewhere");
+  await mkdir(path.join(outside, "in"), { recursive: true });
+  await writeFile(path.join(outside, "theirs.md"), "theirs");
+  await writeFile(path.join(dir, "mine.md"), "mine");
+  await symlink(outside, path.join(dir, "away"), "dir");
+  const listed = async () => (await readdir(outside, { recursive: true })).sort();
+  for (const [from, to] of [["mine.md", "away/mine.md"], ["mine.md", "away/new/mine.md"], ["away/theirs.md", "theirs.md"], ["away/in", "in"]]) {
+    assert.equal((await moveFile(history, { from, to })).outcome, "outside", `${from} → ${to}`);
+  }
+  assert.deepEqual(await listed(), ["in", "theirs.md"]);
+  assert.equal(await text("mine.md"), "mine");
+  assert.deepEqual(await lines(), []);
+
+  assert.equal((await moveFile(history, { from: "away", to: "links/away" })).outcome, "moved");
+  assert.equal((await lstat(path.join(dir, "links", "away"))).isSymbolicLink(), true);
+  await mkdir(path.join(dir, "assets", "kept"), { recursive: true });
+  await symlink("kept", path.join(dir, "assets", "same"), "dir");
+  assert.equal((await moveFile(history, { from: "mine.md", to: "assets/same/mine.md" })).outcome, "moved");
+  assert.equal(await text("assets/kept/mine.md"), "mine");
+});

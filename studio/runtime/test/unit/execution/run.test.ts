@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -449,6 +449,20 @@ describe("ExecutionService.run", () => {
   // onto episodeDir and validated on existence alone, so a relative path that
   // climbs out of the episode (or an absolute one elsewhere on disk) could
   // validate and land in stage-completed.outputs verbatim.
+
+  it("fails a stage whose declared output is outside the episode through a link", async () => {
+    const { root, dir } = await episode();
+    const outside = await mkdtemp(join(tmpdir(), "exec-elsewhere-"));
+    roots.push(outside);
+    await writeFile(join(outside, "brief.md"), "theirs");
+    await symlink(outside, join(dir, "away"), "dir");
+    const svc = new ExecutionService({
+      libraryRoot: root, builtinPipelines: PIPELINES,
+      dispatcher: { dispatch: vi.fn(async () => ["away/brief.md"]) }, budget: permissiveBudget, holder: "test/1",
+    });
+    const result = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    expect(result).toMatchObject({ ok: true, value: { status: "failed", reason: expect.stringMatching(/leads outside the episode directory through a symbolic link/) } });
+  });
 
   it("fails a stage whose declared output resolves outside the episode directory", async () => {
     const { root, dir } = await episode();

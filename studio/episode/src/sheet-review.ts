@@ -29,6 +29,7 @@ import { decideEditTimeline, type TimelineDecision } from "./episode-render.js";
 import type { BuildOptions } from "./edit-timeline-builder.js";
 import { layoutSheetStatusOf } from "./layout-sheet.js";
 import { isSpecDriven } from "./series-compile.js";
+import { notWritable } from "./inside.js";
 
 export type SheetReviewProblemCode = "sheet-missing" | "sheet-stale" | "review-missing" | "review-rejected" | "review-stale" | "review-invalid";
 
@@ -163,6 +164,8 @@ export function recordSheetReading(episodeDir: string, options: BuildOptions, re
     origin: "policy",
   });
   const path = join(episodeDir, SHEET_REVIEW_PATH);
+  const refused = notWritable(episodeDir, path);
+  if (refused) throw new SheetReviewError("review-invalid", refused, SHEET_REVIEW_PATH);
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(review, null, 2)}\n`, "utf-8");
   renameSync(temp, path);

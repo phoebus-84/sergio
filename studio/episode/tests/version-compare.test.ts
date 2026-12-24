@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -260,3 +260,16 @@ describe("compareVersions", () => {
     expect(readdirSync(at(COMPARE_DIR))).toEqual(["render-1-aaaaaaaa--render-2-bbbbbbbb"]);
   });
 });
+
+it("a comparison that would leave the episode is refused in the comparison's own words", async () => {
+  render("render-1-aaaaaaaa", ORIGINAL);
+  render("render-2-bbbbbbbb", ORIGINAL);
+  const outside = mkdtempSync(join(tmpdir(), "elsewhere-"));
+  try {
+    symlinkSync(outside, at("reviews"), "dir");
+    await expect(compareVersions(dir(), { old: "render-1-aaaaaaaa", new: "render-2-bbbbbbbb" })).rejects.toMatchObject({ name: "CompareError", code: "outside", message: expect.stringMatching(/symbolic link/) });
+    expect(readdirSync(outside)).toEqual([]);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+}, 60_000);

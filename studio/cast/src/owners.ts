@@ -8,9 +8,10 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { CHARACTERS_DIR } from "@studio/contracts/src/character.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 export class CastError extends Error {
   constructor(message: string, readonly code: string, readonly problems: { code: string; path: string; message: string; severity?: "error" | "warning" }[] = []) {
@@ -46,6 +47,16 @@ export function ownerDir(root: string, owner: Owner): string {
   const dir = owner.length === 2 ? seriesPath(root, owner[0], owner[1]) : channelPath(root, owner[0]);
   if (!existsSync(dir)) throw new CastError(`there is no ${owner.length === 2 ? "series" : "channel or film"} ${ownerLabel(owner)} in the library`, "no-owner");
   return dir;
+}
+
+/** Where a file or folder of an owner's is written: refused, with nothing made, when a link leads out of the owner's folder (ADR-0104). */
+export function castWritePlace(root: string, owner: Owner, target: string): string {
+  try {
+    return writePlaceSync(ownerDir(root, owner), ownerDir(root, owner), target);
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    throw new CastError(`${relative(root, target)} is not written: a symbolic link leads out of ${ownerLabel(owner)}`, "bad-input");
+  }
 }
 
 export const charactersDir = (root: string, owner: Owner): string => join(ownerDir(root, owner), CHARACTERS_DIR);

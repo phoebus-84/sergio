@@ -277,6 +277,25 @@ describe("a text of the parameters too long for a line", () => {
     expect(read(one!.path!)).toBe(long);
   });
 
+  it.each([
+    ["the folder of the prompts", "prompts"], ["the folder of the runs' texts", "prompts/runs"], ["the asset's folder", "prompts/artifacts"], ["the file itself", "prompts/artifacts/narration/s1.instruct.txt"],
+  ])("is written only inside the unit (ADR-0104): not where %s is a link out of it, which stops no run, and its line names no file", async (_what, linked) => {
+    // Out of the library, or in it and of another unit: neither is the unit's.
+    const out = mkdtempSync(join(linked === "prompts" ? dirOf(SHOT) : tmpdir(), "elsewhere-"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mkdirSync(join(dirOf(EPISODE), linked, ".."), { recursive: true });
+    const whole = linked.endsWith(".txt");
+    if (whole) writeFileSync(join(out, "theirs.txt"), "theirs");
+    symlinkSync(whole ? join(out, "theirs.txt") : out, join(dirOf(EPISODE), linked));
+    const ofARun = linked === "prompts/runs";
+    await registered(ofARun ? "pva_edit_audio" : "pva_synthesize_speech", async () => answer)("1", ofARun ? { ...EPISODE, instruct: long } : { ...EPISODE, sceneId: "s1", text: "hello", instruct: long });
+    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "completed", left: [{ at: "$.instruct", bytes: long.length }] });
+    expect(leftOf("tool-run")[0]).not.toHaveProperty("path");
+    expect(readdirSync(out, { recursive: true })).toEqual(whole ? ["theirs.txt"] : []);
+    if (whole) expect(readFileSync(join(out, "theirs.txt"), "utf-8")).toBe("theirs");
+    rmSync(out, { recursive: true });
+  });
+
   it("parameters whose bulk is no text are kept whole, as one file", async () => {
     const params = { recipe: { cuts: Array.from({ length: 30_000 }, (_, i) => i) } };
     await registered("pva_edit_audio", async () => answer)("1", { ...EPISODE, ...params });

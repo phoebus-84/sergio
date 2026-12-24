@@ -4,6 +4,7 @@
 // its harness calls them, in a host of its own.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -522,6 +523,20 @@ describe("what the listing opens", () => {
       }
     } finally {
       await rm(out, { recursive: true });
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("a pipe where the listing looks", () => {
+  it.each(["prompts/assets/images/s1.txt", "artifacts/art-direction.json", "artifacts/narration/takes.json", "assets/images/s1.provenance.json", "assets/images/s1.jpg"])("is not opened: %s", async (path) => {
+    await person(EPISODE, { sceneId: "s1", prompt: "a lamp" });
+    rmSync(at(EPISODE, path), { force: true });
+    mkdirSync(dirname(at(EPISODE, path)), { recursive: true });
+    execFileSync("mkfifo", [at(EPISODE, path)]);
+    try {
+      for (const asset of ["assets/images/s1", "artifacts/narration/s1"]) expect((await list(EPISODE, `?asset=${asset}`)).unit).toBeDefined();
+    } finally {
+      rmSync(at(EPISODE, path));
     }
   });
 });

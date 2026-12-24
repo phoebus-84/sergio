@@ -11,7 +11,7 @@
 import { matchesSection, sheetInstants } from "./sheet-instants.js";
 
 export type CompareErrorCode =
-  | "bad-version"
+  "outside" | "bad-version"
   | "no-such-render"
   | "no-render"
   | "render-changed"

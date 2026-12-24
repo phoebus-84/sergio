@@ -63,6 +63,8 @@ export interface SiglipOptions {
   /** The runtime, for a caller that has one: it is used in this process. Default: the one installed beside the model, in a process of its own. */
   runtime?: () => Ort;
   ffmpegPath?: string;
+  /** The arguments that open a picture somebody named, for a caller that limits what FFmpeg may open. Default `-i` and the file. */
+  input?: (file: string) => string[];
   /** Pictures given to the model together. Default 4. */
   batch?: number;
   /** End the model's process after this long without use. Default five minutes. */
@@ -81,10 +83,10 @@ export interface SiglipEmbedder extends Embedder {
 }
 
 /** One picture as the model takes it: a square of RGB, its proportions given up as in its training. */
-function pixels(file: string, side: number, ffmpegPath: string, signal?: AbortSignal): Promise<Buffer> {
+function pixels(file: string, side: number, ffmpegPath: string, input: string[], signal?: AbortSignal): Promise<Buffer> {
   return new Promise((done, fail) => {
     execFile(ffmpegPath, [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-i", file, "-frames:v", "1",
+      "-hide_banner", "-loglevel", "error", "-nostdin", ...input, "-frames:v", "1",
       "-vf", `scale=${side}:${side}:flags=bilinear,format=rgb24`, "-f", "rawvideo", "pipe:1",
     ], { encoding: "buffer", maxBuffer: side * side * 3 * 4, ...(signal ? { signal } : {}) }, (error, stdout, stderr) => {
       if (signal?.aborted) fail(new MediaIndexError("cancelled", "cancelled"));
@@ -121,7 +123,7 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
       const out: Float32Array[] = [];
       for (let from = 0; from < files.length; from += batch) {
         throwIfAborted(signal);
-        const some = await Promise.all(files.slice(from, from + batch).map((file) => pixels(file, model.side, ffmpegPath, signal)));
+        const some = await Promise.all(files.slice(from, from + batch).map((file) => pixels(file, model.side, ffmpegPath, options.input?.(file) ?? ["-i", file], signal)));
         throwIfAborted(signal);
         out.push(...await work.run("vision", some));
       }

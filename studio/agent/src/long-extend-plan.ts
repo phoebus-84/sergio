@@ -11,6 +11,8 @@
 // by a 3–6 s crossfade or a 1–3 s gap; each levelled to the same loudness.
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
+
 export const SAMPLE_RATE = 48_000;
 /** Seconds of soundtrack one ffmpeg renders; chunks run in parallel. */
 export const CHUNK_SECONDS = 600;
@@ -230,7 +232,7 @@ export function chunkGraph(plan: MusicPlan, chunk: Chunk, resolve: (source: stri
     const length = clipSamples(c, sr);
     const fadeIn = Math.max(1, Math.round(c.fadeIn * sr));
     const fadeOut = Math.max(1, Math.round(c.fadeOut * sr));
-    inputs.push("-ss", c.in.toFixed(3), "-t", c.len.toFixed(3), "-i", resolve(c.source));
+    inputs.push("-ss", c.in.toFixed(3), "-t", c.len.toFixed(3), ...fileInput(resolve(c.source)));
     const steps = [
       format,
       "highpass=f=80",

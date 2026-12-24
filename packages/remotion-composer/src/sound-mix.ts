@@ -8,6 +8,7 @@
 // and loop, and handed to Remotion's stitcher, which mixes them as it does
 // after a browser pass. A kit that lists no sound keeps the browser pass.
 
+import {fileInput} from '@av/media-input';
 import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {RenderInternals, stitchFramesToVideo, type StitchFramesToVideoOptions} from '@remotion/renderer';
@@ -177,7 +178,7 @@ export function placeSounds(options: {
 
 /** A file's length in seconds, from ffprobe, as a looping <Audio> needs it. */
 function probeSeconds(file: string): number {
-  const out = spawnSync(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], {encoding: 'utf8'});
+  const out = spawnSync(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', ...fileInput(file)], {encoding: 'utf8'});
   const seconds = Number(out.stdout?.trim());
   if (out.status !== 0 || !Number.isFinite(seconds) || seconds <= 0) throw new Error(`cannot read how long ${file} lasts, to loop it`);
   return seconds;

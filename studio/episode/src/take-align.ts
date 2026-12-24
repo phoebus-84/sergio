@@ -23,6 +23,7 @@ import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences, type RawWord } from "./speech-align.js";
+import { notWritable } from "./inside.js";
 
 export const TAKES_PATH = "artifacts/narration/takes.json";
 /** Where a take's timing goes when takes.json names none. */
@@ -203,6 +204,8 @@ async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audi
 export async function alignTake(episodeDir: string, options: AlignTakeOptions): Promise<AlignedTake> {
   const provider = options.provider ?? "qwen-local";
   const takesPath = join(episodeDir, TAKES_PATH);
+  const refused = notWritable(episodeDir, takesPath);
+  if (refused) throw new AlignError("no-such-take", refused);
   let doc: any;
   try {
     doc = JSON.parse(readFileSync(takesPath, "utf-8"));
@@ -217,6 +220,11 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const language = take.language ?? options.language;
   if (!language) throw new AlignError("no-language", `take "${take.id}" has no language: give one (e.g. "it")`);
 
+  // Where the timing goes, before anyone is asked to align: that may be paid.
+  const path = take.timing?.path ?? timingPathFor(take.id);
+  const timingFile = resolve(episodeDir, path);
+  const timingRefused = notWritable(episodeDir, timingFile);
+  if (timingRefused) throw new AlignError("no-such-take", timingRefused);
   const audioPath = inEpisode(episodeDir, take.audio.path, "audio");
   let audioBytes: Buffer;
   try {
@@ -260,8 +268,6 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     throw new AlignError("alignment-mismatch", `the alignment is not a valid WordTiming: ${timingProblems.map((p) => `${p.code} at ${p.path}`).join("; ")}`);
   }
 
-  const path = take.timing?.path ?? timingPathFor(take.id);
-  const timingFile = inEpisode(episodeDir, path, "timing");
   const text = `${JSON.stringify(timing, null, 2)}\n`;
   // takes.json as it is now — another take may have been aligned meanwhile —
   // with only this take's timing set; and only if this take is still the one aligned.

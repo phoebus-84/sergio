@@ -24,7 +24,7 @@ import { PINS_DIR, inventory, validateSourcePin, type SourcePin, type SourceRef 
 import { STYLE_BINDING, STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import {
-  nearestStyledTarget, sameTarget, styleDirOf, unitDirOf, unitLevel, unitsUnder,
+  nearestStyledTarget, sameTarget, styleDirOf, styleWritePlace, unitDirOf, unitLevel, unitsUnder,
   type StyleTarget, type UnitLevel, type UnitRef,
 } from "./levels.js";
 
@@ -92,6 +92,7 @@ export async function syncStylePin(root: string, ref: UnitRef, now = new Date())
   const target = nearestStyledTarget(root, ref);
   if (!target) return { unit: ref, outcome: "unstyled", target: null };
   const file = stylePinPath(root, ref);
+  styleWritePlace(root, unitDirOf(root, ref), file);
   const existing = readStylePin(root, ref);
   const was = existing ? pinnedTarget(ref, existing) : null;
   if (existing && was && sameTarget(was, target)) return { unit: ref, outcome: "kept", target };

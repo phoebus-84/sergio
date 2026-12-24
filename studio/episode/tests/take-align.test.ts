@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
@@ -233,5 +233,32 @@ describe("alignTake with the words a synthesis returned", () => {
     record({ words: [] });
     await expect(alignTake(dir(), { take: "light", language: "en", provider: "synthesis" })).rejects.toThrow(/no word timings/);
     expect(workerCalls).toEqual([]);
+  });
+});
+
+describe("a timing that has no place in the episode", () => {
+  const outside = () => join(root, "elsewhere");
+  beforeEach(() => mkdirSync(outside()));
+
+  it.each([
+    ["its folder leads out", () => { rmSync(at("artifacts/timing"), { recursive: true, force: true }); symlinkSync(outside(), at("artifacts/timing"), "dir"); }],
+    ["the document names one through a folder that leads out", () => {
+      symlinkSync(outside(), at("artifacts/away"), "dir");
+      const doc = takes();
+      doc.takes[0].timing = { path: "artifacts/away/light.json", hash: `sha256:${"a".repeat(64)}` };
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    }],
+    ["it is itself a link to a file not there yet", () => {
+      mkdirSync(at("artifacts/timing"), { recursive: true });
+      rmSync(at("artifacts/timing/light.json"), { force: true });
+      symlinkSync(join(outside(), "light.json"), at("artifacts/timing/light.json"));
+    }],
+  ])("is refused before the aligner is asked, and the document stays as it was: %s", async (_what, arrange) => {
+    arrange();
+    const before = readFileSync(at("artifacts/narration/takes.json"), "utf-8");
+    await expect(alignTake(dir(), { take: "light", language: "en", workerUrl })).rejects.toMatchObject({ name: "AlignError", code: "no-such-take", message: expect.stringMatching(/symbolic link/) });
+    expect(workerCalls).toEqual([]);
+    expect(readdirSync(outside())).toEqual([]);
+    expect(readFileSync(at("artifacts/narration/takes.json"), "utf-8")).toBe(before);
   });
 });

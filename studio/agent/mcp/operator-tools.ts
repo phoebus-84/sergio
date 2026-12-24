@@ -68,11 +68,8 @@ const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by t
  * (A version asked, or a length measured, of a program that answers in
  * moments is not work.) What fails is in LEFT_OUT, below.
  *
- * What that does not hold is a link already in the library: a tool that
- * checks where it writes by the path's text alone writes through one.
- * pva_ingest_footage does when `footage/` is itself a link (the media and the
- * catalog go to the link's target); pva_edit_audio does when its output, or
- * a folder on the way to it, is one (issue 311, the same family).
+ * Where each writes, and what it reads of the unit by a name it is given, is
+ * asked of the guard that follows links (ADR-0104).
  *
  * Three read outside the unit because that is what they are for:
  * pva_ingest_footage takes files by their full path on this machine, as
@@ -166,6 +163,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_budget_status: { kind: "read", readOnly: true, why: "what is left to spend, before a paid tool" },
   pva_music: { kind: "read", readOnly: true, why: "the pieces of music and their renders" },
   pva_stock_clips: { kind: "read", readOnly: true, why: "the motions a new rig can carry" },
+  pva_probe_media: { kind: "read", readOnly: true, why: "what a file of the unit is: its size, length and codecs" },
   pva_analyze_audio: { kind: "read", readOnly: true, why: "a sound's loudness and silences, before an edit" },
   pva_kept_versions: { kind: "read", readOnly: true, why: "what the earlier versions of the unit's files take, before a person frees any" },
   pva_plan_free_space: { kind: "read", readOnly: true, why: "what a person would drop by freeing space, before they do: the drop is a route of its own" },
@@ -176,9 +174,8 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
  * each with why. The agent has them all the same.
  */
 export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
-  pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
-  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, where the gateway's credentials are within reach whatever environment it is given, and which come with the request and are no file of the unit that a person can read first; `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and the tape and the recording are written at their final names, over what is there, with nothing kept",
-  pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
+  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, where the gateway's credentials are within reach whatever environment it is given, and which come with the request and are no file of the unit that a person can read first; and the tape and the recording are written at their final names, over what is there, with nothing kept",
+  pva_register_take: "it writes the take's audio and the takes document itself, and removes the audio it replaces: none of it is kept or said in the history (ADR-0088)",
   pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
   pva_blender_create_scene: "runs a script with no sandbox, which can reach the gateway's credentials whatever environment it is given; and Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
 });

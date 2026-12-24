@@ -2,6 +2,7 @@
 // above the signal's own motion right there) and a level jump (short-term
 // RMS just before against just after, the crossfade excluded).
 
+import { fileInput } from "@av/media-input";
 import { spawn } from "node:child_process";
 import { AudioEditError } from "./errors.js";
 import { FFMPEG } from "./media.js";
@@ -19,7 +20,7 @@ export interface JoinReport {
 }
 
 async function samples(file: string, from: number, seconds: number, sampleRate: number): Promise<Float32Array> {
-  const ff = spawn(FFMPEG(), ["-hide_banner", "-v", "error", "-ss", String(Math.max(0, from)), "-t", String(seconds), "-i", file, "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const ff = spawn(FFMPEG(), ["-hide_banner", "-v", "error", "-ss", String(Math.max(0, from)), "-t", String(seconds), ...fileInput(file), "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
   const chunks: Buffer[] = [];
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr += d));

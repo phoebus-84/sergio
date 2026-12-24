@@ -661,6 +661,13 @@
                   "type": "string"
                 }
               },
+              "made": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What a clip already in the log lacked, made now: its contact sheet, its segments, its proxy, its loudness. Absent when it lacked nothing."
+              },
               "missing": {
                 "type": "array",
                 "items": {

@@ -29,6 +29,7 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
+    "@av/media-input": "workspace:*",
     "@av/video-composer": "workspace:*",
     "@studio/contracts": "workspace:*",
     "@studio/episode": "workspace:*",

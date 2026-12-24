@@ -14,7 +14,7 @@ import {
   CHARACTER_API_VERSION, CHARACTER_MANIFEST, validateCharacter,
   type CharacterForm, type CharacterLikeness, type CharacterManifest, type CharacterStatus, type CharacterVoice, type FormCan, type FormMedium, type ManifestProblem,
 } from "@studio/contracts/src/character.mjs";
-import { CastError, characterDir, charactersDir, ownerLabel, assertSlug, type Owner } from "./owners.js";
+import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, assertSlug, type Owner } from "./owners.js";
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 
@@ -135,6 +135,7 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   assertSlug("the character's id", input.id);
   const dir = characterDir(root, owner, input.id);
   const result: CreateResult = { dir, manifest: null as unknown as CharacterManifest, createdFiles: [], existingFiles: [] };
+  castWritePlace(root, owner, dir);
   mkdirSync(dir, { recursive: true });
 
   const write = (name: string, content: string): void => {
@@ -214,6 +215,6 @@ export function updateCharacter(root: string, owner: Owner, id: string, patch: C
   }
   const problems = validateCharacter(next);
   if (problems.length > 0) throw new CastError(`${id} was not changed: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-character", problems);
-  writeAtomically(join(dir, CHARACTER_MANIFEST), serializeYaml(next));
+  writeAtomically(castWritePlace(root, owner, join(dir, CHARACTER_MANIFEST)), serializeYaml(next));
   return next;
 }

@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { refuse } from "../errors/index.js";
 
 interface AssetAttempt {
@@ -138,6 +139,13 @@ export function registerAssetRoutes(app: FastifyInstance, root: string): void {
     }
     manifest.updatedAt = new Date().toISOString();
 
+    try {
+      const unit = path.dirname(path.dirname(file));
+      writePlaceSync(unit, unit, path.dirname(file));
+    } catch (error) {
+      if (!(error instanceof PathRefused)) throw error;
+      return fail(reply, 409, "outside", "The episode's assets lead out of it through a symbolic link: the manifest is not written there");
+    }
     await writeManifest(file, manifest);
 
     const answer: AssetSelected = {

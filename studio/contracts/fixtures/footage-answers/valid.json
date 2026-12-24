@@ -139,6 +139,9 @@
           "added": false,
           "warnings": [
             "the same file is already in the film's footage as sea-4567cdef"
+          ],
+          "made": [
+            "its proxy"
           ]
         }
       ]

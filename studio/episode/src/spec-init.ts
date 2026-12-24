@@ -18,6 +18,7 @@ import {
   validateTemplateBundle,
   type EpisodeSpec,
 } from "@studio/contracts/src/series-templates.mjs";
+import { notWritable } from "./inside.js";
 
 export interface SpecInitProblem {
   code: string;
@@ -99,6 +100,8 @@ export function initEpisodeSpec(
   // Written whole beside its name, then linked into place: a link never
   // replaces an existing file, so a spec that appeared meanwhile survives.
   const text = `${JSON.stringify(spec, null, 2)}\n`;
+  const refused = notWritable(dir, target);
+  if (refused) return fail("outside", EPISODE_SPEC_PATH, refused);
   const temp = `${target}.${process.pid}.tmp`;
   const exists = () => fail("spec-exists", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} already exists: edit it, never replace it`);
   mkdirSync(dir, { recursive: true });
@@ -218,6 +221,8 @@ export function upgradeEpisodeSpec(
   if (problems.length > 0) {
     return { ok: false, problems: problems.map((p: SpecInitProblem) => ({ code: "bad-spec", message: `${p.code}: ${p.message}`, path: `${EPISODE_SPEC_PATH}#${p.path}` })) };
   }
+  const refused = notWritable(dir, target);
+  if (refused) return fail("outside", EPISODE_SPEC_PATH, refused) as SpecUpgradeResult;
   const temp = `${target}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(upgraded, null, 2)}\n`, "utf-8");
   renameSync(temp, target);

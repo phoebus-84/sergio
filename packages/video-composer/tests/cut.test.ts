@@ -11,7 +11,7 @@ import {
   probeFile, contactSheet, detectSegments, makeProxy, extractStill, measureLoudness,
   type Cut,
 } from "../src/index.js";
-import { duckExpression, pictureJob, soundJob } from "../src/cut/graph.js";
+import { duckExpression, pictureEncoding, pictureJob, soundJob } from "../src/cut/graph.js";
 import { buses } from "../src/cut/plan.js";
 import { effectFilters, tempoFilters } from "../src/cut/effects.js";
 import type { MediaInfo } from "../src/cut/types.js";
@@ -65,6 +65,51 @@ describe("the effect catalog", () => {
     expect(tempoFilters(2)).toEqual(["atempo=2"]);
     expect(tempoFilters(0.2)).toEqual(["atempo=0.5", "atempo=0.5", "atempo=0.8"]);
   });
+});
+
+describe("the range a picture is rendered in", () => {
+  const all = { width: 320, height: 180, resolveFile: (file: string) => file };
+  const graphOf = (clip: Partial<Cut["tracks"][number]["clips"][number]>, media: Partial<MediaInfo>, master?: Cut["master"]) => {
+    const cut = cutOf([{ id: "v", kind: "video", clips: [{ id: "a", at: 0, duration: 24, media: { file: "/a" }, ...clip }] }] as Cut["tracks"], master);
+    const { args } = pictureJob(cut, [0, 24], new Map([["/a", info("/a", media)]]), all);
+    return args[args.indexOf("-filter_complex") + 1]!;
+  };
+
+  it.each(["cover", "contain", "fill"] as const)("is said of every clip where it is sized, and of the whole at its end: %s", (fit) => {
+    for (const media of [{ kind: "image" as const }, { kind: "image" as const, hasAlpha: true }, {}, { hasAlpha: true }]) {
+      for (const effects of [undefined, [{ type: "exposure", params: { stops: 1 } }]]) {
+        const graph = graphOf({ fit, ...(effects ? { effects } : {}) } as never, media);
+        expect(graph.split(/[,;]/).find((step) => step.includes("scale="))).toMatch(/:out_range=tv$/);
+        expect(graph).toMatch(/scale=out_range=tv,format=yuv420p,setsar=1\[vout\]$/);
+      }
+    }
+    for (const quality of ["preview", "final"] as const) expect(pictureEncoding(quality, 24).join(" ")).toContain("-pix_fmt yuv420p -color_range tv");
+  });
+
+  it.skipIf(!hasFfmpeg)("is the same whatever the source's: a white picture, a still or a clip, is video white", async () => {
+    const at = mkdtempSync(join(tmpdir(), "range-"));
+    try {
+      const white = (file: string, ...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=white:s=64x64:r=24:d=1", ...args, join(at, file)]);
+      const full = (format: string) => ["-vf", `scale=out_range=pc,format=${format}`, "-color_range", "pc", "-c:v", "libx264"];
+      for (const still of ["w.jpg", "w.png", "w.webp", "w.bmp", "w.tiff"]) white(still, "-frames:v", "1", "-update", "1");
+      white("alpha.png", "-vf", "format=rgba", "-frames:v", "1", "-update", "1");
+      white("limited.mp4", "-pix_fmt", "yuv420p", "-c:v", "libx264");
+      for (const format of ["yuv420p", "yuv444p", "yuv420p10le"]) white(`${format}.mp4`, ...full(format));
+      const files = readdirSync(at);
+      expect(files).toHaveLength(10);
+      for (const file of files) {
+        for (const effects of [undefined, [{ type: "exposure", params: { stops: 0 } }]]) {
+          const cut = cutOf([{ id: "v", kind: "video", clips: [{ id: "a", at: 0, duration: 6, media: { file: join(at, file) }, ...(effects ? { effects } : {}) }] }] as Cut["tracks"]);
+          const output = join(at, "out", "made.mp4");
+          await renderCut(cut, { output, workDir: join(at, "work"), quality: "preview" });
+          // Video's range is what H.264 means when it says none.
+          expect(execFileSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,color_range", "-of", "csv=p=0", output], { encoding: "utf8" }).trim(), file).toMatch(/^yuv420p,(tv|unknown)$/);
+          const [luma] = execFileSync("ffmpeg", ["-v", "error", "-i", output, "-vf", "extractplanes=y", "-frames:v", "1", "-f", "rawvideo", "-"]);
+          expect(Math.abs(luma! - 235), `${file}: ${luma}`).toBeLessThanOrEqual(2);
+        }
+      }
+    } finally { rmSync(at, { recursive: true, force: true }); }
+  }, 120_000);
 });
 
 describe("planning a cut", () => {

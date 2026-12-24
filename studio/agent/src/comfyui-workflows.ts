@@ -29,11 +29,12 @@
 //   "workflowDefaults": { "z-image-turbo": { "vae": "ae.safetensors" } }
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import {
   BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, probeWorkflow, requiredModels, runWorkflow, serverInfo,
@@ -244,7 +245,8 @@ export function listGeneratedMusic(dir: string): GeneratedMusic[] {
 
 /** A file's length as FFprobe reads it; null without FFprobe or for a still picture. */
 function mediaSeconds(file: string): number | null {
-  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", ...fileInput(file)], { encoding: "utf-8", windowsHide: true, timeout: 30_000 });
   const seconds = Number.parseFloat(probe.stdout ?? "");
   return probe.status === 0 && Number.isFinite(seconds) ? Math.round(seconds * 1000) / 1000 : null;
 }
