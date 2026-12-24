@@ -21,7 +21,7 @@ import { runProcess } from "../process-runner.js";
 import { n } from "./effects.js";
 import { mixJob, pictureEncoding, pictureJob, soundJob, type Job } from "./graph.js";
 import { fileIdentity } from "./identity.js";
-import { measureLoudness, probeFile, MediaError, type Tools } from "./media.js";
+import { measureLoudness, probeFile, requireDecodes, MediaError, type Tools } from "./media.js";
 import { buses, cutFiles, cutFrames, divide, trackEdges, validateCut, SAMPLE_RATE, type Window } from "./plan.js";
 import type { Cut, CutProblem, LoudnessReport, MediaInfo, RenderCutOptions, RenderCutResult, RenderProgress } from "./types.js";
 
@@ -57,7 +57,9 @@ export async function probeCut(cut: Cut, tools: Tools = {}): Promise<{ media: Ma
   const problems: CutProblem[] = [];
   for (const file of cutFiles(cut)) {
     try {
-      media.set(file, await probeFile(file, tools));
+      const info = await probeFile(file, tools);
+      await requireDecodes(info, tools);
+      media.set(file, info);
     } catch (error) {
       if (!(error instanceof MediaError)) throw error;
       problems.push({ code: error.code, path: "$", message: error.message, severity: "error" });

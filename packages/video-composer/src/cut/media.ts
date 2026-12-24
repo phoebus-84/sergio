@@ -105,6 +105,26 @@ async function ffmpeg(args: string[], tools: Tools, what: string): Promise<strin
   return result.stderr;
 }
 
+/** The pictures seen to decode by this process, by the file they were. */
+const decoded = new Set<string>();
+
+/**
+ * Refuse a picture FFmpeg reads the size of and cannot decode
+ * (`unreadable-media`). Held as a still it is asked for again and again, and a
+ * render of it would not end. Looked at once for each file as it is.
+ */
+export async function requireDecodes(info: MediaInfo, tools: Tools = {}): Promise<void> {
+  if (info.kind !== "image" || decoded.has(info.identity)) return;
+  const result = await runProcess(tools.ffmpegPath ?? "ffmpeg", [
+    "-hide_banner", "-nostdin", "-v", "error", ...fileInput(info.file), "-frames:v", "1", "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-",
+  ], tools.signal ? { signal: tools.signal } : {});
+  if (result.cancelled) throw new ProcessCancelledError("aborted");
+  if (result.exitCode !== 0 || result.stdout.length === 0) {
+    throw new MediaError(`${info.file} is a picture FFmpeg cannot decode: ${result.stderr.trim().split("\n").pop() || "it shows nothing"}`, "unreadable-media", info.file);
+  }
+  decoded.add(info.identity);
+}
+
 /**
  * One frame of a picture file as a JPEG or PNG (by the output's extension),
  * `width` pixels wide. Refused when FFmpeg made none (an instant past the
