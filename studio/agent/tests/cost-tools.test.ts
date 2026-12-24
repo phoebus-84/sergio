@@ -214,7 +214,9 @@ describe("nothing, and not known", () => {
     expect(said.replace(/^❌ (Failed: )?/, "")).toBe(found.details.reason);
     expect(found.content[0]!.text).toContain(found.details.reason);
     expect(fetched).not.toHaveBeenCalled();
-    expect(events()).toEqual([]);
+    // Nothing is on the ledger; that the agent asked and was refused is said, with the prompt it had (ADR-0105).
+    expect(events().filter((e) => e.type !== "file-changed").map((e) => [e.type, e.data.outcome])).toEqual(params.episode ? [["tool-run", "failed"]] : []);
+    expect(events().flatMap((e) => (e.type === "file-changed" ? [e.data.path] : [])).filter((path) => !String(path).startsWith("prompts/"))).toEqual([]);
   });
 
   it("a batch with a picture it would refuse is priced for the others, as the tool draws them", async () => {

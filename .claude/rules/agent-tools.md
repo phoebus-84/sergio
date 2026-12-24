@@ -35,6 +35,13 @@ paths:
   `placeOutputs`, handed who asked (`by: runBy()`). A tool on `OPERATOR_TOOLS`
   needs its case in `tests/kept-outputs.test.ts`, or its reason in
   `WRITES_UNJOURNALED` (ADR-0088).
+- A tool that generates an asset under a name it is given goes in
+  `mcp/made-assets.json`: where it puts it, and which parameters are its name
+  and its text (ADR-0105). By it the text is kept as `prompts/<asset>.txt`
+  when the run starts, the run is listed among the asset's generations, and two
+  runs for different assets may work at once. Any other making tool goes in
+  `OTHER_MAKING_TOOLS` of `mcp/made-assets.mjs`. The `tool-run` line is written
+  for it, whoever calls: never by the tool.
 - A tool holds no lock on a file while a provider, a program or anything slow
   works. Two runs that must not make the same thing at once: `withNameHeld`
   (the second is refused) or `inTurn` (it waits a while), never Pi's

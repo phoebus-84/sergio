@@ -52,6 +52,8 @@ import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
+import { wordsOfInputs } from "../mcp/made-assets.mjs";
+import { sayAssets } from "./generations.js";
 import { runActor, runStep } from "./run-context.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, ranOn, type ModelBinding } from "./model-choice.js";
@@ -350,6 +352,8 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
     const taken = present.find((f) => !f.endsWith(".tmp"));
     if (taken) throw new Error(`${folder}/${taken} already exists: generated media are not overwritten, pick another name`);
   }
+  // Where it goes is known now, and nothing is asked yet: which asset it is, and the words it is made from (ADR-0105).
+  if (r.ws.kind === "episode" && folders.size > 0) await sayAssets(r.libraryRoot, r.ws.dir, [{ asset: `${[...folders.values()][0]!}/${r.name}`, text: wordsOfInputs(r.inputs) }]);
   return { request: r, entry, workflow, values, files, folders };
 }
 

@@ -237,6 +237,10 @@ function tree(dir: string): Map<string, string> {
 const changed = (a: Map<string, string>, b: Map<string, string>) => [...new Set([...a.keys(), ...b.keys()])].filter((name) => a.get(name) !== b.get(name)).sort();
 const journal = (dir: string): JournalEvent[] => parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true });
 const madeBy = (dir: string, run: string) => journal(dir).filter((event) => event.type === "file-changed" && event.correlationId === run);
+/** The prompt a run was given is kept as it starts, whatever becomes of it (ADR-0105): apart from what the tool made. */
+const isPrompt = (path: unknown) => String(path).startsWith("prompts/");
+const filesOf = (dir: string, run: string) => madeBy(dir, run).filter(({ data }) => !isPrompt((data as { path: string }).path));
+const besidesPrompts = (paths: string[]) => paths.filter((path) => !isPrompt(path));
 
 let library: string;
 let tools: OperatorTools;
@@ -253,10 +257,10 @@ async function run(name: string, params: Record<string, unknown>, origin: "human
 }
 
 /** The undo a client asks for each line of a step, newest first (undoOf in the gateway's journal route), under one new id. */
-async function undo(ref: Ref, dir: string, step: string): Promise<string> {
+async function undo(ref: Ref, dir: string, step: string, lines = madeBy): Promise<string> {
   const id = `undo_of_${step}`;
   const history = { root: library, unit: ref, origin: "human" as const, correlationId: id };
-  for (const { data } of madeBy(dir, step).reverse()) {
+  for (const { data } of lines(dir, step).reverse()) {
     const { path, previous, revision, change, fromNothing } = data as { path: string; previous: string | null; revision?: string; change: string; fromNothing?: true };
     const result = previous
       ? await restoreFile(history, { path, id: previous, expected: change === "deleted" ? null : revision! })
@@ -481,8 +485,10 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     // A film's spends are on the ledger of the level that holds the budget: its own journal, here.
     const ledger = on === "shot" ? join(library, ref.channel) : dir;
     const step = [...new Set([ledger, dir])].flatMap((at) => journal(at)).filter((event) => event.correlationId === second.id);
-    expect(step.map((event) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed"]);
-    expect(step[1]!.data).toMatchObject({ note: expect.stringMatching(/spent.*does not give it back/) });
+    // Its prompt, put before anything was asked, and then the picture and its record.
+    expect(step.filter(({ type }) => type.startsWith("spend-")).map(({ type }) => type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(step.flatMap(({ type, data }) => (type === "file-changed" ? [(data as { path: string }).path] : []))).toEqual(["prompts/assets/images/s1.txt", "assets/images/s1.jpg", "assets/images/s1.provenance.json"]);
+    expect(step.find(({ type }) => type === "spend-settled")!.data).toMatchObject({ note: expect.stringMatching(/spent.*does not give it back/) });
   }, 60_000);
 
   it("the agent's call is the agent's, one step a call, whether anyone named it or not", async () => {
@@ -506,12 +512,12 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect(none.result.details).toMatchObject({ level: "episode", keptVersions: { count: 0, bytes: 0, files: [], oldest: null }, recovered: { files: 0, bytes: 0, oldest: null } });
     for (const prompt of ["one", "two", "three"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
     const kept = await run("pva_kept_versions", { ...ref });
-    expect(kept.result.details).toMatchObject({ keptVersions: { count: 4, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) } });
-    expect(kept.said).toMatch(/keeps 4 versions of 2 files.*Not counted here:.*channel's and the series' own files/s);
+    expect(kept.result.details).toMatchObject({ keptVersions: { count: 6, files: expect.arrayContaining([expect.objectContaining({ path: "assets/images/s1.jpg", count: 2, oldest: expect.any(String), newest: expect.any(String) })]) } });
+    expect(kept.said).toMatch(/keeps 6 versions of 3 files.*Not counted here:.*channel's and the series' own files/s);
     expect((await run("pva_kept_versions", { ...ref })).result.details).toEqual(kept.result.details);
     const plan = await run("pva_plan_free_space", { ...ref, keepLast: 1, previews: true }, "agent");
-    expect(plan.said).toMatch(/Nothing was dropped.*2 stay .*among the last.*2 stay .*too recently.*Only a person frees space/s);
-    expect(plan.result.details).toMatchObject({ dryRun: true, bytes: 0, spared: [{ why: "last", count: 2 }, { why: "recent", count: 2 }], previews: { files: 0 } });
+    expect(plan.said).toMatch(/Nothing was dropped.*3 stay .*among the last.*3 stay .*too recently.*Only a person frees space/s);
+    expect(plan.result.details).toMatchObject({ dryRun: true, bytes: 0, spared: [{ why: "last", count: 3 }, { why: "recent", count: 3 }], previews: { files: 0 } });
     const held = { pva_kept_versions: kept, pva_plan_free_space: plan };
     for (const [tool, definition] of Object.entries(UNIT_SPACE_TOOLS)) expect(validateUnitSpace(definition, held[tool as keyof typeof held].result.details)).toEqual([]);
     expect(readdirSync(join(dir, ".revisions/assets/images/s1.jpg"))).toHaveLength(4);
@@ -575,7 +581,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const made = await making;
       expect(made.result.isError, made.said).toBe(false);
       expect(existsSync(join(dir, CLIP))).toBe(true);
-      expect(madeBy(dir, made.id)).toHaveLength(2);
+      expect(filesOf(dir, made.id)).toHaveLength(2);
     } finally { held.back(); }
   }, 60_000);
 
@@ -592,7 +598,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const at = /c1\.mp4 is kept at (\S+\/1\.mp4)/.exec(made.said)?.[1];
       expect(at, made.said).toContain(join(dir, ".cache/recovered"));
       expect(readFileSync(at!, "utf-8")).toMatch(/made\.mp4/);
-      expect(madeBy(dir, made.id)).toEqual([]);
+      expect(filesOf(dir, made.id)).toEqual([]);
       // It is told to a person who asks what the unit keeps, so that they can clear it.
       const told = await run("pva_kept_versions", { ...ref });
       expect(told.result.details).toMatchObject({ keptVersions: { count: 0 }, recovered: { files: 2, bytes: expect.any(Number), oldest: expect.any(String) } });
@@ -619,7 +625,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       expect(stopped.result.isError).toBe(true);
       // Paid for by then: the answer is the way back to it.
       expect(stopped.said).toMatch(/made and paid for.*https:\/\/cdn\.example\/made\.mp4/);
-      expect(changed(empty, tree(dir))).toEqual([]);
+      expect(besidesPrompts(changed(empty, tree(dir)))).toEqual([]);
       held.back();
       const again = await run("pva_generate_flux3_max_video", { ...ref, ...FLUX });
       expect(again.result.isError, again.said).toBe(false);
@@ -639,7 +645,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const done = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "a", outputWidth: 64, outputHeight: 64 }, "human", stop.signal, (path) => { placed.push(path); stop.abort(); });
       expect(done.result.isError, done.said).toBe(false);
       expect(placed).toEqual(["assets/images/source/s1.jpg", "assets/images/s1.jpg", "assets/images/s1.provenance.json"]);
-      expect(madeBy(dir, done.id).map(({ data }) => (data as { path: string }).path)).toEqual(placed);
+      expect(filesOf(dir, done.id).map(({ data }) => (data as { path: string }).path)).toEqual(placed);
     } finally { vi.stubGlobal("fetch", network.fetch); }
   }, 60_000);
 
@@ -693,11 +699,13 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     held.letGo();
     const theirs = await agent;
     expect(theirs.result.isError, theirs.said).toBe(false);
-    expect([mine, theirs].map(({ id }) => madeBy(dir, id).map(({ actor, data }) => [actor, (data as { origin: string }).origin]))).toEqual([
+    expect([mine, theirs].map(({ id }) => filesOf(dir, id).map(({ actor, data }) => [actor, (data as { origin: string }).origin]))).toEqual([
       [["human", "human"], ["human", "human"]], [["gateway", "agent"], ["gateway", "agent"]],
     ]);
-    await undo(ref, dir, theirs.id);
+    // The prompt the agent's run began with is no longer there to be undone: the person's came after it, and stands.
+    await undo(ref, dir, theirs.id, filesOf);
     expect(changed(after, tree(dir))).toEqual([]);
+    expect(readFileSync(join(dir, "prompts/assets/images/s1.txt"), "utf-8")).toBe("the person's");
     expect(JSON.parse(readFileSync(join(dir, "assets/images/s1.provenance.json"), "utf-8")).prompt).toBe("the person's");
   }, 60_000);
 
@@ -771,7 +779,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const refused = await run(name, params);
       expect([refused.result.isError, refused.said]).toEqual([true, expect.stringMatching(/\.making is not a folder of its own/)]);
       expect([asked, spentBy(ref, dir, refused.id)]).toEqual([[], []]);
-      expect([changed(empty, tree(dir)), readdirSync(outside)]).toEqual([[], []]);
+      expect([besidesPrompts(changed(empty, tree(dir))), readdirSync(outside)]).toEqual([[], []]);
     } finally {
       vi.stubGlobal("fetch", network.fetch);
       rmSync(outside, { recursive: true });
