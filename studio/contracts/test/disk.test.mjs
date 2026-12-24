@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import * as disk from "../src/disk.mjs";
 import { NotAnswering } from "../src/disk-gate.mjs";
 import { recordTouched } from "../src/file-place.mjs";
+import { guardedNames } from "../src/guarded-names.mjs";
 import { freeSpace } from "../src/unit-space.mjs";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
@@ -29,7 +30,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  * written. One more is looked at here before it is there.
  */
 const APART = {
-  "disk.mjs": ["the wrapper", "close createReadStream×2 open read readdir"],
+  "disk.mjs": ["the wrapper", "close createReadStream×2 lstatSync×2 open read readdir readlinkSync"],
   "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
@@ -184,6 +185,16 @@ test("after a call that is not answered nothing more is asked, whoever took it f
     await assert.rejects(disk.rm(path.join(root, "a")), NotAnswering);
   });
   assert.equal(await disk.within({}, () => disk.readFile(path.join(root, "a"), "utf-8")), "a");
+});
+
+test("what is asked at once is refused where every call goes through the gate, and a look there asks all by it", async (t) => {
+  const root = await library(t);
+  for (const now of [disk.stampOf, disk.lstatNow, disk.readlinkNow]) {
+    assert.doesNotThrow(() => now(root));
+    await assert.rejects(disk.within({}, async () => now(root)), /at once/, now.name);
+  }
+  await guardedNames(root);
+  await disk.within({}, () => guardedNames(root));
 });
 
 test("a file is read the same in pieces, stopped or not, and nothing of it is left open", { skip: process.platform !== "linux" }, async (t) => {

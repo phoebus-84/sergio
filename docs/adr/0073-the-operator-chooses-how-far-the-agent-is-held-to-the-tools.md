@@ -118,11 +118,15 @@ Rules that follow:
     is not among them.
   - A hard link is no name of the file: the file routes, and the writers above, put a new
     file in its place, and the other name keeps what it had.
-  - A request takes one look for a write and two for a move or a delete. In a library of
-    2,000 units an agent's write is answered in some 85 ms where it was 20, and a move in
-    120 where it was 25. For a person's writes the look of a large library is kept for ten
-    seconds, and they cost what they did: theirs are held from a mistake, not from
-    themselves.
+  - A request takes one look for a write and two for a move or a delete, a person's as the
+    agent's. A look asks the disk again for all that the one before it read, whoever may
+    have changed it: a folder by its times, and by its list unless that was read after its
+    time was older than the coarsest tick of a disk's clock; a link, an entry and a
+    reference by what is there now. Nothing is taken for as it was because it was so
+    lately. On Windows, where a folder's times were not tried, each look reads all.
+  - In a library of 2,000 units a write is answered in some 45 ms where it was 24, and a
+    move in 125 where it was 27; the first write of a process in some 350. A look holds the
+    process for no more than some 10 ms at once.
 
 ## Consequences
 

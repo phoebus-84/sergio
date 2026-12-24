@@ -15,7 +15,7 @@ import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./la
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
-import { changedNames, guardedAt, guardedNames, guardedNamesLately, isPersons } from "./guarded-names.mjs";
+import { changedNames, guardedAt, guardedNames, isPersons } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -177,7 +177,7 @@ export async function namedByReference(file, folds) {
 
 /** The record a change would touch by a name of the library that a link is on the way to; null when none. */
 async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own }, target, named) {
-  const library = await (names.library ??= !tree && origin === "human" ? guardedNamesLately(root) : guardedNames(root));
+  const library = await (names.library ??= guardedNames(root));
   /** The unit that reads the record there, as the library names it. */
   const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
   if (persons) askForPerson(library, target, await realPathOf(target), own);

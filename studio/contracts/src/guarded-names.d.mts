@@ -49,8 +49,6 @@ export interface Looks {
 }
 /** Every level of the library, its settings, and the guarded names of each level where a link is on the way to one, as it is or, with `op`, as it would be after it. */
 export declare function guardedNames(root: string, op?: TreeChange | null, before?: GuardedLibrary | null): Promise<GuardedLibrary>;
-/** The library as it was seen in the last seconds, when it is a large one; else as it is. For a person's writes alone. */
-export declare function guardedNamesLately(root: string): Promise<GuardedLibrary>;
 /** Whether a guarded name is a person's, held to the agent alone, and not the engine's. */
 export declare function isPersons(record: Guarded): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */

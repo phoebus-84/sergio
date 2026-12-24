@@ -80,6 +80,51 @@ export const goOn = () => {
   if (failed()) throw failed();
 };
 
+/** Whether what is asked here goes through the gate. */
+export const gated = () => asking.getStore() !== undefined;
+const outside = () => {
+  if (gated()) throw new Error("the disk is asked at once where every call goes through the gate");
+};
+
+/**
+ * What tells a folder that was changed from one that was not, asked at once
+ * and outside the gate; null when nothing is there, undefined when it cannot be
+ * told. An entry made, taken away, renamed or replaced in a folder gives it the time of
+ * the disk's clock, which no program can set back.
+ */
+const BY_THE_NANOSECOND = { bigint: true, throwIfNoEntry: false };
+export function stampOf(at) {
+  outside();
+  try {
+    return fs.lstatSync(at, BY_THE_NANOSECOND) ?? null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two stamps are of one folder that was not changed between them; false when either cannot be told. */
+export const sameStamp = (a, b) => (a && b
+  ? a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs && a.ino === b.ino && a.dev === b.dev && a.mode === b.mode
+  : a === null && b === null);
+
+/** What `lstat` and `readlink` say, asked at once and outside the gate; null for nothing there, or nothing told. */
+export function lstatNow(at) {
+  outside();
+  try {
+    return fs.lstatSync(at, { throwIfNoEntry: false }) ?? null;
+  } catch {
+    return null;
+  }
+}
+export function readlinkNow(at) {
+  outside();
+  try {
+    return fs.readlinkSync(at);
+  } catch {
+    return null;
+  }
+}
+
 /** Say what the folder `dir` is called here, `""` for the library. */
 export const called = (dir, name) => void asking.getStore()?.names.set(dir, name);
 

@@ -12,7 +12,7 @@ export declare class DoorRefused extends Error {
 export declare function agentsProcess(): void;
 /** Run `work` as asked by `by`, through `entry` (a route, a tool). */
 export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string }, work: () => T): T;
-/** Take the look at the library, unless one was just taken, and do `work` with it. */
+/** Take a look at the library and do `work` with it. */
 export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awaited<T>>;
 /** Throw (DoorRefused) when the agent may not change the file at `real`, a person's by any of its names. */
 export declare function askForPerson(look: GuardedLibrary, asked: string, real: string, own?: Guarded): void;

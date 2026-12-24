@@ -20,13 +20,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
-import { guardedAt, guardedNames, guardedNamesLately, isPersons } from "./guarded-names.mjs";
+import { guardedAt, guardedNames, isPersons } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/doors")] ??= { here: new AsyncLocalStorage(), by: undefined, said: new Set() });
-
-/** A look is taken again for what begins later than this after it: a tool, or a stage, may work for minutes. */
-const LOOK_LASTS_MS = 5_000;
 
 /** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
 export class DoorRefused extends Error {
@@ -43,24 +40,22 @@ export function agentsProcess() {
   shared.by = "agent";
 }
 
-/** Run `work` as asked by `by`, through `entry` (a route, a tool); what writes takes its look, or finds the one `atTheDoors` took. */
+/** Run `work` as asked by `by`, through `entry` (a route, a tool); what writes finds the look that `atTheDoors` took. */
 export function askedThrough({ by, entry }, work) {
-  return shared.here.run({ by, entry, look: null, at: 0 }, work);
+  return shared.here.run({ by, entry, look: null }, work);
 }
 
 /**
- * Take the look at the library, unless one was just taken, and do `work` with
- * it: what `work` writes, at once or later, is asked for by it.
+ * Take a look at the library and do `work` with it: what `work` writes, at
+ * once or later, is asked for by it, but for what comes here again.
  */
 export async function atTheDoors(root, work) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
-  const fresh = here?.look && here.root === root && Date.now() - here.at < LOOK_LASTS_MS;
-  const look = fresh ? here.look : await (by === "agent" ? guardedNames(root) : guardedNamesLately(root));
-  const at = fresh ? here.at : Date.now();
+  const look = await guardedNames(root);
   // What is served goes on with it too.
-  if (here && !fresh) Object.assign(here, { look, root, at });
-  return shared.here.run({ by, entry: here?.entry, look, root, at }, work);
+  if (here) here.look = look;
+  return shared.here.run({ by, entry: here?.entry, look }, work);
 }
 
 /** What a name is, to a person who reads a refusal. */
