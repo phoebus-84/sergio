@@ -125,28 +125,34 @@ interface FalTakes {
   always: Readonly<Record<string, unknown>>;
 }
 
+/** The studio's own choice, and not a model's default: a larger picture, with no loss, and one of it. */
+const LARGE = { resolution: "2K", output_format: "png", num_images: 1 } as const;
+
 const RATIOS = Object.fromEntries(IMAGE_ASPECTS.map((ratio) => [ratio, ratio])) as Record<ImageAspect, string>;
 
 /**
- * How a fal model is asked for a picture. By its profile: a new model's shape,
- * seed and steps are sent under the names, and with the values, declared
- * there. One the studio has no profile of is sent what it always was.
+ * How a fal model is asked for a picture. By its profile, whatever it is
+ * called: a shape, a seed, steps and a larger size are sent under the names,
+ * and with the values, declared there. One the studio has no profile of is
+ * sent what it always was.
  */
 function falTakes(model: string): FalTakes {
   const profile = listProfiles().find((p) => p.endpointId === model && p.operation === "text-to-image");
-  // Two of its settings are the studio's choice, and not the model's own default: a larger picture, with no loss.
-  if (isNanoBanana(model)) return { shape: { name: "aspect_ratio", as: RATIOS }, ...(profile ? { seed: profile.parameterSchema.some((field) => field.name === "seed") } : {}), always: { resolution: "2K", output_format: "png", num_images: 1 } };
   if (!profile) {
+    if (isNanoBanana(model)) return { shape: { name: "aspect_ratio", as: RATIOS }, always: LARGE };
     // FLUX schnell is dev distilled: the same inputs, fewer steps.
     return model === "fal-ai/flux/schnell" ? { shape: { name: "image_size", as: FAL_IMAGE_SIZES }, seed: true, always: { num_inference_steps: 4 } } : { always: { num_inference_steps: model.includes("schnell") ? 4 : 28 } };
   }
   const field = (name: string) => profile.parameterSchema.find((one) => one.name === name);
   const name = (["image_size", "aspect_ratio"] as const).find((one) => field(one));
   const steps = field("num_inference_steps")?.defaultValue;
-  const offered = ([, value]: [string, string]) => field(name!)!.enumValues?.includes(value) ?? true;
+  const takes = (parameter: string, value: unknown) => { const one = field(parameter); return one !== undefined && (one.enumValues?.includes(value as string) ?? true); };
+  const offered = ([, value]: [string, string]) => takes(name!, value);
+  // Where a larger picture can be asked for, it is: of these, what the profile says it takes.
+  const large = takes("resolution", LARGE.resolution) ? Object.fromEntries(Object.entries(LARGE).filter(([parameter, value]) => takes(parameter, value))) : {};
   return {
     ...(name ? { shape: { name, as: Object.fromEntries(Object.entries(name === "image_size" ? FAL_IMAGE_SIZES : RATIOS).filter(offered)) } } : {}),
-    seed: field("seed") !== undefined, always: steps !== undefined ? { num_inference_steps: steps } : {},
+    seed: field("seed") !== undefined, always: { ...large, ...(steps !== undefined ? { num_inference_steps: steps } : {}) },
   };
 }
 

@@ -154,6 +154,29 @@ describe("a model is asked for by the names in its profile", () => {
     expect(asked()).toEqual([{}, { aspect_ratio: "16:9", seed: 3 }, { image_size: "square_hd", num_inference_steps: 12 }]);
   });
 
+  it("whatever it is called: a name like a shipped model's says nothing of what it takes", async () => {
+    declare("acme/nano-banana-mini", { name: "aspect_ratio", type: "enum", enumValues: ["1:1", "4:3"], defaultValue: "1:1" });
+    declare("acme/nano-banana-large", { name: "aspect_ratio", type: "enum", enumValues: ["1:1", "16:9"] }, { name: "resolution", type: "enum", enumValues: ["1K", "2K"] }, { name: "output_format", type: "enum", enumValues: ["jpeg", "webp"] });
+    declare("someone/small", { name: "resolution", type: "enum", enumValues: ["0.5K", "1K"] }, { name: "output_format", type: "enum", enumValues: ["png"] }, { name: "num_images", type: "integer" });
+    await draw({ provider: "fal", model: "acme/nano-banana-mini" });
+    await expect(draw({ provider: "fal", model: "acme/nano-banana-mini", aspectRatio: "16:9" })).rejects.toThrow(/draws no 16:9: it is one of 1:1, 4:3/);
+    await draw({ provider: "fal", model: "acme/nano-banana-large" });
+    await draw({ provider: "fal", model: "someone/small" });
+    expect(asked()).toEqual([{}, { aspect_ratio: "16:9", resolution: "2K" }, {}]);
+  });
+
+  // Every shape, with a seed and without, of each model that ships: taken from the code before a request was read from the profile.
+  const SIZES = { "16:9": "landscape_16_9", "9:16": "portrait_16_9", "1:1": "square_hd", "4:3": "landscape_4_3", "3:4": "portrait_4_3" };
+  it.each([
+    ["fal-ai/flux/dev", (shape: keyof typeof SIZES) => `"image_size":"${SIZES[shape]}","num_inference_steps":28`],
+    ["fal-ai/flux/schnell", (shape: keyof typeof SIZES) => `"image_size":"${SIZES[shape]}","num_inference_steps":4`],
+    ["fal-ai/nano-banana-pro", (shape: keyof typeof SIZES) => `"aspect_ratio":"${shape}","resolution":"2K","output_format":"png","num_images":1`],
+  ] as const)("%s is sent what it always was, to the byte", async (model, body) => {
+    const shapes = [undefined, ...Object.keys(SIZES) as (keyof typeof SIZES)[]];
+    for (const aspectRatio of shapes) for (const seed of [undefined, 3]) await draw({ provider: "fal", model, ...(aspectRatio ? { aspectRatio } : {}), ...(seed !== undefined ? { seed } : {}) });
+    expect(sent.map((one) => JSON.stringify(one.body))).toEqual(shapes.flatMap((shape) => ["", ',"seed":3'].map((seed) => `{"prompt":"a lighthouse at dusk",${body(shape ?? "16:9")}${seed}}`)));
+  });
+
   it("a shape it does not have is refused when asked for, and left to the model when not", async () => {
     declare("someone/squares", { name: "aspect_ratio", type: "enum", enumValues: ["1:1", "4:3"], defaultValue: "1:1" });
     await expect(draw({ provider: "fal", model: "someone/squares", aspectRatio: "16:9" })).rejects.toThrow(/someone\/squares draws no 16:9: it is one of 1:1, 4:3/);
