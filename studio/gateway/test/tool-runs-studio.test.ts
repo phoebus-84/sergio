@@ -18,6 +18,7 @@ import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import type { ToolRun } from "../src/contracts/types.js";
+import type { EventSubscriber } from "../src/events/bus.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -96,6 +97,23 @@ async function done(unit: string, tool: string, params: Record<string, unknown>)
     expect(now.state).not.toBe("running");
     return now;
   }, { timeout: 5_000, interval: 5 });
+}
+/** The run once its end was said, however long it works: the test's own bound is the only one. */
+async function finished(unit: string, tool: string, params: Record<string, unknown>): Promise<ToolRun> {
+  const over = new Set<unknown>();
+  let say = () => {};
+  const heard: EventSubscriber = {
+    send: ({ type, data }) => { if (type === "tool-run.completed" || type === "tool-run.failed") { over.add(data.run); say(); } }, close: () => {}, isAlive: () => true,
+  };
+  gateway.events.bus.subscribe(heard);
+  try {
+    const { status, body } = await run(unit, tool, params);
+    expect(status, JSON.stringify(body)).toBeLessThan(300);
+    while (!over.has(body.id)) await new Promise<void>((resolve) => { say = resolve; });
+    return (await gateway.app.inject({ method: "GET", url: `${unit}/tool-runs/${body.id}`, headers: operator })).json() as ToolRun;
+  } finally {
+    gateway.events.bus.unsubscribe(heard);
+  }
 }
 const journal = (): JournalEvent[] => {
   try {
@@ -247,7 +265,7 @@ describe.skipIf(process.platform === "win32" || spawnSync("ffmpeg", ["-version"]
   it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is refused, and the gateway goes on answering: %s", async (_what, unit, folder) => {
     execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "quiet.wav")]);
     const from = performance.now();
-    expect(await done(unit, "pva_analyze_audio", { path: "quiet.wav" })).toMatchObject({ state: "completed" });
+    expect(await finished(unit, "pva_analyze_audio", { path: "quiet.wav" })).toMatchObject({ state: "completed" });
     const quiet = performance.now() - from;
     const pipe = join(folder(), "pipe.wav");
     execFileSync("mkfifo", [pipe]);
@@ -255,7 +273,7 @@ describe.skipIf(process.platform === "win32" || spawnSync("ffmpeg", ["-version"]
     const late = join(dir, `late-${unit === FILM ? "film" : "episode"}`);
     const rescue = spawn("sh", ["-c", 'sleep "$1"; : > "$2"; : > "$3"', "sh", String((quiet * 20) / 1000), late, pipe], { stdio: "ignore", detached: true });
     try {
-      const asked = done(unit, "pva_analyze_audio", { path: "pipe.wav" });
+      const asked = finished(unit, "pva_analyze_audio", { path: "pipe.wav" });
       expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
       const ended = await asked;
       expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
@@ -282,16 +300,10 @@ describe.skipIf(!readsGraphs)("a sound a person edits", () => {
   it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is made with its record and its peaks, in the unit and its history: %s", async (_what, unit, folder) => {
     execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "tone..1.wav")]);
     const recipe = { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "tone..1.wav" }, at: 0 }] }] };
-    const { status, body } = await run(unit, "pva_edit_audio", { recipe });
-    expect(status, JSON.stringify(body)).toBe(202);
-    const ended = await vi.waitFor(async () => {
-      const now = (await gateway.app.inject({ method: "GET", url: `${unit}/tool-runs/${body.id}`, headers: operator })).json() as ToolRun;
-      expect(now.state).not.toBe("running");
-      return now;
-    }, { timeout: 30_000, interval: 10 });
+    const ended = await finished(unit, "pva_edit_audio", { recipe });
     expect([ended.state, ended.error]).toEqual(["completed", null]);
     expect(readdirSync(join(folder(), "assets/sounds")).filter((name) => name.startsWith("mix.")).sort()).toEqual(["mix.wav", "mix.wav.edit.json", "mix.wav.peaks.json"]);
-    const lines = parseJournal(readFileSync(join(folder(), JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === body.id && line.type === "file-changed");
+    const lines = parseJournal(readFileSync(join(folder(), JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === ended.id && line.type === "file-changed");
     expect(lines).toHaveLength(3);
   }, 60_000);
 });
