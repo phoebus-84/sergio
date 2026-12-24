@@ -52,13 +52,14 @@ function writeNew(root: string, target: string, content: string, result: CreateR
   }
 }
 
-/** Where a unit about to be made goes, in the library for a film and in the unit above for the rest, wherever that is kept: refused, with nothing made, when a link leads out (ADR-0104). */
+/** The folder a scene or a shot about to be made goes in, inside the unit above: refused, with nothing made, when a link leads out (ADR-0104). The unit's own folder may be a link its owner made (ADR-0097). */
 function refuseElsewhere(root: string, within: string, dir: string): void {
+  const holder = dirname(dir);
   try {
-    writePlaceSync(within, within, dir);
+    writePlaceSync(within, within, holder);
   } catch (error) {
     if (!(error instanceof PathRefused)) throw error;
-    throw new FilmError(`${relative(root, dir)} is not in ${within === root ? "the library" : relative(root, within)}: a symbolic link leads out of it`, "bad-input");
+    throw new FilmError(`${relative(root, holder)} is not in ${relative(root, within)}: a symbolic link leads out of it`, "bad-input");
   }
 }
 
@@ -196,7 +197,6 @@ export function createFilm(root: string, input: CreateFilmInput): CreateResult<"
 
   const ref = filmUnit(input.slug);
   const result: CreateResult<"film"> = { level: "film", ref, path: dir, createdFiles: [], existingFiles: [] };
-  refuseElsewhere(root, root, dir);
   mkdirSync(dir, { recursive: true });
   // The manifest first: it is what makes the directory a film, and every path below depends on that.
   writeNew(root, join(dir, manifestName("film")), stringify(manifest), result);
@@ -240,9 +240,6 @@ export interface CreateSceneInput {
 export function createScene(root: string, input: CreateSceneInput): CreateResult<"scene"> {
   assertSlug("film", input.film);
   assertSlug("scene", input.slug);
-  if (input.sequence) assertSlug("sequence", input.sequence);
-  // The sequence's words, held with the scene's own: before anything is made.
-  const joins = input.sequence ? { title: text("sequenceTitle", input.sequenceTitle, 160), act: text("act", input.act, 80) } : {};
   if (projectKind(root, input.film) !== "film") throw new FilmError(`there is no film ${input.film}`, "no-unit");
   const title = text("title", input.title, 160, true)!;
   const manifest: SceneManifest = clean({
@@ -274,12 +271,13 @@ export function createScene(root: string, input: CreateSceneInput): CreateResult
   scaffoldUnit(root, dir, "scene", title, manifest.summary ?? "", result);
 
   if (input.sequence) {
+    assertSlug("sequence", input.sequence);
     updateManifest<FilmManifest>(root, filmUnit(input.film), (film) => {
       const sequences = (Array.isArray(film.sequences) ? film.sequences : []) as NonNullable<FilmManifest["sequences"]>;
       if (sequences.some((sequence) => sequence.scenes?.includes(input.slug))) return film;
       let sequence = sequences.find((candidate) => candidate.id === input.sequence);
       if (!sequence) {
-        sequence = { ...clean({ id: input.sequence!, ...joins }), scenes: [] };
+        sequence = { ...clean({ id: input.sequence!, title: text("sequenceTitle", input.sequenceTitle, 160), act: text("act", input.act, 80) }), scenes: [] };
         sequences.push(sequence);
       }
       sequence.scenes.push(input.slug);

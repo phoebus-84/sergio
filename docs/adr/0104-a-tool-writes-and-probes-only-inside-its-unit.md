@@ -78,7 +78,7 @@ program.
 | `pva_edit_audio`: its file and two records | asked before a take is read or anything is rendered |
 | `pva_ingest_footage`, `pva_footage`, the footage routes, of a film and of an episode | the log, the media, the sheets and the proxies, before the file is read |
 | `pva_probe_media` | the file inside the unit, a list of arguments, no playlist, a stop heard |
-| `pva_create_film`, `_scene`, `_shot` and their routes | the unit's folder; a scene's sequence and a film's name are held before anything is made or read |
+| `pva_create_film`, `_scene`, `_shot` and their routes | the unit's folder; a film's name is held before its styles are looked for |
 | A cut's write, its lock and record (`pva_edit_cut`, `pva_assemble_cut`, the cut's routes) | before the lock is made |
 | A cut's sources and effects' files, and the media a shot is assembled from | read inside the unit or the film: a problem `outside` of the cut, said by its check, that stops a render |
 | `pva_apply_style`, `pva_set_style`, `pva_save_style`, the style's pin; `pva_create_character`, `pva_update_character`, `pva_cast` | the level's or the owner's folder; a release's entry is a file of the release |
@@ -99,6 +99,7 @@ program.
 | `pva_blender_create_scene` and a `.blend` that names other files | what a scene opens is Blender's to follow; ADR-0085 leaves the tool out |
 | A character's release whose tree has links in it | followed on purpose: what a release shows is what it points at |
 | The reference look of a cut being saved | it compares a file's bytes with the references', and says only whether it is one |
+| A scene's sequence, refused after the scene is made | it is a name in the film's manifest and no path; a test holds that the scene made is said to be the person's |
 | Caches (`.cache/remotion`, previews) | the machine's own, made again |
 | `GET` of files, listings and an old revisions record | issue 293, the owner's decision |
 | Taking a file by its full path (`pva_ingest_footage`, `pva_save_reference_picture`) | what they are for |

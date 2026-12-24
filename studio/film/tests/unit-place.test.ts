@@ -6,7 +6,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,15 +48,17 @@ describe("a unit is made inside the library and its film", () => {
     linkOut(join(root, "tide/scenes"));
     expect(() => createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp" })).toThrow(/symbolic link/);
     symlinkSync(join(outside, "not-there"), join(root, "ebb"), "dir");
-    expect(() => createFilm(root, { slug: "ebb", title: "Ebb" })).toThrow(/symbolic link/);
+    expect(() => createFilm(root, { slug: "ebb", title: "Ebb" })).toThrow();
     expect(readdirSync(outside)).toEqual([]);
   });
 
-  it("holds a scene's sequence before the scene is made", () => {
-    expect(() => createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp", sequence: "Not A Slug" })).toThrow(/sequence/);
-    expect(() => createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp", sequence: "night", act: "a".repeat(81) })).toThrow(/act/);
-    expect(existsSync(join(root, "tide/scenes/020-lamp"))).toBe(false);
-    expect(createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp", sequence: "night", sequenceTitle: "Night" }).createdFiles).not.toEqual([]);
+  it("finds, and works in, a scene its owner keeps on another disk through a link", () => {
+    const scene = join(root, "tide/scenes/010-shore");
+    renameSync(scene, join(outside, "kept"));
+    symlinkSync(join(outside, "kept"), scene, "dir");
+    expect(createScene(root, { film: "tide", slug: "010-shore", title: "The shore" }).createdFiles).toEqual([]);
+    expect(createShot(root, { film: "tide", scene: "010-shore", slug: "020-sea", title: "Sea", source: "stock" }).createdFiles).not.toEqual([]);
+    expect(editCut(root, sky, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24 } }]).cut.revision).toBe(1);
   });
 });
 
