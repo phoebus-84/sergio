@@ -41,12 +41,21 @@ file inside a unit could stand for one that is not.
    inside is followed.
 4. **No program is started through a shell with a caller's text in the
    command.** Arguments are a list.
-5. **A file a person names is opened alone.** `@av/media-input` says, in one
-   place, the protocols (`file,crypto,data`, as ADR-0101 has them) and the
-   formats FFmpeg and FFprobe may open: media that is whole in one file. A
-   playlist is refused before anything it lists is looked at. Formats are
-   listed as those allowed: FFmpeg has no list of those refused, and one it
-   does not know is then refused. The options go before each `-i`.
+5. **A file a caller names is opened alone, by exactly its name.** `fileInput`
+   of `@av/media-input` makes the arguments, in one place, wherever FFmpeg or
+   FFprobe is given such a file. It says the protocols (`file,crypto,data`, as
+   ADR-0101 has them) and the formats: media that is whole in one file. A list
+   (a playlist, a concat script) is refused before anything it lists is looked
+   at, whatever its name says it is. Formats are listed as those allowed:
+   FFmpeg has no list of those refused, and one it does not know is then refused.
+   - What is named is one regular file. `%02d` and `*` in its name are part of
+     its name: the one format that reads a pattern there (`image2`) is told not
+     to (`-pattern_type none`), or is not allowed.
+   - A list Sergio writes to join files is Sergio's; its entries are the
+     caller's. `listOfFiles` writes it, and says the same formats and protocols
+     beside each entry, so that a list among them is not followed.
+   - A numbered sequence Sergio made itself (a render's frames) is another kind
+     of input, named by the code, and is not opened by this module.
 6. **A clip of the footage that lacks what a stop left out is completed by
    bringing the same file in again.** It was the smaller change: the call has the file, and
    finds the clip by its bytes already. What is made is said in `made`; what a
@@ -80,7 +89,7 @@ program.
 | `pva_probe_media` | the file inside the unit, a list of arguments, no playlist, a stop heard |
 | `pva_create_film`, `_scene`, `_shot` and their routes | the unit's folder; a film's name is held before its styles are looked for |
 | A cut's write, its lock and record (`pva_edit_cut`, `pva_assemble_cut`, the cut's routes) | before the lock is made |
-| A cut's sources and effects' files, and the media a shot is assembled from | read inside the unit or the film: a problem `outside` of the cut, said by its check, that stops a render |
+| A cut's sources and effects' files, and the media a shot is assembled from | read inside the unit or the film: a problem `outside` of the cut, said by its check, that stops a render; a clip of the log where its owner keeps it is used (below) |
 | `pva_apply_style`, `pva_set_style`, `pva_save_style`, the style's pin; `pva_create_character`, `pva_update_character`, `pva_cast` | the level's or the owner's folder; a release's entry is a file of the release |
 | `pva_register_take`, `pva_align_take`, `pva_verify_take` | a take's id is a name before its audio is written; the takes document, the timing and the report |
 | `pva_init_spec`, `pva_upgrade_spec`, `pva_propose_reference`, `pva_build_timeline`, `pva_record_sheet_reading`, `pva_compare_versions`, `pva_fetch_media` | the file or folder each writes |
@@ -120,21 +129,38 @@ program.
 - `findOnPath` of `@av/video-composer` asks a shell for `ffmpeg`, a name in the code.
 - `pva_report_issue` writes a command for a person to run, quoted, and runs none.
 
-FFmpeg's input is opened alone by the probes and measures of
-`@av/video-composer`, `@av/audio-edit`, `@av/media-measure`,
-`@av/remotion-composer`'s lengths, the episode's and the agent's. Left: a cut's
-render, whose files are probed first; the engine's own renders and concat
-lists, which are not a caller's; the speech worker (`packages/voice`), in
-Python, which is given a registered take, measured by the episode's own probe
-before; and `@av/media-index`, which finds its files itself.
+### What FFmpeg and FFprobe are given
+
+| Input | How |
+| --- | --- |
+| Every probe and measure of a file: `pva_probe_media`, `pva_inspect_media`, `pva_ingest_footage`, `pva_analyze_audio`, `pva_estimate_cost` and `pva_generate_avatar_speech`, the media routes' measures, poster and sheet, `pva_compare_versions`, takes, archives' files, the delivery QA, the lengths `@av/remotion-composer` asks | `fileInput` |
+| A cut's sources, for its still, preview and render | `openedAlone`, which is `fileInput` where a job is run: a piece kept from before keeps its name |
+| `pva_stitch_video_clips`' clips; the master `pva_extend_episode` repeats | `listOfFiles` |
+| `pva_extend_episode`'s music and its soundtrack; `pva_compose_multitrack_video`'s clip and cues; the takes a face says in `pva_rig_shot` and `pva_stage_shot`; `pva_edit_audio`'s sources; `pva_derive_media`'s; `pva_mapillary`'s downloads; the pictures and videos `pva_index_media_meaning` reads | `fileInput` |
+| `pva_clean_voice`'s recording, a workflow's and a provider's files | sent as bytes: no FFmpeg opens them here |
+| What a tool made in its own staging, then levels, joins or draws over: a mix, a soundtrack's parts, a cut's pieces, comparison stills, a provider's picture scaled, the episode's render and its audit | a bare input: the code named and wrote it |
+| The frames of Blender, of a location's view, of a vector animation, of a Mapillary move | a numbered sequence the code made |
+| A timeline's media, played by Remotion | not FFmpeg's command line: Remotion's own reader, given files held inside the episode |
+| The speech worker (`packages/voice`, Python) | a bare input. A take it aligns or hears was measured by `fileInput` when it was registered, and is the same by its hash; a voice is enrolled there by the operator, and by no tool |
 
 ## Consequences
 
-- A unit with no links behaves as before. One whose `footage/`, `assets/` or
-  another folder is a link **out** of it is refused by name: link the unit
-  itself, or bring large originals in with `link`, which the log knows. A film's
-  cut keeps using a clip the log says is a link while the file has the size the
-  log says; its bytes are not read each time a cut is resolved.
+- A unit with no links behaves as before, and a name with two dots or a pattern
+  in it (`take..2.mp4`, `take%02d.mp4`) is a name: only a part of a path that
+  is `..` leads out.
+- **A film whose `footage/` is a link to where its owner keeps it goes on being
+  cut**: its cuts are checked, looked at, previewed and rendered from the clips
+  its log holds. It is the class of a clip logged as a link: a person put it
+  there. A clip is used only as the log has it, at its path and with the size
+  it had, and only while it is in that folder; its bytes are not read again
+  each time a cut is resolved.
+- **Nothing is written there**: no clip is brought in, no sheet or proxy made
+  and no note kept through such a link. The refusal says what to do: make
+  `footage/` a folder inside the film, and bring an original too large to keep
+  twice in with `link`, which leaves it where it is. The same holds for an
+  episode, and for any other folder inside a unit that is a link out of it
+  (`assets/`, `artifacts/`). Whether links out get one rule everywhere is the
+  owner's to decide (issues 293 and 336).
 - A path of a cut through a scene's or a shot's folder that is a link to another
   disk (`project:scenes/…`) is outside the film. That unit is used by its name.
 - `pva_probe_media` is on the list of what a person runs. `pva_register_take`
@@ -146,6 +172,4 @@ before; and `@av/media-index`, which finds its files itself.
 - A film's render stopped while it reads its files is `cancelled` on the event
   stream. The agent's tool still says `PROCESS_CANCELLED` in its details, which
   the gateway's tool runs read as a stop.
-- FFmpeg reads a name with `%d` in it as pictures beside it, of its own folder.
-  That is not held.
 - On an episode as on a film's shot.
