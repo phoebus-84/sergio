@@ -283,14 +283,25 @@ describe("an installation that is not whole", () => {
 });
 
 describe("the process that asks", () => {
-  const PLAIN = (bytes: number) => Buffer.from(svg(`<desc>${"x".repeat(bytes)}</desc>`));
-  /** How long this process worked while it asked, in ms: what it waited is not counted. */
-  const worked = async (document: Buffer): Promise<number> => {
-    const from = performance.eventLoopUtilization();
-    const begun = performance.now();
-    await drawSvg(document, { width: 20 }, { withinMs: 3_000 }).catch(() => undefined);
-    // Held or not, it waited for something: what it did not wait for, it worked.
-    return performance.eventLoopUtilization(from).utilization * (performance.now() - begun);
+  /** How many bytes this process made text of while it asked: whatever reads a document, a parser or a pattern, has to. */
+  const madeText = async (document: Buffer): Promise<number> => {
+    let bytes = 0;
+    const { toString } = Buffer.prototype, { decode } = TextDecoder.prototype;
+    Buffer.prototype.toString = function (this: Buffer, encoding?: BufferEncoding, start = 0, end = this.length) {
+      bytes += Math.min(end, this.length) - start;
+      return toString.call(this, encoding, start, end);
+    };
+    TextDecoder.prototype.decode = function (this: TextDecoder, input, options) {
+      bytes += input?.byteLength ?? 0;
+      return decode.call(this, input, options);
+    };
+    try {
+      await drawSvg(document, { width: 20 }, { withinMs: 3_000 }).catch(() => undefined);
+      return bytes;
+    } finally {
+      Buffer.prototype.toString = toString;
+      TextDecoder.prototype.decode = decode;
+    }
   };
   const HOSTILE: [string, () => string][] = [
     ["elements 60,000 deep", () => svg("<g>".repeat(60_000) + "</g>".repeat(60_000))],
@@ -298,12 +309,12 @@ describe("the process that asks", () => {
     ["a million attributes", () => svg(`<g ${Array.from({ length: 1_000_000 }, (_, i) => `a${i}="x"`).join(" ")}/>`)],
     ["30 MiB of escaped text", () => svg(`<desc>${"&lt;".repeat(7_800_000)}</desc>`)],
   ];
-  it.each(HOSTILE)("reads nothing of an SVG: %s costs it what plain text of that size does", async (_what, make) => {
+  it.each(HOSTILE)("reads nothing of an SVG, whatever is in it: %s", async (_what, make) => {
     const document = Buffer.from(make());
-    const plain = PLAIN(document.length);
-    await worked(PLAIN(10));
-    const quiet = await worked(plain);
-    expect(await worked(document)).toBeLessThan(3 * quiet + 250);
+    expect(document.length).toBeGreaterThan(400_000);
+    // The line that says what came of it, and nothing of the document.
+    expect(await madeText(document)).toBeLessThan(200);
+    expect(started).toHaveLength(1);
   });
 
   it("ends the reading as it ends the drawing, when its time is over", async () => {
