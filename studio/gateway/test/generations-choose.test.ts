@@ -479,7 +479,7 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     const aligned = readFileSync(at(ref, TAKES));
     writeFileSync(at(ref, TAKES), JSON.stringify(doc));
     const refused = await undo(ref, second.id);
-    expect(refused).toMatchObject({ status: 409, body: { error: "CONFLICT", details: { path: TAKES, takes: ["title"] }, message: expect.stringMatching(/title .*was aligned since.*choose its earlier result/) } });
+    expect(refused).toMatchObject({ status: 409, body: { error: "CONFLICT", details: { path: TAKES, takes: ["title"] }, message: expect.stringMatching(/changed since: title, aligned .*choose its earlier result/) } });
     expect(isTheLine()).toMatchObject({ text: "The pier.", timing: {} });
     const back = await choose(ref, { asset: LINE, run: first.id, expectedRevision: read(ref, `${LINE}.wav`) });
     expect([back.body.takes, isTheLine().text, isTheLine().timing]).toEqual([["title"], "The lamp.", undefined]);

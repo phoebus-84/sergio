@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import fsp, { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -364,6 +365,29 @@ for (const [what, unit] of UNITS) {
     // One that moved for another reason is refused as ever.
     await run(picture(3));
     assert.deepEqual(await chooseResult(history, ask).then(({ outcome, path: at }) => [outcome, at]), ["stale", PICTURE]);
+  });
+
+  test(`an undo refused over the unit's takes names those that changed since, and no other: ${what}`, async (t) => {
+    const { history, run, dir } = await unitOf(t, unit);
+    const TAKES = "artifacts/narration/takes.json";
+    const LINE = "artifacts/narration/n1.wav";
+    const hash = (text) => `sha256:${createHash("sha256").update(text).digest("hex")}`;
+    const doc = (takes) => JSON.stringify({ takes });
+    const t1 = { id: "t1", audio: { hash: hash("line 2") } };
+    await run({ [LINE]: "line 1", [TAKES]: doc([{ id: "t1", audio: { hash: hash("line 1") } }]) });
+    const spoken = await run({ [LINE]: "line 2", [TAKES]: doc([t1]) });
+    // Another take is registered: the one the step made is as it was.
+    await run({ [TAKES]: doc([t1, { id: "t2", audio: { hash: hash("other") } }]) });
+    const refused = await undoStep(history, spoken);
+    assert.deepEqual([refused.outcome, refused.path, refused.takes, refused.aligned], ["stale", TAKES, ["t2"], false]);
+    assert.match(whyNot(refused), /changed since: t2 \(/);
+    assert.doesNotMatch(whyNot(refused), /t1|aligned \(/);
+    // Aligned, by a write that keeps nothing: what the step left is not there to compare, and the take's own mark says it.
+    const next = await run({ [LINE]: "line 3", [TAKES]: doc([{ id: "t1", audio: { hash: hash("line 3") } }, { id: "t2", audio: { hash: hash("other") } }]) });
+    await writeFile(path.join(dir, TAKES), doc([{ id: "t1", audio: { hash: hash("line 3") }, timing: {} }, { id: "t2", audio: { hash: hash("other") } }]));
+    const aligned = await undoStep(history, next);
+    assert.deepEqual([aligned.takes, aligned.aligned], [["t1"], true]);
+    assert.match(whyNot(aligned), /changed since: t1, aligned \(.*choose its earlier result/);
   });
 
   test(`freeing space keeps what a step left undone names, and says so; one whose bytes are gone all the same is dropped by its own request: ${what}`, async (t) => {
