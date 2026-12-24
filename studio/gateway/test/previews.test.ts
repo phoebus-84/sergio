@@ -6,7 +6,8 @@ import { mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREVIEW_PREFIX } from "@studio/contracts/src/archives.mjs";
-import { Previews, type PreviewsOptions } from "../src/previews/previews.js";
+import { MAX_NAMED, Previews, type PreviewsOptions } from "../src/previews/previews.js";
+import { MAX_ENDED_READS } from "../src/tools/tool-runs.js";
 
 let dir: string;
 let time: number;
@@ -78,6 +79,13 @@ describe("the previews kept", () => {
     const [three] = await named(own, "3");
     await expect(own.read(two!)).rejects.toMatchObject({ code: "PREVIEW_NOT_KNOWN" });
     for (const id of [one!, three!]) await expect(own.read(id)).resolves.toMatchObject({ mime: "image/png" });
+  });
+
+  it("are all known of every search whose run the gateway keeps, were each as large as one can be", async () => {
+    const { listArchives } = await import("@studio/agent/mcp/archives.mjs");
+    // pva_search_media gives 30 of each archive at most, and pva_search_reference_pictures 50.
+    const largest = Math.max(30 * (await listArchives()).archives.filter((one) => one.use === "material").length, 50);
+    expect(MAX_NAMED).toBeGreaterThanOrEqual(MAX_ENDED_READS * largest);
   });
 
   it("need no folder to be there, and say nothing of where it is when it cannot be made", async () => {

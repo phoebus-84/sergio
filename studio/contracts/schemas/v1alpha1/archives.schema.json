@@ -264,6 +264,10 @@
           "type": "string",
           "description": "The provider's own address of its small picture, or of its short sound. To show it, use `preview`."
         },
+        "clientPreviewUrl": {
+          "type": "string",
+          "description": "In place of `previewUrl`, one that a viewer cannot open: its server answers only who names itself. To show it, use `preview`."
+        },
         "preview": {
           "oneOf": [
             {

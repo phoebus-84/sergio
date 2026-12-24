@@ -77,6 +77,8 @@ export interface MediaCandidate {
   fileUrl: string;
   /** The provider's own address of its small picture, or of its short sound. To show it, use `preview`. */
   previewUrl?: string;
+  /** In place of `previewUrl`, one that a viewer cannot open: its server answers only who names itself. To show it, use `preview`. */
+  clientPreviewUrl?: string;
   /** Its small picture, from the gateway, fetched when it is first asked for. Null when the provider gives none. Absent when the tool was not run through the gateway. */
   preview?: PreviewAddress | null;
   /** Its licence, and what the provider said of it. */

@@ -26,7 +26,7 @@ import type { PreviewErrorCode } from "../contracts/types.js";
 export const MAX_KEPT_BYTES = 256 * 1024 * 1024;
 /** How long one is kept from when it was fetched: a site may change it, or take it away. */
 export const MAX_KEPT_AGE_MS = 7 * 24 * 3600 * 1000;
-/** How many a gateway knows by name, the latest named: some twenty-five of the largest searches. */
+/** How many a gateway knows by name, the latest named: more than all the searches whose runs it keeps can have named (tools/tool-runs.ts). */
 export const MAX_NAMED = 20_000;
 /** The folder is looked through this often, when something is written there; another process may write there too. */
 const SWEEP_EVERY_MS = 3600 * 1000;
@@ -103,7 +103,8 @@ export class Previews {
     const shown = await this.options.shown();
     const results = (details[found.list] as unknown[]).map((result) => {
       if (!isObject(result)) return result;
-      const { provider, previewUrl: url } = result;
+      const { provider } = result;
+      const url = result.previewUrl ?? result.clientPreviewUrl;
       const has = typeof provider === "string" && shown.has(provider) && typeof url === "string" && url !== "";
       return { ...result, preview: has ? `${PREVIEW_PREFIX}${this.know({ of: found.of, provider, url })}` : null };
     });

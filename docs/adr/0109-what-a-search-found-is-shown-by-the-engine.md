@@ -32,7 +32,10 @@ of its own. How many results were left out for their licence was in a sentence.
    `previewUrl` stays beside it. An agent that calls the tool itself has no `preview`: no
    gateway answers it.
 2. **The name is a digest and says nothing else.** What it stands for is in the gateway's
-   memory, put there by a search's own result: the latest 20,000. No route takes an address.
+   memory, put there by a search's own result. The latest 20,000 are known, which is more than
+   all the searches whose runs the gateway keeps can name. No route takes an address. Who has a
+   name reads a picture any operator of this gateway could have searched for, and needs the
+   gateway's credential all the same.
 3. **It is read as a library file is**: signed by the same recipe or by
    `POST /api/library/signatures`, or with the `Authorization` header. A client that shows the
    library's files does nothing new. `.archive-previews` is a name of the mount: a folder of the
@@ -44,17 +47,28 @@ of its own. How many results were left out for their licence was in a sentence.
    at hosts the provider declares. Those of an archive's previews are a list of their own
    (`previewHosts`), since some are on neither the hosts it is asked at nor those its files are
    on; a still's are those of its pictures. film-grab.com is asked one thing a second, previews,
-   searches and saves counted together.
+   searches and saves counted together. **Previews go last**: whatever else waits for the same
+   site, a new search or a save, leaves after the request at work and before all of them. The Art
+   Institute of Chicago's picture server answers only who names itself in the header its API
+   documents: its provider says that header, and the address is `clientPreviewUrl`, which a viewer
+   could not open.
 6. **8 MiB and 15 seconds at most**, the time counted from when the request leaves, not while it
    waits its turn. Nearly every preview is under some hundred kB; the heaviest known kind is an
    animated GIF of a few MB. That is from what the providers give as known, not a measure.
 7. **Only a PNG, a JPEG, a GIF or a WebP, by its bytes**, whatever the site called it. An SVG is a
-   document: it is drawn here, 512 px on its long side, with what it holds and nothing else, and
-   the PNG is what is kept and given. One over 1 MiB is not drawn.
+   document: it is drawn here, 512 px on its long side, and the PNG is what is kept and given.
+   What draws is `@resvg/resvg-js` 2.6 (MPL-2.0), which this repository has already for what is
+   fetched: a renderer in Rust that runs no script and asks no network. It draws what the SVG holds
+   and nothing else: one with a link that is neither into itself, to the web (which is not asked)
+   nor data it carries is refused, and so is one with entities, and no font is read. One over 1 MiB
+   is not drawn. **It is drawn in a process of its own**, two at once at most, with none of this
+   one's settings, which is ended after 5 seconds or when the gateway stops: a few kB can keep a
+   renderer busy for minutes. What cannot be drawn so is `PREVIEW_NOT_A_PICTURE`. The SVG of
+   `pva_fetch_media` is drawn by the same function, up to a minute.
 8. **Given as a picture and nothing more**: the type of its bytes, `nosniff`, and a policy
    (`default-src 'none'; sandbox`) by which a page opened at its address runs nothing.
-9. **Kept in the engine's own cache**, `~/.cache/sergio/archive-previews`, beside the archives'
-   answers: never in a library, in no journal, among no assets. 256 MiB and seven days from when
+9. **Kept in the engine's own cache**, `~/.cache/sergio/archive-previews`, on every system, beside
+   the archives' answers and the models, which are there already: never in a library, in no journal, among no assets. 256 MiB and seven days from when
    it was fetched, held at each write and looked through when the gateway starts and every hour
    that something is written; the oldest go first.
 10. **What cannot be given is a refusal with its reason** (`PreviewRefusal`), and the search's
@@ -92,10 +106,10 @@ their sum. Both are 0 when nothing is left out.
 - The provider sees the engine's address and name (`User-Agent`) for the previews that are
   looked at, and not the window's.
 - A preview takes a connection of the window until it is given. A page of stills is shown at one a
-  second.
+  second, and an icon takes the start of a process, some tenth of a second.
 - A provider that moves its previews to another host shows none, with the host in the gateway's
   log, until its list is changed.
-- `Provider` of `@av/archive-media` has five more things to declare; one written elsewhere has to
+- `Provider` of `@av/archive-media` has six more things to declare, one of them optional; one written elsewhere has to
   say them.
 - For a series' episode, a film, a scene and a shot the previews and the list are the same.
 
@@ -117,9 +131,7 @@ their sum. Both are 0 when nothing is left out.
   still write with no line in the journal.
 - **A search of the web** ([#328](https://github.com/phoebus-84/sergio/issues/328)), **a route that
   installs the model that finds by meaning, and results by the page.**
-- **The Art Institute of Chicago's results have no preview.** Its picture server answers only who
-  names itself in a header, so its provider gives no `previewUrl`. The engine could name itself;
-  the provider would have to say how. Freesound's previews are sounds, and are not given either.
+- **Freesound's previews are sounds**, and are not given.
 - **The hosts are those of the code, its recorded answers and the providers' documented shapes.** No
   provider was asked for this change: `test/live.test.ts` of the package is to be run on an open
   network before a release.

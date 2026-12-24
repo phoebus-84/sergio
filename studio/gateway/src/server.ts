@@ -92,6 +92,8 @@ export interface GatewayInstance {
   events: EventStreamManager;
   /** Pipeline runtime client. */
   runtime: RuntimeClient;
+  /** The small pictures of what the searches found (ADR-0109). */
+  previews: Previews;
   /** Start listening. Returns the assigned address. */
   start: () => Promise<string>;
   /** Gracefully shut down the server. */
@@ -126,6 +128,8 @@ export interface GatewayOptions {
    * agent's extension: tests give fake ones (ADR-0085).
    */
   toolsExtension?: string;
+  /** Where the previews of what a search found are kept, in place of the engine's own cache: tests give a folder of theirs. */
+  previewsDir?: string;
 }
 
 /**
@@ -473,7 +477,7 @@ export async function createGateway(
   await app.register(fastifyStatic, { root: libraryRoot, serve: false });
   // The small pictures of what a search found, fetched and kept by the engine (ADR-0109).
   const previews = new Previews({
-    dir: previewsDir(),
+    dir: options.previewsDir ?? previewsDir(),
     shown: async () => new Set((await (await import("@studio/agent/mcp/archives.mjs")).listArchives(keysEnvFile() ?? undefined)).archives.filter((one) => one.previews).map((one) => one.id)),
     fetch: async (preview, how) => (await import("@studio/agent/mcp/archives.mjs")).savePreview(preview, how),
     warn: (message) => app.log.warn(message),
@@ -589,6 +593,7 @@ export async function createGateway(
     token,
     events,
     runtime,
+    previews,
     misplacedPipelines: misplaced,
     routes,
     start: async () => {
@@ -598,8 +603,6 @@ export async function createGateway(
         port: config.port,
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
-      // What an engine kept of the previews before, held to its bounds (ADR-0109).
-      void previews.sweep();
       // The agents are given the port the gateway bound, which port 0 leaves
       // to the system: they were told port 0 (#203). The managers hold this
       // object, and read it when they start an agent.

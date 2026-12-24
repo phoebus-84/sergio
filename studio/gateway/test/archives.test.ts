@@ -36,13 +36,14 @@ const start = async (): Promise<GatewayInstance> => {
   config.operatorKey.file = join(dir, "keys", "operator-key");
   config.agentChoiceFile = join(dir, "keys", "agent-choice.json");
   config.libraryRoots = [library];
-  return createGateway(config, resolveToken(config.token), undefined, { keys: { envFile: () => join(dir, "keys.env") } });
+  return createGateway(config, resolveToken(config.token), undefined, { keys: { envFile: () => join(dir, "keys.env") }, previewsDir: kept() });
 };
 /** Where the engine keeps the previews. */
-const kept = () => join(dir, ".cache", "sergio", "archive-previews");
+const kept = () => join(dir, "previews");
 
 /** The pictures asked for, in order; and what is answered for one, when it is not the usual picture. */
 let pictures: string[] = [];
+let sentWith: Record<string, string>[] = [];
 let answers: (url: string) => Response | Promise<Response>;
 const elsewhere: string[] = [];
 const asset = (n: number) => ({ id: `Wood${n}`, type: "material", title: `Wood ${n}`, thumbnails: { "512-PNG": `https://acg-media.struffelproductions.com/${n}.png` }, downloads: [{ attributes: "2K-JPG", extension: "zip", url: `https://ambientcg.com/${n}.zip` }] });
@@ -60,12 +61,14 @@ beforeAll(async () => {
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
   vi.stubEnv("PEXELS_API_KEY", undefined);
-  vi.stubGlobal("fetch", async (input: string | URL) => {
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
-    if (/^https:\/\/(acg-media\.struffelproductions\.com|api\.iconify\.design\/mdi)\//.test(url) || url.includes("/photo-gallery/")) {
+    if (/^https:\/\/(acg-media\.struffelproductions\.com|api\.iconify\.design\/mdi|www\.artic\.edu\/iiif)\//.test(url) || url.includes("/photo-gallery/")) {
       pictures.push(url);
+      sentWith.push(init?.headers as Record<string, string>);
       return answers(url);
     }
+    if (url.startsWith("https://api.artic.edu/")) return Response.json({ config: { iiif_url: "https://www.artic.edu/iiif/2" }, data: [{ id: 1, title: "Wave", is_public_domain: true, image_id: "b3974542", thumbnail: { width: 4000, height: 3000 } }] });
     if (url.startsWith("https://ambientcg.com/api/")) return Response.json({ assets: [asset(1), asset(2)] });
     if (url.startsWith("https://api.iconify.design/search")) return Response.json({ icons: ["mdi:cat"], collections: { mdi: { name: "Material", license: { spdx: "Apache-2.0" } } } });
     if (url.startsWith("https://api.fontsource.org/")) return Response.json([{ id: "lora", family: "Lora", category: "serif", subsets: ["latin"], weights: [400], styles: ["normal"], license: "OFL-1.1" }]);
@@ -90,6 +93,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   pictures = [];
+  sentWith = [];
   answers = () => new Response(new Uint8Array(PNG), { headers: { "content-type": "text/html" } });
   // Each test's previews are its own: what one before it kept is gone.
   await rm(kept(), { recursive: true, force: true });
@@ -189,11 +193,13 @@ describe("a result's preview", () => {
 
   it("asked by several at once is fetched once, and after that is the one kept, for another search's too", async () => {
     let give!: () => void;
+    let begin!: () => void;
     const asked = new Promise<void>((resolve) => { give = resolve; });
-    answers = async () => { await asked; return new Response(new Uint8Array(PNG)); };
+    const begun = new Promise<void>((resolve) => { begin = resolve; });
+    answers = async () => { begin(); await asked; return new Response(new Uint8Array(PNG)); };
     const [{ preview }] = (await media("ambientcg")).candidates;
     const all = [get(preview), get(preview), get(preview)];
-    await vi.waitFor(() => expect(pictures).toHaveLength(1));
+    await begun;
     give();
     expect((await Promise.all(all)).map((res) => res.statusCode)).toEqual([200, 200, 200]);
     expect((await media("ambientcg", { query: "oak" })).candidates[0].preview).toBe(preview);
@@ -208,6 +214,14 @@ describe("a result's preview", () => {
     const res = await get(preview);
     expect([res.statusCode, res.headers["content-type"], res.rawPayload.subarray(1, 4).toString()]).toEqual([200, "image/png", "PNG"]);
     for (const name of readdirSync(kept())) expect(readFileSync(join(kept(), name)).toString("latin1")).not.toContain("<svg");
+  });
+
+  it("is given of an archive whose server answers only its client, by that client", async () => {
+    const [one] = (await media("aic")).candidates;
+    expect(one.previewUrl).toBeUndefined();
+    expect((await get(one.preview)).statusCode).toBe(200);
+    expect(pictures).toEqual(["https://www.artic.edu/iiif/2/b3974542/full/843,/0/default.jpg"]);
+    expect(sentWith.at(-1)).toHaveProperty("AIC-User-Agent");
   });
 
   it("is null for one whose archive gives no picture", async () => {
