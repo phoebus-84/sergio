@@ -13,6 +13,7 @@ import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/gateway-event.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
+import identity from "../schemas/v1alpha1/identity.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import toolRuns from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
@@ -99,6 +100,7 @@ export const GATEWAY_EVENT_DEFINITIONS = Object.freeze([
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(identity);
 ajv.addSchema(agentSession);
 ajv.addSchema(libraryAnswers);
 ajv.addSchema(journalEvent);

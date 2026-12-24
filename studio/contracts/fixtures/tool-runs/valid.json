@@ -22,7 +22,11 @@
             }
           },
           "kind": "sound",
-          "readOnly": false
+          "readOnly": false,
+          "units": [
+            "episode",
+            "film"
+          ]
         }
       ]
     },
@@ -64,7 +68,9 @@
       "updatesDropped": 0,
       "cut": [],
       "result": null,
-      "error": null
+      "error": null,
+      "reserved": null,
+      "settled": null
     },
     {
       "id": "run_01KCAW2Q000000000000000001",
@@ -111,7 +117,15 @@
           "path": "assets/sounds/surf.wav"
         }
       },
-      "error": null
+      "error": null,
+      "reserved": {
+        "currency": "USD",
+        "micros": 25000
+      },
+      "settled": {
+        "currency": "USD",
+        "micros": 25000
+      }
     },
     {
       "id": "run_01KCAW2Q000000000000000001",

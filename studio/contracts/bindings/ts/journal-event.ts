@@ -135,14 +135,30 @@ export interface ToolRunData {
   cancelRequestedAt?: string;
   /** Why it did not complete; absent when it did. */
   error?: string;
-  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
+  /** How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088), but for the prompts it was given (`assets`). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted. */
   files?: number;
+  /** The assets the run was asked to make (ADR-0105), whatever became of it. Absent from a line written before it was said, and of a run whose tool makes no asset by a name it is given. */
+  assets?: RunAsset[];
   /** Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none. */
   partial?: string[];
   /** What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none. */
   recovered?: string[];
   /** What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none. */
   lost?: LostFile[];
+}
+
+export interface RunAsset {
+  /** Where it is in the unit, without its extension: `assets/images/s1`. */
+  asset: string;
+  /** The file of the unit that held the text when the run started. Absent when the asset is made from none, and when the text could not be put there. */
+  prompt?: {
+    /** `prompts/<asset>.txt`; for a piece of music, its code. */
+    path: string;
+    /** The revision of the file that is the text sent. */
+    revision: string;
+    /** Whether the run wrote it; false when the file held that text already. */
+    written: boolean;
+  };
 }
 
 export interface LostFile {

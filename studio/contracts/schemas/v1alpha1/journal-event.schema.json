@@ -223,7 +223,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["tool", "origin", "outcome", "correlationId", "params"],
-      "description": "`tool-run` (ADR-0085): a tool run on the unit through the gateway (`POST {unit}/tool-runs`) ended. Nothing puts it back by itself.",
+      "description": "`tool-run` (ADR-0085): a tool run on the unit ended: by a person through the gateway (`POST {unit}/tool-runs`), or, of a tool that makes files, by the agent (ADR-0105). Nothing puts it back by itself.",
       "properties": {
         "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
         "origin": { "$ref": "#/$defs/Origin" },
@@ -232,7 +232,8 @@
         "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
         "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
         "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." },
-        "files": { "type": "integer", "minimum": 0, "description": "How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted." },
+        "files": { "type": "integer", "minimum": 0, "description": "How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088), but for the prompts it was given (`assets`). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted." },
+        "assets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RunAsset" }, "description": "The assets the run was asked to make (ADR-0105), whatever became of it. Absent from a line written before it was said, and of a run whose tool makes no asset by a name it is given." },
         "partial": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none." },
         "recovered": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none." },
         "lost": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/LostFile" }, "description": "What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none." }
@@ -240,6 +241,26 @@
       "if": { "properties": { "outcome": { "const": "completed" } }, "required": ["outcome"] },
       "then": { "properties": { "error": false, "partial": false } },
       "else": { "required": ["error"], "properties": { "error": {} } }
+    },
+    "RunAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset"],
+      "description": "An asset a run was asked to make, and the text it was made from (ADR-0105).",
+      "properties": {
+        "asset": { "type": "string", "minLength": 1, "description": "Where it is in the unit, without its extension: `assets/images/s1`." },
+        "prompt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "revision", "written"],
+          "description": "The file of the unit that held the text when the run started. Absent when the asset is made from none, and when the text could not be put there.",
+          "properties": {
+            "path": { "type": "string", "minLength": 1, "description": "`prompts/<asset>.txt`; for a piece of music, its code." },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The revision of the file that is the text sent." },
+            "written": { "type": "boolean", "description": "Whether the run wrote it; false when the file held that text already." }
+          }
+        }
+      }
     },
     "LostFile": {
       "type": "object",

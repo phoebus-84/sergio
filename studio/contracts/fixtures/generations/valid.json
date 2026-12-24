@@ -1,0 +1,191 @@
+{
+  "Generations": [
+    {
+      "unit": "kitchen/basics/one",
+      "generations": [
+        {
+          "run": "run_01K0000000000000000000000B",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": "pva_generate_image",
+          "by": "human",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": null,
+          "state": "running",
+          "error": null,
+          "prompt": {
+            "text": "a lamp in the fog",
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "textRevision": "0123456789abcdef"
+          },
+          "params": {
+            "sceneId": "s1",
+            "prompt": "a lamp in the fog"
+          },
+          "seed": 7,
+          "references": [
+            {
+              "path": "assets/images/lamp.png",
+              "sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          ],
+          "binding": {
+            "role": "still-from-prompt",
+            "rule": "default",
+            "provider": "fal",
+            "declared": true
+          },
+          "reserved": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "settled": null,
+          "spendOf": "asset",
+          "results": []
+        },
+        {
+          "run": "run_01K0000000000000000000000A",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": "pva_generate_image",
+          "by": "human",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": "2026-01-02T03:04:15.000Z",
+          "state": "completed",
+          "error": null,
+          "prompt": {
+            "text": "a lamp in the fog",
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "textRevision": "0123456789abcdef"
+          },
+          "params": {
+            "sceneId": "s1",
+            "prompt": "a lamp in the fog"
+          },
+          "seed": 7,
+          "references": [
+            {
+              "path": "assets/images/lamp.png",
+              "sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          ],
+          "binding": {
+            "role": "still-from-prompt",
+            "rule": "default",
+            "provider": "fal",
+            "declared": true
+          },
+          "reserved": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "settled": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "spendOf": "asset",
+          "results": [
+            {
+              "path": "assets/images/s1.jpg",
+              "revision": "0123456789abcdef",
+              "keptId": null,
+              "available": true,
+              "inPlace": true,
+              "record": {
+                "path": "assets/images/s1.provenance.json",
+                "revision": "fedcba9876543210",
+                "keptId": null,
+                "available": true,
+                "inPlace": true
+              }
+            }
+          ]
+        },
+        {
+          "run": "step_00000000-0000-4000-8000-000000000001",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": null,
+          "by": "agent",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": null,
+          "state": "completed",
+          "error": null,
+          "prompt": {
+            "text": "a lamp",
+            "path": null,
+            "revision": null,
+            "textRevision": null
+          },
+          "params": null,
+          "seed": null,
+          "references": [],
+          "binding": null,
+          "reserved": null,
+          "settled": null,
+          "spendOf": null,
+          "results": [
+            {
+              "path": "assets/images/s1.jpg",
+              "revision": "fedcba9876543210",
+              "keptId": "2026-01-01T00-00-00-000Z__fedcba9876543210",
+              "available": true,
+              "inPlace": false,
+              "record": null
+            }
+          ]
+        }
+      ],
+      "assets": [
+        {
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "files": [
+            "assets/images/s1.jpg"
+          ],
+          "twin": false,
+          "prompt": {
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "text": "a lamp in the fog"
+          },
+          "plan": {
+            "path": "artifacts/art-direction.json",
+            "text": "a lamp",
+            "differs": true
+          }
+        }
+      ],
+      "earlier": "evt_01K0000000000000000000000A#120+1",
+      "malformed": 0,
+      "unread": []
+    },
+    {
+      "unit": "tide/_/_",
+      "generations": [],
+      "assets": [],
+      "earlier": null,
+      "malformed": 0,
+      "unread": []
+    }
+  ],
+  "GenerationsQuery": [
+    {},
+    {
+      "asset": "assets/images/s1",
+      "kind": "image",
+      "limit": 100,
+      "before": "evt_01K0000000000000000000000A#120+1"
+    }
+  ],
+  "GenerationsRefusal": [
+    {
+      "error": "UNIT_NOT_FOUND",
+      "message": "There is no unit kitchen/basics/two in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "retryable": false
+    }
+  ]
+}

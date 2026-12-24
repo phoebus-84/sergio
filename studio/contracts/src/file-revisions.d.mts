@@ -54,6 +54,8 @@ export interface KeptVersion {
 }
 /** The earlier contents of a file whose bytes are kept, the last replaced first. */
 export declare function keptOf(places: FileStore): Promise<KeptVersion[]>;
+/** The id of each earlier content whose bytes are kept, by its revision: one reading of a folder. */
+export declare function keptIdsOf(places: FileStore): Promise<Map<string, string>>;
 /** Drop an earlier content for good, under its file's lock: its record says when and by which run, then its bytes go (ADR-0094). */
 export declare function dropVersion(version: KeptVersion, by: { at: string; run: string }): Promise<void>;
 /** What `run` dropped of a level's store, for one cut short to be said. */

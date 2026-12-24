@@ -333,6 +333,17 @@ export async function withLibraryLocks(root, keys, work, options = {}) {
 
 // ── A name held while something is made for it ──────────────────────────────
 
+const nameFile = async (root, name) => path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR, `${createHash("sha256").update(name).digest("hex")}.name`);
+
+/**
+ * Whether a name is held now, by any process of the machine (`withNameHeld`):
+ * its lease has not run out. Only read: one that lapsed is left to whoever
+ * takes the name next.
+ */
+export async function isNameHeld(root, name, now = Date.now) {
+  return ((await readLock(await nameFile(root, name)))?.until ?? 0) > now();
+}
+
 /** The names held by this process. */
 const heldNames = new Set();
 
@@ -345,7 +356,7 @@ const heldNames = new Set();
  * the name when the work is put there.
  */
 export async function withNameHeld(root, name, work, taken) {
-  const own = path.join(await fs.realpath(root), LIBRARY_LOCKS_DIR, `${createHash("sha256").update(name).digest("hex")}.name`);
+  const own = await nameFile(root, name);
   if (heldNames.has(own)) throw taken();
   heldNames.add(own);
   try {
