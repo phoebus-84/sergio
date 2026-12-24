@@ -35,6 +35,7 @@ import { LinkComesBack, LinkNotTold, isHistoryRecord, keptPointers, projectsAbou
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePathAs, sourcePath, unitLevelAs } from "./layout.mjs";
 import { isWithin } from "./path-guard.mjs";
 import { recoveredFiles } from "./recovered.mjs";
+import { versionsNamed } from "./step-record.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
 
 /** What a person who names no rule asks: versions replaced over this many days ago, but the last few of each file. */
@@ -293,18 +294,20 @@ const once = (work) => {
 /**
  * Which versions of a file go by the rule, and why each of the others stays:
  * among the last of the file (`last`), replaced since (`recent`), of a record
- * whose history is read (`history`), the bytes
+ * whose history is read (`history`), named by a step left undone (`step`), the bytes
  * the file holds now (`held`), or pointed at (kept-pointers.mjs).
  */
 async function choose({ path: name, place }, { cutoff, keepLast, pointers }) {
   const goes = [];
   const stays = [];
-  let held;
+  let held, named;
   for (const [i, version] of (await keptOf(place.store)).entries()) {
     const why = await (async () => {
       if (i < keepLast) return "last";
       if (version.keptAt > cutoff) return "recent";
       if (isHistoryRecord(name)) return "history";
+      // Asked under the file's lock, of the steps as they are: one left since the records were read is known (ADR-0106).
+      if ((named ??= await versionsNamed(place.store[0].levelDir, place.store[0].key)).has(version.id)) return "step";
       const revision = version.revision;
       const now = await fs.lstat(place.real).catch(() => null);
       if (now?.isFile() && now.size === version.size && (held ??= await revisionOfFile(place.real)) === revision) return "held";
@@ -316,7 +319,7 @@ async function choose({ path: name, place }, { cutoff, keepLast, pointers }) {
   return { goes, stays };
 }
 
-const WHYS = ["last", "recent", "history", "held", "approval", "take", "release", "record"];
+const WHYS = ["last", "recent", "history", "step", "held", "approval", "take", "release", "record"];
 const spared = (stays) => WHYS.flatMap((why) => {
   const some = stays.filter((one) => one.why === why);
   return some.length === 0 ? [] : [{ why, count: some.length, bytes: sum(some, (one) => one.bytes) }];

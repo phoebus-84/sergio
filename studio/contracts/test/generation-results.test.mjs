@@ -19,6 +19,7 @@ import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { episodePath } from "../src/layout.mjs";
 import { MOST_LEFT, unfinishedSteps } from "../src/step-record.mjs";
+import { freeSpace } from "../src/unit-space.mjs";
 import { reconcileTurn, takeBaseline } from "../src/turn-files.mjs";
 
 const UNITS = [["a series' episode", { channel: "lessons", series: "physics", episode: "tides" }], ["a film's shot", { channel: "tide", series: "010-shore", episode: "010-sky" }]];
@@ -312,6 +313,43 @@ for (const [what, unit] of UNITS) {
     assert.deepEqual([await all(), await count()], [now(2), 0]);
     assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
     assert.deepEqual(await all(), now(1, 2));
+  });
+
+  test(`freeing space keeps what a step left undone names, and says so; one whose bytes are gone all the same is dropped by its own request: ${what}`, async (t) => {
+    const { root, dir, history, run, all, lines } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    const second = await run(picture(2));
+    const kill = () => assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: first }), "2"]).signal, "SIGKILL");
+    kill();
+    const free = (dryRun) => freeSpace(root, unit, { olderThanDays: 1, keepLast: 1, dryRun }, { origin: "human", parseYaml: () => ({}), now: () => Date.now() + 3 * 86_400_000 });
+    const plan = await free(true);
+    // The record it owes, and what the picture was before, which undoing it puts back.
+    assert.deepEqual(plan.spared.filter(({ why }) => why === "step").map(({ count }) => count), [2], JSON.stringify(plan.spared));
+    await free(false);
+    const [left] = await unfinishedSteps(root, dir);
+    assert.equal(left.finishable, true);
+    assert.equal((await dropStep(history, left.step)).outcome, "unfinished");
+    assert.equal((await finishStep(history, left.step)).outcome, "finished");
+    assert.deepEqual(await all(), now(1, 2));
+    assert.equal((await undoStep(history, left.step)).outcome, "undone");
+    assert.deepEqual(await all(), now(2));
+
+    kill();
+    const store = path.join(dir, ".revisions", RECORD);
+    for (const kept of (await readdir(store)).filter((name) => name.endsWith(revisionOf('{"n":1}')))) await writeFile(path.join(store, kept), "damaged");
+    const [stuck] = await unfinishedSteps(root, dir);
+    assert.deepEqual([stuck.finishable, stuck.files.map(({ state }) => state)], [false, ["done", "lost"]]);
+    assert.match(stuck.message, /no longer kept: assets\/images\/s1\.provenance\.json\. It can be finished no more/);
+    const refused = await finishStep(history, stuck.step);
+    assert.deepEqual([refused.outcome, refused.path, whyNot(refused)], ["not-kept", RECORD, stuck.message]);
+    const count = (await lines()).length;
+    const dropped = await dropStep(history, stuck.step);
+    assert.deepEqual([dropped.outcome, dropped.files], ["dropped", stuck.files]);
+    assert.deepEqual([await unfinishedSteps(root, dir), (await dropStep(history, stuck.step)).outcome], [[], "no-step"]);
+    // Nothing was changed, and what the step had made is said.
+    assert.deepEqual([(await all())[PICTURE], (await all())[RECORD]], ["picture 1", '{"n":2}']);
+    assert.deepEqual((await lines()).slice(count).map(({ correlationId, data }) => [correlationId, data.path]), [[stuck.step, PICTURE]]);
+    assert.equal((await chooseResult(history, { asset: ASSET, run: second, makes: none })).outcome, "chosen");
   });
 
   test(`a step's record that does not hold is told by its name alone, is no step to finish, and is dropped: ${what}`, async (t) => {
