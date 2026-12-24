@@ -163,8 +163,9 @@ where the takes' document or a line's synthesis record should be held the proces
 - **At a `.synthesis.json`**, it is no record, as one that is not JSON is: the take is registered with nothing of it, and the answer says that the
   record beside its line was not read, and why.
 - **The gateway's readings of a series' episode** (the layout sheet and its review, the takes, the audio edits) read no such thing, and answer
-  others meanwhile. It is as a missing file: no sheet, no takes, no words, no peaks; an edit's record is named among those that cannot be read
-  (`invalid`); a grid or a still is not the one described, a review is `invalid`, and a timeline is not the one pictured.
+  others meanwhile. It is as a missing file: no takes, no words, no peaks. The sheet's report and a review are `invalid`, an edit's record is
+  named among those that cannot be read, a grid or a still is not the one described, and a timeline is not the one pictured. Settings that
+  cannot be read let only a person's reading of the sheet count.
 - **A take's sound is 256 MiB at most**, read whole into memory, where it was a gibibyte. What the engine speaks is 16 bits in mono, an
   hour and a half at 24 kHz and fifty minutes at 44.1; an audio edit writes 24 bits at 48 kHz, half an hour in mono, a quarter of one in stereo.
 

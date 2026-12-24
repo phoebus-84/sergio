@@ -7,11 +7,12 @@
 // @studio/episode.
 // ---------------------------------------------------------------------------
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from "node:fs";
+import { constants as fsConstants } from "node:fs";
 import { open, readlink, stat } from "node:fs/promises";
-import { NotRegularFile } from "./disk.mjs";
 import { PATH_LINK_ESCAPE, isWithin, realPlaceWithin } from "./path-guard.mjs";
 import { PathRefused } from "./write-place.mjs";
+
+export { readRegularFileSync } from "./regular-file.mjs";
 
 /**
  * Where the kernel says an open file is, by its descriptor: on Linux,
@@ -89,27 +90,5 @@ export async function readCheckedFile(root, resolved, options = {}) {
     return bytes.subarray(0, at);
   } finally {
     await handle.close();
-  }
-}
-
-/**
- * `readFileSync`, of a regular file alone, for code that cannot wait: a pipe
- * there would hold the whole process until somebody wrote to it. It is opened
- * without waiting and what was opened is looked at; a pipe, a socket, a device
- * or a folder throws NotRegularFile, and what is missing or may not be read the
- * system's own error. The path is trusted: whoever asks has held it.
- */
-export function readRegularFileSync(file) {
-  let fd;
-  try {
-    fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
-  } catch (error) {
-    throw error.code === "ENXIO" ? new NotRegularFile(file) : error;
-  }
-  try {
-    if (!fstatSync(fd).isFile()) throw new NotRegularFile(file);
-    return readFileSync(fd);
-  } finally {
-    closeSync(fd);
   }
 }

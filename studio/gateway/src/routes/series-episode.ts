@@ -13,7 +13,7 @@ import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { episodePath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { reviewSheet, sheetReviewStatus } from "@studio/runtime";
@@ -73,6 +73,7 @@ const TIMELINE = "artifacts/edit-timeline.json";
  */
 export function layoutSheetOf(dir: string): { sheet: null; timelineChanged: false; invalid?: string } | { sheet: SheetView; timelineChanged: boolean } {
   const report = readJson(join(dir, SHEET_DIR, "sheet.json"));
+  if (statSync(join(dir, SHEET_DIR, "sheet.json"), { throwIfNoEntry: false })?.isFile() === false) return { sheet: null, timelineChanged: false, invalid: "sheet.json is no file: remove what is in its place, and make the sheet again" };
   if (!report?.sheet || !Array.isArray(report.frames)) return { sheet: null, timelineChanged: false };
   const frames = report.frames as { index: number; frame: number; seconds: number; label: string; path: unknown }[];
   if (typeof report.sheet.path !== "string" || !SHEET_IMAGE.test(report.sheet.path)
@@ -181,7 +182,7 @@ function editsIn(dir: string): { recordPath: string; record: unknown; peaks: unk
     for (const entry of readdirSync(full, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name.startsWith(".")) continue;
       const child = `${rel}/${entry.name}`;
-      if (entry.isDirectory()) walk(child);
+      if (entry.isDirectory() && !entry.name.endsWith(".edit.json")) walk(child);
       else if (entry.name.endsWith(".edit.json")) {
         const record = readJson(join(dir, child));
         if (record?.kind !== "AudioEdit" || typeof record?.output?.path !== "string") { invalid.push(child); continue; }

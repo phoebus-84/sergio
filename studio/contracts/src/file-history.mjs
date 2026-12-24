@@ -151,8 +151,8 @@ async function staleAgainst(target, expected) {
     : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
 
-/** Whether a file was not read since there is none at its path: a folder, a pipe, a socket or a device is, or the path goes through a file. */
-const isNoFile = (error) => error instanceof NotRegularFile || error.code === "EISDIR" || error.code === "ENOTDIR";
+/** Whether a file was not read since there is none at its path: a folder, a pipe, a socket or a device is; or none can be, the path going through a file, leading to itself, or having too long a name. */
+const isNoFile = (error) => error instanceof NotRegularFile || ["EISDIR", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(error.code);
 
 /** The refusal of a change over what is not as it was read; `stale` when its file moved on. */
 const refusedAgainst = ({ noFile, ...stale }, named) => (noFile ? { outcome: "not-a-file", path: named } : { outcome: "stale", path: named, stale });
@@ -554,7 +554,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     await clear(history, levelDir, held, leftOf(place));
     // Refused as a write is when the file moved on from the state the caller saw (#239).
     const stale = await staleAgainst(place.real, expected);
-    if (stale) return refusedAgainst(stale, named);
+    if (stale && !stale.noFile) return refusedAgainst(stale, named);
     const kept = await revisionFile(place.store, id);
     if (!kept) {
       const dropped = await noLongerKept(place.store, id);
@@ -563,7 +563,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
     const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
     if (refusal) return { outcome: "refused", path: named, refusal };
-    if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+    if (stale || !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     const revision = await revisionOfFile(kept.file);
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "restore");
@@ -605,6 +605,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
       const stale = there && !there.isFile()
         ? { message: `What is at this path is not the file read at ${expected}`, currentRevision: null }
         : await staleAgainst(place.real, expected);
+      if (!there && stale?.noFile) return { outcome: "missing", path: named };
       if (stale) return { outcome: "stale", path: named, stale: { message: stale.message, currentRevision: stale.currentRevision } };
     }
     // A path that is itself a link: the link is removed, never what it names.

@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifySheetReview } from "@studio/contracts/src/sheet-reviews.mjs";
+import { buildSheetReview, verifySheetReview } from "@studio/contracts/src/sheet-reviews.mjs";
 import { registerSeriesEpisodeRoutes } from "../src/routes/series-episode.js";
 
 const KEY = "operator-key-for-series-episode-routes";
@@ -303,10 +303,10 @@ describe.skipIf(process.platform === "win32")("a pipe where a file of the unit s
     lib.write(REF, "artifacts/timing/t1.json", JSON.stringify({ words: [{ text: "A", start: 0, end: 1 }] }));
   };
 
-  it("sheet.json: there is no sheet, as when it is missing", async () => {
+  it("sheet.json: there is no sheet, and something is in its way", async () => {
     const lib = library();
     laySheet(lib);
-    expect(await withPipe(lib, "artifacts/layout-sheet/sheet.json", "layout-sheet")).toEqual({ specDriven: true, sheet: null, timelineChanged: false, review: { state: "no-sheet", message: "no layout sheet yet" } });
+    expect(await withPipe(lib, "artifacts/layout-sheet/sheet.json", "layout-sheet")).toEqual({ specDriven: true, sheet: null, timelineChanged: false, review: { state: "invalid", message: expect.stringContaining("is no file") } });
   });
 
   it("what the sheet names: the grid is not the one described, the review is none, and the timeline has changed", async () => {
@@ -325,6 +325,23 @@ describe.skipIf(process.platform === "win32")("a pipe where a file of the unit s
     }
   });
 
+  it("the settings that say whose reading of a sheet counts, a series' or a channel's: only a person's does", async () => {
+    for (const settings of ["../../settings.yaml", "../../../../settings.yaml"]) {
+      const lib = library();
+      const hash = laySheet(lib);
+      lib.write(REF, settings, "sheet:\n  approval: auto\n");
+      const report = readFileSync(join(lib.dir, "artifacts/layout-sheet/sheet.json"));
+      // The agent's reading, which these settings let count.
+      lib.write(REF, "artifacts/layout-sheet/review.json", JSON.stringify(buildSheetReview({
+        episode: `${REF.channel}/${REF.series}/${REF.episode}`, inputsHash: sha("inputs"), sheet: { path: "sheet.jpg", hash }, report: { path: "sheet.json", hash: sha(report) }, decision: "approved", at: "2026-12-24T10:00:00.000Z", origin: "policy",
+      })));
+      const app = await appOn(lib.root);
+      expect((await app.inject({ url: `${BASE}/layout-sheet` })).json()).toMatchObject({ review: { state: "approved" } });
+      await app.close();
+      expect(await withPipe(lib, settings, "layout-sheet"), settings).toMatchObject({ review: { state: "invalid" } });
+    }
+  });
+
   it("takes.json: there are no takes, as when it is missing; a take's timing: it has no words", async () => {
     const lib = library();
     takes(lib);
@@ -338,5 +355,10 @@ describe.skipIf(process.platform === "win32")("a pipe where a file of the unit s
     lib.write(REF, "assets/sounds/mix.wav.peaks.json", JSON.stringify({ peaks: [1] }));
     expect(await withPipe(lib, "assets/sounds/mix.wav.peaks.json", "audio-edits")).toMatchObject({ edits: [{ peaks: null }], invalid: [] });
     expect(await withPipe(lib, "assets/sounds/mix.wav.edit.json", "audio-edits")).toEqual({ edits: [], invalid: ["assets/sounds/mix.wav.edit.json"] });
+    // A folder of that name is named so too.
+    rmSync(join(lib.dir, "assets/sounds/mix.wav.edit.json"));
+    mkdirSync(join(lib.dir, "assets/sounds/mix.wav.edit.json"));
+    const app = await appOn(lib.root);
+    expect((await app.inject({ url: `${BASE}/audio-edits` })).json()).toEqual({ edits: [], invalid: ["assets/sounds/mix.wav.edit.json"] });
   });
 });
