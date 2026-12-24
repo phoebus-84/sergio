@@ -245,6 +245,52 @@ test("what is no regular file has no revision, and is not waited on", { skip: pr
   await assert.rejects(revisionOfFile(path.join(dir, "none")), { code: "ENOENT" });
 });
 
+test("a change made against a revision is refused when what is looked at is no file, whatever is there after", { skip: process.platform === "win32" }, async (t) => {
+  const { dir, history, text, lines } = await library(t);
+  const [first] = (await writeFiles(history, [{ path: "a.md", content: Buffer.from("zero") }])).files;
+  const { previous: { id } } = (await writeFiles(history, [{ path: "a.md", content: Buffer.from("one") }])).files[0];
+  assert.equal(first.revision, revisionOf("zero"));
+  const file = path.join(dir, "a.md");
+  const expected = revisionOf("one");
+  const changes = {
+    write: [() => writeFiles(history, [{ path: "a.md", content: Buffer.from("two"), expected }]), "not-a-file"],
+    restore: [() => restoreFile(history, { path: "a.md", id, expected }), "not-a-file"],
+    delete: [() => deleteFile(history, { path: "a.md", expected }), "stale"],
+    "a step": [() => changeTogether(history, [{ path: "a.md", put: { content: Buffer.from("two") }, expected }]), "not-a-file"],
+  };
+  const there = { "a folder": () => fs.mkdirSync(file), "a pipe": () => execFileSync("mkfifo", [file]) };
+  const open = fs.open;
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  for (const [what, make] of Object.entries(there)) for (const [name, [change, outcome]] of Object.entries(changes)) {
+    await writeFile(file, "one");
+    const count = (await lines()).length;
+    let looks = 0;
+    // There as the change looks at what it was made against; and by the time it writes, somebody's own work.
+    fs.open = (at, flags, mode, done) => {
+      if (String(at) !== fs.realpathSync(dir) + "/a.md" || ++looks > 1) return open(at, flags, mode, done);
+      fs.rmSync(file);
+      make();
+      // Whoever waits on the pipe is let go, with nothing in it.
+      const feed = what === "a pipe" ? fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_NONBLOCK) : null;
+      return open(at, flags, mode, (...answer) => {
+        fs.rmSync(file, { recursive: true });
+        fs.writeFileSync(file, "theirs");
+        if (feed !== null) fs.closeSync(feed);
+        done(...answer);
+      });
+    };
+    const refused = await change();
+    fs.open = open;
+    assert.equal(looks > 0, true);
+    assert.deepEqual([refused.outcome, refused.path, await text("a.md"), (await lines()).length], [outcome, "a.md", "theirs", count], `${name}, ${what}`);
+  }
+  // Asked that nothing be there, and something is: said so, whatever it is.
+  fs.rmSync(file);
+  execFileSync("mkfifo", [file]);
+  const refused = await writeFiles(history, [{ path: "a.md", content: Buffer.from("two"), expected: null }]);
+  assert.deepEqual([refused.outcome, refused.stale.currentRevision], ["stale", null]);
+});
+
 test("a file that becomes a pipe as it is looked at under the locks is refused, nothing is changed, and the locks are given back", { skip: process.platform === "win32" }, async (t) => {
   const { dir, history, text, lines } = await library(t);
   await writeFiles(history, [{ path: "a.md", content: Buffer.from("one") }, { path: "b.md", content: Buffer.from("one") }]);
