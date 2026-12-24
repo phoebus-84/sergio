@@ -172,6 +172,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
         context.placed?.(path, unit, revision);
       } else if ("recovered" in message) context.recovered?.(message.recovered);
       else if ("lost" in message) context.lost?.(message.lost);
+      else if ("asset" in message) context.asset?.(message.asset);
       else if ("log" in message) log(...message.log);
       else if ("placing" in message) placing = message.placing ? Date.now() : 0;
       else {

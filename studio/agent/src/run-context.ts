@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { JournalActor } from "@studio/contracts/src/journal.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
@@ -33,6 +34,8 @@ export interface RunContext {
   recovered?: ((path: string) => void) | undefined;
   /** Told of each thing the run made, or a provider made for it, that is nowhere: with what the provider gave to fetch it again, where it gave something. */
   lost?: ((file: LostFile) => void) | undefined;
+  /** Told of each asset the run is asked to make, once the text it is made from is kept (ADR-0105). */
+  asset?: ((asset: RunAsset) => void) | undefined;
 }
 
 /** Something made that could be kept nowhere, or was never fetched. */

@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/generations.schema.json",
+  "title": "How a unit's assets were made, each time",
+  "description": "What the gateway answers when a client reads the generations of a unit's assets (`GET {unit}/generations`), and how it refuses (ADR-0105). `{unit}` is `/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a film's unit as `<film>/<scene>/<shot>` with `_` for a level itself. Like the gateway's other answers it carries no `apiVersion` or `kind`.",
+  "$defs": {
+    "AssetName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "An asset of the unit: where its file is from the unit's folder, without the extension (`assets/images/s1`, `artifacts/narration/s1`, `assets/video/wan/dawn`). A scene's picture, a panel's, a shot's clip and a line of narration are all named so."
+    },
+    "GenerationState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+        "unknown"
+      ],
+      "description": "`running`: a tool is at work on it now, whoever asked. `completed`, `failed`, `cancelled`: what became of this asset; in a run of several, each has its own. `unknown`: it began, nothing says how it ended, and nothing is known to be at work on it: whoever ran it stopped without a word (what it put aside may still be open), or, in an older run of several, no line says what became of this one."
+    },
+    "GenerationPrompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "textLeftOut",
+        "textBytes",
+        "path",
+        "revision",
+        "textRevision",
+        "keptId",
+        "available"
+      ],
+      "description": "What it was made from.",
+      "properties": {
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The words, the text or the code, as sent. Null when it is too long to be here (`textLeftOut`), when nothing says it, and, for one read from its file, when that version is no longer kept."
+        },
+        "path": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file of the unit that has it: `prompts/<asset>.txt`, or a piece's code. Null when the run used none (one made before there were any)."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version of that file this run wrote; null when it wrote none, the file holding that text already."
+        },
+        "textRevision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version of that file that is the text sent, whoever wrote it: its bytes' revision, as the file's `GET …/revisions` names each. Null when the run used no file."
+        },
+        "textLeftOut": {
+          "type": "boolean",
+          "description": "It is over 16 KiB and is not here: read it at `path`, in the file when `keptId` is null, else as `GET {unit}/revisions?path=&id=<keptId>`."
+        },
+        "textBytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long it is; null when nothing says it."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where that version of the file is when the file holds another: null when it holds this one, and when it is not to be had (`available`)."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether that version can be read, from the file or from what is kept. False when the run used no file."
+        }
+      }
+    },
+    "GenerationReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "description": "A file it was made after: a picture it follows, the first frame of a clip, a voice.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "By its path in the unit, or as the tool was given it."
+        },
+        "sha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file's hash when it was used, where the record says it."
+        }
+      }
+    },
+    "KeptState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "revision",
+        "keptId",
+        "available",
+        "inPlace"
+      ],
+      "description": "A file as a run left it, and where that is now.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file, in the unit."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the file held: the first 16 hex digits of its bytes' SHA-256. Null when nothing says it."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where those bytes are when they are not in the file any more: the id `GET {unit}/revisions?path=&id=` answers them by."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether the bytes can still be had, from the file or from what is kept. A person who frees space drops kept ones (ADR-0094)."
+        },
+        "inPlace": {
+          "type": "boolean",
+          "description": "Whether the file holds those bytes now."
+        }
+      }
+    },
+    "GenerationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "revision",
+        "keptId",
+        "available",
+        "inPlace",
+        "record"
+      ],
+      "description": "A file the run made for the asset. Of an asset with two files of one name (`twin`), each that holds what a run made is `inPlace`.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file, in the unit."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the file held: the first 16 hex digits of its bytes' SHA-256. Null when nothing says it."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where those bytes are when they are not in the file any more: the id `GET {unit}/revisions?path=&id=` answers them by."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether the bytes can still be had, from the file or from what is kept. A person who frees space drops kept ones (ADR-0094)."
+        },
+        "inPlace": {
+          "type": "boolean",
+          "description": "Whether the file holds those bytes now."
+        },
+        "record": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/KeptState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the tool wrote of it beside it, as that run left it; null when it wrote none."
+        }
+      }
+    },
+    "Generation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run",
+        "asset",
+        "kind",
+        "tool",
+        "by",
+        "at",
+        "endedAt",
+        "state",
+        "error",
+        "prompt",
+        "params",
+        "paramsLeftOut",
+        "seed",
+        "references",
+        "binding",
+        "reserved",
+        "settled",
+        "spendOf",
+        "results"
+      ],
+      "description": "One time an asset was made, or was asked for.",
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The run's id: the `correlationId` of its lines in the journal, and, of a person's, the id of `{unit}/tool-runs/:run`. A run that makes several assets has a generation for each."
+        },
+        "asset": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AssetName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when a run ended before it could say which: only a failed one of a workflow, whose folder it had not told."
+        },
+        "kind": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind"
+        },
+        "tool": {
+          "oneOf": [
+            {
+              "$ref": "tool-runs.schema.json#/$defs/ToolName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when nothing says it: the agent's, made before its runs were journaled."
+        },
+        "by": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin",
+          "description": "Who asked for it: a person, or the agent."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it began: of one that only its lines tell, the first of them."
+        },
+        "endedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null while it runs, and when nothing says it."
+        },
+        "state": {
+          "$ref": "#/$defs/GenerationState"
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it did not complete: this asset's own reason when it has one, else the run's. Of a rented run that was not started, what is to be approved."
+        },
+        "prompt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GenerationPrompt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for what is made from no text."
+        },
+        "params": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The tool's parameters as they were sent, those that name the unit left out; of a run that makes several assets, this one's. Null when nothing says them."
+        },
+        "seed": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seed it was made with, chosen or picked; null when it has none, or nothing says it."
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GenerationReference"
+          },
+          "description": "What it was made after; empty when it was made from the text alone, or nothing says it. The first 100."
+        },
+        "binding": {
+          "oneOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which model did it and why, as its record or its line on the ledger says it (`ModelBinding` in model-profile.schema.json, open here: an older record's is shown as it is). Null too when it is over 8 KiB."
+        },
+        "reserved": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was put aside for it; null when nothing was, and when the price was not known."
+        },
+        "settled": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it cost, as the ledger closed it; null when it has nothing there, and while what was put aside is open."
+        },
+        "spendOf": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "asset",
+                "run"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What `reserved` and `settled` are of: this asset, or the whole run, when it paid for several together (a rented machine) or does not say which. Null when it has nothing on the ledger."
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GenerationResult"
+          },
+          "description": "What it made for the asset, in the order it was put there. Empty for one that made nothing."
+        },
+        "paramsLeftOut": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ParamLeftOut"
+          },
+          "description": "What of `params` is too long to be here; empty when they are whole. Of a run of several assets, this one's and what the call says for all."
+        },
+        "waitsFor": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/WaitsFor"
+        }
+      }
+    },
+    "PromptFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "revision",
+        "text"
+      ],
+      "description": "The asset's prompt as it stands: the text last sent, or prepared, for it. Its versions are `GET {unit}/revisions?path=`.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it is too long to be here (over 16 KiB, or this page has many): read the file."
+        }
+      }
+    },
+    "PlanText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "text",
+        "differs"
+      ],
+      "description": "What the file the pipeline reads says for the asset: a scene's `prompt` in `artifacts/art-direction.json`; a take's words in `artifacts/narration/takes.json` (as it is spoken, when that differs from what is shown), or a segment's caption in the narration manifest. No prompt is ever written to it.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The plan's file, in the unit."
+        },
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it is too long to be here, as a prompt's."
+        },
+        "differs": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the asset's prompt file holds another text. Null when it has none."
+        }
+      }
+    },
+    "GeneratedAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset",
+        "kind",
+        "files",
+        "twin",
+        "prompt",
+        "plan"
+      ],
+      "description": "An asset as it stands.",
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/AssetName"
+        },
+        "kind": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Its files there are now, by their paths in the unit."
+        },
+        "twin": {
+          "type": "boolean",
+          "description": "It has several files of one name (`s1.jpg` and `s1.png`): which one is read differs by who reads (a series' compiler refuses both, others take the first by extension). One is to be removed."
+        },
+        "prompt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PromptFile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it has no prompt file."
+        },
+        "plan": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PlanText"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when no plan the engine can read names a text for it: a series' spec and a shot's plan do not say one asset by asset."
+        }
+      }
+    },
+    "GenerationsQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET {unit}/generations takes in its query.",
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/AssetName",
+          "description": "Only this asset's."
+        },
+        "kind": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind",
+          "description": "Only those of assets of this kind."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "How many generations at most; 20 when it is not said. A page may hold fewer, or none, and name more in `earlier`."
+        },
+        "before": {
+          "$ref": "#/$defs/GenerationCursor",
+          "description": "The page after this place, older: what `earlier` named."
+        }
+      }
+    },
+    "GenerationCursor": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}#[0-9]+\\+[0-9]+$",
+      "description": "A place in the listing: the event it was read up to, where its line starts, and how many of its run's generations were given."
+    },
+    "Generations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "generations",
+        "assets",
+        "earlier",
+        "malformed",
+        "unread"
+      ],
+      "description": "GET {unit}/generations: how the unit's assets were made, each time, by a person and by the agent alike. Read from the journal, the records and the kept versions: it is the same after the gateway restarts.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "generations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Generation"
+          },
+          "description": "Newest first, by when each began: one keeps its place when it ends."
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GeneratedAsset"
+          },
+          "description": "The assets of this page's generations as they stand, by name; with `asset`, that one, whether or not it was ever generated: so a prompt prepared for it is here."
+        },
+        "earlier": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GenerationCursor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Ask `before` with it for older ones; null when there are none. Not null means that the journal goes on, not that this page is full: a page ends too once it has looked at so many lines of the journal, or holds half a mebibyte, so one asked by `asset` or `kind` can be empty and have more after it."
+        },
+        "malformed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many lines of the unit's journal are no event this version reads."
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "$ref": "agent-session.schema.json#/$defs/UnitKey"
+          },
+          "description": "The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone."
+        }
+      }
+    },
+    "GenerationsErrorCode": {
+      "type": "string",
+      "enum": [
+        "BAD_REQUEST",
+        "UNIT_NOT_FOUND",
+        "JOURNAL_UNREADABLE"
+      ],
+      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read."
+    },
+    "GenerationsRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/GenerationsErrorCode"
+        }
+      }
+    },
+    "ParamLeftOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "bytes",
+        "path",
+        "keptId",
+        "available"
+      ],
+      "description": "A text of the parameters that is not in the answer, and where to read it: at `path`, in the file when `keptId` is null, else as `GET {unit}/revisions?path=&id=<keptId>`.",
+      "properties": {
+        "at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its place in the parameters of the whole call: `$.instruct`, `$.images[1].prompt`; `$` for all of them, as JSON."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The file of the unit that has it. Null when none does: an older run's is whole in its line of the journal, and one that could not be kept is nowhere."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether that version can be read, from the file or from what is kept."
+        }
+      }
+    }
+  }
+}

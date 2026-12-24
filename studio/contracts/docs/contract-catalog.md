@@ -42,6 +42,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `research` | A source's record, a reference picture's, the citations of a text (ADR-0095) | the research tools (`studio/agent/src/research-tools.ts`), a person | agent, gateway, film, episode, desktop application | ADR-0095 |
 | `production-answers` | What the gateway answers about where a unit's stages stand, a gate's decision, the takes and a selection, and how those routes refuse when the runtime does | gateway (runtime's execution service) | web studio, desktop application | #195 |
 | `tool-runs` | The tools a person may run through the gateway, a run of one on a unit and a unit's runs, what starts one, and how those routes refuse (ADR-0085) | gateway (the agent's tools) | desktop application | ADR-0085 |
+| `generations` | How a unit's assets were made, each time: the prompt and its version, who, what it cost, the results and where each is now, and how the route refuses (ADR-0105) | gateway (from the journal, the records and the kept versions) | desktop application | ADR-0105 |
 
 ## Ownership rules
 

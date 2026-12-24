@@ -49,8 +49,8 @@ export default function (pi: Api): void {
   // Fails, by throwing or by answering that it did.
   pi.registerTool({
     name: "pva_edit_audio", label: "Fake edit", description: "Fails.",
-    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" }, loses: { type: "boolean" } }),
-    async execute(_id: string, params: { loses?: boolean; under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" }, loses: { type: "boolean" }, asks: { type: "boolean" } }),
+    async execute(_id: string, params: { asks?: boolean; loses?: boolean; under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
       if (params.loses) return answeringFor(async () => {
         owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c1", requestId: "req-1", files: [{ name: "c1.mp4", address: "https://cdn.example/c1.mp4" }] });
         owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c2", files: [{ name: "c2.mp4", address: "https://cdn.example/c2.mp4?Signature=5ecre7" }] });
@@ -62,6 +62,7 @@ export default function (pi: Api): void {
         if (params.breaks) throw new Error("it broke after");
         return { content: text("put") };
       }
+      if (params.asks) return { content: text("{}"), details: { started: false, approval: "needed", next: "Nothing was reserved or started: tell the operator" } };
       if (params.answers) return { content: text("refused"), details: { code: "no" }, isError: true };
       throw new Error(`no recipe in ${join(library, "kitchen")}`);
     },

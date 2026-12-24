@@ -11,6 +11,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
+import identity from "../schemas/v1alpha1/identity.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
 
@@ -37,7 +38,7 @@ export const TOOL_RUN_DEFINITIONS = Object.freeze([
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
-ajv.addSchema(agentSession).addSchema(gatewayError).addSchema(journalEvent).addSchema(schema);
+ajv.addSchema(identity).addSchema(agentSession).addSchema(gatewayError).addSchema(journalEvent).addSchema(schema);
 
 /** `/tools/0/name` as `$.tools[0].name`. */
 function pathOf(pointer) {

@@ -27,6 +27,7 @@ export type JournalEventType =
   | "manifest-changed"
   | "unit-created"
   | "tool-run"
+  | "tool-run-started"
   | "turn-unrecorded"
   | "pairing-made";
 

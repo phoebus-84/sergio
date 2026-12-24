@@ -7,6 +7,8 @@
 // and reaches no provider.
 // ---------------------------------------------------------------------------
 
+import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
+import { assetsAsked } from "../mcp/made-assets.mjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -214,7 +216,14 @@ describe("nothing, and not known", () => {
     expect(said.replace(/^❌ (Failed: )?/, "")).toBe(found.details.reason);
     expect(found.content[0]!.text).toContain(found.details.reason);
     expect(fetched).not.toHaveBeenCalled();
-    expect(events()).toEqual([]);
+    // Nothing is on the ledger. That the agent asked and was refused is said, with the prompts the call named well, and no other file (ADR-0105).
+    const asked = params.episode ? assetsAsked(tool, params) : [];
+    const lines = events().map((e) => [e.type, e.type === "file-changed" ? e.data.path : e.data.outcome ?? null]);
+    expect(lines).toEqual(!params.episode ? [] : [
+      ...(asked.length > 0 ? [["tool-run-started", null]] : []),
+      ...asked.flatMap(({ asset, text }) => (asset !== null && text !== undefined ? [["file-changed", promptPathOf(asset)]] : [])),
+      ["tool-run", "failed"],
+    ]);
   });
 
   it("a batch with a picture it would refuse is priced for the others, as the tool draws them", async () => {

@@ -20,6 +20,8 @@ import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
+import { assetsAsked } from "../mcp/made-assets.mjs";
+import { sayNotMade } from "./generations.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
 import { runsApart } from "./apart.js";
 import { referenceGuide } from "./reference-guidance.js";
@@ -1045,6 +1047,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         try {
           // Each fails on its own, and answers for what was made for it.
           return await answeringFor(() => generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx));
+        } catch (error) {
+          for (const { asset } of assetsAsked("pva_generate_images", { images: [image] })) if (asset !== null) sayNotMade(LIBRARY_ROOT, asset, error, signal);
+          throw error;
         } finally {
           done += 1;
           onUpdate?.({
