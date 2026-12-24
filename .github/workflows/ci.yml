@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: "22"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: node --test tools/test/add-a-model.test.mjs
+      - run: node --test tools/test/own-folder.test.mjs tools/test/add-a-model.test.mjs
 
   # The docs site build is also a link checker: VitePress fails on a dead
   # internal link, which catches a renamed page or a moved component doc.
