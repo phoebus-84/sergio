@@ -102,3 +102,18 @@ test("no film is made of a channel where a journal is read through a link, by an
   for (const by of ["agent", "human"]) await assert.rejects(as(by, root, () => putFile(at("c/film.yaml"), "slug: c\n")), refused(by === "agent" ? "operator" : "ENGINE_RECORD"), by);
   assert.equal(existsSync(at("c/film.yaml")), false);
 });
+
+test("a write judged before a move was made beside it is not made by that look: the agent's is asked again", async (t) => {
+  const { root, at } = library(t);
+  const { moveFile } = await import("../src/file-history.mjs");
+  mkdirSync(at("c/one"));
+  const moved = () => moveFile({ root, levelDir: at("c"), unit: null, origin: "human", writer: "gateway" }, { from: "one", to: "two" });
+  await assert.rejects(as("agent", root, async () => {
+    assert.equal((await moved()).outcome, "moved");
+    putFile(at("c/notes.md"), "x");
+  }), (error) => error.code === "FILE_BUSY");
+  assert.equal(existsSync(at("c/notes.md")), false);
+  // What the same request moves does not stop it.
+  await as("agent", root, () => { moveFolder(at("c/two"), at("c/three"), []); putFile(at("c/notes.md"), "x"); });
+  assert.equal(existsSync(at("c/notes.md")), true);
+});

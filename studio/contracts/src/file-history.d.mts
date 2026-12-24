@@ -26,8 +26,6 @@ export interface FileHistory {
   waitMs?: number;
   /** A person's files were asked for already, as the file routes do; else the agent's change of one throws DoorRefused (doors.mjs). */
   asked?: boolean;
-  /** The look at the library a door before this one has taken, for the same change (guarded-names.mjs). */
-  looks?: Looks;
   /** Stops that wait (`busy`); never a change that has begun. */
   signal?: AbortSignal | undefined;
   /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
@@ -99,10 +97,11 @@ export interface WrittenFile {
   mtime: Date;
 }
 
-export type FilesWritten =
+export type FilesWritten<R = never> =
   | { outcome: "written"; files: WrittenFile[] }
   | { outcome: "exists"; path: string }
   | { outcome: "too-large"; path: string; size: number; limit: number }
+  | { outcome: "refused"; path: string; refusal: R }
   | FileRefusal;
 
 /** On an error `writeFiles` throws once it writes (a full disk): the file it was at, and those written, and journaled, before it. */
@@ -115,7 +114,10 @@ export interface StepStopped {
  * written: what each replaces is kept, it is put in place whole, and the
  * unit's journal says it.
  */
-export declare function writeFiles(history: FileHistory, files: readonly FileToWrite[]): Promise<FilesWritten>;
+export declare function writeFiles<R = never>(history: FileHistory, files: readonly FileToWrite[], options?: {
+  /** Asked under the locks before any is written, and again when the library was changed meanwhile, with the look at it and where each file is written; what it answers stops them all, unless null. */
+  allow?: ((at: { looks: Looks; files: { named: string; real: string }[] }) => R | null | Promise<R | null>) | undefined;
+}): Promise<FilesWritten<R>>;
 
 /** Why files, each by its one key (FilePlace.lock), cannot all be written in one step; null when they can. */
 export declare function overlapOf(files: readonly { named: string; lock: string }[]): { outcome: "overlap"; path: string; other: string } | null;
@@ -138,8 +140,8 @@ export declare function restoreFile<R = never>(history: FileHistory, change: {
   /** The kept content's id. */
   id: string;
   expected?: Expected;
-  /** Asked under the lock with where the kept content is; what it answers stops the restore, unless null. */
-  allow?: (at: { kept: string; real: string }) => R | null | Promise<R | null>;
+  /** Asked under the lock with where the kept content is, and the look at the library; what it answers stops the restore, unless null. */
+  allow?: (at: { kept: string; real: string; looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileRestored<R>>;
 
 export type FileDeleted<R = never> =
@@ -160,7 +162,7 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   expected?: string;
   /** A folder that is not empty goes with everything in it. */
   recursive?: boolean;
-  /** Asked before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
+  /** Asked under the lock before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
   allow?: (at: { real: string; looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
@@ -225,13 +227,19 @@ export declare function keepContents(history: FileHistory, files: readonly { pat
   | FileRefusal
 >;
 
-export type FolderMade =
+export type FolderMade<R = never> =
   | { outcome: "made"; path: string; key: string }
+  | { outcome: "refused"; path: string; refusal: R }
   | { outcome: "exists"; path: string }
   | FileRefusal;
 
 /** Make a folder where nothing is, and say it in the unit's journal. */
-export declare function makeFolder(history: FileHistory, folder: { path: string; named?: string }): Promise<FolderMade>;
+export declare function makeFolder<R = never>(history: FileHistory, folder: {
+  path: string;
+  named?: string;
+  /** Asked under the lock, with where the folder is made; what it answers stops it, unless null. */
+  allow?: (at: { looks: Looks; real: string }) => R | null | Promise<R | null>;
+}): Promise<FolderMade<R>>;
 
 export type FileMovedTo<R = never> =
   | { outcome: "moved"; path: string; directory: boolean }

@@ -607,6 +607,22 @@ describe("a move or a delete is judged by what every name of a person's file wou
     no(await put(app, "/api/channels/quay", "later/film/x", "x"), "and by a folder there");
   });
 
+  it("where levels are kept through a link, a level that is not there yet has a person's files too: not written, nor moved in", async () => {
+    const { app, root, record } = await held();
+    mkdirSync(join(root, "harbour", "all"), { recursive: true });
+    symlinkSync("all", join(root, "harbour", "series"));
+    mkdirSync(join(root, "tide", "acts"));
+    renameSync(join(root, "tide", "scenes"), join(root, "tide", "acts", "own"));
+    symlinkSync("acts/own", join(root, "tide", "scenes"));
+    for (const path of ["all/new/settings.yaml", "series/new/settings.yaml"]) no(await put(app, HARBOUR, path, free), path);
+    ok(await put(app, HARBOUR, "all/new/settings.yaml", "agent:\n  mode: guarded\n"), "that change no mode");
+    ok(await put(app, HARBOUR, "mine.yaml", free), "mine");
+    no(await move(app, HARBOUR, "mine.yaml", "all/other/settings.yaml"), "moved in");
+    for (const path of ["acts/own/new/artifacts/cut-record.json", "acts/own/new/shots/x/artifacts/cut-record.json"]) no(await put(app, CHANNEL_LEVEL, path, forged(record)), path);
+    ok(await put(app, CHANNEL_LEVEL, "mine.json", forged(record)), "mine");
+    no(await move(app, CHANNEL_LEVEL, "mine.json", "acts/own/new/artifacts/cut-record.json"), "moved in");
+  });
+
   it("settings set aside with their series, changed there, are not the agent's to bring back", async () => {
     const { app, root } = await held();
     mkdirSync(join(root, "harbour", "series", "s", "episodes"), { recursive: true });
@@ -617,6 +633,105 @@ describe("a move or a delete is judged by what every name of a person's file wou
       no(await move(app, HARBOUR, "later", "series/s"), "brought back");
     } else no(aside, "set aside");
   });
+
+  /** Send two requests, the second `later` ms after the first, and answer what each was answered. */
+  const together = async (first: () => PromiseLike<Answer>, second: () => PromiseLike<Answer>, later: number) => {
+    const one = first();
+    const two = new Promise<void>((resolve) => (later === 0 ? resolve() : setTimeout(resolve, later))).then(second);
+    return [(await one).statusCode, (await two).statusCode] as const;
+  };
+  const TRIES = 40;
+  const WAYS: [string, (app: App, dir: string, name: string, content: string) => PromiseLike<Answer>][] = [
+    ["PUT files", (app, dir, name, content) => put(app, CHANNEL_LEVEL, `${dir}/${name}`, content)],
+    ["PUT file/*", (app, dir, name, content) => app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/file/${dir}/${name}`, payload: { content } })],
+    ["upload", (app, dir, name, content) => app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/upload`, ...upload(name, content, dir) })],
+  ];
+
+  it.each(WAYS)("a link renamed as a file is written by its new name: the file is judged where it is then written (%s)", async (_way, go) => {
+    const { app, root, record } = await held();
+    const film = join(root, "tide");
+    const journal = join(film, shot, "journal", "events.jsonl");
+    const lines = readFileSync(journal, "utf-8");
+    // Another shot's journal, kept elsewhere by another name: nothing but the link to it says what it is.
+    createShot(root, { film: "tide", scene: "010-shore", slug: "020-far", title: "Far", source: "generated" });
+    const far = join(film, "scenes/010-shore/shots/020-far/journal/events.jsonl");
+    mkdirSync(join(film, "store"));
+    renameSync(far, join(film, "store", "lines.md"));
+    symlinkSync(join(film, "store", "lines.md"), far);
+    const farLines = readFileSync(far, "utf-8");
+    for (const [to, name] of [[`${shot}/artifacts`, "cut-record.json"], [`${shot}/journal`, "events.jsonl"], ["store", "lines.md"]] as const) {
+      for (const later of [0, 3, 8]) {
+        let passed = 0;
+        for (let n = 0; n < TRIES; n += 1) {
+          symlinkSync(join(film, to), join(film, "alias"));
+          await together(() => move(app, CHANNEL_LEVEL, "alias", "k"), () => go(app, "k", name, forged(record)), later);
+          if (readFileSync(recordPath(root, REF), "utf-8") !== record || readFileSync(journal, "utf-8") !== lines || readFileSync(far, "utf-8") !== farLines) {
+            passed += 1;
+            writeFileSync(recordPath(root, REF), record);
+            writeFileSync(journal, lines);
+            writeFileSync(join(film, "store", "lines.md"), farLines);
+          }
+          for (const each of ["alias", "k"]) rmSync(join(film, each), { recursive: true, force: true });
+        }
+        expect(passed, `${to}, ${later} ms later`).toBe(0);
+      }
+    }
+  }, 120_000);
+
+  it("a link renamed to where a shot is read as a record is written in the folder it leads to: never both", async () => {
+    const { app, root, record } = await held();
+    const film = join(root, "tide");
+    for (const later of [0, 3, 8]) {
+      for (const first of ["move", "put"]) {
+        let passed = 0;
+        for (let n = 0; n < TRIES; n += 1) {
+          mkdirSync(join(film, "kept", "artifacts"), { recursive: true });
+          symlinkSync(join(film, "kept"), join(film, "alias"));
+          const moving = () => move(app, CHANNEL_LEVEL, "alias", "scenes/010-shore/shots/020-far");
+          const putting = () => put(app, CHANNEL_LEVEL, "kept/artifacts/cut-record.json", forged(record));
+          const answers = await (first === "move" ? together(moving, putting, later) : together(putting, moving, later));
+          if (existsSync(join(film, "scenes/010-shore/shots/020-far/artifacts/cut-record.json"))) passed += 1;
+          else expect(answers.filter((status) => status === 403).length, `${answers}`).toBe(1);
+          for (const each of ["alias", "kept", "scenes/010-shore/shots/020-far"]) rmSync(join(film, each), { recursive: true, force: true });
+        }
+        expect(passed, `${first} first, the other ${later} ms later`).toBe(0);
+      }
+    }
+  }, 120_000);
+
+  it("the other changes that wait for a link's renaming are judged where they then are: a folder made, a file restored, a move by the link's new name", async () => {
+    const { app, root, record } = await held();
+    const film = join(root, "tide");
+    const cut = join(film, shot, "artifacts", "cut-record.json");
+    const kept = async () => {
+      ok(await put(app, CHANNEL_LEVEL, "k/cut-record.json", forged(record)), "kept");
+      ok(await put(app, CHANNEL_LEVEL, "k/cut-record.json", "x"), "kept");
+      return (await app.inject({ method: "GET", url: `${CHANNEL_LEVEL}/revisions?path=k/cut-record.json` })).json().revisions.at(-1).id as string;
+    };
+    const id = await kept();
+    rmSync(join(film, "k"), { recursive: true });
+    ok(await put(app, CHANNEL_LEVEL, "mine.json", forged(record)), "mine");
+    const others: [string, () => PromiseLike<Answer>][] = [
+      ["restored", () => app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/revisions/restore`, payload: { path: "k/cut-record.json", id } })],
+      ["moved there", () => move(app, CHANNEL_LEVEL, "mine.json", "k/cut-record.json")],
+      ["a folder made", () => app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/files`, payload: { path: "k/cut-record.json", kind: "directory" } })],
+      ["moved away", () => move(app, CHANNEL_LEVEL, "k/cut-record.json", "stolen.json")],
+      ["deleted", () => gone(app, CHANNEL_LEVEL, "k/cut-record.json")],
+    ];
+    for (const [what, go] of others) {
+      for (const there of [true, false]) {
+        for (let n = 0; n < TRIES; n += 1) {
+          if (!there) rmSync(cut);
+          symlinkSync(join(film, shot, "artifacts"), join(film, "alias"));
+          await together(() => move(app, CHANNEL_LEVEL, "alias", "k"), go, n % 9);
+          expect(existsSync(cut) ? readFileSync(cut, "utf-8") : null, `${what}, ${n}`).toBe(there ? record : null);
+          writeFileSync(cut, record);
+          for (const each of ["alias", "k", "stolen.json"]) rmSync(join(film, each), { recursive: true, force: true });
+          writeFileSync(join(film, "mine.json"), forged(record));
+        }
+      }
+    }
+  }, 120_000);
 
   it("the refusal of a shot set aside says what to do", async () => {
     const { app } = await held();

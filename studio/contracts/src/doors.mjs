@@ -13,13 +13,16 @@
 // much of what writes cannot wait for one. A write for the agent that finds no
 // look is refused, and names what was to take it: nothing is written unasked.
 //
-// This module asks the disk nothing itself; guarded-write.mjs writes.
+// guarded-write.mjs writes; this only says whether it may.
 // ---------------------------------------------------------------------------
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
+import { realPathOf } from "./file-place.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
+import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
@@ -52,10 +55,12 @@ export function askedThrough({ by, entry }, work) {
 export async function atTheDoors(root, work) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
+  // Counted before: what is moved while it is taken is not in it for sure.
+  const seen = madeSoFar(await realPathOf(path.resolve(root))).alone;
   const look = await guardedNames(root);
   // What is served goes on with it too.
-  if (here) here.look = look;
-  return shared.here.run({ by, entry: here?.entry, look }, work);
+  if (here) Object.assign(here, { look, seen });
+  return shared.here.run({ by, entry: here?.entry, look, seen }, work);
 }
 
 /** What a name is, to a person who reads a refusal. */
@@ -128,6 +133,8 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   }
   const { look } = here;
   const { disk } = look;
+  // Moved since, by a request beside this one: where paths lead is not what was looked at. Asked again, it is.
+  if (by === "agent" && madeSoFar(look.root).alone !== here.seen) throw new FilesBusyError();
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
@@ -138,8 +145,10 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   const mark = madeAt(look, real)?.mark;
   const [kept] = mark === undefined ? [] : keptThroughLinks(look, mark);
   if (kept) throw refusal(kept.record, named);
-  if (!gone) return;
-  for (const each of look.names.values()) {
+  if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
+  // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
+  madeAtOnce(look.root, { alone: gone });
+  here.seen = madeSoFar(look.root).alone;
 }

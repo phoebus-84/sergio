@@ -8,7 +8,6 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { parseRange } from "../lib/range.js";
 import { createReadStream } from "node:fs";
 import * as path from "node:path";
@@ -19,7 +18,6 @@ import {
   contentTypeFor,
   isTextFile,
   writeText,
-  realTargetIn,
   refuseChange,
   refuseTooLarge,
   announceWrite,
@@ -150,13 +148,11 @@ async function putText(
   const unit = unitOfLevel(journal.root, journal.level, journal.params);
   // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
   const text = Buffer.from(content, "utf-8");
-  const real = await realTargetIn(levelDir, absPath);
-  const looks: Looks = {};
-  const refusal = await refusedToAgent(journal.root, request, [
-    { absolute: absPath, after: text, named: filePath }, ...(real ? [{ absolute: real.real, after: text, named: filePath }] : []),
-  ], looks);
-  if (refusal) return refuseToAgent(reply, refusal);
-  const result = await writeText(absPath, text, { history: { ...historyOf(journal.root, levelDir, unit, request), looks }, expected, limit, named: filePath });
+  const result = await writeText(absPath, text, {
+    history: historyOf(journal.root, levelDir, unit, request), expected, limit, named: filePath,
+    allow: ({ looks, real }) => refusedToAgent(journal.root, request, [{ absolute: absPath, after: text, named: filePath }, { absolute: real, after: text, named: filePath }], looks),
+  });
+  if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "not-a-file" || result.outcome === "exists") {
     return refuse(reply, 400, ErrorCode.BAD_REQUEST, `Not a file's path: ${filePath} names a folder, or goes through a file`, { path: filePath });

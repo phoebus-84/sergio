@@ -105,9 +105,17 @@ Rules that follow:
     `film.yaml` is what tells it, as a file or a folder. An episode, a series, a scene or a
     shot is one by its folder's place.
   - A write replaces no folder and brings no link, so it is judged by the look alone: by the
-    names there are, by whether it makes a film of a channel, and by the links that lead to
-    nothing yet. A test holds this against the library as each write leaves it
-    (`studio/contracts/test/made-things.test.mjs`).
+    names there are; by what a file so placed would be, in a folder kept through a link,
+    whether or not it is there (a template's signed reference, a render one names, a file of
+    a level not made yet); by whether it makes a film of a channel; and by the links that
+    lead to nothing yet. A test holds this against the library as each write leaves it
+    (`studio/contracts/test/made-things.test.mjs`), one write at a time.
+  - **The place that is judged is the place that is written.** A path is followed once, and
+    judged under its lock, by its names and by the look; just before the change is made it
+    is asked whether the path leads there still. The gateway makes a move or a delete with
+    nothing beside it, and judges again what was judged before one
+    (`studio/contracts/src/one-at-a-time.mjs`): so two requests at once are answered as if
+    one came after the other.
   - **What writes a level's files beside the history asks the same doors**, by one helper
     (`studio/contracts/src/guarded-write.mjs`): the styles, a film's documents and
     footage, an episode's record and spec, its pins and takes, reviews, assets, a channel's
@@ -115,6 +123,11 @@ Rules that follow:
     history. A folder it moves is asked for by all it holds. Who asks, and the look, are
     carried by the context of the request or of the tool's call (`doors.mjs`); a write for
     the agent that finds no look is refused. The other writers follow in the next change.
+    A test lists what writes files in `studio/` and `integrations/`. It does not read the
+    libraries under `packages/`, which write where they are told, nor follow a module of the
+    file system handed on as a value, nor count a folder made.
+  - What this does not hold: a change made by hand on the disk, or by another process, while
+    a request is served may come between its look and its write, and is then not seen.
   - Names are compared as the widest of the disks that do not tell names apart may take
     them (`guardedName`): the case of every letter, one that folds to another's or to two, a
     mark in one character or two, a character that shows nothing, a space before the name, a

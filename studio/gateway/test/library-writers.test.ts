@@ -1,4 +1,4 @@
-// What of the studio's sources writes files, and by what
+// What of the sources of studio/ and integrations/ writes files, and by what
 //
 // A file of the library is written, renamed or taken away by the history
 // function (contracts file-history.mjs) or by the helper (guarded-write.mjs),
@@ -11,7 +11,7 @@
 // The libraries under packages/ know no library: they write where they are told,
 // and who tells them is here. What is handed on as a value, a module of the file
 // system given to a function, is not followed; and making a folder is not among
-// what is counted.
+// what is counted. `Bun.write` is.
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -229,6 +229,7 @@ function usesOf(text: string, name = "a.ts"): { writes: string; runs: boolean } 
     if (ts.isExportDeclaration(node) && node.moduleSpecifier && FILES.test((node.moduleSpecifier as ts.StringLiteral).text)) count("export");
     if (ts.isPropertyAccessExpression(node)) {
       if (moduleOf(node.expression) === "files") return used(node.name.text, node);
+      if (/^(globalThis\.)?Bun$/.test(node.expression.getText()) && node.name.text === "write") count("Bun.write");
       if (OF_A_VALUE.has(node.name.text) && ts.isCallExpression(node.parent) && node.parent.expression === node) count(`….${node.name.text}`);
     }
     if (ts.isElementAccessExpression(node) && moduleOf(node.expression) === "files") count("fs[…]");
@@ -246,7 +247,7 @@ const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: tru
   return /\.[cm]?[jt]sx?$/.test(entry.name) && !/\.d\.[cm]?ts$|\.(test|config)\.[cm]?[jt]s$/.test(entry.name) ? [at] : [];
 });
 
-it("every source of the studio and of the integrations that writes files, or runs a program, is in a list, with each use it makes", { timeout: 60_000 }, () => {
+it("every source of studio/ and integrations/ that writes files, or runs a program, is in a list, with each use it makes", { timeout: 60_000 }, () => {
   const writes: Record<string, string> = {};
   const programs: string[] = [];
   let read = 0;
@@ -283,6 +284,7 @@ it.each([
   ['import fs from "node:fs"; fs[name](a, b);', "fs[…]"],
   ['import fse from "fs-extra"; fse.copyFile(a, b);', "copyFile"],
   ['export { writeFile } from "node:fs/promises";', "export"],
+  ['await Bun.write(a, b); const put = globalThis.Bun.write;', "Bun.write×2"],
   ['import fs from "node:fs"; const put = fs.writeFileSync; put(a, b);', "writeFileSync"],
   ['import { readFileSync, openSync, constants } from "node:fs"; readFileSync(a); openSync(a); openSync(a, "r"); openSync(a, constants.O_RDONLY | constants.O_NOFOLLOW);', ""],
   ['import type { writeFile } from "node:fs"; const x = { writeFile: 1 }; x.rename(a, b);', ""],
