@@ -118,6 +118,8 @@ export interface FootageIngested {
     /** False when the same bytes were in the log already: nothing was copied. */
     added: boolean;
     warnings: string[];
+    /** What a clip already in the log lacked, made now: its contact sheet, its segments, its proxy, its loudness. Absent when it lacked nothing. */
+    made?: string[];
     missing?: string[];
   }[];
 }
