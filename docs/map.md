@@ -74,5 +74,5 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 
 ## Elsewhere
 
-- `tools/`: composition, checks, doc generation; `docs/`: this site, ADRs in `docs/adr/`
+- `tools/`: composition, checks, doc generation; `docs/`: this site, ADRs in `docs/adr/`, how to add a model in `docs/how-to/add-a-model.md`
 - `bench/`: evaluation specifications; `library/`: production data, a link, never committed

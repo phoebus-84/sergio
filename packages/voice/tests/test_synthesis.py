@@ -16,6 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from qwen_tts_worker.app import create_app
+from qwen_tts_worker.model_lifecycle import ModelLifecycleManager
+from qwen_tts_worker.models.catalog import get_model_spec
 from qwen_tts_worker.routes import synthesis as synthesis_route
 from qwen_tts_worker.routes.synthesis import (
     CustomVoiceModel,
@@ -274,6 +276,7 @@ class TestSynthesisAPI:
         assert body["result"]["status"] == "completed"
         assert body["result"]["provider_mode"] == "fake"
         assert body["result"]["model_path"] is None
+        assert body["result"]["model_source"] is None
         assert body["result"]["wav_path"].endswith(".wav")
 
     def test_live_model_failure_returns_failed_attempt_without_wav(
@@ -321,6 +324,25 @@ class TestSynthesisAPI:
         assert "Unknown CustomVoice speaker" in response.json()["result"]["error"]
         assert called is False
 
+    def test_the_result_says_which_checkpoint_was_loaded(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # The folder has the worker's own name for a checkpoint of the catalogue, and other weights in it.
+        model_path = make_model_dir(tmp_path / get_model_spec("1.7B", "custom_voice").directory_name)
+        (model_path / ".download.json").write_text(json.dumps({"repository": "someone/before", "revision": "b" * 40}))
+        monkeypatch.setenv("QTW_TTS_MODE", "live")
+        monkeypatch.setenv("QTW_MODEL_PATH", str(model_path))
+        monkeypatch.setenv("TTS_VOICES_DIR", str(tmp_path / "voices"))
+        write_tone(tmp_path / "tone.wav")
+        said = (tmp_path / "tone.wav").read_bytes()
+        monkeypatch.setattr(synthesis_route, "model_lifecycle", ModelLifecycleManager(loader=lambda path: object()))
+        monkeypatch.setattr(synthesis_route, "synthesize_with_qwen", lambda *args: (said, validate_live_wav(said)))
+
+        result = TestClient(create_app()).post("/synthesize", json={"text": "Hello", "voice": "serena"}).json()["result"]
+
+        assert result["status"] == "completed", result["error"]
+        assert result["model_source"] == {"repository": "someone/before", "revision": "b" * 40, "verified": False}
+
     def test_silent_live_output_is_a_failed_attempt(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -335,7 +357,7 @@ class TestSynthesisAPI:
 
         @contextmanager
         def acquire_without_loading(path: Path):
-            yield SimpleNamespace(instance=object(), identity_sha256="a" * 64)
+            yield SimpleNamespace(instance=object(), identity_sha256="a" * 64, source=None)
 
         monkeypatch.setattr(synthesis_route.model_lifecycle, "acquire", acquire_without_loading)
         monkeypatch.setattr(synthesis_route, "synthesize_with_qwen", silent)

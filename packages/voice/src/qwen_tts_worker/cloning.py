@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 from qwen_tts_worker.config import Settings
 from qwen_tts_worker.backends import GENERATION_LOCK
 from qwen_tts_worker.model_lifecycle import model_lifecycle
-from qwen_tts_worker.models.catalog import get_model_spec, reference_seconds
+from qwen_tts_worker.models.catalog import CheckpointSource, get_model_spec, reference_seconds
 from qwen_tts_worker.models.registry import InstallStatus, ModelEntry, ModelProfile, ModelRegistry, ModelSize
 from qwen_tts_worker.models.voices import CloneEnrollmentRequest, SynthesisMode, VoiceProfile
 from qwen_tts_worker.routes.synthesis import _generate_silent_wav, _seed_mlx, validate_live_wav
@@ -59,6 +59,8 @@ class CloneSynthesisResult(BaseModel):
     model_profile: Literal["base"] = "base"
     model_revision: str
     model_identity_sha256: str | None
+    #: Which checkpoint was loaded, by its files: None when none was (fake mode).
+    model_source: CheckpointSource | None = None
     reference_audio_sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
     reference_text_sha256: str = Field(..., pattern=r"^[0-9a-f]{64}$")
     seed: int
@@ -115,7 +117,7 @@ def synthesize_clone(voice_id: UUID, request: CloneSynthesisRequest, settings: S
     if hashlib.sha256(reference_data).hexdigest() != profile.reference_audio_sha256:
         raise CloneError("reference audio integrity mismatch")
     spec = get_model_spec(request.model_size, "base")
-    mode = settings.tts_mode; started = time.monotonic(); model_identity = None; runtime = None
+    mode = settings.tts_mode; started = time.monotonic(); model_identity = None; model_source = None; runtime = None
     if mode == "live":
         registry = ModelRegistry(settings.models_dir)
         report = registry.validate_directory(ModelEntry(ModelSize(request.model_size), ModelProfile.BASE))
@@ -132,7 +134,7 @@ def synthesize_clone(voice_id: UUID, request: CloneSynthesisRequest, settings: S
         temporary = Path(tempfile.mkdtemp(prefix="qtw-clone-"))
         try:
             with model_lifecycle.acquire(spec.path_under(settings.models_dir)) as loaded:
-                model_identity = loaded.identity_sha256
+                model_identity = loaded.identity_sha256; model_source = loaded.source
                 portable = isinstance(loaded.instance, TorchModel)
                 from qwen_tts_worker.backends import loaded_runtime
                 runtime = loaded_runtime(loaded.instance)
@@ -166,7 +168,7 @@ def synthesize_clone(voice_id: UUID, request: CloneSynthesisRequest, settings: S
         synthesis_id=synthesis_id, voice_id=voice_id,
         voice_revision_sha256=profile.revision_sha256, provider_mode=mode,
         model_size=request.model_size, model_revision=spec.revision,
-        model_identity_sha256=model_identity,
+        model_identity_sha256=model_identity, model_source=model_source,
         reference_audio_sha256=profile.reference_audio_sha256,
         reference_text_sha256=profile.reference_text_sha256,
         seed=request.seed, wav_path=str(destination), wav_sha256=hashlib.sha256(data).hexdigest(),

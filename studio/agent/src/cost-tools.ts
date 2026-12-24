@@ -49,7 +49,7 @@ import { checkModel, MODEL_TOOL, modelMaker, modelPrice } from "./model-tools.js
 import { checkClipName, MOTION_TOOL, motionModel, motionPrice } from "./motion-tools.js";
 import { DEFAULT_QWEN_SIZE, QWEN_RENTED_PROVIDER, qwenPins, type QwenSize } from "./qwen-rented.js";
 import { unitOf as unitNamed } from "./model-choice.js";
-import { alignerFor, speakerFor, spokenBy, type VoiceAsk } from "./speech-model.js";
+import { alignerFor, elevenLabsSpeaks, speakerFor, spokenBy, type VoiceAsk } from "./speech-model.js";
 import { checkRig, RIG_TOOL, rigEngine, rigPrice, type RigAsk } from "./rig-tools.js";
 import { includedProfile, type PricedCall } from "./spend.js";
 import { guardEpisodePath } from "./trust-guards.js";
@@ -176,7 +176,7 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     spokenBy(root, unitNamed(p), p, speaker);
     if (provider === ELEVENLABS_PROVIDER) {
       if (p.source !== undefined) episodeOf(workspaceOf(root, p as WorkspaceParams), "speech with ElevenLabs");
-      return p.text === undefined ? notKnown("it is priced by the character: say the text") : costOf([elevenLabsSpeechPrice(p.text, p.model)]);
+      return p.text === undefined ? notKnown("it is priced by the character: say the text") : costOf([elevenLabsSpeechPrice(p.text, elevenLabsSpeaks(p, speaker))]);
     }
     return nothing(provider === COMFYUI_PROVIDER ? "it runs on the operator's own ComfyUI server" : "it runs on this machine, in the local voice worker");
   },

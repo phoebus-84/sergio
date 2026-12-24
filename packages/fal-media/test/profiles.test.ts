@@ -10,6 +10,7 @@ import {
   deprecationDiagnostic,
   computeSchemaFingerprint,
 } from "../src/profiles.js";
+import * as profiles from "../src/profiles.js";
 import { ProfileContract } from "../src/contracts/v1.js";
 import { FalClientImpl } from "../src/client.js";
 import { MockServer } from "./fixtures/mock-server.js";
@@ -28,6 +29,24 @@ import type {
 // ─── Profile definitions ──────────────────────────────────────────────
 
 describe("predefined profiles", () => {
+  it("are in the registry by being defined: each once, found by its id", () => {
+    const ids = listProfiles().map((p) => p.profileId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const [name, one] of Object.entries(profiles)) if (one !== null && typeof one === "object" && "parameterSchema" in one) expect(getProfile((one as EndpointProfile).profileId), name).toBe(one);
+    expect(ids).toContain("fal-ai/nano-banana-pro@v1");
+    expect(Object.isFrozen(listProfiles())).toBe(true);
+  });
+
+  it("are listed in the order they are written in, which is the order a person is offered them in", () => {
+    const order = [
+      "fal-ai/flux/dev@v1", "fal-ai/flux/fill@v1", "fal-ai/nano-banana-pro@v1", "blackforestlabs/flux-3-max/text-to-video@v1", "blackforestlabs/flux-3-max/image-to-video@v1",
+      "minimax/h3/text-to-video@v1", "minimax/h3/image-to-video@v1", "minimax/h3-max-turbo/image-to-video@v1", "minimax/h3/reference-to-video@v1", "minimax/h3-max/lip-sync/image-to-video@v1",
+      "wan/v2.2-a14b/image-to-video/turbo@v1", "tripo3d/h3.1/image-to-3d@v1", "hyper3d/rigging@v1", "meshy/rigging@v1", "fal-ai/hunyuan-motion@v1", "fal-ai/legacy/model@v1",
+    ];
+    // A new model comes after these, and needs no line here.
+    expect(listProfiles().map((p) => p.profileId).slice(0, order.length)).toEqual(order);
+  });
+
   it("fluxDevV1 is a text-to-image profile", () => {
     expect(fluxDevV1.operation).toBe("text-to-image");
     expect(fluxDevV1.profileId).toBe("fal-ai/flux/dev@v1");

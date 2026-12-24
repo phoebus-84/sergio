@@ -72,7 +72,7 @@ describe.runIf(canAsk)("the records the tools write are enough to prove a model"
   it("a line by the voice worker, which has not said its model, proves none and says so", async () => {
     const { libraryRoot, answer } = await approve("a line, the worker by another name", "speech-from-text");
     expect(answer!.made).toEqual([]);
-    expect(answer!.missing).toEqual([expect.stringMatching(/no profile declares the model that did it/)]);
+    expect(answer!.missing).toEqual([expect.stringMatching(/no profile declares the model that did it: the voice worker does not say which checkpoint it loaded.*update it and start it again/)]);
     expect(readLibraryPairings(libraryRoot).pairings).toEqual([]);
   }, 60_000);
 
