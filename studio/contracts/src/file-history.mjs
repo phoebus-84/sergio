@@ -743,6 +743,12 @@ export async function changeTogether(history, changes, { lines = [], what = "res
   });
 }
 
+/** Wait for the steps being made in the unit to end, each made whole or not at all; refused as a change is when they cannot be waited for. */
+export async function stepsEnded(history) {
+  const steps = await stepsLock(levelOf(history));
+  return steps === null ? { outcome: "outside", path: "journal" } : locked(history, "journal/steps", [steps], async () => ({ outcome: "ended" }));
+}
+
 /** Give up a step that can be finished no more: what it had made is said, and the rest will not be made. Under the lock on the unit's steps. */
 async function giveUp(history, levelDir, left, states) {
   const done = new Set(states.filter(({ state }) => state === "done").map((one) => one.path));

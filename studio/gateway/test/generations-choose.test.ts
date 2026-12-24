@@ -166,7 +166,8 @@ async function person(ref: Ref, params: Record<string, unknown>, tool = "pva_gen
 }
 const read = (ref: Ref, path: string) => (existsSync(at(ref, path)) ? revisionOf(readFileSync(at(ref, path))) : null);
 const state = (ref: Ref, paths = [PICTURE, RECORD, PROMPT]) => paths.map((path) => read(ref, path));
-const step = (ref: Ref, id: string) => parseJournal(readFileSync(at(ref, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true }).filter((line) => line.correlationId === id);
+const lines = (ref: Ref) => parseJournal(readFileSync(at(ref, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true });
+const step = (ref: Ref, id: string) => lines(ref).filter((line) => line.correlationId === id);
 const usd = (micros: number) => ({ currency: "USD", micros });
 
 describe.each(BOTH)("of %s", (_what, ref) => {
@@ -322,6 +323,19 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect((await list(ref)).generations[1]!.results.map(({ available, record, choosable }) => [available, record!.available, choosable])).toEqual([[true, false, false]]);
     expect(await choose(ref, { asset: ASSET, run: first.id, expectedRevision: is[0] })).toMatchObject({ status: 410, body: { error: "REVISION_NOT_KEPT", details: { path: RECORD } } });
     expect(state(ref)).toEqual(is);
+  });
+
+  it("the same choice asked twice at once is one step: both are told it is in place", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const { revision } = (await list(ref)).generations[0]!.results[0]!;
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const ask = { asset: ASSET, run: first.id, expectedRevision: read(ref, PICTURE) };
+    const both = await Promise.all([choose(ref, ask), choose(ref, ask)]);
+    expect(both.map(({ status }) => status), JSON.stringify(both)).toEqual([200, 200]);
+    const [made, ...others] = both.map(({ body }) => body).sort((a, b) => Number(a.step === null) - Number(b.step === null));
+    expect([made!.step, others]).toEqual([expect.stringMatching(/^choice_/), [{ asset: ASSET, run: first.id, result: 1, step: null, files: [], takes: [], takesLeft: null }]]);
+    expect(lines(ref).filter(({ type }) => type === "result-chosen")).toHaveLength(1);
+    expect(read(ref, PICTURE)).toBe(revision);
   });
 
   it("a step left undone that can be finished no more, or whose record cannot be read, says so and is dropped by its own request", async () => {

@@ -200,6 +200,9 @@ export declare function finishStep(history: FileHistory & { unit: EpisodeRef }, 
   | Exclude<FilesChanged, { outcome: "changed" | "same" }>
 >;
 
+/** Wait for the steps being made in the unit to end, each made whole or not at all. */
+export declare function stepsEnded(history: FileHistory & { unit: EpisodeRef }): Promise<{ outcome: "ended" } | FileRefusal>;
+
 /** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed. */
 export declare function giveUpStep(history: FileHistory & { unit: EpisodeRef }, step: string): Promise<
   | { outcome: "dropped"; step: string; files: { path: string; state: "done" | "owed" | "lost" | "changed" }[] }

@@ -16,7 +16,7 @@ import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import { changeTogether, finishStep as finish, giveUpStep } from "./file-history.mjs";
+import { changeTogether, finishStep as finish, giveUpStep, stepsEnded } from "./file-history.mjs";
 import { isNameHeld } from "./file-locks.mjs";
 import { placeIn } from "./file-place.mjs";
 import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
@@ -169,7 +169,17 @@ async function bytesAt(state, revision) {
  * is handed the file put and says what else the step changes with them (the
  * take a narration is).
  */
-export async function chooseResult(history, { asset, run, result = 1, expected, makes, alongside }) {
+export async function chooseResult(history, asked) {
+  const chosen = await choose(history, asked);
+  if (chosen.outcome !== "stale") return chosen;
+  // What moved may be the same choice, another caller's, read as it was being made: once that has ended, it is in place.
+  const ended = await stepsEnded(history);
+  const again = ended.outcome === "ended" ? await choose(history, asked, { look: true }) : null;
+  return again?.outcome === "in-place" ? again : chosen;
+}
+
+/** One choice; with `look`, only whether it is in place already: null when it is not. */
+async function choose(history, { asset, run, result = 1, expected, makes, alongside }, { look = false } = {}) {
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
   if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
@@ -215,6 +225,7 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
   const left = await leftOver(root, dir, changes.map((one) => one.path));
   if (left) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
   if (changes.every(({ there }) => there)) return { outcome: "in-place" };
+  if (look) return null;
   const inPlace = [];
   for (const name of now.files) inPlace.push((await at(name))?.revision ?? null);
   if (expected !== undefined && (expected === null ? inPlace.length > 0 : !inPlace.includes(expected))) {
@@ -232,6 +243,8 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
     what: "choice",
     lines: [{ type: "result-chosen", data: { asset, run, result, path: first.path, revision: first.revision } }],
   });
+  // Another caller put it there between the reading and the locks: it is in place, with its record, and theirs is the step.
+  if (changed.outcome === "same") return { outcome: "in-place" };
   return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : told(dir, changed);
 }
 

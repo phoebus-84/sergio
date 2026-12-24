@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import fsp, { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { changeTogether, keepContents, revisionOf, writeFiles } from "../src/file-history.mjs";
-import { withNameHeld } from "../src/file-locks.mjs";
+import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { runName } from "../src/generation-assets.mjs";
 import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { episodePath } from "../src/layout.mjs";
-import { MOST_LEFT, unfinishedSteps } from "../src/step-record.mjs";
+import { MOST_LEFT, stepsLock, unfinishedSteps } from "../src/step-record.mjs";
 import { freeSpace } from "../src/unit-space.mjs";
 import { reconcileTurn, takeBaseline } from "../src/turn-files.mjs";
 
@@ -313,6 +313,57 @@ for (const [what, unit] of UNITS) {
     assert.deepEqual([await all(), await count()], [now(2), 0]);
     assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
     assert.deepEqual(await all(), now(1, 2));
+  });
+
+  test(`choices made at once by several processes leave one result whole, each a whole step: ${what}`, async (t) => {
+    const { root, run, all, lines } = await unitOf(t, unit);
+    const ids = [await run(picture(1)), await run(picture(2)), await run(picture(3))];
+    const ends = await Promise.all([0, 1, 2, 0, 1, 2].map((n) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: ids[n] }), "0"], { stdio: ["ignore", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (chunk) => { out += chunk; });
+      child.on("error", reject).on("close", () => resolve(out));
+    })));
+    const outcomes = ends.map((out) => JSON.parse(out).outcome);
+    assert.deepEqual(outcomes.filter((one) => !["chosen", "in-place", "stale"].includes(one)), []);
+    const files = await all();
+    assert.equal(files[RECORD], `{"n":${/^picture (\d)$/.exec(files[PICTURE])[1]}}`);
+    const steps = Map.groupBy((await lines()).filter(({ correlationId }) => correlationId.startsWith("choice_")), (line) => line.correlationId);
+    assert.equal(steps.size, outcomes.filter((one) => one === "chosen").length);
+    for (const of of steps.values()) assert.deepEqual(of.map(({ data }) => data.path).sort(), [PICTURE, PICTURE, RECORD].sort());
+  });
+
+  test(`a choice another caller made meanwhile is in place, with no second step: ${what}`, async (t) => {
+    const { history, run, all, lines } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    const ask = { asset: ASSET, run: first, expected: revisionOf("picture 2"), makes: none };
+    const second = await chooseResult(history, { ...ask, alongside: async () => { assert.equal((await chooseResult(history, ask)).outcome, "chosen"); return null; } });
+    assert.equal(second.outcome, "in-place");
+    assert.deepEqual([await all(), (await lines()).filter(({ type }) => type === "result-chosen").length], [now(1, 2), 1]);
+  });
+
+  test(`a choice asked while another caller is making the same is in place once theirs is made: ${what}`, async (t) => {
+    const { root, dir, history, run, all, lines } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    // The other is between its two renames, its locks held: the picture is there and its record is not yet.
+    const ask = { asset: ASSET, run: first, expected: revisionOf("picture 2"), makes: none };
+    let read, second;
+    const isRead = new Promise((resolve) => { read = resolve; });
+    // A change asks for its signal as it comes to the locks: the second has then judged what it read.
+    const waiting = { ...history, get signal() { read(); return undefined; } };
+    await withLibraryLocks(root, [await stepsLock(dir)], async () => {
+      await writeFile(path.join(dir, PICTURE), "picture 1");
+      second = chooseResult(waiting, ask);
+      await isRead;
+      await writeFile(path.join(dir, RECORD), '{"n":1}');
+    });
+    assert.equal((await second).outcome, "in-place");
+    assert.deepEqual([await all(), (await lines()).filter(({ type }) => type === "result-chosen")], [now(1, 2), []]);
+    // One that moved for another reason is refused as ever.
+    await run(picture(3));
+    assert.deepEqual(await chooseResult(history, ask).then(({ outcome, path: at }) => [outcome, at]), ["stale", PICTURE]);
   });
 
   test(`freeing space keeps what a step left undone names, and says so; one whose bytes are gone all the same is dropped by its own request: ${what}`, async (t) => {
