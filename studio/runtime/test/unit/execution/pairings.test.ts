@@ -1,12 +1,12 @@
 // What a person's approval proves (ADR-0102): every link of the evidence read
 // from the production's own records, or no pairing and the reason. No provider
 // is asked: the spends and the records are written as the tools write them.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
+import { readBudget, reserveSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEventType } from "@studio/contracts/src/journal.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { readLibraryPairings, standingOf } from "@studio/contracts/src/model-pairings.mjs";
@@ -18,6 +18,21 @@ import { createDefaultLoader } from "../../../src/pipeline/fs-loader.js";
 import { resolvePipeline } from "../../../src/pipeline/resolver.js";
 import { planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { ok } from "../../../src/result.js";
+
+/** What of the disk or the journal is to fail, by the test that says so. */
+const failing = vi.hoisted(() => ({ append: 0, keep: "" }));
+vi.mock("@studio/contracts/src/journal.mjs", async (original) => {
+  const actual = await original<typeof import("@studio/contracts/src/journal.mjs")>();
+  return { ...actual, appendJournalEvent: async (dir: string, input: Parameters<typeof actual.appendJournalEvent>[1]) => (input.type === "pairing-made" && failing.append-- > 0 ? null : actual.appendJournalEvent(dir, input)) };
+});
+vi.mock("@studio/contracts/src/model-pairings.mjs", async (original) => {
+  const actual = await original<typeof import("@studio/contracts/src/model-pairings.mjs")>();
+  return { ...actual, keepPairing: (root: string, pairing: Parameters<typeof actual.keepPairing>[1]) => {
+    if (pairing.model === failing.keep) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    return actual.keepPairing(root, pairing);
+  } };
+});
+afterEach(() => { failing.append = 0; failing.keep = ""; });
 
 const REF = { channel: "secret-channel", series: "secret-series", episode: "secret-episode" };
 const KEY = "operator-key-for-tests";
@@ -37,6 +52,7 @@ async function pipelines(): Promise<string> {
   await write("base", ["  stages:", ...stage("pictures", "human", "still-from-prompt"), ...stage("silent", "human")]);
   await write("heir", ["  extends: { pipeline: base, version: 1.0.0 }", "  stages:", ...stage("extra", "none")]);
   await write("changed", ["  extends: { pipeline: base, version: 1.0.0 }", "  stages:", ...stage("pictures", "skill", "still-from-prompt")]);
+  await write("my--pipe", ["  stages:", ...["still_frames", "Pictures", "scene.1", "a stage in words", "my--stage"].flatMap((id) => stage(id, "human", "still-from-prompt"))]);
   return dir;
 }
 
@@ -140,13 +156,18 @@ describe("no pairing, and why", () => {
     ["a record that names no spend", { name: "one", binding: FAL }, /does not name the spend that paid for it/],
     ["a spend nothing settled", paid("one", { settle: false }), /no line that settles what it cost/],
     ["a spend settled for another model", paid("one", { settled: { ...FAL, model: "fal:owner/other@v1" } }), /of another model's run/],
+    ["a spend settled for another revision", paid("one", { settled: { ...FAL, revision: "v2" } }), /of another model's run/],
+    ["a spend settled for other work", paid("one", { settled: { ...FAL, role: "still-from-references" } }), /of another model's run/],
+    ["a metered model whose record says another runs it", { name: "one", binding: { ...FAL, provider: "comfyui", where: ["own-server"] } }, /says that comfyui ran it, and the model is fal's/],
+    ["a metered model said to have run on the person's machine", { name: "one", binding: { ...FAL, where: ["own-server"] } }, /does not name the spend/],
+    ["an own model whose record does not say it ran on the person's machine", { name: "one", binding: { ...OWN, where: ["cloud"] } }, /does not say that it ran on the person's own machine/],
     ["a price nobody knows", paid("one", { priced: false }), /nobody knows what it cost/],
     ["the voice worker's own model", { name: "one", binding: { ...FAL, model: undefined, provider: "local", declared: false, note: "not known" } as unknown as ModelBinding }, /no profile declares the model/],
     ["a rented machine", { name: "one", binding: { ...OWN, where: ["rented"] } }, /rented machine/],
     ["work the stage does not ask", { name: "one", binding: { ...OWN, role: "picture-edited" } }, /did picture-edited, which this stage does not ask/],
     ["a record with no model", { name: "one" }, /does not say which model made it/],
-    ["a file no model's record is of", { name: "one", bare: true }, /no file approved has a record of a model/],
-    ["a record of other bytes", { name: "one", binding: OWN, record: { output: { sha256: "e".repeat(64) } } }, /no file approved has a record of a model/],
+    ["a file no model's record is of", { name: "one", bare: true }, /no file the approval names by its hash has a record of a model/],
+    ["a record of other bytes", { name: "one", binding: OWN, record: { output: { sha256: "e".repeat(64) } } }, /no file the approval names by its hash has a record of a model/],
   ];
   it.each(cases)("%s", async (_name, picture, why) => {
     const { decide, pairings, lines } = await delivered([picture]);
@@ -241,5 +262,67 @@ describe("the stage a pairing is of", () => {
     const { decide, pairings } = await delivered([paid("one")]);
     await decide("approved");
     for (const pairing of pairings()) expect(validateModelProfile("ModelPairing", pairing)).toEqual([]);
+  });
+});
+
+describe("each pairing stands or falls alone", () => {
+  const OTHER: ModelBinding = { ...FAL, model: "fal:owner/other@v1" };
+
+  it("one that cannot be kept takes none of the others, and the answer says what was kept", async () => {
+    failing.keep = OTHER.model!;
+    const { decide, pairings, lines } = await delivered([paid("one"), paid("two", { binding: OTHER }), { name: "three", binding: OWN }]);
+    const { made, missing } = (await decide("approved")).pairings!;
+    expect(made).toEqual([expect.stringContaining("fal:owner/pictures@v1 is now proven"), expect.stringContaining("comfyui:z-image-turbo is now proven")]);
+    expect(missing).toEqual([expect.stringMatching(/^fal:owner\/other@v1 for still-from-prompt is not proven: the library's \.pairings could not be written$/)]);
+    expect(pairings().map(({ model }) => model).sort()).toEqual(["comfyui:z-image-turbo", "fal:owner/pictures@v1"]);
+    expect(await lines("pairing-made")).toHaveLength(2);
+  });
+
+  it("one whose line cannot be written is not kept, and the next approval makes both, once", async () => {
+    failing.append = 1;
+    const { decide, pairings, lines } = await delivered([paid("one")]);
+    const first = (await decide("approved")).pairings!;
+    expect(first).toEqual({ made: [], missing: [expect.stringMatching(/its line could not be written in the journal/)] });
+    expect(pairings()).toEqual([]);
+    expect((await decide("approved")).pairings!.made).toEqual([expect.stringContaining("is now proven")]);
+    await decide("approved");
+    expect(pairings()).toHaveLength(1);
+    expect(await lines("pairing-made")).toHaveLength(1);
+  });
+
+  it("one kept by a process that died before its line has it at the next approval, once", async () => {
+    const { decide, dir, lines } = await delivered([paid("one")]);
+    await decide("approved");
+    const journal = join(dir, JOURNAL_RELATIVE_PATH);
+    await writeFile(journal, (await readFile(journal, "utf-8")).split("\n").filter((line) => !line.includes('"pairing-made"')).join("\n"));
+    expect(await lines("pairing-made")).toHaveLength(0);
+    await decide("approved");
+    await decide("approved");
+    expect(await lines("pairing-made")).toHaveLength(1);
+  });
+});
+
+describe("whatever name a manifest may give", () => {
+  it.each(["still_frames", "Pictures", "scene.1", "a stage in words", "my--stage"])("a stage called %s is proven", async (at) => {
+    const { decide, pairings, lines } = await delivered([paid("one")], { pipeline: "my--pipe", at });
+    expect((await decide("approved")).pairings).toEqual({ made: [`fal:owner/pictures@v1 is now proven for still-from-prompt in my--pipe's ${at}`], missing: [] });
+    expect(pairings()).toMatchObject([{ pipeline: "my--pipe", stage: at }]);
+    expect(await lines("pairing-made")).toHaveLength(1);
+  });
+});
+
+describe("a journal and records from before pairings", () => {
+  it("are read as they were by the status, the takes and the budget, and so are they beside a pairing's line", async () => {
+    const { revision: _none, ...unrevised } = FAL;
+    const { service, decide, dir, lines } = await delivered([paid("old", { binding: unrevised }), paid("new")]);
+    const read = async () => {
+      const [status, takes, budget] = [await service.status(REF, "base"), await service.takes(REF, "base"), await readBudget(dir)];
+      return { state: status.ok && status.value.stages.find((s) => s.stageId === "pictures")!.state, take: takes.ok && takes.value.stages.find((s) => s.stageId === "pictures")!.selected?.attemptNumber, spent: budget.spentMicros, malformed: budget.open.length };
+    };
+    const before = await read();
+    expect(before).toMatchObject({ state: "awaiting_review", take: 1, spent: 50_000, malformed: 0 });
+    await decide("approved");
+    expect(await lines("pairing-made")).toHaveLength(1);
+    expect(await read()).toEqual({ ...before, state: "completed" });
   });
 });

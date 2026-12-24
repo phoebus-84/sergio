@@ -25,8 +25,8 @@ import { lstat, readFile, readdir } from "node:fs/promises";
 import * as path from "node:path";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
 import { appendJournalEvent, JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
-import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
-import { keepPairing, type ModelPairing, type PairingSpend } from "@studio/contracts/src/model-pairings.mjs";
+import { placeOf, providerOf, type ModelBinding } from "@studio/contracts/src/model-choice.mjs";
+import { dropPairing, keepPairing, type ModelPairing, type PairingSpend } from "@studio/contracts/src/model-pairings.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { planHashOf } from "@studio/contracts/src/receipt.mjs";
@@ -38,9 +38,6 @@ import type { EpisodeRef } from "./types.js";
 const RECORD = /\.(provenance|comfyui|synthesis)\.json$/;
 /** Larger than any of them. */
 const MOST_BYTES = 8 * 1024 * 1024;
-/** Whose models the provider charges for, and the journal settles. */
-const CHARGES = new Set(["fal", "codex", "elevenlabs", "atlas"]);
-
 /** A file a model made, as its record says it: whatever the tool that wrote it. */
 interface Made {
   binding?: ModelBinding;
@@ -131,9 +128,12 @@ async function approvedFiles(episodeDir: string, outputs: readonly ArtifactHash[
 }
 
 /** What a run cost, or the link that is missing. */
-function spentOn(made: Made, binding: ModelBinding, ledger: readonly JournalEvent[]): PairingSpend | string {
-  if (!CHARGES.has(binding.provider)) {
+function spentOn(made: Made, model: string, binding: ModelBinding, ledger: readonly JournalEvent[]): PairingSpend | string {
+  // Whether it is charged for is the model's to say, never the record's.
+  if (binding.provider !== providerOf(model)) return `its record says that ${binding.provider} ran it, and the model is ${providerOf(model)}'s`;
+  if (placeOf(model) !== "cloud") {
     if (binding.where?.includes("rented")) return "it ran on a rented machine, whose cost is its lease's and not split by run";
+    if (!binding.where?.length || !binding.where.every((place) => place === "this-machine" || place === "own-server")) return "its record does not say that it ran on the person's own machine";
     return { basis: "own-machine", ...(made.seconds !== undefined ? { seconds: made.seconds } : {}) };
   }
   if (!made.reserveId) return "its record does not name the spend that paid for it";
@@ -145,6 +145,25 @@ function spentOn(made: Made, binding: ModelBinding, ledger: readonly JournalEven
   if (of.model !== binding.model || of.revision !== binding.revision || of.role !== binding.role) return "the line that settles what it cost is of another model's run";
   const cost = doc(settled.data.cost);
   return { basis: settled.data.basis as "provider" | "estimate", currency: cost.currency as string, micros: cost.micros as number };
+}
+
+/**
+ * Whether the pairing kept is of an approval of this unit whose line is not
+ * there: its maker died between the two. The line is then written now.
+ */
+async function unsaid(episodeDir: string, { id, approvedAt }: { id: string; approvedAt: string }): Promise<boolean> {
+  const events = parseJournal(await readFile(path.join(episodeDir, JOURNAL_RELATIVE_PATH), "utf-8"));
+  const own = events.findIndex((event) => event.type === "approval-granted" && event.at === approvedAt);
+  return own >= 0 && !events.slice(own).some((event) => event.type === "pairing-made" && event.data.pairing === id);
+}
+
+/** Why a pairing was not kept: the true reason, in words that name no place on the machine. */
+function whyNotKept(error: unknown): string {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "ENGINE_FOLDER") return "the library's .pairings is a link, or no folder, and is not followed";
+  if (code !== undefined) return "the library's .pairings could not be written";
+  // Ours: a sentence about the pairing's shape, or about its line.
+  return error instanceof Error ? error.message : "it could not be kept";
 }
 
 const several = (count: number) => (count === 1 ? "" : ` (${count} files)`);
@@ -170,8 +189,7 @@ export async function provenBy(approval: Approval): Promise<{ made: string[]; mi
   try {
     return await prove(approval);
   } catch (error) {
-    const code = (error as { code?: string } | null)?.code;
-    return { made: [], missing: [`what this approval proves of the models could not be kept: ${code === "ENGINE_FOLDER" ? "the library's .pairings is a link, or no folder, and is not followed" : "the library's records could not be read or written"}`] };
+    return { made: [], missing: [`what this approval proves of the models is not known: ${(error as { code?: string } | null)?.code !== undefined ? "the unit's records could not be read" : "its records are not of a shape that can be read"}`] };
   }
 }
 
@@ -196,7 +214,7 @@ async function prove({ libraryRoot, ref, episodeDir, stage, outputs, approvedAt 
     if (made.has(`${role} ${model} ${revision}`)) continue;
     if (!record.at || Number.isNaN(Date.parse(record.at))) { lacks(`${named} is not proven: its record does not say when it ran`); continue; }
     ledger ??= parseJournal(await readFile(path.join(await ledgerDirOf(libraryRoot, ref), JOURNAL_RELATIVE_PATH), "utf-8").catch(() => "")) as JournalEvent[];
-    const spend = spentOn(record, binding, ledger);
+    const spend = spentOn(record, model, binding, ledger);
     if (typeof spend === "string") { lacks(`${named} is not proven: ${spend}`); continue; }
     made.set(`${role} ${model} ${revision}`, {
       apiVersion: "studio.video/v1alpha1", kind: "ModelPairing",
@@ -210,16 +228,30 @@ async function prove({ libraryRoot, ref, episodeDir, stage, outputs, approvedAt 
     });
   }
   const said: string[] = [];
+  // Each by itself: one that cannot be kept takes nothing from the others.
   for (const pairing of made.values()) {
     const { role, model, revision, pipeline } = pairing;
-    const kept = keepPairing(libraryRoot, pairing);
-    if (!kept.made) { said.push(`${model} was already proven for ${role} in ${pipeline}'s ${stageId}`); continue; }
-    said.push(`${model} is now proven for ${role} in ${pipeline}'s ${stageId}`);
-    await appendJournalEvent(episodeDir, { type: "pairing-made", actor: "human", episode: ref, data: { origin: "human", stageId, pairing: kept.id, pipeline, role, model, revision } });
+    const where = `for ${role} in ${pipeline}'s ${stageId}`;
+    const key = `${role} ${model} ${revision}`;
+    try {
+      const kept = keepPairing(libraryRoot, pairing);
+      if (kept.made || await unsaid(episodeDir, kept)) {
+        const line = await appendJournalEvent(episodeDir, { type: "pairing-made", actor: "human", episode: ref, data: { origin: "human", stageId, pairing: kept.id, pipeline, role, model, revision } });
+        if (!line && kept.made) {
+          // Kept with no line, it would be a proof whose making no history says: the next approval makes both.
+          dropPairing(libraryRoot, kept.id);
+          throw new Error("its line could not be written in the journal");
+        }
+      }
+      said.push(`${model} ${kept.made ? "is now" : "was already"} proven ${where}`);
+    } catch (error) {
+      made.delete(key);
+      lacks(`${model} for ${role} is not proven: ${whyNotKept(error)}`);
+    }
   }
   // What one run proved, another of the same model that lacks a link takes nothing from.
   const proven = [...made.values()].map(({ model, role }) => `${model} for ${role} is not proven: `);
   const why = [...missing].filter(([text]) => !proven.some((start) => text.startsWith(start))).map(([text, count]) => `${text}${several(count)}`);
-  if (said.length === 0 && why.length === 0) why.push("no file approved has a record of a model that made it, so it proves none");
+  if (said.length === 0 && why.length === 0) why.push("no file the approval names by its hash has a record of a model that made it, so it proves none");
   return { made: said, missing: why };
 }
