@@ -133,14 +133,16 @@ function matches(pattern, name) {
  * More than `foldName`, which says when two paths are one file: a letter whose
  * other case is another letter's or two letters (`ſ` and `s`, the Kelvin sign
  * and `k`, `ß` and `ss`), a mark in one character or in two, a character that
- * shows nothing, a dot or a space at the end, and what follows a colon (Windows
- * leaves the first two out, and reads the third as a part of the file). A
+ * shows nothing, a space before the name, a dot or a space after it, and what
+ * follows a colon (Windows leaves a dot or a space out at the end, and reads
+ * what follows a colon as a part of the file). A
  * spelling too many is held, and none gets by; so it never says that a path is
  * inside a folder, or that two files are one.
  */
 export const guardedName = (name) =>
   name.normalize("NFD")
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e0fff}]/gu, "")
+    .replace(/^ +(?=.)/, "")
     .replace(/(?<=.):.*$/s, "")
     .replace(/(?<=[^. ])[. ]+$/, "")
     .toUpperCase().toLowerCase().normalize("NFC");
@@ -190,8 +192,18 @@ export function engineRecordIn(parts, folds = false) {
   return null;
 }
 
-/** The records that are one file of a unit, by their place in it, forward-slashed: what a link of the unit's owner may lead to under another name. */
+/** Where a level keeps the pictures it is made after, and how the record of one is named (research.mjs). */
+export const REFERENCES_DIR = "references";
+export const REFERENCE_SUFFIX = ".reference.json";
+
+/** The records that are one file of a unit, by their place in it, forward-slashed. */
 export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
+
+/** Those that are a folder of a level, with all it holds, by their place in it. */
+export const RECORD_FOLDERS = Object.freeze([
+  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
+  ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
+]);
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {

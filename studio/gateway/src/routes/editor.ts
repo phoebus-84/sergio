@@ -150,7 +150,7 @@ async function putText(
   // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
   const text = Buffer.from(content, "utf-8");
   const real = await realTargetIn(levelDir, absPath);
-  const refusal = refusedToAgent(journal.root, request, [
+  const refusal = await refusedToAgent(journal.root, request, [
     { absolute: absPath, after: text, named: filePath }, ...(real ? [{ absolute: real.real, after: text, named: filePath }] : []),
   ]);
   if (refusal) return refuseToAgent(reply, refusal);

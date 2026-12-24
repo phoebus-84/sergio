@@ -2,6 +2,7 @@
 // Kept alongside file-place.mjs so TypeScript consumers get the same contract.
 
 import { type EngineRecord } from "./engine-records.mjs";
+import { type GuardedLibrary } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -77,6 +78,10 @@ export declare function recordTouched(levelDir: string, target: string, named: s
     target: string;
     named: string;
   };
+  /** The library's root: with it, a record a person keeps through links is known too. Whoever changes a file of a library gives it. */
+  root?: string;
+  /** Held between the calls of one step, which is judged by one look at the library. */
+  names?: { library?: Promise<GuardedLibrary> };
 }): Promise<RecordHit | null>;
 /** Where earlier contents of a file are kept: a level's folder, and the file's path in it. */
 export interface StorePlace {

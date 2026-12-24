@@ -440,10 +440,11 @@ export async function writeFiles(history, files) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
+  const door = { root: history.root, names: {} };
   for (const file of files) {
     const named = file.named ?? file.path;
     const target = path.resolve(levelDir, file.path);
-    const hit = await recordTouched(levelDir, target, named);
+    const hit = await recordTouched(levelDir, target, named, door);
     if (hit) return { outcome: "record", path: named, hit };
     if (file.limit !== undefined && file.content !== undefined && file.content.length > file.limit) {
       return { outcome: "too-large", path: named, size: file.content.length, limit: file.limit };
@@ -530,7 +531,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "not-a-file", path: named };
-  const hit = await recordTouched(levelDir, target, named);
+  const hit = await recordTouched(levelDir, target, named, { root: history.root });
   if (hit) return { outcome: "record", path: named, hit };
   // The real file, as a write names it: one lock and one store of earlier
   // contents however the path is spelled (#251), and no restore through a
@@ -576,7 +577,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
   // A record only the engine writes, or a folder that holds one (#264).
-  const hit = await recordTouched(levelDir, target, named, { tree: true });
+  const hit = await recordTouched(levelDir, target, named, { root: history.root, tree: true });
   if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
@@ -797,11 +798,12 @@ async function giveUp(history, levelDir, { left, states, name }) {
 async function placesOf(history, levelDir, changes) {
   const { dir: realLevel } = await realLevelOf(levelDir);
   const asked = [];
+  const door = { root: history.root, names: {} };
   for (const change of changes) {
     const named = change.path;
     const target = path.resolve(levelDir, named);
     // One the step only counts on (`as`) is read, and a record may be.
-    const hit = change.put?.as === undefined ? await recordTouched(levelDir, target, named) : null;
+    const hit = change.put?.as === undefined ? await recordTouched(levelDir, target, named, door) : null;
     if (hit) return { outcome: "record", path: named, hit };
     const place = await placeIn(history.root, levelDir, target);
     if (!place || place.real !== path.resolve(realLevel, named)) return { outcome: "outside", path: named };
@@ -965,9 +967,10 @@ export async function keepContents(history, files) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
+  const door = { root: history.root, names: {} };
   for (const { path: named, content } of files) {
     const target = path.resolve(levelDir, named);
-    const hit = await recordTouched(levelDir, target, named);
+    const hit = await recordTouched(levelDir, target, named, door);
     if (hit) return { outcome: "record", path: named, hit };
     const place = await placeIn(history.root, levelDir, target);
     if (!place) return { outcome: "outside", path: named };
@@ -997,7 +1000,7 @@ export async function makeFolder(history, { path: asked, named = asked }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
-  const hit = await recordTouched(levelDir, target, named);
+  const hit = await recordTouched(levelDir, target, named, { root: history.root });
   if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
@@ -1123,7 +1126,7 @@ export async function moveFile(history, { from: source, to: destination, namedFr
     if (await isThere(to)) return { outcome: "exists", path: namedTo };
     // A record only the engine writes, or a folder that holds one, moved
     // away; a file moved onto one's place (#264).
-    const hit = await recordTouched(levelDir, from, namedFrom, { tree: true, to: { target: to, named: namedTo } });
+    const hit = await recordTouched(levelDir, from, namedFrom, { root: history.root, tree: true, to: { target: to, named: namedTo } });
     if (hit) return { outcome: "record", path: hit.path, hit };
     const refusal = allow ? await allow() : null;
     if (refusal) return { outcome: "refused", path: namedFrom, refusal };

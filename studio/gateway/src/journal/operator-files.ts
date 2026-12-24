@@ -22,21 +22,22 @@
 // a scene or a shot renamed takes its own with it, as they were: that is no
 // change of them.
 // Which file a change is of is told by where it is, not by how it is named: the
-// path as asked, its real place, and the place of each of these files that a
-// person keeps through a link, whichever end of the link is written
-// (`placesOf`). A hard link is no such name: every write of the routes puts a
+// path as asked, its real place, and the names of the library that lead there,
+// or would no longer, through whatever links (contracts guarded-names.mjs). A
+// hard link is no such name: every write of the routes puts a
 // new file in its place, and the other name keeps what it had.
 // A shell is still not held: this is the gateway's door, not a sandbox.
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { promises as fs, readFileSync, readdirSync, type Dirent } from "node:fs";
+import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVISIONS_DIR, guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
+import { changedNames, guardedAt, guardedNames, type GuardedLibrary } from "@studio/contracts/src/guarded-names.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
@@ -78,7 +79,6 @@ const SETTINGS = "settings.yaml";
 // being refused none of it.
 const foldedPath = (file: string): string => path.resolve(file).split(path.sep).map(guardedName).join(path.sep);
 const same = (a: string, b: string): boolean => foldedPath(a) === foldedPath(b);
-const isUnder = (folder: string, file: string): boolean => foldedPath(file).startsWith(foldedPath(folder) + path.sep);
 
 /** The parts of `place` below the library's root, by its names; null when it is not below it. */
 function partsOf(root: string, place: string): string[] | null {
@@ -89,92 +89,27 @@ function partsOf(root: string, place: string): string[] | null {
 
 // ── Where a file is ─────────────────────────────────────────────────────────
 
-/** One of the files held here that a person keeps through a link: its place in the library, and where it really is. */
-interface Linked {
-  place: string;
-  real: string;
-}
-
-/** The library's root as the disk has it, and the files held here that are kept through a link: looked for once, when first asked. */
-interface Library {
-  root: string;
-  linked(): Linked[];
-}
-
-function libraryAt(root: string): Library {
-  const real = realPathOfSync(path.resolve(root));
-  let found: Linked[] | undefined;
-  return { root: real, linked: () => (found ??= linkedFiles(real)) };
-}
-
-function entriesOf(dir: string): Dirent[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-}
-
-/** Whether an entry may be a level's folder: a folder, or a link, whose name is not kept aside ("_old") or hidden. */
-const mayBeLevel = (entry: Dirent): boolean => !/^[._]/.test(entry.name) && (entry.isDirectory() || entry.isSymbolicLink());
-
-/**
- * The settings, the cut records and the reference pictures' records of the
- * library's levels that a link is on the way to: the level's folder, the
- * folder the file is in, or the file. Folders alone are listed; where a file
- * is, is asked only when a link leads to it.
- */
-function linkedFiles(root: string): Linked[] {
-  const found: Linked[] = [];
-  const add = (place: string): void => void found.push({ place, real: realPathOfSync(place) });
-  const [recordFolder, recordName] = CUT_RECORD_PATH.split("/") as [string, string];
-
-  /** The level at `dir`, reached `through` a link or not, and the levels in it: `containers` are those from it down. */
-  const level = (dir: string, through: boolean, film: boolean, holdsMode: boolean, containers: readonly string[]): void => {
-    for (const entry of entriesOf(dir)) {
-      const at = path.join(dir, entry.name);
-      const link = through || entry.isSymbolicLink();
-      const name = guardedName(entry.name);
-      if (name === SETTINGS) {
-        if (holdsMode && link) add(at);
-      } else if (film && name === recordFolder) {
-        const record = entriesOf(at).find((file) => guardedName(file.name) === recordName);
-        // One that is not there yet has its place all the same.
-        if (link || record?.isSymbolicLink()) add(path.join(at, record?.name ?? recordName));
-      } else if (name === REFERENCES_DIR) {
-        for (const file of entriesOf(at)) if (namesReference(file.name) && (link || file.isSymbolicLink())) add(path.join(at, file.name));
-      } else if (name === containers[0]) {
-        for (const unit of entriesOf(at)) {
-          if (mayBeLevel(unit)) level(path.join(at, unit.name), link || unit.isSymbolicLink(), film, !film && containers.length === 2, containers.slice(1));
-        }
-      }
-    }
-  };
-  for (const project of entriesOf(root)) {
-    if (!mayBeLevel(project)) continue;
-    const film = projectKind(root, project.name) === "film";
-    level(path.join(root, project.name), project.isSymbolicLink(), film, true, film ? [SCENES_CONTAINER, SHOTS_CONTAINER] : [SERIES_CONTAINER, EPISODES_CONTAINER]);
-  }
-  return found;
-}
-
 /** A path's entry itself: its folders' links followed, its last name as written. */
 const entryAt = (file: string): string => path.join(realPathOfSync(path.dirname(path.resolve(file))), path.basename(path.resolve(file)));
 
-/**
- * Every place in the library that a change is of, links followed both ways:
- * the path as asked, the entry it names, where it really is, and the place of
- * each file held here that leads there. A link taken away is its entry alone.
- */
-function placesOf(library: Library, root: string, change: FileChange): string[] {
+/** The places a change is of by its own path: as asked, the entry it names and, but for a link taken away, where it really is. */
+function placesOf(library: string, root: string, change: FileChange): string[] {
   const asked = path.resolve(change.absolute);
   const spelled = partsOf(path.resolve(root), asked);
-  const places = [...(spelled ? [path.join(library.root, ...spelled)] : []), entryAt(asked)];
-  if (!change.entry) {
-    const real = realPathOfSync(asked);
-    places.push(real, ...library.linked().filter((each) => same(each.real, real)).map((each) => each.place));
-  }
-  return [...new Set(places)];
+  return [...new Set([
+    ...(spelled ? [path.join(library, ...spelled)] : []), entryAt(asked), ...(change.entry ? [] : [realPathOfSync(asked)]),
+  ])];
+}
+
+/** The mode that the settings read at `place` give, in the library as `names` has it, with `text` (null: gone) as what is at the real place `real`. */
+function modeAt(names: GuardedLibrary, place: string, written?: { real: string; text: string | null }): string {
+  const parts = partsOf(names.root, place)!;
+  const files = [place, ...(parts.length > 2 ? [path.join(names.root, parts[0]!, SETTINGS)] : [])];
+  return agentModeOfFiles(files, parseYaml, (candidate) => {
+    const name = names.names.get(candidate);
+    if (written && name && same(name.real, written.real)) return written.text ?? gone(candidate);
+    return name?.origin ? readFileSync(name.origin, "utf-8") : gone(candidate);
+  }).mode;
 }
 
 // ── What a place is ─────────────────────────────────────────────────────────
@@ -251,45 +186,97 @@ function modeWith(files: string[], file: string | null, text: string | null): st
   return agentModeOfFiles(files, parseYaml, read).mode;
 }
 
+const refusals = {
+  "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
+  "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
+  settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
+};
+
+const textOf = (change: FileChange): string | null =>
+  (change.after === null ? null : typeof change.after === "function" ? change.after() : change.after.toString());
+
+/** Refused by the names of the changes' own paths. */
+function refusedByName(root: string, change: FileChange, named: string): string | null {
+  const library = realPathOfSync(path.resolve(root));
+  const places = placesOf(library, root, change);
+  if (places.some((place) => isCutRecord(library, place))) return refusals["cut-record"](named);
+  if (places.some((place) => isReferenceRecord(library, place))) return refusals["reference-picture"](named);
+  for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
+    const before = modeWith(files, null, null);
+    const after = modeWith(files, files[0]!, textOf(change));
+    if (before !== after) return refusals.settings(named, before, after);
+  }
+  return null;
+}
+
+/** Refused by a name of the library that leads, through a link, to where the change is made. */
+function refusedByLink(names: GuardedLibrary, change: FileChange, named: string): string | null {
+  const real = realPathOfSync(path.resolve(change.absolute));
+  const settings: string[] = [];
+  for (const { record, place } of guardedAt(names, real)) {
+    if (record === "cut-record" || record === "reference-picture") return refusals[record](named);
+    if (record === "settings") settings.push(place);
+  }
+  for (const place of settings) {
+    const before = modeAt(names, place);
+    const after = modeAt(names, place, { real, text: textOf(change) });
+    if (before !== after) return refusals.settings(named, before, after);
+  }
+  return null;
+}
+
+const namedIn = (root: string, change: FileChange): string => change.named ?? path.relative(root, change.absolute).split(path.sep).join("/");
+
 /**
- * Whether the request's credential may make `changes`: a person's may make
+ * Whether the request's credential may write `changes`: a person's may make
  * any; the agent's is refused a change of a cut's record, of a reference
- * picture's, and one of a settings.yaml that changes the operator's mode. Asked before anything is
- * changed. The one place the file routes and `PUT …/file/*` ask it.
+ * picture's, and one of a settings.yaml that changes the operator's mode,
+ * whichever of its names is written. Asked before anything is changed. The one
+ * place the file routes and `PUT …/file/*` ask it.
  */
-export function refusedToAgent(
+export async function refusedToAgent(
   root: string, request: Pick<FastifyRequest, "principal">, changes: readonly FileChange[],
-): OperatorRefusal | null {
+): Promise<OperatorRefusal | null> {
   if (originOf(request) === "human") return null;
-  const library = libraryAt(root);
+  let names: GuardedLibrary | undefined;
   for (const change of changes) {
-    const named = change.named ?? path.relative(root, change.absolute).split(path.sep).join("/");
-    const places = placesOf(library, root, change);
-    if (places.some((place) => isCutRecord(library.root, place))) {
-      return {
-        path: named,
-        message: `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
-      };
-    }
-    if (places.some((place) => isReferenceRecord(library.root, place))) {
-      return {
-        path: named,
-        message: `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
-      };
-    }
-    const settings = places.map((place) => modeSettingsAt(library.root, place)).filter((files) => files !== null);
-    if (settings.length === 0) continue;
-    const text = change.after === null ? null : typeof change.after === "function" ? change.after() : change.after.toString();
-    for (const files of settings) {
-      const before = modeWith(files, null, null);
-      const after = modeWith(files, files[0]!, text);
-      if (before !== after) {
-        return {
-          path: named,
-          message: `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
-        };
-      }
-    }
+    const named = namedIn(root, change);
+    const message = refusedByName(root, change, named) ?? refusedByLink(names ??= await guardedNames(root), change, named);
+    if (message) return { path: named, message };
+  }
+  return null;
+}
+
+/**
+ * The same for a move (`to`) or a delete (null) of `from`: by what is in it
+ * (`changesOfTree`), and by the names of the library that would then be read
+ * from another file, from none, or from one where there was none, whatever is
+ * taken: the file, a folder that holds it, or a link on the way to it. `named`
+ * says a path as the request would.
+ */
+export async function refusedMove(
+  root: string, request: Pick<FastifyRequest, "principal">, from: string, to: string | null, named: (absolute: string) => string,
+): Promise<OperatorRefusal | null> {
+  if (originOf(request) === "human") return null;
+  for (const change of await changesOfTree(root, from, to)) {
+    const as = named(change.absolute);
+    const message = refusedByName(root, change, as);
+    if (message) return { path: as, message };
+  }
+  const before = await guardedNames(root);
+  const after = await guardedNames(root, { taken: entryAt(from), put: to === null ? null : entryAt(to) });
+  const settings = new Set<string>();
+  for (const change of await changedNames(before, after)) {
+    const { record } = (change.before ?? change.after)!;
+    const as = change.before || to === null ? named(from) : named(to);
+    if (record === "cut-record" || record === "reference-picture") return { path: as, message: refusals[record](as) };
+  }
+  // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
+  for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
+  for (const place of settings) {
+    if (before.names.get(place)?.origin === after.names.get(place)?.origin) continue;
+    const [was, would] = [modeAt(before, place), modeAt(after, place)];
+    if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
   }
   return null;
 }
@@ -317,15 +304,10 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * or a shot, and the record is that level's or one's inside it. It is read
  * there as it was, with the versions kept of it. Gone with its level, or taken
  * where no level is, it is a change: nothing would say what the picture is.
- *
- * One of these files that is kept through a link, and really is under `from`
- * or would be under `to`, is among them by its real place, whatever it is
- * called there; and so is one whose folder, a link, is what is taken away.
  */
-export async function changesOfTree(root: string, from: string, to: string | null): Promise<FileChange[]> {
+async function changesOfTree(root: string, from: string, to: string | null): Promise<FileChange[]> {
   const changes: FileChange[] = [];
-  const library = libraryAt(root);
-  const taken = entryAt(from);
+  const library = realPathOfSync(path.resolve(root));
   const add = async (file: string): Promise<void> => {
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
     changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
@@ -340,16 +322,14 @@ export async function changesOfTree(root: string, from: string, to: string | nul
     const record = CUT_RECORD_PATH.split("/");
     if (parts.slice(-record.length).map(guardedName).join("/") !== CUT_RECORD_PATH) return false;
     const unit = parts.slice(0, -record.length).join(path.sep);
-    return [path.resolve(from), taken].some((folder) => same(folder, unit) || isUnder(folder, unit));
+    const inside = path.relative(path.resolve(from), unit);
+    return !inside.startsWith("..") && !path.isAbsolute(inside);
   };
-  /** The same of a file a unit in the folder keeps as its record through a link of its own. */
-  const goesWithItsUnit = (file: string): boolean =>
-    travelsWithItsUnit(file) || library.linked().some(({ place, real }) => travelsWithItsUnit(place) && same(real, realPathOfSync(file)));
-  const levelOf = (folder: string) => levelAt(library.root, realPathOfSync(folder));
+  const levelOf = (folder: string) => levelAt(library, realPathOfSync(folder));
   const renamed = to !== null && levelOf(from) !== null && levelOf(from) === levelOf(to);
   /** Whether `file` is a reference picture's record of a level that is renamed, or of one inside it. */
   const travelsWithItsLevel = (file: string): boolean => {
-    if (!renamed || !isReferenceRecord(library.root, realPathOfSync(file))) return false;
+    if (!renamed || !isReferenceRecord(library, realPathOfSync(file))) return false;
     const holder = path.dirname(path.dirname(file));
     return levelOf(path.basename(holder) === REVISIONS_DIR ? path.dirname(holder) : holder) !== null;
   };
@@ -357,19 +337,7 @@ export async function changesOfTree(root: string, from: string, to: string | nul
   if (!stat) return changes;
   if (!stat.isDirectory()) {
     await add(from);
-    if (stat.isSymbolicLink()) {
-      for (const { place } of library.linked()) if (isUnder(taken, place) && !travelsWithItsUnit(place)) changes.push({ absolute: place, after: null, entry: true });
-    }
     return changes;
-  }
-  const put = to === null ? null : realPathOfSync(to);
-  for (const { place, real } of library.linked()) {
-    // One whose own place is in the folder too goes, or travels, with it: the walk below says it.
-    if (isUnder(taken, real) && !isUnder(taken, place) && !travelsWithItsUnit(real)) changes.push({ absolute: real, after: null });
-    if (put !== null && isUnder(put, real)) {
-      const text = await fs.readFile(path.join(from, ...real.split(path.sep).slice(put.split(path.sep).length))).catch(() => null);
-      if (text !== null) changes.push({ absolute: real, after: text });
-    }
   }
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -382,7 +350,7 @@ export async function changesOfTree(root: string, from: string, to: string | nul
       else if (namesReference(entry.name)) {
         if (!travelsWithItsLevel(file)) await add(file);
       }
-      else if (guardedName(entry.name) === path.basename(CUT_RECORD_PATH) && !goesWithItsUnit(file)) await add(file);
+      else if (guardedName(entry.name) === path.basename(CUT_RECORD_PATH) && !travelsWithItsUnit(file)) await add(file);
     }
   };
   await walk(from);

@@ -79,22 +79,32 @@ Rules that follow:
   person's: the gateway refuses the agent's credential a write, a move, a delete or a
   restore of a cut's record, and of a `settings.yaml` that would change `agent.mode`
   (403 `operator`), as it refuses it keeping a held cut. A shell is still not held.
-  *Amended, 24 December 2026:* which file a change is of is told by where it is, not by
-  how it is named (`refusedToAgent`, `studio/gateway/src/journal/operator-files.ts`).
-  - Links are followed both ways. A person may keep one of these files, its folder or
-    its unit through a link: a write by its place, or by the name it has where the link
-    leads, is a write of it. The engine's own records are held so too
-    (`recordTouched`, `studio/contracts/src/file-place.mjs`), for the unit the file is in.
-    A link taken away is the link alone.
-  - Names are compared as the widest of the disks that do not tell names apart takes
-    them (`guardedName`): the case of every letter, one that folds to another's or to two,
-    a mark in one character or two, a character that shows nothing, a dot or a space at
-    the end, what follows a colon. A disk cannot be asked what it would do with the name
-    of a file that is not there without making it, so the agent is refused a spelling too
-    many. The engine's records, refused to a person too, are compared so only on a disk
-    that says it folds case; a folder only the engine reads, on any.
+  *Amended, 24 December 2026:* a change is judged by the real places it touches, never by
+  how they are spelled. A person may keep one of these files, its folder or its unit
+  elsewhere, through links, one after another; so may be kept the records only the engine
+  writes, which the same rule holds for every credential.
+  - The library is looked at for the names that these files are read by, and for where each
+    leads (`guardedNames`, `studio/contracts/src/guarded-names.mjs`): once for a request, or
+    for a step of several files. A **write** is refused where one of them leads, or would be
+    made, by whatever name it is asked.
+  - A **move** or a **delete** is judged by the library as it would be after it. Refused is
+    one by which such a name would be read from another file, from none, or from one where
+    there was none: whether it takes the file, a folder that holds it or a link on the way
+    to it, or puts something in the place of one. A unit that is renamed, or goes, whole
+    takes its own with it. A link that none of these names goes through is anyone's to
+    move or to take away, also when it leads to such a file.
+  - Names are compared as the widest of the disks that do not tell names apart may take
+    them (`guardedName`): the case of every letter, one that folds to another's or to two, a
+    mark in one character or two, a character that shows nothing, a space before the name, a
+    dot or a space after it, what follows a colon. A disk cannot be asked what it would do
+    with the name of a file that is not there without making it, so the agent is refused a
+    spelling too many. The engine's records are compared so only on a disk that says it
+    folds case; a folder only the engine reads, on any. How macOS and Windows take names
+    was read, not run: no such disk was tried, and a short name Windows makes (`SETTIN~1`)
+    is not among them.
   - A hard link is no name of the file: a route's write puts a new file in its place, and
     the other name keeps what it had.
+  - The look costs some 65 ms in a library of 2,000 units, and 4 ms in one of 100.
 
 ## Consequences
 

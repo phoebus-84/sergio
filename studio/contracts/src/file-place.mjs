@@ -13,7 +13,8 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
-import { RECORD_FILES, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
+import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
+import { changedNames, guardedAt, guardedNames } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -125,31 +126,6 @@ export function namesIn(level, file) {
   return at.slice(base.length + 1).split(path.sep);
 }
 
-/** Whether two real paths are one file: one spelling as the disk takes it, or one entry of the disk that has no other name (a hard link is written apart). */
-async function sameFile(level, a, b) {
-  if (foldPath(a, level.folds) === foldPath(b, level.folds)) return true;
-  if (!level.folds) return false;
-  const [x, y] = await Promise.all([a, b].map((file) => fs.lstat(file).catch(() => null)));
-  return x !== null && y !== null && x.nlink === 1 && x.ino !== 0 && x.ino === y.ino && x.dev === y.dev;
-}
-
-/**
- * The records of the units around `target`, up to the level's own folder, that
- * a person keeps through a link: which, and where each really is. A write
- * there is a write of the record, by whatever name it is called.
- */
-async function recordsElsewhere(level, target) {
-  const parts = path.relative(level.dir, target).split(path.sep);
-  const units = parts[0] === ".." ? [level.dir] : [level.dir, ...parts.flatMap((name, i) =>
-    (Object.values(CONTAINERS).flat().includes(guardedName(name)) && i + 2 < parts.length ? [path.join(level.dir, ...parts.slice(0, i + 2))] : []))];
-  const found = await Promise.all(units.flatMap((unit) => Object.entries(RECORD_FILES).map(async ([record, file]) => {
-    const place = path.join(unit, ...file.split(/[\\/]/));
-    const real = await realPathOf(place);
-    return real === place ? null : { record, real };
-  })));
-  return found.filter((each) => each !== null);
-}
-
 async function recordAtPath(level, target, entryOnly = false) {
   const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), await realPathOf(target)];
   for (const where of new Set(places)) {
@@ -157,10 +133,6 @@ async function recordAtPath(level, target, entryOnly = false) {
     const record = names && engineRecordAt(names, level.folds);
     if (record) return record;
     if (names && (await namedByReference(where, level.folds))) return "reference-source";
-    if (!names || entryOnly) continue;
-    for (const elsewhere of await recordsElsewhere(level, where)) {
-      if (await sameFile(level, elsewhere.real, where)) return elsewhere.record;
-    }
   }
   return null;
 }
@@ -202,6 +174,21 @@ export async function namedByReference(file, folds) {
   return false;
 }
 
+/** What of the guarded names is not the engine's: a person's, held to the agent alone by the gateway's door. */
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
+
+/** The record a change would touch by a name of the library that a link is on the way to; null when none. */
+async function recordThroughLinks({ root, names = {}, tree, to }, target, named) {
+  const library = await (names.library ??= guardedNames(root));
+  if (!tree) {
+    const hit = guardedAt(library, await realPathOf(target)).find(({ record }) => !A_PERSONS.has(record));
+    return hit ? { record: hit.record, path: named } : null;
+  }
+  const after = await guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null });
+  const change = (await changedNames(library, after)).find(({ before, after: now }) => !A_PERSONS.has((before ?? now).record));
+  return change ? { record: (change.before ?? change.after).record, path: change.before ? named : to?.named ?? named } : null;
+}
+
 /** The files and folders under `dir`, by their names below it; links are not followed. */
 async function treeUnder(dir) {
   const found = [];
@@ -230,6 +217,10 @@ async function treeUnder(dir) {
  * in the folder too (a unit deleted or renamed whole keeps its journal as it
  * was, with it); with `to`, the same at the place a move takes it, and every
  * file under it there. Null when none would.
+ *
+ * With `root`, the library's, also the records a person keeps elsewhere through
+ * links, at whatever level (guarded-names.mjs). `names` holds the library's
+ * guarded names between the calls of one step, which is judged by one look.
  */
 export async function recordTouched(
   levelDir,
@@ -250,15 +241,12 @@ export async function recordTouched(
     const record = await recordAtPath(level, to.target);
     if (record) return { record, path: to.named };
   }
+  const linked = options.root === undefined ? null : await recordThroughLinks(options, target, named);
+  if (linked) return linked;
   if (!options.tree || isLink) return null;
   const real = await realPathOf(target);
   const isFolder = await fs.lstat(real).then((stat) => stat.isDirectory(), () => false);
   if (!isFolder) return null;
-  // One kept in it through a link of its unit's, by whatever name: the unit stays, and its record would not.
-  for (const { record, real: at } of await recordsElsewhere(level, real)) {
-    const inside = foldPath(at, level.folds).startsWith(foldPath(real, level.folds) + path.sep);
-    if (inside && (await fs.lstat(at).then(() => true, () => false))) return { record, path: namesIn(level, at)?.join("/") ?? named };
-  }
   const from = namesIn(level, real);
   const into = to ? namesIn(level, await realPathOf(to.target)) : null;
   for (const below of await treeUnder(real)) {

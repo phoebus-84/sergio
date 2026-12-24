@@ -140,7 +140,7 @@ describe("the engine's records, refused to the file routes (#264)", () => {
 
     // No disk that folds was tried: the names are asked of the function, as if one had answered that it does.
     it("folds as such a disk may: a letter whose other case is another letter's, a mark in one character or two, a dot or a space at the end", () => {
-      for (const name of ["event\u017f.jsonl", "events.jsonl.", "events.jsonl ", "events.jsonl . .", "events.jsonl::$DATA", "eve\u200cnts.jsonl"]) {
+      for (const name of ["event\u017f.jsonl", "events.jsonl.", "events.jsonl ", "events.jsonl . .", "events.jsonl::$DATA", "eve\u200cnts.jsonl", "ev\u00adents.jsonl", "events\u034f.jsonl", "events\ufe0f.jsonl", " events.jsonl"]) {
         expect(engineRecordAt(["journal", name], true), JSON.stringify(name)).toBe("journal");
         expect(engineRecordAt(["journal", name], false), JSON.stringify(name)).toBeNull();
       }
@@ -357,6 +357,91 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       await refused(await fetch(`${base}${prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: `${toEpisode}kept`, to: `${toEpisode}other` }) }));
     }
     untouched();
+  });
+
+  /** Asked with both credentials: a record of the engine's is nobody's. */
+  const both = async (method: string, url: string, body?: unknown) => {
+    for (const who of ["agent", "operator"] as const) {
+      const res = await fetch(`${base}${url}`, { method, headers: body === undefined ? auth(who) : json(who), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      expect(res.status, `${who}: ${method} ${url} ${JSON.stringify(body)}`).toBe(403);
+      await refused(res);
+    }
+  };
+  const channel = LEVELS.channel.prefix;
+
+  it("holds the journal at the end of a chain: no link of it, nor a folder that holds one, is taken away, and nothing is put in the place of one", async () => {
+    await fs.mkdir(at("acme", "a"));
+    await fs.mkdir(at("acme", "b"));
+    await fs.rename(at(...EPISODE, "journal"), at("acme", "b", "end"));
+    await fs.symlink(at("acme", "a", "middle"), at(...EPISODE, "journal"));
+    await fs.symlink("../b/end", at("acme", "a", "middle"));
+    for (const path of ["a/middle", "a", "b", "b/end", "b/end/events.jsonl", "series/s1/episodes/ep-01/journal"]) {
+      await both("DELETE", `${channel}/files?path=${path}&recursive=true`);
+      await both("POST", `${channel}/move`, { from: path, to: "elsewhere" });
+    }
+    await both("PUT", `${channel}/files`, { path: "b/end/events.jsonl", content: "" });
+    untouched();
+    // The middle gone by a person's own hand: no folder of anyone's takes its place.
+    await fs.rm(at("acme", "a", "middle"));
+    await fs.mkdir(at("acme", "mine"));
+    await fs.writeFile(at("acme", "mine", "events.jsonl"), "{}\n");
+    await fs.symlink(at("acme", "mine"), at("acme", "way"));
+    await both("POST", `${channel}/move`, { from: "mine", to: "a/middle" });
+    await both("POST", `${channel}/move`, { from: "way", to: "a/middle" });
+    const beside = await fetch(`${base}${channel}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "b/notes.md", content: "n" }) });
+    expect(beside.status).toBe(200);
+  });
+
+  it("holds a journal that its episode keeps in the channel's folder, and that of an episode kept through a link", async () => {
+    await fs.mkdir(at("acme", "lines"));
+    await fs.rename(journalFile(), at("acme", "lines", "one.jsonl"));
+    await fs.symlink(at("acme", "lines", "one.jsonl"), journalFile());
+    await both("PUT", `${channel}/files`, { path: "lines/one.jsonl", content: "" });
+    await both("PUT", `${channel}/file/lines/one.jsonl`, { content: "" });
+    await fs.rename(at(...EPISODE), at("acme", "store"));
+    await fs.symlink(at("acme", "store"), at(...EPISODE));
+    await both("PUT", `${channel}/files`, { path: "lines/one.jsonl", content: "" });
+    await both("PUT", `${channel}/files`, { path: "store/journal/events.jsonl", content: "" });
+    await both("PUT", `${LEVELS.episode.prefix}/files`, { path: "journal/events.jsonl", content: "" });
+    untouched();
+  });
+
+  it("holds the engine's folders kept through a link: a step, a turn, a signed reference, by their own names and by where they are", async () => {
+    await fs.rename(at(...EPISODE, "journal"), at(...EPISODE, "kept"));
+    await fs.symlink("kept", at(...EPISODE, "journal"));
+    await fs.mkdir(at(...EPISODE, "kept", "steps"));
+    for (const folder of ["journal", "kept"]) {
+      for (const path of ["steps/y.json", "turns/t.json"]) await both("PUT", `${LEVELS.episode.prefix}/files`, { path: `${folder}/${path}`, content: "{}" });
+    }
+    await both("DELETE", `${LEVELS.episode.prefix}/files?path=journal`);
+    await both("DELETE", `${LEVELS.episode.prefix}/files?path=kept/steps&recursive=true`);
+    await fs.writeFile(at(...EPISODE, "one.json"), "{}");
+    await both("POST", `${LEVELS.episode.prefix}/move`, { from: "one.json", to: "kept/steps/one.json" });
+    await fs.rename(at(...SERIES, "templates"), at(...SERIES, "looks"));
+    await fs.symlink("looks", at(...SERIES, "templates"));
+    for (const folder of ["templates", "looks"]) {
+      await both("PUT", `${LEVELS.series.prefix}/files`, { path: `${folder}/look/references/first.json`, content: "{}" });
+      await both("PUT", `${LEVELS.series.prefix}/files`, { path: `${folder}/look/references/second.json`, content: "{}" });
+    }
+    await both("DELETE", `${LEVELS.series.prefix}/files?path=templates`);
+    await both("DELETE", `${LEVELS.series.prefix}/files?path=looks/look&recursive=true`);
+    untouched();
+    // The rest of those folders is the unit's.
+    const notes = await fetch(`${base}${LEVELS.episode.prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "kept/notes.md", content: "n" }) });
+    expect(notes.status).toBe(200);
+  });
+
+  it("lets an episode with links of its own be renamed, and one kept through a link go whole", async () => {
+    await fs.rename(at(...EPISODE, "journal"), at(...EPISODE, "kept"));
+    await fs.symlink("kept", at(...EPISODE, "journal"));
+    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
+    expect(move.status, await move.text()).toBe(200);
+    expect(readFileSync(at(...SERIES, "episodes", "ep-02", "journal", "events.jsonl"), "utf-8")).toBe(before.text);
+    await fs.rename(at(...SERIES, "episodes", "ep-02"), at("acme", "store"));
+    await fs.symlink(at("acme", "store"), at(...SERIES, "episodes", "ep-02"));
+    const link = await fetch(`${base}${channel}/files?path=series/s1/episodes/ep-02`, { method: "DELETE", headers: auth() });
+    expect(link.status, await link.text()).toBe(200);
+    expect(readFileSync(at("acme", "store", "kept", "events.jsonl"), "utf-8")).toBe(before.text);
   });
 
   it("lets a unit's folder travel or go whole, its journal unchanged with it (ADR-0073)", async () => {
