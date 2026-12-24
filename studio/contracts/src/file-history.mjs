@@ -746,6 +746,10 @@ export async function moveFile(history, { from: source, to: destination, namedFr
   const base = path.resolve(levelDir);
   const [from, to] = [path.resolve(base, source), path.resolve(base, destination)];
   if (from === base) return { outcome: "not-a-file", path: namedFrom };
+  // The folders they are in, links followed (ADR-0104): the entry itself is moved as it is, a link included.
+  for (const [file, named] of [[from, namedFrom], [to, namedTo]]) {
+    if (!(await placeIn(history.root, levelDir, path.dirname(file)))) return { outcome: "outside", path: named };
+  }
   // Both paths under their locks, taken at once (#251): a move of a file a
   // write waits on, or onto a path being made, waits its turn.
   const { folds } = await realLevelOf(levelDir);
