@@ -49,7 +49,7 @@ import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
-import { damagedRevision, noLongerKept, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
@@ -623,6 +623,171 @@ export async function deleteFile(history, { path: asked, named = asked, expected
     await changed();
     await remove();
     return { outcome: "deleted", path: named, previous };
+  });
+}
+
+/** The revision a kept content's id says. */
+const revisionIn = (id) => /__([0-9a-f]{16})$/.exec(id)?.[1] ?? null;
+
+/** What a file is to hold after `changeTogether`; null for no file. */
+async function revisionToBe(put) {
+  if (put === null) return null;
+  if (put.id !== undefined) return revisionIn(put.id);
+  return put.content === undefined ? revisionOfFile(put.file) : revisionOf(put.content);
+}
+
+/**
+ * Change several files of a unit together, or none (ADR-0106): each is to
+ * hold a kept content of its own (`put: { id }`), bytes given (`{ content }`),
+ * those of a file on disk, copied (`{ file }`), or is to be gone (`null`).
+ *
+ * Every one is decided under all their locks: one that is not at the revision
+ * `expected` (null, no file; undefined, no guard), or whose kept content is
+ * gone or damaged, refuses them all. Then what each holds is kept and what it
+ * will hold is made ready beside it, so that what is left is a rename a file.
+ * One that fails puts back those before it, and nothing is said. A process
+ * killed between two renames leaves some made and not said: asked again, a
+ * file that holds already what it is to hold is left as it is and the others
+ * are made. When all do, nothing changes: `same`.
+ *
+ * The journal then says each, and `lines` after them, under the history's one
+ * id: one step. A path that goes through a link, or is one, is refused.
+ */
+export async function changeTogether(history, changes, { lines = [] } = {}) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: changes[0]?.path ?? "" };
+  const { dir: realLevel } = await realLevelOf(levelDir);
+  const asked = [];
+  for (const { path: named, put, expected } of changes) {
+    const target = path.resolve(levelDir, named);
+    const hit = await recordTouched(levelDir, target, named);
+    if (hit) return { outcome: "record", path: named, hit };
+    const place = await placeIn(history.root, levelDir, target);
+    if (!place || place.real !== path.resolve(realLevel, named)) return { outcome: "outside", path: named };
+    if (!place.key) return { outcome: "not-a-file", path: named };
+    asked.push({ named, put, expected, place });
+  }
+  const both = overlapOf(asked.map(({ named, place }) => ({ named, lock: place.lock })));
+  if (both) return both;
+  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
+    const look = leftovers();
+    const todo = [];
+    for (const one of asked) {
+      const { named, put, expected, place } = one;
+      await clear(history, levelDir, held, leftOf(place), look);
+      const there = await fs.lstat(place.real).catch(() => null);
+      if (there && !there.isFile()) return { outcome: "not-a-file", path: named };
+      const now = there ? await revisionOfFile(place.real) : null;
+      one.revision = await revisionToBe(put);
+      if (now === one.revision) continue;
+      const stale = await staleAgainst(place.real, expected);
+      if (stale) return { outcome: "stale", path: named, stale };
+      if (put?.id !== undefined) {
+        const kept = await revisionFile(place.store, put.id);
+        if (!kept) {
+          const dropped = await noLongerKept(place.store, put.id);
+          return dropped ? { outcome: "not-kept", path: named, id: put.id, ...dropped } : { outcome: "unknown", path: named };
+        }
+        if (await damagedRevision(kept.file, put.id)) return { outcome: "damaged", path: named, id: put.id };
+        one.from = kept.file;
+      }
+      if (put !== null && !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+      todo.push({ ...one, mode: there ? there.mode & 0o7777 : null });
+    }
+    if (todo.length === 0) return { outcome: "same", files: [] };
+    const changed = await besideTurns(history, held, todo.map(({ place }) => place.real));
+    const made = [];
+    try {
+      for (const one of todo) {
+        const { put, place, mode } = one;
+        one.previous = await recordRevision(place.store, place.real, put === null ? "delete" : put.id !== undefined ? "restore" : "edit");
+        if (put === null) continue;
+        one.ready = temporaryFor(place.real);
+        await fs.mkdir(path.dirname(place.real), { recursive: true });
+        if (put.content !== undefined) await fs.writeFile(one.ready, put.content);
+        else await fs.copyFile(one.from ?? put.file, one.ready, fs.constants.COPYFILE_FICLONE);
+        await fs.chmod(one.ready, mode ?? 0o666 & ~process.umask());
+        // What is said is what is put: a file given can have been written since it was hashed.
+        if (put.file !== undefined) one.revision = await revisionOfFile(one.ready);
+      }
+      await held.check();
+      for (const one of todo) {
+        const { place, ready, previous } = one;
+        if (ready === undefined) one.remove = await takeAway(history, levelDir, held, place.real);
+        else {
+          await held.check(place.lock);
+          if (previous) await fs.rename(ready, place.real);
+          else if (!(await nameIfFree(ready, place.real))) throw new FilesBusyError();
+        }
+        made.push(one);
+      }
+    } catch (error) {
+      const left = [];
+      for (const one of made.reverse()) await takeBack(one).catch((cause) => { left.push(`${one.named} (${cause.message})`); });
+      for (const { ready } of todo) if (ready !== undefined) await fs.rm(ready, { force: true }).catch(() => undefined);
+      await changed();
+      if (left.length > 0) throw new Error(`The step stopped, and could not be put back whole: ${left.join(", ")} stayed as the step made it, and what it held is kept`, { cause: error });
+      if (await held.lost()) throw new FilesBusyError();
+      throw error;
+    }
+    for (const { ready, previous } of todo) if (ready !== undefined && !previous) await fs.rm(ready, { force: true }).catch(() => undefined);
+    for (const { place, put, revision, previous } of todo) {
+      if (put === null) await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
+      else await say(history, { change: put.id === undefined ? "written" : "restored", path: place.key, kind: "file", revision, ...replaced(previous), ...(put.id === undefined ? {} : { restored: put.id }) });
+    }
+    for (const line of lines) await journalChange(history.root, history.unit, { ...line, data: { ...line.data, origin: history.origin } }, history);
+    await changed();
+    for (const { remove } of todo) await remove?.();
+    return { outcome: "changed", files: todo.map(({ place, revision, previous }) => ({ path: place.key, revision, previous: previous?.id ?? null })) };
+  });
+}
+
+/** Undo one of the changes of a step that stopped, while the file is still as the step made it: whoever changed it since keeps theirs. */
+async function takeBack({ place, revision, previous, remove, mode }) {
+  const now = await fs.lstat(place.real).then((stat) => (stat.isFile() ? revisionOfFile(place.real) : ""), () => null);
+  if (now !== revision) return;
+  if (!previous) return fs.rm(place.real, { force: true });
+  const kept = await revisionFile(place.store, previous.id);
+  const ready = temporaryFor(place.real);
+  await fs.copyFile(kept.file, ready, fs.constants.COPYFILE_FICLONE);
+  if (mode !== null) await fs.chmod(ready, mode);
+  if (now === null) await nameIfFree(ready, place.real);
+  else await fs.rename(ready, place.real);
+  await fs.rm(ready, { force: true });
+  await remove?.();
+}
+
+/**
+ * Keep contents made for files of a unit without putting any in place
+ * (ADR-0106): one of several results of a run. Each is a kept content of its
+ * file from then on, as one it had held, and the journal says it (`kept`). The
+ * files are one result's, so their lines are next to one another.
+ */
+export async function keepContents(history, files) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
+  const asked = [];
+  for (const { path: named, content } of files) {
+    const target = path.resolve(levelDir, named);
+    const hit = await recordTouched(levelDir, target, named);
+    if (hit) return { outcome: "record", path: named, hit };
+    const place = await placeIn(history.root, levelDir, target);
+    if (!place) return { outcome: "outside", path: named };
+    if (!place.key) return { outcome: "not-a-file", path: named };
+    asked.push({ named, content, place });
+  }
+  const both = overlapOf(asked.map(({ named, place }) => ({ named, lock: place.lock })));
+  if (both) return both;
+  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
+    const kept = [];
+    for (const { content, place } of asked) {
+      const revision = revisionOf(content);
+      await held.check();
+      const { id } = await recordCopy(place.store, content, { mtimeMs: Date.now(), size: content.length, revision }, "edit");
+      kept.push({ path: place.key, revision, id });
+    }
+    for (const { path: key, revision } of kept) await say(history, { change: "kept", path: key, kind: "file", revision, previous: null });
+    return { outcome: "kept", files: kept };
   });
 }
 

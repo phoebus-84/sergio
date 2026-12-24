@@ -1,0 +1,265 @@
+// ---------------------------------------------------------------------------
+// A result of an asset put in place, and a step undone as one (ADR-0106)
+// ---------------------------------------------------------------------------
+// A run leaves results: its files, as they are in place or kept by the
+// history (ADR-0084). Choosing one puts it back with what was written beside
+// it, whichever run made it and whatever is there now; undoing a run puts
+// back every file it changed. Both are one step of the history, made whole or
+// not at all (`changeTogether`), and nothing else is stored: which result is
+// in place is told by the file's bytes, as it is for any file.
+//
+// The gateway calls these for a person and the agent's tool for the agent, by
+// the unit's journal alone: neither needs the other to be there.
+// ---------------------------------------------------------------------------
+
+import { createReadStream } from "node:fs";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { createInterface } from "node:readline";
+import { changeTogether } from "./file-history.mjs";
+import { isNameHeld } from "./file-locks.mjs";
+import { placeIn } from "./file-place.mjs";
+import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
+import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { episodePath } from "./layout.mjs";
+
+const STARTED = "tool-run-started";
+const extensionOf = (file) => path.posix.extname(file).slice(1);
+const base = (file) => path.posix.basename(file);
+
+/** The lines of a step in a unit's journal, in order, and the runs that began in it and have no end there. */
+export async function readSteps(dir, step) {
+  const lines = [];
+  const open = new Map();
+  const input = createReadStream(path.join(dir, JOURNAL_RELATIVE_PATH));
+  try {
+    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+      // Only what may be asked for is parsed: a journal is long, and a step short.
+      if (!line.includes(step) && !line.includes('"tool-run')) continue;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue; // a line half written, or no line: as every reader of a journal takes it
+      }
+      if (!event || typeof event !== "object" || !event.data || typeof event.data !== "object") continue;
+      const id = event.correlationId ?? event.data.correlationId;
+      if (event.type === STARTED) open.set(id, event);
+      else if (event.type === "tool-run") open.delete(id);
+      if (id === step) lines.push(event);
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  } finally {
+    input.destroy();
+  }
+  return { lines, open };
+}
+
+const PUT = new Set(["written", "uploaded", "created"]);
+
+/**
+ * The results a run left for an asset, by its lines, in the order it made
+ * them: each its files, the first of which it is told by, the record beside
+ * them, and what else the run made for it (`beside`: the picture as it was
+ * drawn, a piece's stems). A run asked for several keeps each apart (`kept`),
+ * the lines of one next to one another; any other has one.
+ */
+export function resultsOfRun(lines, asset) {
+  const files = lines.filter(({ type, data }) => type === "file-changed" && data.kind === "file" && typeof data.revision === "string" && !data.path.startsWith(`${PROMPTS_DIR}/`)).map(({ data }) => data);
+  const several = files.filter(({ change }) => change === "kept");
+  const isResult = ({ path: at }) => assetOfRecord(at) === null && assetOfFile(at) === asset;
+  const isRecord = ({ path: at }) => assetOfRecord(at) === asset;
+  const as = (group, isBeside) => {
+    const last = [...new Map(group.map(({ path: at, revision }) => [at, { path: at, revision }])).values()];
+    return { files: last.filter(isResult), record: last.filter(isRecord).at(-1) ?? null, beside: last.filter((one) => !isResult(one) && !isRecord(one) && isBeside(one)) };
+  };
+  if (several.length > 0) {
+    const groups = [];
+    for (const one of several) {
+      if (groups.length === 0 || groups.at(-1).some(({ path: at }) => at === one.path)) groups.push([]);
+      groups.at(-1).push(one);
+    }
+    return groups.map((group) => as(group, () => true)).filter((one) => one.files.length > 0);
+  }
+  const put = files.filter(({ change }) => PUT.has(change));
+  // Of a run of one asset, all it made is that asset's; of a run of several, what has its name.
+  const assets = new Set(put.map(({ path: at }) => assetOfRecord(at)).filter((one) => one !== null));
+  const alone = assets.size <= 1;
+  const one = as(put, ({ path: at }) => (alone && !at.startsWith("assets/takes/") && base(at) !== "takes.json") || base(assetOfFile(at)) === base(asset));
+  return one.files.length > 0 || one.record ? [one] : [];
+}
+
+/** The file a record is of, and what it held, when a run found the same there and no line says it. */
+function outputOf(record) {
+  const output = record?.output && typeof record.output === "object" ? record.output : {};
+  const at = output.path ?? record?.wav;
+  const revision = /^(?:sha256:)?([0-9a-f]{16})[0-9a-f]{48}$/.exec(String(output.sha256 ?? output.hash ?? record?.wavSha256))?.[1];
+  return typeof at === "string" && at !== "" && revision ? { path: at, revision } : null;
+}
+
+/** What a file of the unit holds and what is kept of it; null when the path is not the unit's own. */
+async function stateOf(root, dir, at) {
+  const place = await placeIn(root, dir, path.join(dir, at));
+  if (!place?.key) return null;
+  const there = await fs.lstat(place.real).catch(() => null);
+  return { place, revision: there?.isFile() ? await revisionOfFile(place.real) : null, ids: await keptIdsOf(place.store) };
+}
+
+/** The files an asset has in place: those of its name, by their paths, and its records. */
+async function filesNow(dir, asset) {
+  const folder = path.posix.dirname(asset);
+  const names = await fs.readdir(path.join(dir, folder), { withFileTypes: true }).catch(() => []);
+  const all = names.filter((entry) => entry.isFile() && !entry.name.startsWith(".")).map((entry) => `${folder}/${entry.name}`).sort();
+  return {
+    files: all.filter((at) => assetOfRecord(at) === null && assetOfFile(at) === asset && !/\.(?:json|txt|md|strudel)$/i.test(at)),
+    records: all.filter((at) => assetOfRecord(at) === asset),
+  };
+}
+
+/** Bytes of a file of the unit that were at a revision: in it, or kept. */
+async function bytesAt(state, revision) {
+  if (state?.revision === revision) return state.place.real;
+  const id = state?.ids.get(revision);
+  return id === undefined ? null : (await revisionFile(state.place.store, id))?.file ?? null;
+}
+
+/**
+ * Put a result of `run` in place as the asset's, with its record and what was
+ * made beside it. What it takes the place of is kept: also a file of the
+ * asset's name in another format, and a record that is not of this result.
+ *
+ * `result` is its number in the run, from 1. `expected` is the revision of
+ * the asset's file in place as the caller saw it, null for none; undefined
+ * asks for no guard. `makes` says whether the run a line began (its data) is
+ * asked for the asset: while one is at work, nothing is chosen. `alongside`
+ * is handed the files put and says what else the step changes with them (the
+ * take a narration is).
+ */
+export async function chooseResult(history, { asset, run, result = 1, expected, makes, alongside }) {
+  const { root, unit } = history;
+  const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  const { lines, open } = await readSteps(dir, run);
+  for (const [id, { data }] of open) {
+    if (makes(data) && await isNameHeld(root, runName(id))) return { outcome: "making", run: id };
+  }
+  const results = resultsOfRun(lines, asset);
+  const chosen = results[result - 1];
+  if (!chosen) return { outcome: "no-result", results: results.length };
+
+  const states = new Map();
+  const at = async (name) => {
+    if (!states.has(name)) states.set(name, await stateOf(root, dir, name));
+    return states.get(name);
+  };
+  const record = chosen.record && await bytesAt(await at(chosen.record.path), chosen.record.revision);
+  if (chosen.files.length === 0) {
+    const same = record && outputOf(JSON.parse(await fs.readFile(record, "utf-8")));
+    if (!same || assetOfFile(same.path) !== asset) return { outcome: "no-result", results: 0 };
+    chosen.files.push(same);
+  }
+
+  const now = await filesNow(dir, asset);
+  const changes = [];
+  const put = async ({ path: name, revision }, needed) => {
+    const state = await at(name);
+    const id = state?.ids.get(revision);
+    const there = state?.revision === revision;
+    if (!there && id === undefined) return !needed;
+    changes.push({ path: name, put: there ? { file: state.place.real } : { id }, expected: state.revision, there });
+    return true;
+  };
+  for (const file of [...chosen.files, ...(chosen.record ? [chosen.record] : [])]) if (!(await put(file, true))) return { outcome: "not-kept", path: file.path };
+  for (const file of chosen.beside) await put(file, false);
+  // What is in place and is not of this result: another format of the same kind, and a record of another.
+  const putting = new Set(changes.map((one) => one.path));
+  const kinds = new Set(chosen.files.map((one) => kindOfAsset(asset, [extensionOf(one.path)])));
+  for (const name of [...now.files.filter((one) => kinds.has(kindOfAsset(asset, [extensionOf(one)]))), ...now.records]) {
+    if (!putting.has(name)) changes.push({ path: name, put: null, expected: (await at(name))?.revision, there: false });
+  }
+
+  if (changes.every(({ there }) => there)) return { outcome: "in-place" };
+  const inPlace = [];
+  for (const name of now.files) inPlace.push((await at(name))?.revision ?? null);
+  if (expected !== undefined && (expected === null ? inPlace.length > 0 : !inPlace.includes(expected))) {
+    return { outcome: "stale", path: now.files[0] ?? chosen.files[0].path, stale: { message: `The asset's file is not the one read (expected ${expected ?? "none"}, found ${inPlace[0] ?? "none"})`, currentRevision: inPlace[0] ?? null } };
+  }
+
+  const first = chosen.files[0];
+  const more = await alongside?.({
+    dir, asset,
+    file: { path: first.path, now: states.get(first.path).revision === null ? null : states.get(first.path).place.real, to: await bytesAt(states.get(first.path), first.revision) },
+    record,
+  });
+  const step = `choice_${ulid()}`;
+  const changed = await changeTogether({ ...history, correlationId: step }, [...changes.map(({ there: _there, ...change }) => change), ...(more?.changes ?? [])], {
+    lines: [{ type: "result-chosen", data: { asset, run, result, path: first.path, revision: first.revision } }],
+  });
+  return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : changed;
+}
+
+/** The kinds of line a step that is undone may have beside its files: what they say is no state of the unit's. */
+const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled", "spend-released", "artifact-written", "result-chosen", "step-undone"]);
+
+/**
+ * Undo a step: every file it changed is put back to what it held before the
+ * step, together or not at all, and one is taken away that was not there. A
+ * file that is not as the step left it refuses them all (`stale`), so that
+ * work made since is never overwritten. It is a step of its own: undoing that
+ * one does the first again.
+ */
+export async function undoStep(history, step) {
+  const { root, unit } = history;
+  const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  const { lines, open } = await readSteps(dir, step);
+  if (lines.length === 0) return { outcome: "no-step" };
+  if (open.has(step) && await isNameHeld(root, runName(step))) return { outcome: "making", run: step };
+  const files = new Map();
+  for (const { type, data } of lines) {
+    if (type !== "file-changed") {
+      if (NO_STATE.has(type)) continue;
+      return { outcome: "not-undoable", why: `it holds a line of another kind, ${type}, which files alone do not put back` };
+    }
+    if (data.change === "kept") continue; // changed no file
+    const before = heldBefore(data);
+    if (before === undefined || data.kind !== "file" || !["written", "uploaded", "created", "restored", "deleted"].includes(data.change) || (data.change !== "deleted" && typeof data.revision !== "string")) {
+      return { outcome: "not-undoable", path: data.path, why: `what ${data.path} was before it was not kept` };
+    }
+    const known = files.get(data.path);
+    files.set(data.path, { before: known ? known.before : before, after: data.change === "deleted" ? null : data.revision });
+  }
+  if (files.size === 0) return { outcome: "nothing" };
+  const changes = [...files].map(([name, { before, after }]) => ({ path: name, put: before === null ? null : { id: before }, expected: after }));
+  const undo = `undo_${ulid()}`;
+  const changed = await changeTogether({ ...history, correlationId: undo }, changes, { lines: [{ type: "step-undone", data: { step } }] });
+  return changed.outcome === "changed" ? { ...changed, outcome: "undone", step: undo } : changed.outcome === "same" ? { outcome: "nothing" } : changed;
+}
+
+/** What a file held before a change, by its line: the id it is kept under, null for no file, undefined when nothing says it. */
+function heldBefore({ change, previous, fromNothing }) {
+  if (typeof previous === "string") return previous;
+  return fromNothing || change === "created" ? null : undefined;
+}
+
+/** Why a result was not put in place, or a step not undone, in words a person can be shown. Nothing was changed. */
+export function whyNot(refused) {
+  const { outcome, path: at } = refused;
+  switch (outcome) {
+    case "no-unit": return "The unit is not in the library.";
+    case "no-result": return refused.results === 0 ? "That run made nothing of this asset that is known." : `That run made ${refused.results} result${refused.results > 1 ? "s" : ""} of this asset, and not that one.`;
+    case "no-step": return "The unit's history has no such step.";
+    case "nothing": return "There is nothing to undo: the step changed no file, or each is already as it was before it.";
+    case "not-undoable": return `It cannot be undone as one step: ${refused.why}.`;
+    case "making": return `The run ${refused.run} is at work on it: wait for it to end, or stop it.`;
+    case "stale": return `${at} was changed since: nothing was changed, so that no work is lost. ${refused.stale.message}`;
+    case "not-kept": case "unknown": return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;
+    case "damaged": return `What is kept of ${at} is damaged: its bytes are not those that were kept. Nothing was changed.`;
+    case "record": return `${at} is a record only the engine writes. Nothing was changed.`;
+    case "outside": return `${at} is reached through a link, or is not the unit's. Nothing was changed.`;
+    case "not-a-file": return `No file can be at ${at}: a folder has its name, or a file has the name of one of its folders. Nothing was changed.`;
+    case "overlap": return `${at} and ${refused.other} are one file. Nothing was changed.`;
+    case "busy": return `${at} is being changed by another process: nothing was changed, try again.`;
+    default: throw new Error(`no refusal is called ${outcome}`);
+  }
+}

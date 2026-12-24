@@ -26,6 +26,12 @@ export interface RunnableTool {
   readOnly: boolean;
   /** The units it works on: a series' episode, a film's (the film itself, its scenes, its shots), or both (ADR-0105). On another it is refused `UNIT_MISMATCH`. Absent from an engine that does not say it. */
   units?: ("episode" | "film")[];
+  /** Whether one run can make several results of an asset, to choose among (ADR-0106). Null for a tool that makes one, which takes the place of the one before. Absent from an engine that does not say it. */
+  several?: {
+    /** The parameter that says how many. */
+    param: string;
+    most: number;
+  } | null;
 }
 
 export interface RunnableTools {

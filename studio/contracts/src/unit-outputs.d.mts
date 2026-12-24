@@ -70,6 +70,18 @@ export interface PlacedOutput {
 /** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there; one with `expected` only at that revision, asked under its lock, else refused (`stale`). One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/`, or the next place that can hold it, and the error says of each file where it is, or that it is not kept. Throws OutputRefused. */
 export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly (string | { path: string; expected?: string })[]; rescue?: boolean }): Promise<PlacedOutput[]>;
 
+/** A content of a file of the unit kept, and not in place: the id it is kept under. */
+export interface KeptOutput {
+  path: string;
+  revision: string;
+  id: string;
+}
+
+/** Keep files made for the unit at `dir` among the kept versions of the files they are, and put none in place (ADR-0106): one of several results of a run. Throws OutputRefused, which says where what could not be kept is. */
+export declare function keepOutputs(dir: string, files: readonly { path: string; content: Uint8Array | string }[], by?: ChangeBy): Promise<KeptOutput[]>;
+/** Put files kept so in place, together or not at all. Throws OutputRefused. */
+export declare function putKept(dir: string, kept: readonly KeptOutput[], by?: ChangeBy): Promise<void>;
+
 /** Keep files that cannot be put in the unit at `dir` (recovered.mjs); what became of each, in their order. */
 export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<Rescued[]>;
 /** That, in words: each file by its name. */

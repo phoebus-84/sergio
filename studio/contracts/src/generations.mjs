@@ -1,9 +1,9 @@
 // ---------------------------------------------------------------------------
 // How a unit's assets were made, each time, through the gateway (ADR-0105)
 // ---------------------------------------------------------------------------
-// What `GET {unit}/generations` takes and answers, and how it refuses. The
-// gateway holds the query to these definitions and its tests hold its answers
-// to them. How an asset is named is generation-assets.mjs. Reads no file.
+// What `{unit}/generations` and what is asked under it (ADR-0106) take and
+// answer, and how they refuse. The gateway holds what it is asked to these
+// definitions, and its tests hold its answers to them. How an asset is named is generation-assets.mjs. Reads no file.
 // ---------------------------------------------------------------------------
 
 import Ajv2020 from "ajv/dist/2020.js";
@@ -15,16 +15,18 @@ import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { 
 import toolRuns from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/generations.schema.json" with { type: "json" };
 
-/** The route's answer, by the definition of generations.schema.json that describes it. */
+/** Each route's answer, by the definition of generations.schema.json that describes it. */
 export const GENERATIONS_ROUTES = Object.freeze({
   "GET /api/channels/:channel/series/:series/episodes/:episode/generations": "Generations",
+  "POST /api/channels/:channel/series/:series/episodes/:episode/generations/choose": "GenerationChosen",
+  "POST /api/channels/:channel/series/:series/episodes/:episode/generations/undo": "StepUndone",
 });
 
 /** How many generations a page holds when the query does not say, and the most it may ask. */
 export const GENERATIONS_PAGE_LIMIT = Object.freeze({ default: 20, max: schema.$defs.GenerationsQuery.properties.limit.maximum });
 
-/** Every definition a document can be held to: the answer, the query and the refusal. */
-export const GENERATIONS_DEFINITIONS = Object.freeze([...Object.values(GENERATIONS_ROUTES), "GenerationsQuery", "GenerationsRefusal"]);
+/** Every definition a document can be held to: the answers, what each route takes and the refusal. */
+export const GENERATIONS_DEFINITIONS = Object.freeze([...Object.values(GENERATIONS_ROUTES), "GenerationsQuery", "GenerationChoice", "StepToUndo", "GenerationsRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
