@@ -26,6 +26,7 @@ import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProbl
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { leadsOut } from "./footage.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -676,6 +677,8 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
   const outputDir = join(unitDirectory, "output");
   let names: string[];
   try {
+    // Its lines are taken away once written: from the unit's own folder alone.
+    writePlaceSync(unitDirectory, unitDirectory, outputDir);
     names = readdirSync(outputDir).filter((name) => name.endsWith(PENDING_JOURNAL)).sort();
   } catch {
     return [];

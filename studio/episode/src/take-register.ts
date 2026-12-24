@@ -17,6 +17,7 @@ import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { notWritable } from "./inside.js";
 
 /** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
@@ -173,7 +174,8 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   renameSync(temp, target);
   writeAtomically(takesFile, `${JSON.stringify(doc, null, 2)}\n`);
   const old = previous?.audio?.path;
-  if (typeof old === "string" && old !== audioPath && old.startsWith("assets/takes/") && !old.split(/[\\/]/).includes("..") && !doc.takes.some((t: { audio?: { path?: string } }) => t.audio?.path === old)) {
+  // Only from where the episode really is: its folder is asked, since a link is removed as it is and never followed.
+  if (typeof old === "string" && old !== audioPath && old.startsWith("assets/takes/") && !climbs(old) && !notWritable(episodeDir, dirname(join(episodeDir, old))) && !doc.takes.some((t: { audio?: { path?: string } }) => t.audio?.path === old)) {
     rmSync(join(episodeDir, old), { force: true });
   }
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };

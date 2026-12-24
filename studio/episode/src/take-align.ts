@@ -218,6 +218,11 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const language = take.language ?? options.language;
   if (!language) throw new AlignError("no-language", `take "${take.id}" has no language: give one (e.g. "it")`);
 
+  // Where the timing goes, before anyone is asked to align: that may be paid.
+  const path = take.timing?.path ?? timingPathFor(take.id);
+  const timingFile = resolve(episodeDir, path);
+  const timingRefused = notWritable(episodeDir, timingFile);
+  if (timingRefused) throw new AlignError("no-such-take", timingRefused);
   const audioPath = inEpisode(episodeDir, take.audio.path, "audio");
   let audioBytes: Buffer;
   try {
@@ -260,10 +265,6 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     throw new AlignError("alignment-mismatch", `the alignment is not a valid WordTiming: ${timingProblems.map((p) => `${p.code} at ${p.path}`).join("; ")}`);
   }
 
-  const path = take.timing?.path ?? timingPathFor(take.id);
-  const timingFile = inEpisode(episodeDir, path, "timing");
-  const timingRefused = notWritable(episodeDir, timingFile);
-  if (timingRefused) throw new AlignError("no-such-take", timingRefused);
   const text = `${JSON.stringify(timing, null, 2)}\n`;
   // takes.json as it is now — another take may have been aligned meanwhile —
   // with only this take's timing set; and only if this take is still the one aligned.

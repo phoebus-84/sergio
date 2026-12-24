@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  assembleCut, checkUnitCut, createFilm, createScene, createShot, editCut, ingestFootage, readCut, renderUnit, renderUnitFrame, resolveCut, shotUnit, writeCut,
+  assembleCut, checkUnitCut, createFilm, createScene, createShot, editCut, ingestFootage, readCut, renderUnit, renderUnitFrame, resolveCut, settleRenderJournal, shotUnit, writeCut,
 } from "../src/index.js";
 
 let media: string, scratch: string, root: string, outside: string;
@@ -111,6 +111,14 @@ describe("a unit's cut", () => {
     writeFileSync(original, "another file");
     expect(resolveCut(root, sky, cut, { quality: "final" }).problems).toEqual([expect.objectContaining({ code: "outside" })]);
   });
+});
+
+it("a render's line that waits to be written is not taken from a folder that leads out", async () => {
+  const line = { type: "deliverable-current-changed", actor: "pi", episode: sky, data: { renderId: "r" } };
+  writeFileSync(join(outside, "r.journal-pending.json"), JSON.stringify(line));
+  linkOut(join(skyDir(), "output"));
+  expect(await settleRenderJournal(skyDir())).toEqual([]);
+  expect(readdirSync(outside)).toEqual(["r.journal-pending.json"]);
 });
 
 describe("a clip's name", () => {

@@ -85,7 +85,7 @@ export async function expandOutputs(episodeDir: string, outputs: string[]): Prom
 export async function preserveCandidate(
   episodeDir: string, stageId: string, attemptNumber: number, files: string[],
 ): Promise<ArtifactHash[]> {
-  const final = path.join(episodeDir, candidatePath(stageId, attemptNumber));
+  const final = insideToWrite(episodeDir, candidatePath(stageId, attemptNumber));
   const staging = path.join(path.dirname(final), `.${attemptNumber}.${randomUUID()}.tmp`);
   const digests: ArtifactHash[] = [];
   try {

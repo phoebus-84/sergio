@@ -84,6 +84,43 @@ describe("a take", () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  describe("registered again, for the audio it replaces", () => {
+    const again = async (old: string) => {
+      await registerTake(ws, take("one"));
+      const file = join(ws, "artifacts/narration/takes.json");
+      const doc = JSON.parse(readFileSync(file, "utf-8"));
+      doc.takes[0].audio.path = old;
+      writeFileSync(file, JSON.stringify(doc));
+      execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=1", "-ac", "1", join(ws, "artifacts/narration/line.wav")]);
+      const made = await registerTake(ws, take("one"));
+      expect(existsSync(join(ws, made.audioPath))).toBe(true);
+    };
+
+    it("removes an ordinary one of the episode's", async () => {
+      mkdirSync(join(ws, "assets/takes/old"), { recursive: true });
+      writeFileSync(join(ws, "assets/takes/old/one.wav"), "mine");
+      await again("assets/takes/old/one.wav");
+      expect(readdirSync(join(ws, "assets/takes/old"))).toEqual([]);
+    });
+
+    it("keeps one that is really elsewhere, through a folder or by its path, and registers the take", async () => {
+      writeFileSync(join(outside, "one.wav"), "theirs");
+      linkOut("assets/takes/away");
+      await again("assets/takes/away/one.wav");
+      await again("assets/takes/../../../elsewhere/one.wav");
+      expect(readFileSync(join(outside, "one.wav"), "utf-8")).toBe("theirs");
+    });
+
+    it("removes the link alone, when the file is one", async () => {
+      writeFileSync(join(outside, "one.wav"), "theirs");
+      mkdirSync(join(ws, "assets/takes"), { recursive: true });
+      symlinkSync(join(outside, "one.wav"), join(ws, "assets/takes/link.wav"));
+      await again("assets/takes/link.wav");
+      expect(readdirSync(join(ws, "assets/takes")).filter((name) => name === "link.wav")).toEqual([]);
+      expect(readFileSync(join(outside, "one.wav"), "utf-8")).toBe("theirs");
+    });
+  });
+
   it("is verified, and aligned, only where its record can be written", async () => {
     await registerTake(ws, take("one"));
     linkOut("artifacts/takes");

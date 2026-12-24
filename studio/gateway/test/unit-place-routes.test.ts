@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { EventBus } from "../src/events/bus.js";
+import { registerAssetRoutes } from "../src/routes/assets.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
 import { registerMusicRoutes } from "../src/routes/music.js";
 import { registerReviewRoutes } from "../src/routes/reviews.js";
@@ -34,6 +35,7 @@ beforeEach(async () => {
   registerFilmRoutes(app, { root, bus });
   registerReviewRoutes(app, { root, bus } as never);
   const prefix = "/api/channels/:channel/series/:series/episodes/:episode";
+  registerAssetRoutes(app, root);
   registerMusicRoutes(app, { root, level: "episode", prefix });
   registerWorkspaceFileRoutes(app, { root, level: "episode", prefix } as never);
   await app.ready();
@@ -67,6 +69,15 @@ describe("a route writes inside the unit", () => {
     expect((await ask("POST", `${EPISODE}/music/render`, { within: "away", path: "music/theirs.strudel", cycles: 1 })).status).toBe(403);
     expect(readdirSync(outside)).toEqual(["music"]);
     expect((await ask("GET", `${EPISODE}/music`)).status).toBe(200);
+  });
+
+  it("selects no asset in a manifest that is kept through a link that leads out", async () => {
+    const manifest = JSON.stringify({ assets: [{ id: "g", sceneId: "s", attempts: [{ id: "a", sceneId: "s", kind: "image", state: "ready", filePath: "assets/images/a.png", provenance: { createdAt: "2026-08-01T00:00:00Z" } }] }] });
+    writeFileSync(join(outside, "manifest.json"), manifest);
+    symlinkSync(outside, join(episode(), "assets"), "dir");
+    expect(await ask("POST", `${EPISODE}/assets/select`, { attemptId: "a" })).toMatchObject({ status: 409, body: { error: "outside" } });
+    expect(readFileSync(join(outside, "manifest.json"), "utf-8")).toBe(manifest);
+    expect(readdirSync(outside)).toEqual(["manifest.json"]);
   });
 
   it("writes no thread, and no unit's control, through a link that leads out", async () => {

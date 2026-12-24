@@ -34,7 +34,10 @@ file inside a unit could stand for one that is not.
    the agent's and are now in the contracts, so that the film, the episode, the
    style, the cast, the runtime and the gateway ask the same one.
 2. **A place is checked before anything is made in it**: no folder, no lock, no
-   temporary file, no render, no question to an archive.
+   temporary file, no render, no question to an archive or to an aligner that may
+   be paid. **Nothing is removed, moved or replaced but where the unit really
+   is**: the folder the file is in is asked. A link is itself a file of its folder:
+   removing one removes the link, and never what it leads to.
 3. **The unit is where its owner keeps it.** A unit, a level or a film that is
    itself a link to another disk is that unit (ADR-0097), and is written there.
    What is refused is a link inside it that leads out of it. A link that stays
@@ -92,13 +95,15 @@ program.
 | A cut's write, its lock and record (`pva_edit_cut`, `pva_assemble_cut`, the cut's routes) | before the lock is made |
 | A cut's sources and effects' files, and the media a shot is assembled from | read inside the unit or the film: a problem `outside` of the cut, said by its check, that stops a render; a clip of the log where its owner keeps it is used (below) |
 | `pva_apply_style`, `pva_set_style`, `pva_save_style`, the style's pin; `pva_create_character`, `pva_update_character`, `pva_cast` | the level's or the owner's folder; a release's entry is a file of the release |
-| `pva_register_take`, `pva_align_take`, `pva_verify_take` | a take's id is a name before its audio is written; the takes document, the timing and the report |
+| `pva_register_take`, `pva_align_take`, `pva_verify_take` | a take's id is a name before its audio is written; the takes document, the timing and the report. The audio a take replaces is removed only from the episode's own folder. The timing's place is asked before the aligner is |
 | `pva_init_spec`, `pva_upgrade_spec`, `pva_propose_reference`, `pva_build_timeline`, `pva_record_sheet_reading`, `pva_compare_versions`, `pva_fetch_media` | the file or folder each writes |
 | `pva_render_terminal` | the tape it reads, the tape and the recording it writes; a name has no line break |
 | `pva_compose_multitrack_video`'s cues; a take's timing and audio for a face; the pictures a rig's sheet names, for `pva_release_model` | read inside the unit |
 | `POST {level}/move` | both folders; a link that is itself moved is moved as it is |
 | `within` of the music routes; review threads; a film unit's `control` | the folder or file, `403` or `409 outside` |
-| A stage's declared outputs, and a take put in place | inside the episode, links followed |
+| A stage's declared outputs, the candidate kept of them (it replaces one left there), a take put in place and the one it displaces | inside the episode, links followed |
+| `POST …/assets/select` | the manifest's folder, `409 outside` |
+| A render's journal line that waited to be written, then removed from `output/` | only in the unit's own folder |
 
 ### Left, and why
 
@@ -111,6 +116,8 @@ program.
 | The reference look of a cut being saved | it compares a file's bytes with the references', and says only whether it is one |
 | What `pva_register_take` and `pva_align_take` replace (a take's audio, its timing, the takes document) is not kept in the history | needs the step on an asset's generations; where they write is held here, and neither is offered to the operator |
 | A scene's sequence, refused after the scene is made | it is a name in the film's manifest and no path; a test holds that the scene made is said to be the person's |
+| What the other removals and renames take away: temporary files, locks, stagings, a release's folder, a location's job notes, a workflow's half-written outputs, a style moved aside | their names are the code's own, in a folder made or asked by the guard just before |
+| A media lock and its cache in a channel's folder (`sergio`'s command for a channel's repository) | fixed names in the folder the operator names on the command line |
 | Caches (`.cache/remotion`, previews) | the machine's own, made again |
 | `GET` of files, listings and an old revisions record | issue 293, the owner's decision |
 | Taking a file by its full path (`pva_ingest_footage`, `pva_save_reference_picture`) | what they are for |
