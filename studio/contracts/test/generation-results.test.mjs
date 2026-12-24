@@ -590,6 +590,20 @@ for (const [what, unit] of UNITS) {
     }
   });
 
+  test(`a choice is read again when what goes along with it moved: ${what}`, async (t) => {
+    const { history, run, text } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    const ALONG = "artifacts/along.json";
+    let asked = 0;
+    const chosen = await chooseResult(history, { asset: ASSET, run: first, makes: none, alongside: async () => {
+      asked += 1;
+      if (asked > 1) return { changes: [{ path: ALONG, put: { content: Buffer.from("followed") }, expected: revisionOf("new") }], said: "followed" };
+      await writeFiles(history, [{ path: ALONG, content: Buffer.from("new") }]);
+      return { changes: [{ path: ALONG, put: null, expected: null }], said: "none" };
+    } });
+    assert.deepEqual([chosen.outcome, chosen.said, asked, await text(ALONG), await text(PICTURE)], ["chosen", "followed", 2, "followed", "picture 1"]);
+  });
 
   test(`a step waits out the locks of a process that was killed, and is then made: ${what}`, async (t) => {
     const { root, dir, history, run, all } = await unitOf(t, unit);

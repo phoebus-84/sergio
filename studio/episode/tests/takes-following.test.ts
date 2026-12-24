@@ -90,7 +90,15 @@ describe("takesFollowing", () => {
     expect(await follow(RECORD)).toEqual({ takes: [], files: [], remove: [], left });
     expect((await follow(RECORD, { replaced: null }))!.left).toEqual([{ take: "cut", why: "it was registered from artifacts/narration/n1.wav, and nothing was there" }]);
     writeFileSync(join(root, "to.wav"), NEW);
-    expect(await takesAlongside({ dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: null, to: join(root, "to.wav") }, record: null })).toEqual({ changes: [], said: { takes: [], left: expect.stringMatching(/^cut: /) } });
+    expect(await takesAlongside({ dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: null, to: join(root, "to.wav") }, record: null })).toEqual({ changes: [{ path: TAKES, put: { as: sha256(readFileSync(join(root, TAKES))).slice(7, 23) } }], said: { takes: [], left: expect.stringMatching(/^cut: /) } });
+  });
+
+  it("has a choice count on the document as it was read when no take is of the line, so that one registered meanwhile is not left behind", async () => {
+    writeFileSync(join(root, "to.wav"), NEW);
+    const asked = { dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: null, to: join(root, "to.wav") }, record: null };
+    expect(await takesAlongside(asked)).toEqual({ changes: [{ path: TAKES, put: null, expected: null }], said: { takes: [], left: null } });
+    put([take("other", OTHER)]);
+    expect((await takesAlongside(asked))!.changes).toEqual([{ path: TAKES, put: { as: sha256(readFileSync(join(root, TAKES))).slice(7, 23) } }]);
   });
 
   it("says why when it cannot, and a choice goes on without the takes", async () => {

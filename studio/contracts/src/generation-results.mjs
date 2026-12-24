@@ -170,7 +170,9 @@ async function bytesAt(state, revision) {
  * take a narration is).
  */
 export async function chooseResult(history, asked) {
-  const chosen = await choose(history, asked);
+  let chosen = await choose(history, asked);
+  // What goes along with it moved since it was read, and the asset did not: it is read again.
+  for (let i = 0; i < 5 && chosen.along; i += 1) chosen = await choose(history, asked);
   if (chosen.outcome !== "stale") return chosen;
   // What moved may be the same choice, another caller's, read as it was being made: once that has ended, it is in place.
   const ended = await stepsEnded(history);
@@ -245,7 +247,7 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
   });
   // Another caller put it there between the reading and the locks: it is in place, with its record, and theirs is the step.
   if (changed.outcome === "same") return { outcome: "in-place" };
-  return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : told(dir, changed);
+  return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : { ...await told(dir, changed), ...(changed.outcome === "stale" && more?.changes.some((one) => one.path === changed.path) ? { along: true } : {}) };
 }
 
 /** The kinds of line a step that is undone may have beside its files: what they say is no state of the unit's. */

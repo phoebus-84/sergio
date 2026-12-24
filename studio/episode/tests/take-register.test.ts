@@ -64,6 +64,30 @@ describe("registerTake", () => {
     expect(readdirSync(at("assets/takes")).filter((name) => name.startsWith("again."))).toHaveLength(1);
   });
 
+  it("registers the sound its file has when it is written, when the line is spoken again meanwhile", async () => {
+    tone("artifacts/narration/n1.wav", 0.2, 300);
+    tone("next.wav", 0.4, 500);
+    const next = readFileSync(at("next.wav"));
+    let read = 0;
+    // Asked for once the file and the document were read, and before the locks: the line is spoken again then.
+    const by = { get signal() { read += 1; if (read === 1) writeFileSync(at("artifacts/narration/n1.wav"), next); return undefined; } };
+    const { take, audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN, by });
+    expect([take.registeredFrom, (take.audio as { hash: string }).hash, takes().takes[0].audio.hash]).toEqual(["artifacts/narration/n1.wav", sha256(next), sha256(next)]);
+    expect(readFileSync(at(audioPath))).toEqual(next);
+    expect(readdirSync(at("assets/takes"))).toHaveLength(1);
+  });
+
+  it("registers a take again from its own file, named as takes were before", async () => {
+    tone("assets/takes/t1.wav", 0.2);
+    await registerTake(root, { take: "t1", audio: "assets/takes/t1.wav", text: "a", voice: QWEN });
+    const doc = takes();
+    doc.takes[0].audio.path = "assets/takes/t1.wav";
+    writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    const again = await registerTake(root, { take: "t1", audio: "assets/takes/t1.wav", text: "a", voice: QWEN });
+    expect([existsSync(at(again.audioPath)), existsSync(at("assets/takes/t1.wav"))]).toEqual([true, false]);
+    expect((await registerTake(root, { take: "t1", audio: again.audioPath, text: "a", voice: QWEN })).audioPath).toBe(again.audioPath);
+  });
+
   it("appends a second take to the unit with its pause, and keeps a take's place when registered again", async () => {
     tone("artifacts/narration/titolo.wav", 2);
     tone("artifacts/narration/recita.wav", 3);

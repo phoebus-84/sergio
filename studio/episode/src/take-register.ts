@@ -100,12 +100,25 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   const ext = extname(source).toLowerCase();
   if (!AUDIO.has(ext)) throw new RegisterTakeError("bad-audio", `${options.audio} is not audio this studio takes (${[...AUDIO].join(", ")})`);
 
+  const takesDir = join(episodeDir, "assets", "takes");
+  if (existsSync(takesDir) && outside(root, realpathSync(takesDir))) throw new RegisterTakeError("bad-audio", "assets/takes leads out of this episode");
+  for (let i = 1; ; i += 1) {
+    try {
+      return await registerOver(episodeDir, options, source, ext);
+    } catch (error) {
+      // The line was spoken again, or another took a place in the document, since they were read: nothing was written, and both are read again.
+      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || i === REGISTER_TRIES) throw error;
+    }
+  }
+}
+
+/** Register a take from its file and over the document as they are now; refused (`stale`) when either is not that any more as it is written. */
+async function registerOver(episodeDir: string, options: RegisterTakeOptions, source: string, ext: string): Promise<RegisteredTake> {
   // Read once: the bytes hashed are the bytes measured and kept, whatever the speech tool does to its file meanwhile.
+  if (!existsSync(source)) throw new RegisterTakeError("bad-audio", `${options.audio} is not a file of this episode`);
   const bytes = readFileSync(source);
   const hash = sha256(bytes);
   const audioPath = takeAudioPathFor(options.take, hash, ext);
-  const takesDir = join(episodeDir, "assets", "takes");
-  if (existsSync(takesDir) && outside(root, realpathSync(takesDir))) throw new RegisterTakeError("bad-audio", "assets/takes leads out of this episode");
   const { durationSeconds } = await withStaging(episodeDir, async (staging) => {
     const copy = join(staging, `take${ext}`);
     writeFileSync(copy, bytes);
@@ -115,20 +128,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   });
   const audio = { path: audioPath, hash, durationSeconds: Math.round(durationSeconds * 1000) / 1000 };
 
-  const registeredFrom = relative(root, realpathSync(source)).split(sep).join("/");
-  for (let i = 1; ; i += 1) {
-    try {
-      return await registerOver(episodeDir, options, { bytes, audio, registeredFrom });
-    } catch (error) {
-      // Another took a place in it since it was read: nothing was written, and it is read again.
-      if (!(error instanceof OutputRefused) || error.refusal.outcome !== "stale" || i === REGISTER_TRIES) throw error;
-    }
-  }
-}
-
-/** Register a take over the document as it is now; refused (`stale`) when it is not that any more as it is written. */
-async function registerOver(episodeDir: string, options: RegisterTakeOptions, { bytes, audio, registeredFrom }: { bytes: Buffer; audio: { path: string; hash: string; durationSeconds: number }; registeredFrom: string }): Promise<RegisteredTake> {
-  const { hash, path: audioPath } = audio;
+  const registeredFrom = relative(realpathSync(episodeDir), realpathSync(source)).split(sep).join("/");
   const takesFile = join(episodeDir, TAKES_PATH);
   const read = existsSync(takesFile) ? readFileSync(takesFile) : null;
   const doc: any = read
@@ -183,10 +183,13 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     throw new RegisterTakeError("bad-take", `${TAKES_PATH} would not be valid: ${problems.map((p: { code: string; path: string; message: string }) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}`);
   }
   // The new file, the document that names it, and the old file gone when nothing names it any more: together, or not at all, each kept.
+  const removed = unnamed(doc, [previous?.audio?.path]);
   await changeOutputs(episodeDir, [
+    // The file it is registered from is still the one read; one of the take's own, or hidden, is no line.
+    ...(registeredFrom === audioPath || removed.includes(registeredFrom) || registeredFrom.split("/").some((name) => name.startsWith(".")) ? [] : [{ path: registeredFrom, put: { as: revisionOf(bytes) } }]),
     { path: audioPath, put: { content: bytes } },
     { path: TAKES_PATH, put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
-    ...unnamed(doc, [previous?.audio?.path]).map((old) => ({ path: old, put: null })),
+    ...removed.map((old) => ({ path: old, put: null })),
   ], options.by, "take");
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };
 }
@@ -346,19 +349,23 @@ export interface TakesChosen {
  * What else changes when another result of a line of narration is put in
  * place: the takes that were the one there become it, in the same step. When
  * they cannot, the line is chosen all the same, and `left` says why, naming no
- * place of the machine. Null for
- * any other asset, and when no take is of it.
+ * place of the machine. When none is of it, the step still counts on the
+ * document as it was read: a take registered meanwhile follows too. Null for
+ * any other asset.
  */
-export async function takesAlongside({ dir, asset, file, record }: { dir: string; asset: string; file: { path: string; now: string | null; to: string }; record: string | null }): Promise<{ changes: { path: string; put: { content: Buffer } | null; expected?: string }[]; said: TakesChosen } | null> {
+export async function takesAlongside({ dir, asset, file, record }: { dir: string; asset: string; file: { path: string; now: string | null; to: string }; record: string | null }): Promise<{ changes: { path: string; put: { content: Buffer } | { as: string } | null; expected?: string | null }[]; said: TakesChosen } | null> {
   if (!asset.startsWith("artifacts/narration/")) return null;
   try {
+    const at = join(dir, TAKES_PATH);
+    const guard = existsSync(at) ? { path: TAKES_PATH, put: { as: revisionOf(readFileSync(at)) } } : { path: TAKES_PATH, put: null, expected: null };
     const takes = await takesFollowing(dir, [{
       path: file.path, replaced: file.now === null ? null : readFileSync(file.now), audio: readFileSync(file.to), extension: extname(file.path),
       record: record === null ? null : JSON.parse(readFileSync(record, "utf-8")) as Record<string, any>,
     }]);
-    if (!takes) return null;
+    if (!takes) return { changes: [guard], said: { takes: [], left: null } };
     return {
       changes: [
+        ...(takes.files.length > 0 ? [] : [guard]),
         ...takes.files.map(({ path, content, expected }) => ({ path, put: { content }, ...(expected ? { expected } : {}) })),
         ...takes.remove.map((path) => ({ path, put: null })),
       ],

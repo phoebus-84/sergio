@@ -82,7 +82,7 @@ export declare function keepOutputs(dir: string, files: readonly { path: string;
 /** Put files kept so in place, together or not at all. Throws OutputRefused. */
 export declare function putKept(dir: string, kept: readonly KeptOutput[], by?: ChangeBy): Promise<void>;
 /** Change files of the unit at `dir` together or not at all, as a step of the kind `what` (`changeTogether`, file-history.d.mts). Throws OutputRefused, with nothing changed. */
-export declare function changeOutputs(dir: string, changes: readonly { path: string; put: { id: string } | { content: Uint8Array } | null; expected?: string | null }[], by: ChangeBy | undefined, what: "result" | "take"): Promise<void>;
+export declare function changeOutputs(dir: string, changes: readonly { path: string; put: { id: string } | { content: Uint8Array } | { as: string } | null; expected?: string | null }[], by: ChangeBy | undefined, what: "result" | "take"): Promise<void>;
 
 /** Keep files that cannot be put in the unit at `dir` (recovered.mjs); what became of each, in their order. */
 export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<Rescued[]>;
