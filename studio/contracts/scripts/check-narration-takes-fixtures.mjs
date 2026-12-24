@@ -9,7 +9,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import { validateNarrationTakes } from "../src/narration-takes.mjs";
+import { isTakeRefusal, validateNarrationTakes } from "../src/narration-takes.mjs";
 import { applyPatch } from "./lib/json-patch.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +39,15 @@ for (const file of invalid) {
     console.error(`FAIL invalid ${file}: expected [${fixture.expect}], got [${found.join(", ")}]`);
   } else {
     console.log(`PASS invalid ${file} rejected with ${fixture.expect}`);
+  }
+}
+
+const refusals = readJson(resolve(dir, "refusals.json"));
+for (const [kind, holds] of [["valid", true], ["invalid", false]]) {
+  for (const doc of refusals[kind]) {
+    if (isTakeRefusal(doc) === holds) continue;
+    failures += 1;
+    console.error(`FAIL ${kind} refusal ${JSON.stringify(doc)}`);
   }
 }
 

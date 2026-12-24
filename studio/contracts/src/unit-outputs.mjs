@@ -21,7 +21,7 @@ import { statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
-import { deleteFile, overlapOf, revisionOf, writeFiles } from "./file-history.mjs";
+import { changeTogether, deleteFile, keepContents, overlapOf, revisionOf, writeFiles } from "./file-history.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { STAGING_DIR } from "./engine-records.mjs";
 import { entryLockIn, placeIn, recordTouched } from "./file-place.mjs";
@@ -79,6 +79,7 @@ const WORDS = {
   record: ({ hit }) => `it is a record only the engine writes (${hit.record})`,
   outside: () => "it leads out of its unit through a symbolic link",
   "not-a-file": () => "no file can be there: a folder has its name, or a file has the name of one of its folders",
+  unfinished: ({ step, waiting }) => (waiting ? `${waiting} steps that were stopped wait to be finished in its unit, which keeps no more: finish the oldest, ${step}, first` : `the step ${step} was stopped before it was made whole, and is over it: finish it first`),
   busy: () => "another process is changing it and it did not come free: try again",
   stale: ({ stale }) => stale.message,
   "too-large": ({ size, limit }) => `it is ${size} bytes, over the ${limit} it may be`,
@@ -214,6 +215,39 @@ export async function placeOutputs(dir, files, by, { remove: asked = [], rescue 
     else if (taken.outcome !== "missing") return stop(taken, { removing: true });
   }
   return result.files;
+}
+
+/**
+ * Keep files of the unit at `dir`, one of several results of a run, among the
+ * kept versions of the files they are, and put none in place (ADR-0106).
+ * Answers the id each is kept under. What cannot be kept so is kept in
+ * `.cache/recovered/`, and the error says where, as of what cannot be placed.
+ */
+export async function keepOutputs(dir, files, by) {
+  const history = historyFor(dir, by);
+  const inUnit = files.map(({ path: at, content }) => ({ path: path.relative(history.levelDir, path.resolve(history.levelDir, at)).split(path.sep).join("/"), content: Buffer.from(content) }));
+  const stop = async (refusal, cause) => { throw new OutputRefused(refusal, { cause, rescued: await keepAside(history, inUnit) }); };
+  let kept;
+  try {
+    kept = await keepContents(history, inUnit);
+  } catch (cause) {
+    return stop({ outcome: "failed", path: inUnit[0]?.path ?? "" }, cause);
+  }
+  return kept.outcome === "kept" ? kept.files : stop(kept);
+}
+
+/** Put files kept so (`keepOutputs`) in place, together or not at all, as the step they were made in. */
+export const putKept = (dir, kept, by) => changeOutputs(dir, kept.map(({ path: at, id }) => ({ path: at, put: { id } })), by, "result");
+
+/** Change files of the unit at `dir` together or not at all (`changeTogether`), as a step of the kind `what`. Throws OutputRefused, with nothing changed. */
+export async function changeOutputs(dir, changes, by, what) {
+  let put;
+  try {
+    put = await changeTogether(historyFor(dir, by), changes, { what });
+  } catch (cause) {
+    throw new OutputRefused({ outcome: "failed", path: changes[0]?.path ?? "" }, { cause });
+  }
+  if (put.outcome !== "changed" && put.outcome !== "same") throw new OutputRefused(put);
 }
 
 /** Keep files that cannot be put in their unit (recovered.mjs); what became of each. */

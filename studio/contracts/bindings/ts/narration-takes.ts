@@ -49,9 +49,18 @@ export interface Take {
   role?: string;
   language?: string;
   voice: Voice;
+  /** The file it was registered from, by its path in the unit: the line of narration it is, and follows when that is spoken again or another of its results is chosen (ADR-0106). Absent when nothing says it. */
+  registeredFrom?: string;
   /** The take's WordTiming file. */
   timing?: FileRef;
   source?: TakeSource;
+}
+
+export interface TakeRefusal {
+  /** `bad-audio`: the file is not audio of the episode that can be read, or a take's cannot be written there; `bad-take`: the take, or the document with it, would not be valid; `line-changed`: the file was given another sound, or taken away, while the take was being registered, as when its line is spoken again. The text given was for the sound it named, so nothing is registered. */
+  code: "bad-audio" | "bad-take" | "line-changed";
+  /** Whether the same may pass asked again: true for `line-changed` alone, once the text is known to be the new sound's. */
+  retryable: boolean;
 }
 
 export interface Hold {

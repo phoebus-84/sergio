@@ -35,7 +35,8 @@ import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { oweFiles } from "./paid-work.js";
 import { VOICE_MODELS, VOICE_PACKAGE } from "./voice-package.js";
 import { writePlace } from "./trust-guards.js";
-import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
+import { putNarration, type SpokenLine } from "./narration-put.js";
+import { jsonText, withStaging } from "./unit-writes.js";
 
 export const QWEN_RENTED_PROVIDER = "qwen";
 /** The job type of the executor estimates this is measured as: one second of speech. */
@@ -217,6 +218,8 @@ export interface QwenTake {
 }
 
 export interface QwenBatchResult {
+  /** What became of the takes that were the lines before, in words; empty when none was. */
+  followed: string;
   takes: QwenTake[];
   rented: Omit<RentedOutcome<unknown>, "result">;
   estimate: RentedEstimate;
@@ -321,7 +324,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
         if (there.length > 0) throw new Error(`artifacts/narration got ${there.join(", ")} while the machine was speaking: nothing was overwritten`);
       }
       const takes: QwenTake[] = [];
-      const outputs: Output[] = [];
+      const spoken: SpokenLine[] = [];
       const only = o.replace ? {} : { expected: null };
       for (const c of checked) {
         const file = results.files.find((f) => f.name === c.line.sceneId)!;
@@ -347,16 +350,16 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
           createdAt: new Date().toISOString(),
         };
         const receiptPath = join(narrationDir, `${c.line.sceneId}.synthesis.json`);
-        outputs.push({ path: audioPath, temporary: parts.get(c.line.sceneId)!, ...only }, { path: receiptPath, content: jsonText(receipt), ...only });
+        spoken.push({ audioPath, files: [{ path: audioPath, temporary: parts.get(c.line.sceneId)!, ...only }, { path: receiptPath, content: jsonText(receipt), ...only }], record: receipt });
         takes.push({ sceneId: c.line.sceneId, audioPath, receiptPath, durationSeconds: file.seconds, receipt });
       }
       // All the lines, or none: one step in the history (ADR-0088).
-      await putInUnit(o.libraryRoot, o.dir, outputs);
+      const followed = await putNarration(o.libraryRoot, o.dir, spoken);
       for (const take of takes) log(`${take.sceneId}: ${take.durationSeconds.toFixed(1)} s → artifacts/narration/${take.sceneId}.wav`);
-      return { takes, gpu: results.gpu ?? null };
+      return { takes, followed, gpu: results.gpu ?? null };
     });
   });
   const { result, ...rented } = outcome;
   // the estimate the run was held to (made again by the door; the same as the one logged unless a run was measured in between)
-  return { takes: result.takes, gpu: result.gpu, rented, estimate: rented.estimate };
+  return { takes: result.takes, followed: result.followed, gpu: result.gpu, rented, estimate: rented.estimate };
 }

@@ -28,6 +28,9 @@ export type JournalEventType =
   | "unit-created"
   | "tool-run"
   | "tool-run-started"
+  | "result-chosen"
+  | "step-undone"
+  | "step-dropped"
   | "turn-unrecorded"
   | "pairing-made";
 

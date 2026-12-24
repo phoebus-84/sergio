@@ -41,7 +41,11 @@ paths:
   when the run starts, the run is listed among the asset's generations, and two
   runs for different assets may work at once. Any other making tool goes in
   `OTHER_MAKING_TOOLS` of `mcp/made-assets.mjs`. The `tool-run` line is written
-  for it, whoever calls: never by the tool.
+  for it, whoever calls: never by the tool. One that can make several results
+  of an asset in a run says `several` there (its parameter, and the most), keeps
+  each with `keepInUnit` and puts the first in place with `putKept` (ADR-0106).
+- A line of narration is put in its unit by `putNarration`
+  (`src/narration-put.ts`): the takes that were the line before follow it.
 - A tool holds no lock on a file while a provider, a program or anything slow
   works. Two runs that must not make the same thing at once: `withNameHeld`
   (the second is refused) or `inTurn` (it waits a while), never Pi's

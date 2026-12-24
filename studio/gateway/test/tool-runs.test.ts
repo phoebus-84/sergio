@@ -145,7 +145,7 @@ describe("the list", () => {
         "pva_generate_image", "pva_generate_images", "pva_render_cut", "pva_synthesize_nonverbal_audio", "pva_location_mesh", "pva_edit_audio", "pva_voices",
       ]);
       expect(body.tools[2]).toEqual({
-        name: "pva_render_cut", label: "Fake render", description: "Waits.", kind: "video", readOnly: false, units: ["film"],
+        name: "pva_render_cut", label: "Fake render", description: "Waits.", kind: "video", readOnly: false, units: ["film"], several: null,
         parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" }, breaks: { type: "boolean" }, says: { type: "boolean" } } },
       });
       expect(body.tools.at(-1)).toMatchObject({ kind: "read", readOnly: true });
@@ -211,7 +211,7 @@ describe("what is refused, and starts nothing", () => {
   });
 
   it("a tool that is registered and not on the list, one that is on the list and not registered, one there is not", async () => {
-    for (const tool of ["pva_claim_stage", "pva_register_take", "pva_render_terminal", "pva_music_render", "pva_nothing"]) {
+    for (const tool of ["pva_claim_stage", "pva_release_model", "pva_render_terminal", "pva_music_render", "pva_nothing"]) {
       expect(await run(EPISODE, tool)).toMatchObject({ status: 404, body: { error: "TOOL_NOT_RUNNABLE" } });
     }
     nothingStarted();

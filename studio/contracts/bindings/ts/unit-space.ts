@@ -112,8 +112,8 @@ export interface SpaceFreeRequest {
 }
 
 export interface Spared {
-  /** `last`: among the last of its file; `recent`: not replaced long enough ago; `history`: of a record whose history another guarantee reads, a reference picture's or a research source's, none of which ever goes; `held`: the bytes the file holds now; `approval`: a stage's review stands on it; `take`: a take does; `release`: a character's release does; `record`: another record of the channel or the film names it by its hash. The first that holds, in this order, is the one said. */
-  why: "last" | "recent" | "history" | "held" | "approval" | "take" | "release" | "record";
+  /** `last`: among the last of its file; `recent`: not replaced long enough ago; `history`: of a record whose history another guarantee reads, a reference picture's or a research source's, none of which ever goes; `step`: a step of several files that a process was stopped in names it, to be finished or undone (ADR-0106); `held`: the bytes the file holds now; `approval`: a stage's review stands on it; `take`: a take does; `release`: a character's release does; `record`: another record of the channel or the film names it by its hash. The first that holds, in this order, is the one said. */
+  why: "last" | "recent" | "history" | "step" | "held" | "approval" | "take" | "release" | "record";
   count: number;
   bytes: number;
 }

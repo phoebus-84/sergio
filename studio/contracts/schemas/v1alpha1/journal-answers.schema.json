@@ -45,7 +45,7 @@
     "UnitJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "events", "undo", "noLongerKept", "earlier", "malformed"],
+      "required": ["unit", "events", "undo", "noLongerKept", "earlier", "malformed", "unfinished"],
       "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
@@ -54,6 +54,7 @@
         "noLongerKept": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }] }, "description": "For each of `events`, in its place: the earlier content its undo would have put back, when that is no longer kept (ADR-0094), and `undo` is then null; null for every other." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
+        "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnfinishedStep" }, "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none." },
         "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say." }
       }
     },
@@ -67,6 +68,51 @@
         "droppedAt": { "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When a person freed its space (a `space-freed` line says the run); null when nothing says when it went: it was removed by hand." }
       }
     },
+    "UnfinishedStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "what", "by", "at", "files", "message", "finish", "drop"],
+      "description": "A step that changes several files together, and that a process was stopped in (ADR-0106): some of its files may be made and others not. It wrote down what it was to do before it began, and is finished from that.",
+      "properties": {
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record." },
+        "what": { "enum": ["choice", "undo", "result", "take", "unreadable"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `take`: a take being registered; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name." },
+        "by": { "oneOf": [{ "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin" }, { "type": "null" }], "description": "Who asked for it; null when it is `unreadable`." },
+        "at": { "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When it began to change files; null when it is `unreadable`." },
+        "files": {
+          "type": "array",
+          "description": "Each file of the step; none when it is `unreadable`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "state"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "state": { "enum": ["done", "owed", "lost", "changed"], "description": "`done`: it is as the step was to leave it; `owed`: it is as it was before the step; `lost`: as `owed`, and what it was to hold is no longer kept, or is damaged; `changed`: it is neither, something else changed it since." }
+            }
+          }
+        },
+        "message": { "type": "string", "minLength": 1, "description": "What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since or cannot be made any more, and that the step is dropped when a person says so (`drop`), or by the next result chosen, or step undone, over one of its files." },
+        "finish": {
+          "oneOf": [{ "$ref": "#/$defs/StepRequest" }, { "type": "null" }],
+          "description": "What a person's client asks to finish it, whole. Null when it can be finished no more: a file of it is `lost` or `changed`, or it is `unreadable`."
+        },
+        "drop": {
+          "oneOf": [{ "$ref": "#/$defs/StepRequest" }, { "type": "null" }],
+          "description": "What a person's client asks to drop it, changing no file, when it can be finished no more; null while it can."
+        }
+      }
+    },
+    "StepRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path", "body"],
+      "description": "A request on a step left undone, as a client sends it.",
+      "properties": {
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/api/" },
+        "body": { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "type": "string", "minLength": 1 } } }
+      }
+    },
     "StepElsewhere": {
       "type": "object",
       "additionalProperties": false,
@@ -76,6 +122,15 @@
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
         "events": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "How many; null when that journal cannot be read, and may hold some." }
+      }
+    },
+    "UnitUnfinished": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "steps"],
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/UnfinishedStep" } }
       }
     },
     "UnitLines": {
@@ -168,14 +223,15 @@
     "FilmJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["film", "entries", "earlier", "unread", "malformed"],
+      "required": ["film", "entries", "earlier", "unread", "malformed", "unfinished"],
       "description": "GET /api/films/:film/journal: the journals of the film, its scenes and its shots as one list, newest first by event id. A film that is not in the library is answered 404 UNIT_NOT_FOUND.",
       "properties": {
         "film": { "type": "string", "minLength": 1 },
         "entries": { "type": "array", "items": { "$ref": "#/$defs/FilmJournalEntry" } },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest entry when there are older ones, as `<id>@<unit>#<offset>`: ask `before` with it. Null when the page holds the oldest." },
         "unread": { "type": "array", "items": { "$ref": "#/$defs/UnreadJournal" }, "description": "The units whose journal could not be read, and why: their events are in no page." },
-        "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." }
+        "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." },
+        "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnitUnfinished" }, "description": "The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none." }
       }
     },
     "JournalErrorCode": {

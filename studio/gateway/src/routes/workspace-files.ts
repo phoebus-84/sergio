@@ -27,6 +27,7 @@ import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/
 import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
+import { parseRange } from "../lib/range.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
@@ -275,6 +276,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
   locks: "in the folder of the locks its writers hold",
+  steps: "the note of a step of several files that is being made, or was stopped (ADR-0106)",
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
   pairings: "among the library's proven pairings, which a person's approval alone makes",
@@ -690,7 +692,7 @@ export function registerWorkspaceFileRoutes(
   // ── Revisions ─────────────────────────────────────────────────────────
   app.get(`${prefix}/revisions`, {
     schema: {
-      description: `List stored versions of a file at the ${level} level; contentAvailable says whether each is still kept. With id, its bytes, or 410 REVISION_NOT_KEPT when it is no longer.`,
+      description: `List stored versions of a file at the ${level} level; contentAvailable says whether each is still kept. With id, its bytes, or the range of them asked, or 410 REVISION_NOT_KEPT when it is no longer.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
@@ -726,10 +728,19 @@ export function registerWorkspaceFileRoutes(
       }
       const type = contentTypeFor(query.path)
         ?? (isTextFile(query.path) ? "text/plain; charset=utf-8" : "application/octet-stream");
-      return reply
-        .header("content-type", type)
-        .header("content-length", String(stored.size))
-        .send(bytes.createReadStream());
+      // A clip among the kept is played from the middle as one in place is.
+      const range = parseRange(request.headers.range, stored.size);
+      if (range === "unsatisfiable") {
+        await bytes.close();
+        reply.header("content-range", `bytes */${stored.size}`);
+        return refuse(reply, 416, ErrorCode.RANGE_NOT_SATISFIABLE, `This version of ${query.path} is ${stored.size} bytes: the range asked starts past its end.`, { size: stored.size });
+      }
+      reply.header("content-type", type).header("accept-ranges", "bytes");
+      if (!range) return reply.header("content-length", String(stored.size)).send(bytes.createReadStream());
+      return reply.status(206)
+        .header("content-range", `bytes ${range.start}-${range.end}/${stored.size}`)
+        .header("content-length", String(range.end - range.start + 1))
+        .send(bytes.createReadStream({ start: range.start, end: range.end }));
     }
 
     const answer: RevisionList = { path: query.path, revisions: await listRevisions(store) };

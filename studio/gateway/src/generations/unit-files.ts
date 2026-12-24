@@ -8,10 +8,10 @@
 // ---------------------------------------------------------------------------
 
 import { readFile, readdir, stat } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 import type { KeptState } from "@studio/contracts/bindings/ts/generations.ts";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
-import { placeIn } from "@studio/contracts/src/file-place.mjs";
+import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { keptIdsOf, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import { MAX_LINE_TEXT, assetOfFile } from "@studio/contracts/src/generation-assets.mjs";
 
@@ -30,6 +30,12 @@ export const said = (text: string): SaidText => {
 const hidden = (key: string): boolean => key.split("/").some((name) => name.startsWith("."));
 const NOTHING: SaidText = { text: null, bytes: null, leftOut: false };
 
+/** Where the library's mount serves a file (routes/library.ts); null for one that is not the library's. */
+export function libraryAddress(realRoot: string, file: string): string | null {
+  const below = relative(realRoot, file);
+  return below === "" || below.startsWith("..") ? null : `/library/${below.split(sep).map(encodeURIComponent).join("/")}`;
+}
+
 /** What there is at a path of the unit, and what is kept of it. */
 interface Found {
   /** The revision of the file there; null when none is. */
@@ -43,8 +49,9 @@ interface Found {
 export class UnitFiles {
   private readonly places = new Map<string, Promise<Found | null>>();
   private readonly folders = new Map<string, Promise<string[]>>();
+  private realRoot: Promise<string> | undefined;
 
-  constructor(private readonly root: string, private readonly dir: string, private readonly hashOf: (file: string) => Promise<string>) {}
+  constructor(private readonly root: string, private readonly dir: string, private readonly hashOf: (file: string) => Promise<string>, /** Whether a step can be made in the unit: its journal does not lead out of it. */ readonly canChange = true) {}
 
   /** Where a path of the unit really is; null when that is out of it, or is not shown. */
   private async place(path: string) {
@@ -76,7 +83,8 @@ export class UnitFiles {
     const now = await this.at(path);
     const inPlace = revision !== null && now?.revision === revision;
     const keptId = inPlace || revision === null ? null : now?.ids.get(revision) ?? null;
-    return { path, revision, keptId, available: inPlace || keptId !== null, inPlace };
+    const file = inPlace ? now!.real : keptId === null ? null : (await revisionFile(now!.store, keptId).catch(() => null))?.file ?? null;
+    return { path, revision, keptId, available: inPlace || keptId !== null, inPlace, address: file === null ? null : libraryAddress(await (this.realRoot ??= realPathOf(this.root)), file) };
   }
 
   async revision(path: string): Promise<string | null> {

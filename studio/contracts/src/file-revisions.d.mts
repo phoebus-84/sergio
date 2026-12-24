@@ -19,10 +19,12 @@ export type FileStore = readonly StorePlace[];
  * a file being created for the first time.
  */
 export declare function recordRevision(places: FileStore, absPath: string, reason?: RevisionMeta["reason"]): Promise<RevisionMeta | null>;
-/** Keep a content already copied and hashed at `copy`, as recordRevision keeps a file's. */
-export declare function recordCopy(places: FileStore, copy: string, kept: { mtimeMs: number; size: number; revision: string }, reason?: RevisionMeta["reason"]): Promise<RevisionMeta>;
+/** Keep a content already hashed, at `copy` or its bytes, as recordRevision keeps a file's. */
+export declare function recordCopy(places: FileStore, copy: string | Uint8Array, kept: { mtimeMs: number; size: number; revision: string }, reason?: RevisionMeta["reason"]): Promise<RevisionMeta>;
 /** Remove the copies that changes of a file left half made in its store when they were stopped, under its lock; `gone` is asked before the first is. */
 export declare function removeHalfKept(places: FileStore, gone: () => Promise<void>): Promise<void>;
+/** Whether a name is a snapshot's id: what its bytes are called in a store. */
+export declare function isRevisionId(name: string): boolean;
 /** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. One whose bytes are no longer kept is listed too: `contentAvailable: false`, and `droppedAt` when a person freed its space (ADR-0094). */
 export declare function listRevisions(places: FileStore): Promise<RevisionMeta[]>;
 /**

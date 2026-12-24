@@ -19,6 +19,9 @@ export declare function promptPathOf(asset: string): string;
 /** The asset a path under `prompts/` is the prompt of; null when it is none. */
 export declare function assetOfPrompt(path: string): string | null;
 
+/** The name held while a run works (`withNameHeld`). */
+export declare function runName(id: string): string;
+
 /** The asset a record is of, when a path is a generation's record; null when it is none. */
 export declare function assetOfRecord(path: string): string | null;
 

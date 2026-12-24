@@ -15,6 +15,7 @@ import type { Integration } from "@av/integration";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
+import { registerChooseTools } from "../src/choose-tools.js";
 import { libraryRootNow, noteToolNames, registerIntegrations } from "../src/integration-host.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
@@ -358,6 +359,7 @@ export default function (api: ExtensionAPI): void {
   // --- Register capability tools ----------------------------------------
 
   registerCapabilityTools(studio);
+  registerChooseTools(studio);
   registerFlux3MaxTools(studio);
   registerAvatarTools(studio);
   registerBlenderTools(studio);

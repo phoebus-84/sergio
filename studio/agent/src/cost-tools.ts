@@ -109,7 +109,8 @@ const unlessRented = (...jobs: string[]): Pricer => (p, root) => {
 
 /** Tools with a price, or with one for some of what they can be asked. */
 export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
-  pva_generate_image: (p: WorkspaceParams & PictureAsk, root) => costOf([checkPicture(root, p, p).plan.call]),
+  // Each of several results is a call of its own (ADR-0106).
+  pva_generate_image: ({ count = 1, ...p }: WorkspaceParams & PictureAsk & { count?: number }, root) => costOf(Array<PricedCall>(count).fill(checkPicture(root, p, p).plan.call)),
   // As the tool draws a batch: a repeated sceneId refuses it whole, and one picture refused leaves the others.
   pva_generate_images: ({ images, ...unit }: WorkspaceParams & { images?: PictureAsk[] }, root) => {
     if (!images?.length) return notKnown("each picture has its own price: say images");
@@ -210,7 +211,7 @@ export const UNKNOWN_COST_TOOLS: Readonly<Record<string, string>> = {
 /** Tools no call of which is paid. */
 export const FREE_TOOLS: readonly string[] = `
   pva_add_research_source pva_analyze_audio pva_apply_style pva_assemble_cut pva_blender_create_scene pva_blender_probe pva_budget_status pva_build_timeline
-  pva_capability_status pva_cast pva_channels pva_characters pva_check_cut pva_check_episode pva_check_provenance pva_check_staleness
+  pva_capability_status pva_cast pva_channels pva_characters pva_check_cut pva_check_episode pva_check_provenance pva_check_staleness pva_choose_generation
   pva_citations pva_claim_stage pva_clean_voice pva_comfyui_workflows pva_compare_versions pva_complete_stage pva_compose_multitrack_video pva_config
   pva_create_channel pva_create_character pva_create_episode pva_create_film pva_create_scene pva_create_series pva_create_shot
   pva_create_source pva_cut_effects pva_cut_frame pva_derive_media pva_diagnostics pva_edit_audio pva_edit_cut pva_episode_detail

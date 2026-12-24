@@ -486,7 +486,8 @@
         "entries",
         "earlier",
         "unread",
-        "malformed"
+        "malformed",
+        "unfinished"
       ],
       "description": "GET /api/channels/{channel}/series/{series}/journal: the journals of the series' episodes as one list, newest first by event id (ADR-0098).",
       "properties": {
@@ -528,6 +529,13 @@
             "$ref": "journal-answers.schema.json#/$defs/UnitLines"
           },
           "description": "The episodes whose journal holds lines that are not an event this version reads, and how many."
+        },
+        "unfinished": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnitUnfinished"
+          },
+          "description": "The episodes with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'."
         }
       }
     },

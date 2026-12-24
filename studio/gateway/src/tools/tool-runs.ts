@@ -15,10 +15,11 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyBaseLogger } from "fastify";
-import { assetsAsked, noted, waitsForApproval } from "@studio/agent/mcp/made-assets.mjs";
+import { assetsAsked, noted, runName, waitsForApproval } from "@studio/agent/mcp/made-assets.mjs";
 import { keepTexts } from "@studio/agent/mcp/run-texts.mjs";
 import { MAX_SIZE, asJson, boundedAnswer, boundedUpdate, partsOf, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
+import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import type { LostFile, RunAsset, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
@@ -164,9 +165,28 @@ export class ToolRuns {
     const held: Held = { ref, run, assets, sent: { params: sent }, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
     this.runs.set(run.id, held);
     this.say("tool-run.started", run, { kind: run.kind, readOnly: run.readOnly, origin, startedAt: run.startedAt });
-    const begun = this.keepSent(held).then(() => (asked.length > 0 ? this.sayStarted(held) : false));
-    held.ended = begun.then((said) => this.perform(tools, held, params, said));
-    return { run, begun: begun.then(() => undefined), ended: held.ended };
+    let begin!: () => void;
+    const begun = new Promise<void>((resolve) => { begin = resolve; });
+    const work = async () => {
+      await this.keepSent(held);
+      const said = asked.length > 0 ? await this.sayStarted(held) : false;
+      begin();
+      await this.perform(tools, held, params, said);
+    };
+    // One that generates holds its name, as the agent's do (ADR-0105): whoever would put another result in place, in any process, sees it at work.
+    held.ended = (asked.length > 0 ? this.whileHeld(run.id, work) : work()).finally(begin);
+    return { run, begun, ended: held.ended };
+  }
+
+  /** Do the run's work with its name held; when the name cannot be, the work is done all the same. */
+  private async whileHeld(id: string, work: () => Promise<void>): Promise<void> {
+    let entered = false;
+    try {
+      await withNameHeld(this.options.root, runName(id), () => { entered = true; return work(); }, () => new Error("held"));
+    } catch (error) {
+      if (entered) throw error;
+      await work();
+    }
   }
 
   /** Ask a run to stop: its tool is told by its signal, and ends when it does. */

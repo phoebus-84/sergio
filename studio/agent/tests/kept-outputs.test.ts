@@ -176,6 +176,10 @@ const CASES: Record<string, Case> = {
   pva_comfyui_run: { on: EVERY, params: { workflow: "z-image-turbo", name: "s1", inputs: { prompt: "a lighthouse" } }, again: null },
 
   pva_synthesize_speech: { on: EVERY, params: { sceneId: "s1", text: "Il lampo.", voice: "ryan" }, again: {} },
+  pva_register_take: {
+    on: EVERY, seed: bring("line.wav", "artifacts/narration/n1.wav"), params: { take: "title", audio: "artifacts/narration/n1.wav", text: "A line.", provider: "a-voice", unit: "recital" },
+    again: { seed: bring("music.wav", "artifacts/narration/n1.wav") },
+  },
   pva_clean_voice: { on: EVERY, seed: bring("line.wav", "assets/raw.wav"), params: { inputPath: "assets/raw.wav", outputPath: "assets/sounds/clean.wav" }, again: null },
   pva_synthesize_sound: { on: EVERY, params: { soundId: "surf", kind: "sea", durationSeconds: 0.5 }, again: { params: { soundId: "surf", kind: "sea", durationSeconds: 0.7 } } },
   pva_synthesize_nonverbal_audio: { on: EVERY, params: { cueId: "hm", emotion: "idea", durationSeconds: 0.2 }, again: { params: { cueId: "hm", emotion: "idea", durationSeconds: 0.4 } } },

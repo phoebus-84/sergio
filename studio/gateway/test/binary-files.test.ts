@@ -4,7 +4,7 @@ import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { parseRange } from "../src/routes/editor.js";
+import { parseRange } from "../src/lib/range.js";
 
 const TMP = resolve(".test-tmp/binary-files");
 

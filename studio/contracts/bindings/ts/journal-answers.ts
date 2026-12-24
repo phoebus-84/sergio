@@ -5,7 +5,7 @@
  */
 
 import type { UnitKey, UnitLevel } from "./agent-session.js";
-import type { JournalEvent } from "./journal-event.js";
+import type { Origin, JournalEvent } from "./journal-event.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type EventId = string;
@@ -44,6 +44,8 @@ export interface UnitJournal {
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
   malformed: number;
+  /** The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none. */
+  unfinished: UnfinishedStep[];
   /** With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say. */
   elsewhere?: StepElsewhere[];
 }
@@ -55,11 +57,47 @@ export interface NoLongerKept {
   droppedAt: string | null;
 }
 
+export interface UnfinishedStep {
+  /** The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record. */
+  step: string;
+  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `take`: a take being registered; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name. */
+  what: "choice" | "undo" | "result" | "take" | "unreadable";
+  /** Who asked for it; null when it is `unreadable`. */
+  by: Origin | null;
+  /** When it began to change files; null when it is `unreadable`. */
+  at: string | null;
+  /** Each file of the step; none when it is `unreadable`. */
+  files: ({
+    path: string;
+    /** `done`: it is as the step was to leave it; `owed`: it is as it was before the step; `lost`: as `owed`, and what it was to hold is no longer kept, or is damaged; `changed`: it is neither, something else changed it since. */
+    state: "done" | "owed" | "lost" | "changed";
+  })[];
+  /** What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since or cannot be made any more, and that the step is dropped when a person says so (`drop`), or by the next result chosen, or step undone, over one of its files. */
+  message: string;
+  /** What a person's client asks to finish it, whole. Null when it can be finished no more: a file of it is `lost` or `changed`, or it is `unreadable`. */
+  finish: StepRequest | null;
+  /** What a person's client asks to drop it, changing no file, when it can be finished no more; null while it can. */
+  drop: StepRequest | null;
+}
+
+export interface StepRequest {
+  method: "POST";
+  path: string;
+  body: {
+    step: string;
+  };
+}
+
 export interface StepElsewhere {
   unit: UnitKey;
   level: UnitLevel;
   /** How many; null when that journal cannot be read, and may hold some. */
   events: number | null;
+}
+
+export interface UnitUnfinished {
+  unit: UnitKey;
+  steps: UnfinishedStep[];
 }
 
 export interface UnitLines {
@@ -122,6 +160,8 @@ export interface FilmJournal {
   unread: UnreadJournal[];
   /** The units whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none. */
+  unfinished: UnitUnfinished[];
 }
 
 export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE";

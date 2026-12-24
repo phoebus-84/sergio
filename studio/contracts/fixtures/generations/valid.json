@@ -60,7 +60,8 @@
               "available": false
             }
           ],
-          "waitsFor": "cost-approval"
+          "waitsFor": "cost-approval",
+          "notMade": []
         },
         {
           "run": "run_01K0000000000000000000000B",
@@ -106,7 +107,8 @@
           "settled": null,
           "spendOf": "asset",
           "results": [],
-          "paramsLeftOut": []
+          "paramsLeftOut": [],
+          "notMade": []
         },
         {
           "run": "run_01K0000000000000000000000A",
@@ -161,16 +163,30 @@
               "keptId": null,
               "available": true,
               "inPlace": true,
+              "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.jpg",
               "record": {
                 "path": "assets/images/s1.provenance.json",
                 "revision": "fedcba9876543210",
                 "keptId": null,
                 "available": true,
-                "inPlace": true
-              }
+                "inPlace": true,
+                "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.provenance.json"
+              },
+              "result": 1,
+              "seed": 7,
+              "reserved": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "settled": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "choosable": false
             }
           ],
-          "paramsLeftOut": []
+          "paramsLeftOut": [],
+          "notMade": []
         },
         {
           "run": "step_00000000-0000-4000-8000-000000000001",
@@ -206,10 +222,135 @@
               "keptId": "2026-01-01T00-00-00-000Z__fedcba9876543210",
               "available": true,
               "inPlace": false,
-              "record": null
+              "address": "/library/kitchen/series/basics/episodes/one/.revisions/assets/images/s1.jpg/2026-01-01T00-00-00-000Z__fedcba9876543210",
+              "record": null,
+              "result": 1,
+              "seed": null,
+              "reserved": null,
+              "settled": null,
+              "choosable": true
             }
           ],
-          "paramsLeftOut": []
+          "paramsLeftOut": [],
+          "notMade": []
+        },
+        {
+          "run": "run_01K6000000000000000000000B",
+          "asset": "assets/images/s1",
+          "kind": "image",
+          "tool": "pva_generate_image",
+          "by": "human",
+          "at": "2026-01-02T03:04:05.000Z",
+          "endedAt": "2026-01-02T03:04:15.000Z",
+          "state": "completed",
+          "error": null,
+          "prompt": {
+            "text": "a lamp in the fog",
+            "path": "prompts/assets/images/s1.txt",
+            "revision": "0123456789abcdef",
+            "textRevision": "0123456789abcdef",
+            "textLeftOut": false,
+            "textBytes": 17,
+            "keptId": null,
+            "available": true
+          },
+          "params": {
+            "sceneId": "s1",
+            "prompt": "a lamp in the fog"
+          },
+          "seed": 7,
+          "references": [
+            {
+              "path": "assets/images/lamp.png",
+              "sha256": "abababababababababababababababababababababababababababababababab"
+            }
+          ],
+          "binding": {
+            "role": "still-from-prompt",
+            "rule": "default",
+            "provider": "fal",
+            "declared": true
+          },
+          "reserved": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "settled": {
+            "currency": "USD",
+            "micros": 25000
+          },
+          "spendOf": "asset",
+          "results": [
+            {
+              "path": "assets/images/s1.jpg",
+              "revision": "0123456789abcdef",
+              "keptId": null,
+              "available": true,
+              "inPlace": true,
+              "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.jpg",
+              "record": {
+                "path": "assets/images/s1.provenance.json",
+                "revision": "fedcba9876543210",
+                "keptId": null,
+                "available": true,
+                "inPlace": true,
+                "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.provenance.json"
+              },
+              "result": 1,
+              "seed": 7,
+              "reserved": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "settled": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "choosable": false
+            },
+            {
+              "path": "assets/images/s1.jpg",
+              "revision": "0123456789abcdef",
+              "keptId": "2026-01-02T03-04-05-678Z__0123456789abcdef",
+              "available": true,
+              "inPlace": false,
+              "address": "/library/kitchen/series/basics/episodes/one/.revisions/assets/images/s1.jpg/2026-01-02T03-04-05-678Z__0123456789abcdef",
+              "record": {
+                "path": "assets/images/s1.provenance.json",
+                "revision": "fedcba9876543210",
+                "keptId": null,
+                "available": true,
+                "inPlace": true,
+                "address": "/library/kitchen/series/basics/episodes/one/assets/images/s1.provenance.json"
+              },
+              "result": 2,
+              "seed": 8,
+              "reserved": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "settled": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "choosable": true
+            }
+          ],
+          "paramsLeftOut": [],
+          "notMade": [
+            {
+              "state": "failed",
+              "error": "the provider refused it",
+              "reserved": {
+                "currency": "USD",
+                "micros": 25000
+              },
+              "settled": {
+                "currency": "USD",
+                "micros": 0
+              }
+            }
+          ]
         }
       ],
       "assets": [
@@ -229,12 +370,40 @@
             "path": "artifacts/art-direction.json",
             "text": "a lamp",
             "differs": true
-          }
+          },
+          "revision": "0123456789abcdef"
         }
       ],
       "earlier": "evt_01K0000000000000000000000A#120+1",
       "malformed": 0,
-      "unread": []
+      "unread": [],
+      "unfinished": [
+        {
+          "step": "undo_01K6000000000000000000000D",
+          "what": "undo",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "done"
+            },
+            {
+              "path": "assets/images/s1.provenance.json",
+              "state": "owed"
+            }
+          ],
+          "message": "The undo of a step was stopped before it was made whole. Its files stand so: as it was to leave them: assets/images/s1.jpg; as they were before it: assets/images/s1.provenance.json. It can be finished; until then no other result is chosen, and no step undone, over these files.",
+          "finish": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+            "body": {
+              "step": "undo_01K6000000000000000000000D"
+            }
+          },
+          "drop": null
+        }
+      ]
     },
     {
       "unit": "tide/_/_",
@@ -242,7 +411,85 @@
       "assets": [],
       "earlier": null,
       "malformed": 0,
-      "unread": []
+      "unread": [],
+      "unfinished": []
+    }
+  ],
+  "GenerationChosen": [
+    {
+      "asset": "assets/images/s1",
+      "run": "run_01K6000000000000000000000A",
+      "result": 2,
+      "step": "choice_01K6000000000000000000000C",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "revision": "0123456789abcdef",
+          "previous": "2026-01-02T03-04-05-678Z__fedcba9876543210"
+        },
+        {
+          "path": "assets/images/s1.png",
+          "revision": null,
+          "previous": "2026-01-02T03-04-05-678Z__fedcba9876543210"
+        }
+      ],
+      "takes": [],
+      "takesLeft": null
+    },
+    {
+      "asset": "artifacts/narration/s1",
+      "run": "run_01K6000000000000000000000A",
+      "result": 1,
+      "step": null,
+      "files": [],
+      "takes": [
+        "title"
+      ],
+      "takesLeft": "the line has no length that can be read"
+    }
+  ],
+  "StepUndone": [
+    {
+      "undone": "run_01K6000000000000000000000A",
+      "step": "undo_01K6000000000000000000000D",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "revision": "0123456789abcdef",
+          "previous": null
+        }
+      ]
+    }
+  ],
+  "StepFinished": [
+    {
+      "step": "undo_01K6000000000000000000000D",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "revision": "0123456789abcdef",
+          "previous": null
+        }
+      ]
+    }
+  ],
+  "StepDropped": [
+    {
+      "step": "choice_01K6000000000000000000000E",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "state": "done"
+        },
+        {
+          "path": "assets/images/s1.provenance.json",
+          "state": "lost"
+        }
+      ]
+    },
+    {
+      "step": "0123456789abcdef0123456789abcdef",
+      "files": []
     }
   ],
   "GenerationsQuery": [
@@ -254,9 +501,43 @@
       "before": "evt_01K0000000000000000000000A#120+1"
     }
   ],
+  "GenerationChoice": [
+    {
+      "asset": "assets/images/s1",
+      "run": "run_01K6000000000000000000000A",
+      "result": 2,
+      "expectedRevision": "0123456789abcdef"
+    },
+    {
+      "asset": "assets/images/s1",
+      "run": "run_01K6000000000000000000000A",
+      "expectedRevision": null
+    }
+  ],
+  "StepToUndo": [
+    {
+      "step": "run_01K6000000000000000000000A"
+    }
+  ],
+  "StepToFinish": [
+    {
+      "step": "undo_01K6000000000000000000000D"
+    }
+  ],
+  "StepToDrop": [
+    {
+      "step": "choice_01K6000000000000000000000E"
+    }
+  ],
   "GenerationsRefusal": [
     {
       "error": "UNIT_NOT_FOUND",
+      "message": "There is no unit kitchen/basics/two in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "retryable": false
+    },
+    {
+      "error": "CONFLICT",
       "message": "There is no unit kitchen/basics/two in the library.",
       "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
       "retryable": false

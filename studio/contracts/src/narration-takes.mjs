@@ -23,16 +23,18 @@ import { addModelSchemas } from "./model-profile.mjs";
 import { jsonPath } from "./edit-timeline.mjs";
 import { normalizeWord } from "./cues.mjs";
 
-let compiled = null;
+let ajv = null;
 
-function schemaValidator() {
-  if (!compiled) {
-    const ajv = new Ajv2020({ allErrors: true, strict: true });
+function schemaValidator(definition = "NarrationTakes") {
+  if (!ajv) {
+    ajv = new Ajv2020({ allErrors: true, strict: true });
     addModelSchemas(ajv).addSchema(schema);
-    compiled = ajv.getSchema(`${schema.$id}#/$defs/NarrationTakes`);
   }
-  return compiled;
+  return ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
 }
+
+/** Whether a document is why a take was not registered (`TakeRefusal`). */
+export const isTakeRefusal = (doc) => schemaValidator("TakeRefusal")(doc);
 
 function issue(code, path, message) {
   return { code, message, path };

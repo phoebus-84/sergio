@@ -22,6 +22,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { validateToolRuns } from "@studio/contracts/src/tool-runs.mjs";
+import { severalOf } from "@studio/agent/mcp/made-assets.mjs";
 import type { OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import type { RunnableTools, ToolRunAnswer, ToolRunErrorCode, ToolRunRequest, ToolRuns as ToolRunsAnswer } from "../contracts/types.js";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
@@ -82,7 +83,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => ({ ...tool, units: unitsOf({ episodeOnly, parameters: tool.parameters }) })) };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => ({ ...tool, units: unitsOf({ episodeOnly, parameters: tool.parameters }), several: severalOf(tool.name) })) };
     return answer;
   });
 

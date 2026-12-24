@@ -4,10 +4,11 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Money } from "./identity.js";
 import type { Origin, WaitsFor, AssetKind } from "./journal-event.js";
 import type { ToolName } from "./tool-runs.js";
-import type { Money } from "./identity.js";
 import type { UnitKey } from "./agent-session.js";
+import type { UnfinishedStep } from "./journal-answers.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type AssetName = string;
@@ -51,6 +52,8 @@ export interface KeptState {
   available: boolean;
   /** Whether the file holds those bytes now. */
   inPlace: boolean;
+  /** Where the gateway serves those bytes, with ranges, in place or kept (ADR-0106): signed, or with a credential in the header, as any file of the library is (ADR-0071). It changes when they are put in place, or are no longer there. Null when they cannot be had. */
+  address: string | null;
 }
 
 export interface GenerationResult {
@@ -64,8 +67,20 @@ export interface GenerationResult {
   available: boolean;
   /** Whether the file holds those bytes now. */
   inPlace: boolean;
+  /** Where the gateway serves those bytes, with ranges, in place or kept (ADR-0106): signed, or with a credential in the header, as any file of the library is (ADR-0071). It changes when they are put in place, or are no longer there. Null when they cannot be had. */
+  address: string | null;
   /** What the tool wrote of it beside it, as that run left it; null when it wrote none. */
   record: KeptState | null;
+  /** Which of the run's results for the asset it is, from 1 in the order they were made: what a choice names. A result of several files (a piece in two formats) has an entry for each, of one number. */
+  result: number;
+  /** The seed it was made with; null when it has none, or nothing says it. */
+  seed: number | null;
+  /** What was put aside for this one; null when nothing was, when its price was not known, and when nothing says which of the run's spends is its own. */
+  reserved: Money | null;
+  /** What this one cost; null as `reserved` is, and while it is open. */
+  settled: Money | null;
+  /** Whether `POST {unit}/generations/choose` can put it in place: its bytes and its record's can be had, and it is not in place already. A run at work on the asset refuses it all the same, until it ends. */
+  choosable: boolean;
 }
 
 export interface Generation {
@@ -101,11 +116,13 @@ export interface Generation {
   settled: Money | null;
   /** What `reserved` and `settled` are of: this asset, or the whole run, when it paid for several together (a rented machine) or does not say which. Null when it has nothing on the ledger. */
   spendOf: "asset" | "run" | null;
-  /** What it made for the asset, in the order it was put there. Empty for one that made nothing. */
+  /** What it made, in order; empty when it made nothing, or nothing says it. Of a run asked for several (ADR-0106), each: the first made is put in place, and the others are kept, to choose among. */
   results: GenerationResult[];
   /** What of `params` is too long to be here; empty when they are whole. Of a run of several assets, this one's and what the call says for all. */
   paramsLeftOut: ParamLeftOut[];
   waitsFor?: WaitsFor;
+  /** Of a run asked for several results: those that were not made, each with its reason and its cost. Empty for any other, whose `state` and `error` say it. */
+  notMade: GenerationNotMade[];
 }
 
 export interface PromptFile {
@@ -135,6 +152,8 @@ export interface GeneratedAsset {
   prompt: PromptFile | null;
   /** Null when no plan the engine can read names a text for it: a series' spec and a shot's plan do not say one asset by asset. */
   plan: PlanText | null;
+  /** What the first of `files` holds now: the `expectedRevision` of a choice. Null when it has none. */
+  revision: string | null;
 }
 
 export interface GenerationsQuery {
@@ -162,9 +181,78 @@ export interface Generations {
   malformed: number;
   /** The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone. */
   unread: UnitKey[];
+  /** The steps of the unit a process was stopped in before they were made whole (ADR-0106), as the unit's journal says them: a picture may be in place beside the record of another until the step is finished. Empty when there is none. */
+  unfinished: UnfinishedStep[];
 }
 
-export type GenerationsErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE";
+export interface GenerationNotMade {
+  state: "failed" | "cancelled";
+  error: string;
+  /** What was put aside for it; null when nothing was. */
+  reserved: Money | null;
+  /** What it cost all the same: zero when what was put aside was given back. */
+  settled: Money | null;
+}
+
+export interface GenerationChoice {
+  asset: AssetName;
+  /** The run that made it. */
+  run: string;
+  /** Which of its results, by its number; 1 when it is not said. */
+  result?: number;
+  /** What the asset's file held when it was read (`revision` of the asset in the listing), null for none: refused when it holds something else now. */
+  expectedRevision: string | null;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** What it holds now; null when it was taken away. */
+  revision: string | null;
+  /** The id what it held is kept under; null when nothing was there. */
+  previous: string | null;
+}
+
+export interface GenerationChosen {
+  asset: AssetName;
+  run: string;
+  result: number;
+  /** The step it is, which `POST {unit}/generations/undo` takes; null when it was in place already and nothing changed. */
+  step: string | null;
+  /** Every file it changed: the result, its record, what was made beside it, and what they took the place of. */
+  files: ChangedFile[];
+  /** Of a line of narration: the takes that were the line in place, and are this one now. Their timing is dropped: they are to be aligned again. */
+  takes: string[];
+  /** Why the takes that were the line in place could not follow it; null when they did, and when there was none. */
+  takesLeft: string | null;
+}
+
+export interface StepToUndo {
+  /** The step: a run's id, the `step` of a choice, or that of an undo, which makes the first again. The `correlationId` of its lines in the journal. */
+  step: string;
+}
+
+export interface StepUndone {
+  undone: string;
+  /** The step this undo is: undone in turn, it makes the first again. */
+  step: string;
+  files: ChangedFile[];
+}
+
+export interface StepFinished {
+  step: string;
+  files: ChangedFile[];
+}
+
+export interface StepDropped {
+  step: string;
+  /** Each file of the step as it stands, by what `unfinished` said of it; none of one whose record could not be read. */
+  files: ({
+    path: string;
+    state: "done" | "owed" | "lost" | "changed";
+  })[];
+}
+
+export type GenerationsErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE" | "OPERATOR_REQUIRED" | "RESULT_NOT_FOUND" | "STEP_NOT_FOUND" | "CONFLICT" | "REVISION_NOT_KEPT" | "REVISION_DAMAGED" | "STEP_UNFINISHED" | "TOOL_RUNNING" | "NOTHING_TO_UNDO" | "NOT_UNDOABLE" | "FILE_BUSY" | "FORBIDDEN" | "ENGINE_RECORD" | "ENGINE_FOLDER";
 
 export type GenerationsRefusal = GatewayError & {
   error?: GenerationsErrorCode;
@@ -179,4 +267,12 @@ export interface ParamLeftOut {
   keptId: string | null;
   /** Whether that version can be read, from the file or from what is kept. */
   available: boolean;
+}
+
+export interface StepToFinish {
+  step: string;
+}
+
+export interface StepToDrop {
+  step: string;
 }

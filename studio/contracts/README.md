@@ -309,6 +309,33 @@ these lists being closed:
 `check:compatibility` passes on this change and says nothing of it: it holds its own example cases to
 the policy, and compares no schema with the one before.
 
+**0.32.0** (ADR-0106) has a result chosen and a step undone, finished or dropped as one:
+
+- `generations.schema.json`: the routes `choose`, `undo`, `finish` and `drop` under `{unit}/generations`, what each takes
+  (`GenerationChoice`, `StepToUndo`, `StepToFinish`, `StepToDrop`) and its answer. They take no `Idempotency-Key`, since a second makes
+  nothing: a client whose first answer was lost sees, on its repeat, `200` with `step: null` (choose), `409 NOTHING_TO_UNDO` (undo) or
+  `404 STEP_NOT_FOUND` (finish, drop) for something that worked, and reads the listing to know. A late repeat of a choice or an undo, when the files moved on since, is
+  answered `409 CONFLICT`; a result says its number, seed, cost, `address`
+  and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
+- the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of
+  their units, each with the request that finishes it or drops it;
+- a tool says whether it makes `several` results; `TakeRefusal` is why `pva_register_take` registered nothing;
+- `GET /api/tools` lists `pva_register_take`: a person may run it, since what it replaces is kept as one step of the history (ADR-0104 had
+  left it out). It reads a sound of the unit, links followed and `.requests/` refused (on macOS and Windows a program
+  that swaps a folder for a link and back, twice, at the right instants could have another read), and writes the take's audio and the takes
+  document in that unit, and nothing else.
+
+**What breaks for a client**, the schemas being closed and the new fields of the answers required:
+
+- `GenerationsErrorCode` has `OPERATOR_REQUIRED`, `RESULT_NOT_FOUND`, `STEP_NOT_FOUND`, `STEP_UNFINISHED`, `CONFLICT`, `REVISION_NOT_KEPT`,
+  `REVISION_DAMAGED`, `TOOL_RUNNING`, `NOTHING_TO_UNDO`, `NOT_UNDOABLE`, `FILE_BUSY`, `ENGINE_RECORD`, `ENGINE_FOLDER` and `FORBIDDEN`, answered to
+  the new routes;
+- the journal has three new kinds of line, `result-chosen`, `step-undone` and `step-dropped`; a file's line may be `kept`, and a run's
+  asset may say `notMade`. A validator of an earlier version counts such lines as malformed;
+- a take may say the file it was `registeredFrom`, and one whose line is spoken again as it is registered is refused, `line-changed`, to
+  be asked again: before, it was registered with the text of another sound;
+- `EngineRecord` has `steps`, and what freeing space spares may be a `step`'s.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

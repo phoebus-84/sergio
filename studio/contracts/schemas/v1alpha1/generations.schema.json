@@ -152,7 +152,8 @@
         "revision",
         "keptId",
         "available",
-        "inPlace"
+        "inPlace",
+        "address"
       ],
       "description": "A file as a run left it, and where that is now.",
       "properties": {
@@ -192,6 +193,18 @@
         "inPlace": {
           "type": "boolean",
           "description": "Whether the file holds those bytes now."
+        },
+        "address": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^/library/"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the gateway serves those bytes, with ranges, in place or kept (ADR-0106): signed, or with a credential in the header, as any file of the library is (ADR-0071). It changes when they are put in place, or are no longer there. Null when they cannot be had."
         }
       }
     },
@@ -204,7 +217,13 @@
         "keptId",
         "available",
         "inPlace",
-        "record"
+        "address",
+        "record",
+        "result",
+        "seed",
+        "reserved",
+        "settled",
+        "choosable"
       ],
       "description": "A file the run made for the asset. Of an asset with two files of one name (`twin`), each that holds what a run made is `inPlace`.",
       "properties": {
@@ -245,6 +264,18 @@
           "type": "boolean",
           "description": "Whether the file holds those bytes now."
         },
+        "address": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^/library/"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the gateway serves those bytes, with ranges, in place or kept (ADR-0106): signed, or with a credential in the header, as any file of the library is (ADR-0071). It changes when they are put in place, or are no longer there. Null when they cannot be had."
+        },
         "record": {
           "oneOf": [
             {
@@ -255,6 +286,48 @@
             }
           ],
           "description": "What the tool wrote of it beside it, as that run left it; null when it wrote none."
+        },
+        "result": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Which of the run's results for the asset it is, from 1 in the order they were made: what a choice names. A result of several files (a piece in two formats) has an entry for each, of one number."
+        },
+        "seed": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seed it was made with; null when it has none, or nothing says it."
+        },
+        "reserved": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was put aside for this one; null when nothing was, when its price was not known, and when nothing says which of the run's spends is its own."
+        },
+        "settled": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What this one cost; null as `reserved` is, and while it is open."
+        },
+        "choosable": {
+          "type": "boolean",
+          "description": "Whether `POST {unit}/generations/choose` can put it in place: its bytes and its record's can be had, and it is not in place already. A run at work on the asset refuses it all the same, until it ends."
         }
       }
     },
@@ -280,7 +353,8 @@
         "reserved",
         "settled",
         "spendOf",
-        "results"
+        "results",
+        "notMade"
       ],
       "description": "One time an asset was made, or was asked for.",
       "properties": {
@@ -443,7 +517,7 @@
           "items": {
             "$ref": "#/$defs/GenerationResult"
           },
-          "description": "What it made for the asset, in the order it was put there. Empty for one that made nothing."
+          "description": "What it made, in order; empty when it made nothing, or nothing says it. Of a run asked for several (ADR-0106), each: the first made is put in place, and the others are kept, to choose among."
         },
         "paramsLeftOut": {
           "type": "array",
@@ -454,6 +528,13 @@
         },
         "waitsFor": {
           "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/WaitsFor"
+        },
+        "notMade": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GenerationNotMade"
+          },
+          "description": "Of a run asked for several results: those that were not made, each with its reason and its cost. Empty for any other, whose `state` and `error` say it."
         }
       }
     },
@@ -536,7 +617,8 @@
         "files",
         "twin",
         "prompt",
-        "plan"
+        "plan",
+        "revision"
       ],
       "description": "An asset as it stands.",
       "properties": {
@@ -579,6 +661,18 @@
             }
           ],
           "description": "Null when no plan the engine can read names a text for it: a series' spec and a shot's plan do not say one asset by asset."
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the first of `files` holds now: the `expectedRevision` of a choice. Null when it has none."
         }
       }
     },
@@ -621,7 +715,8 @@
         "assets",
         "earlier",
         "malformed",
-        "unread"
+        "unread",
+        "unfinished"
       ],
       "description": "GET {unit}/generations: how the unit's assets were made, each time, by a person and by the agent alike. Read from the journal, the records and the kept versions: it is the same after the gateway restarts.",
       "properties": {
@@ -664,6 +759,307 @@
             "$ref": "agent-session.schema.json#/$defs/UnitKey"
           },
           "description": "The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone."
+        },
+        "unfinished": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnfinishedStep"
+          },
+          "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), as the unit's journal says them: a picture may be in place beside the record of another until the step is finished. Empty when there is none."
+        }
+      }
+    },
+    "GenerationNotMade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "error",
+        "reserved",
+        "settled"
+      ],
+      "description": "One of several results that was not made.",
+      "properties": {
+        "state": {
+          "enum": [
+            "failed",
+            "cancelled"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reserved": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was put aside for it; null when nothing was."
+        },
+        "settled": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it cost all the same: zero when what was put aside was given back."
+        }
+      }
+    },
+    "GenerationChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset",
+        "run",
+        "expectedRevision"
+      ],
+      "description": "POST {unit}/generations/choose, by a person (ADR-0106): put a result in place as its asset's.",
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/AssetName"
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The run that made it."
+        },
+        "result": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Which of its results, by its number; 1 when it is not said."
+        },
+        "expectedRevision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the asset's file held when it was read (`revision` of the asset in the listing), null for none: refused when it holds something else now."
+        }
+      }
+    },
+    "ChangedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "revision",
+        "previous"
+      ],
+      "description": "A file a step changed.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it holds now; null when it was taken away."
+        },
+        "previous": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The id what it held is kept under; null when nothing was there."
+        }
+      }
+    },
+    "GenerationChosen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset",
+        "run",
+        "result",
+        "step",
+        "files",
+        "takes",
+        "takesLeft"
+      ],
+      "description": "The result is in place.",
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/AssetName"
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The step it is, which `POST {unit}/generations/undo` takes; null when it was in place already and nothing changed."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "description": "Every file it changed: the result, its record, what was made beside it, and what they took the place of."
+        },
+        "takes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Of a line of narration: the takes that were the line in place, and are this one now. Their timing is dropped: they are to be aligned again."
+        },
+        "takesLeft": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the takes that were the line in place could not follow it; null when they did, and when there was none."
+        }
+      }
+    },
+    "StepToUndo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "description": "POST {unit}/generations/undo, by a person (ADR-0106).",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The step: a run's id, the `step` of a choice, or that of an undo, which makes the first again. The `correlationId` of its lines in the journal."
+        }
+      }
+    },
+    "StepUndone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "undone",
+        "step",
+        "files"
+      ],
+      "description": "Every file the step changed holds what it held before it.",
+      "properties": {
+        "undone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The step this undo is: undone in turn, it makes the first again."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          }
+        }
+      }
+    },
+    "StepFinished": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "files"
+      ],
+      "description": "POST {unit}/generations/finish, `{ step }`: every file of the step is as it was to leave it, and the journal says it whole, under its own id.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          }
+        }
+      }
+    },
+    "StepDropped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "files"
+      ],
+      "description": "POST {unit}/generations/drop, `{ step }`: the step is left undone no more, and no file was changed. The journal says what it had made, under its own id.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "description": "Each file of the step as it stands, by what `unfinished` said of it; none of one whose record could not be read.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "state"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "enum": [
+                  "done",
+                  "owed",
+                  "lost",
+                  "changed"
+                ]
+              }
+            }
+          }
         }
       }
     },
@@ -672,9 +1068,23 @@
       "enum": [
         "BAD_REQUEST",
         "UNIT_NOT_FOUND",
-        "JOURNAL_UNREADABLE"
+        "JOURNAL_UNREADABLE",
+        "OPERATOR_REQUIRED",
+        "RESULT_NOT_FOUND",
+        "STEP_NOT_FOUND",
+        "CONFLICT",
+        "REVISION_NOT_KEPT",
+        "REVISION_DAMAGED",
+        "STEP_UNFINISHED",
+        "TOOL_RUNNING",
+        "NOTHING_TO_UNDO",
+        "NOT_UNDOABLE",
+        "FILE_BUSY",
+        "FORBIDDEN",
+        "ENGINE_RECORD",
+        "ENGINE_FOLDER"
       ],
-      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read."
+      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read. Of a choice and an undo: 403 OPERATOR_REQUIRED, for any credential but the operator's; 404 RESULT_NOT_FOUND, STEP_NOT_FOUND; 409 CONFLICT, a file is not as it was read, or as the step left it (`details.path`, `currentRevision`, and `changedBy`: the `step`, `origin` and `at` of what changed it, null when the unit's history does not say it; and, of an undo over a line of narration whose takes were aligned or changed since, `takes`, their ids: the earlier result is chosen instead, and they follow it); 409 STEP_UNFINISHED, a step stopped before it was made whole is over one of the files (`details.step`), and is finished first, or the step to drop can be finished, or the unit has as many to be finished as it keeps (`details.waiting`; `details.step` is the oldest); 410 REVISION_NOT_KEPT, what is to be put back is no longer kept; 409 REVISION_DAMAGED, it is not what was kept; 409 TOOL_RUNNING, a run at work makes the asset, or is the step (`details.run`), retryable; 409 NOTHING_TO_UNDO, the step changed no file, or each is already as it was before; 409 NOT_UNDOABLE, something it changed was not kept; 409 FILE_BUSY, retryable; 403 FORBIDDEN, ENGINE_RECORD and 409 ENGINE_FOLDER, as the file routes refuse a path. Whatever is refused, no file was changed."
     },
     "GenerationsRefusal": {
       "type": "object",
@@ -736,6 +1146,36 @@
         "available": {
           "type": "boolean",
           "description": "Whether that version can be read, from the file or from what is kept."
+        }
+      }
+    },
+    "StepToFinish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "description": "POST {unit}/generations/finish, by a person (ADR-0106): the step `unfinished` names, as its `finish.body`.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "StepToDrop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "description": "POST {unit}/generations/drop, by a person (ADR-0106): the step `unfinished` names, as its `drop.body`: one that can be finished no more.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       }
     }

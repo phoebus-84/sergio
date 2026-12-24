@@ -107,6 +107,10 @@ the run starts. Writing that file prepares a version and generates nothing.
 How each asset was made, each time, by the operator and by the agent, is
 `GET {unit}/generations` of the gateway
 ([ADR-0105](adr/0105-an-assets-generations-are-read-from-its-history.md)).
+Any result that is still kept is put back in place with its record, by the agent with
+`pva_choose_generation` or by a person in the application, and `pva_generate_image` with
+`count` makes several to choose among
+([ADR-0106](adr/0106-a-result-is-chosen-and-a-run-is-undone-as-one-step.md)).
 
 - **Health:** `pva_version`, `pva_diagnostics`, `pva_config`, `pva_health`,
   `pva_rpc_health`, `pva_capability_status`.
@@ -149,6 +153,7 @@ How each asset was made, each time, by the operator and by the agent, is
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
   `pva_stitch_video_clips`, `pva_render_graphics`, `pva_render_terminal`,
   `pva_render_vector_animation`, `pva_derive_media`.
+- **An earlier result put back:** `pva_choose_generation`.
 - **Archive and local media:** `pva_search_media`, `pva_fetch_media`,
   `pva_search_local_media`, `pva_reuse_local_media`, `pva_mapillary`,
   `pva_poly_haven`, `pva_check_provenance`.
@@ -776,6 +781,11 @@ file a take of `artifacts/narration/takes.json` (avg-dcf.6.6):
 
 Registering a take again replaces it in place. A timing that measured other
 audio or text is dropped, so align the take again.
+
+A take follows its line: when `artifacts/narration/<id>.wav` is spoken again, or
+another of its results is chosen, each take that was that file becomes the new one in the same
+step ([ADR-0106](adr/0106-a-result-is-chosen-and-a-run-is-undone-as-one-step.md)).
+Align it again.
 
 ### Word timing: aligning a take
 

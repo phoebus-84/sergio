@@ -106,6 +106,70 @@
         null,
         null,
         null
+      ],
+      "unfinished": [
+        {
+          "step": "undo_01K6000000000000000000000D",
+          "what": "undo",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "done"
+            },
+            {
+              "path": "assets/images/s1.provenance.json",
+              "state": "owed"
+            }
+          ],
+          "message": "The undo of a step was stopped before it was made whole. Its files stand so: as it was to leave them: assets/images/s1.jpg; as they were before it: assets/images/s1.provenance.json. It can be finished; until then no other result is chosen, and no step undone, over these files.",
+          "finish": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+            "body": {
+              "step": "undo_01K6000000000000000000000D"
+            }
+          },
+          "drop": null
+        },
+        {
+          "step": "choice_01K6000000000000000000000E",
+          "what": "choice",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "changed"
+            }
+          ],
+          "message": "The choice of a result was stopped before it was made whole. Its files stand so: changed by something else since: assets/images/s1.jpg. It can be finished no more, and nothing is put back by itself: the step is dropped by the next result chosen, or step undone, over one of these files.",
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "choice_01K6000000000000000000000E"
+            }
+          }
+        },
+        {
+          "step": "0123456789abcdef0123456789abcdef",
+          "what": "unreadable",
+          "by": null,
+          "at": null,
+          "files": [],
+          "message": "The record 0123456789abcdef0123456789abcdef of a step that was stopped cannot be read: which files it was to change is not known, and it can be finished no more.",
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "0123456789abcdef0123456789abcdef"
+            }
+          }
+        }
       ]
     },
     {
@@ -149,7 +213,8 @@
       "malformed": 2,
       "noLongerKept": [
         null
-      ]
+      ],
+      "unfinished": []
     },
     {
       "unit": "lessons/physics/tides",
@@ -157,7 +222,8 @@
       "undo": [],
       "earlier": null,
       "malformed": 0,
-      "noLongerKept": []
+      "noLongerKept": [],
+      "unfinished": []
     },
     {
       "unit": "lighthouse/010-shore/020-close",
@@ -259,7 +325,8 @@
           "droppedAt": "2026-12-23T10:00:00.000Z"
         },
         null
-      ]
+      ],
+      "unfinished": []
     }
   ],
   "FilmJournal": [
@@ -448,6 +515,38 @@
           "unit": "lighthouse/010-shore/020-close",
           "lines": 2
         }
+      ],
+      "unfinished": [
+        {
+          "unit": "tide/010-shore/010-sky",
+          "steps": [
+            {
+              "step": "undo_01K6000000000000000000000D",
+              "what": "undo",
+              "by": "human",
+              "at": "2026-12-24T10:00:00.000Z",
+              "files": [
+                {
+                  "path": "assets/images/s1.jpg",
+                  "state": "done"
+                },
+                {
+                  "path": "assets/images/s1.provenance.json",
+                  "state": "owed"
+                }
+              ],
+              "message": "The undo of a step was stopped before it was made whole. Its files stand so: as it was to leave them: assets/images/s1.jpg; as they were before it: assets/images/s1.provenance.json. It can be finished; until then no other result is chosen, and no step undone, over these files.",
+              "finish": {
+                "method": "POST",
+                "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+                "body": {
+                  "step": "undo_01K6000000000000000000000D"
+                }
+              },
+              "drop": null
+            }
+          ]
+        }
       ]
     },
     {
@@ -455,7 +554,8 @@
       "entries": [],
       "earlier": null,
       "unread": [],
-      "malformed": []
+      "malformed": [],
+      "unfinished": []
     }
   ],
   "JournalRefusal": [

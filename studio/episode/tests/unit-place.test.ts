@@ -84,6 +84,14 @@ describe("a take", () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  it("is kept where a folder is really, when its link stays in the episode", async () => {
+    mkdirSync(join(ws, "kept"));
+    mkdirSync(join(ws, "assets"), { recursive: true });
+    symlinkSync("../kept", join(ws, "assets/takes"), "dir");
+    const { audioPath } = await registerTake(ws, take("one"));
+    expect([audioPath.startsWith("assets/takes/one."), readdirSync(join(ws, "kept"))]).toEqual([true, [audioPath.split("/").at(-1)]]);
+  });
+
   describe("registered again, for the audio it replaces", () => {
     const again = async (old: string) => {
       await registerTake(ws, take("one"));

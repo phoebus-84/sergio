@@ -122,8 +122,8 @@ export async function recordRevision(places, absPath, reason = "edit") {
 
 /**
  * Keep a content a caller has already copied and hashed (a turn's baseline,
- * turn-files.mjs), as `recordRevision` keeps a file's: bytes of its own.
- * `kept` says what it is.
+ * turn-files.mjs), or holds (`copy` its bytes), as `recordRevision` keeps a
+ * file's: bytes of its own. `kept` says what it is.
  */
 export async function recordCopy(places, copy, { mtimeMs, size, revision }, reason) {
   const { levelDir, key: relPath } = places[0];
@@ -132,7 +132,8 @@ export async function recordCopy(places, copy, { mtimeMs, size, revision }, reas
   const meta = { id, createdAt: new Date(mtimeMs).toISOString(), size, revision, contentAvailable: true, reason };
   const temporary = temporaryFor(path.join(store, "keeping"));
   try {
-    await fs.copyFile(copy, temporary, fs.constants.COPYFILE_FICLONE);
+    if (typeof copy === "string") await fs.copyFile(copy, temporary, fs.constants.COPYFILE_FICLONE);
+    else await fs.writeFile(temporary, copy);
     await fs.rename(temporary, path.join(store, id));
     await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2), { flag: "wx" }).catch((error) => {
       if (error.code !== "EEXIST") throw error;
@@ -269,6 +270,9 @@ async function readRecord(file) {
 
 /** The id of a snapshot (`makeId`): the time of the content, and its revision. What is called otherwise in a store is no version. */
 const ID = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z__([0-9a-f]{16})$/;
+
+/** Whether a name is a snapshot's, whose bytes the file of that name in a store holds. */
+export const isRevisionId = (name) => ID.test(name);
 
 /** A snapshot's record: of one whose bytes are kept, were, or never were (`size-`, before ADR-0084). */
 const RECORD = /^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z__(?:[0-9a-f]{16}|size-\d+)\.meta\.json$/;

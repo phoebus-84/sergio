@@ -1,7 +1,7 @@
 // Type declarations for narration takes (avg-7zp.4).
 // The document types are generated from the schema into bindings/ts/narration-takes.ts.
 
-import type { NarrationTakes } from "../bindings/ts/narration-takes.ts";
+import type { NarrationTakes, TakeRefusal } from "../bindings/ts/narration-takes.ts";
 import type { WordTiming } from "../bindings/ts/word-timing.ts";
 import type { CueTiming } from "./cues.mjs";
 
@@ -22,6 +22,9 @@ export interface NarrationTakesProblem {
 
 /** Every problem in `doc`; an empty array means the document is valid. */
 export declare function validateNarrationTakes(doc: unknown): NarrationTakesProblem[];
+
+/** Whether a document is why a take was not registered. */
+export declare function isTakeRefusal(doc: unknown): doc is TakeRefusal;
 
 /** One stretch of a take's audio, placed in the unit. Seconds. */
 export interface LayoutPiece {

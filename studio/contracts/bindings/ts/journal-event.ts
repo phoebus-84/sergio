@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "unit-created" | "tool-run" | "tool-run-started" | "result-chosen" | "step-undone" | "step-dropped" | "turn-unrecorded" | "space-freed" | "pairing-made" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -37,7 +37,8 @@ export interface CutChangedData {
 }
 
 export interface FileChangedData {
-  change: "created" | "written" | "uploaded" | "moved" | "deleted" | "restored";
+  /** `kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's. */
+  change: "created" | "written" | "uploaded" | "moved" | "deleted" | "restored" | "kept";
   /** The file or folder changed; for a move, where it was. */
   path: string;
   kind: "file" | "directory";
@@ -165,6 +166,40 @@ export interface ToolRunData {
   lost?: LostFile[];
 }
 
+export interface ResultNotMade {
+  outcome: "failed" | "cancelled";
+  /** Why: 1,000 characters at most. */
+  error: string;
+  /** The spend it was asked on; absent when nothing was put aside for it. */
+  reserveId?: string;
+}
+
+export interface ResultChosenData {
+  origin: Origin;
+  /** Where it is in the unit, without its extension: `assets/images/s1`. */
+  asset: string;
+  /** The run that made it. */
+  run: string;
+  /** Which of the run's results, from 1. */
+  result: number;
+  /** Its file, in the unit. */
+  path: string;
+  revision: string;
+}
+
+export interface StepUndoneData {
+  origin: Origin;
+  /** The `correlationId` of the step undone. */
+  step: string;
+}
+
+export interface StepDroppedData {
+  /** Who dropped it, or asked for the step that made it go. */
+  origin: Origin;
+  /** The `correlationId` of the step dropped; the name of its record when that could not be read. */
+  step: string;
+}
+
 export interface ToolRunStartedData {
   tool: string;
   origin: Origin;
@@ -196,6 +231,8 @@ export interface RunAsset {
   outcome?: "failed" | "cancelled";
   /** Why it was not made: with `outcome`, 1,000 characters at most. */
   error?: string;
+  /** Of a run asked for several results of the asset (ADR-0106): those it could not make, in the order it met them. Absent when it made them all, or was asked for one. */
+  notMade?: ResultNotMade[];
   /** The file of the unit that held the text when the run started. Absent when the asset is made from none, and when the text could not be put there. */
   prompt?: {
     /** `prompts/<asset>.txt`; for a piece of music, its code. */

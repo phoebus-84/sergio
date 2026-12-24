@@ -54,6 +54,7 @@ import {
 import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
 import { COMFYUI_CONFIG_RELATIVE, COMFYUI_URL_ENV, comfyUiConfig } from "./comfyui-library.js";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
+import { putNarration } from "./narration-put.js";
 import { jsonText, putInUnit } from "./unit-writes.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 
@@ -300,6 +301,8 @@ export interface ComfyUiSpeechRequest {
 }
 
 export interface ComfyUiSpeechResult {
+  /** What became of the takes that were the lines before, in words; empty when none was. */
+  takes: string;
   audioPath: string;
   receiptPath: string;
   cleanedReferencePath?: string;
@@ -496,12 +499,17 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
     estimatedCost: { amount: 0, currency: "USD" },
     createdAt: new Date().toISOString(),
   };
-  await putInUnit(r.libraryRoot, r.dir, [
-    { path: audioPath, content: wav },
-    ...(speech.cleanedReference ? [{ path: join(narrationDir, cleanedName), content: speech.cleanedReference.audio }] : []),
-    { path: receiptPath, content: jsonText(receipt) },
-  ]);
+  const takes = await putNarration(r.libraryRoot, r.dir, [{
+    audioPath,
+    files: [
+      { path: audioPath, content: wav },
+      ...(speech.cleanedReference ? [{ path: join(narrationDir, cleanedName), content: speech.cleanedReference.audio }] : []),
+      { path: receiptPath, content: jsonText(receipt) },
+    ],
+    record: receipt,
+  }]);
   return {
+    takes,
     audioPath,
     receiptPath,
     ...(speech.cleanedReference ? { cleanedReferencePath: join(narrationDir, cleanedName) } : {}),

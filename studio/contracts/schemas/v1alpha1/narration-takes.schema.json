@@ -66,9 +66,23 @@
         "role": { "type": "string", "minLength": 1 },
         "language": { "type": "string", "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$" },
         "voice": { "$ref": "#/$defs/Voice" },
+        "registeredFrom": { "type": "string", "minLength": 1, "description": "The file it was registered from, by its path in the unit: the line of narration it is, and follows when that is spoken again or another of its results is chosen (ADR-0106). Absent when nothing says it." },
         "timing": { "$ref": "#/$defs/FileRef", "description": "The take's WordTiming file." },
         "source": { "$ref": "#/$defs/TakeSource" }
       }
+    },
+    "TakeRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "retryable"],
+      "description": "Why pva_register_take registered nothing, as its result's `details` say it.",
+      "properties": {
+        "code": { "enum": ["bad-audio", "bad-take", "line-changed"], "description": "`bad-audio`: the file is not audio of the episode that can be read, or a take's cannot be written there; `bad-take`: the take, or the document with it, would not be valid; `line-changed`: the file was given another sound, or taken away, while the take was being registered, as when its line is spoken again. The text given was for the sound it named, so nothing is registered." },
+        "retryable": { "type": "boolean", "description": "Whether the same may pass asked again: true for `line-changed` alone, once the text is known to be the new sound's." }
+      },
+      "if": { "properties": { "code": { "const": "line-changed" } } },
+      "then": { "properties": { "retryable": { "const": true } } },
+      "else": { "properties": { "retryable": { "const": false } } }
     },
     "Hold": {
       "type": "object",

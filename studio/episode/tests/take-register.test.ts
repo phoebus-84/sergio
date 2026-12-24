@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alignTake } from "../src/take-align.js";
-import { registerTake, RegisterTakeError } from "../src/take-register.js";
+import { registerTake, RegisterTakeError, takesFollowing, type RegisterTakeOptions } from "../src/take-register.js";
 import { sha256 } from "../src/testing.js";
 
 /**
@@ -43,8 +43,152 @@ describe("registerTake", () => {
       text: "Il lampo, di Giovanni Pascoli.",
       language: "it",
       voice: QWEN,
+      registeredFrom: "artifacts/narration/titolo.wav",
     }]);
     expect(doc.units).toEqual([{ id: "recital", sequence: [{ take: "titolo" }] }]);
+  });
+
+  it("keeps every take of registrations made at once, and the sound each names", async () => {
+    tone("a.wav", 0.2, 300);
+    tone("b.wav", 0.2, 500);
+    const ids = Array.from({ length: 8 }, (_, i) => `t${i}`);
+    await registerTake(root, { take: "again", audio: "a.wav", text: "a", voice: QWEN });
+    await Promise.all([
+      ...ids.map((take) => registerTake(root, { take, audio: "a.wav", text: take, voice: QWEN, unit: { id: "u", pauseBefore: 1 } })),
+      ...["b", "a", "b", "a"].map((name) => registerTake(root, { take: "again", audio: `${name}.wav`, text: name, voice: QWEN })),
+    ]);
+    const doc = takes();
+    expect(doc.takes.map((take: { id: string }) => take.id).sort()).toEqual(["again", ...ids]);
+    expect(doc.units[0].sequence.map((entry: { take: string }) => entry.take).sort()).toEqual(ids);
+    for (const { audio } of doc.takes) expect(sha256(readFileSync(at(audio.path)))).toBe(audio.hash);
+    expect(readdirSync(at("assets/takes")).filter((name) => name.startsWith("again."))).toHaveLength(1);
+  });
+
+  /** Who asks, and what happens once the file and the document were read, before the locks. */
+  const meanwhile = (what: () => void) => {
+    let read = 0;
+    return { get signal() { read += 1; if (read === 1) what(); return undefined; } };
+  };
+
+  it("is refused, to be asked again, when the line is spoken again meanwhile: its text was for the sound it named", async () => {
+    tone("artifacts/narration/n1.wav", 0.2, 300);
+    tone("next.wav", 0.4, 500);
+    const ask = { take: "t1", audio: "artifacts/narration/n1.wav", text: "Line 1.", voice: QWEN };
+    await registerTake(root, ask);
+    const was = [readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readdirSync(at("assets/takes"))];
+    for (const change of [() => writeFileSync(at("artifacts/narration/n1.wav"), readFileSync(at("next.wav"))), () => rmSync(at("artifacts/narration/n1.wav"))]) {
+      const refused = await registerTake(root, { ...ask, by: meanwhile(change) }).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(RegisterTakeError);
+      expect(refused).toMatchObject({ code: "line-changed", retryable: true, message: expect.stringMatching(/n1\.wav .*spoken again.*nothing was registered.*ask again/i) });
+      expect([readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readdirSync(at("assets/takes"))]).toEqual(was);
+      tone("artifacts/narration/n1.wav", 0.2, 300);
+    }
+  });
+
+  describe("whose file is swapped after it was checked", () => {
+    const elsewhere = () => mkdtempSync(join(tmpdir(), "take-elsewhere-"));
+    const ask = (read: RegisterTakeOptions["read"], audio = "artifacts/narration/n1.wav") => registerTake(root, { take: "t1", audio, text: "a", voice: QWEN, read });
+    const nothingWritten = () => expect([existsSync(at("artifacts/narration/takes.json")), existsSync(at("assets"))]).toEqual([false, false]);
+
+    // Where the system says where an open file is (Linux), and as where it does not.
+    it.each([[undefined], [false]])("for a link to a file outside, the file's own or a folder's, is refused, with nothing of it registered (%s)", async (kernelPlace) => {
+      const outside = elsewhere();
+      try {
+        tone("artifacts/narration/n1.wav", 0.2, 300);
+        tone("theirs.wav", 0.4, 500);
+        renameSync(at("theirs.wav"), join(outside, "n1.wav"));
+        const file = () => { rmSync(at("artifacts/narration/n1.wav")); symlinkSync(join(outside, "n1.wav"), at("artifacts/narration/n1.wav")); };
+        await expect(ask({ kernelPlace, beforeOpen: file })).rejects.toMatchObject({ code: "bad-audio" });
+        nothingWritten();
+        rmSync(at("artifacts/narration/n1.wav"));
+        tone("artifacts/narration/n1.wav", 0.2, 300);
+        const folder = () => { renameSync(at("artifacts/narration"), at("artifacts/before")); symlinkSync(outside, at("artifacts/narration"), "dir"); };
+        await expect(ask({ kernelPlace, beforeOpen: folder })).rejects.toMatchObject({ code: "bad-audio" });
+        expect([existsSync(at("artifacts/before/takes.json")), existsSync(at("assets")), readdirSync(outside)]).toEqual([false, false, ["n1.wav"]]);
+      } finally {
+        rmSync(outside, { recursive: true });
+      }
+    });
+
+    it("for a pipe is refused, and nobody waits on it", async () => {
+      tone("artifacts/narration/n1.wav", 0.2);
+      await expect(ask({ beforeOpen: () => { rmSync(at("artifacts/narration/n1.wav")); execFileSync("mkfifo", [at("artifacts/narration/n1.wav")]); } })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("not a regular file") });
+      nothingWritten();
+    });
+
+    it("and back again before it is looked at is refused by the sound that is there, a line's or the take's own", async () => {
+      tone("artifacts/narration/n1.wav", 0.2, 300);
+      const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+      const doc = takes();
+      renameSync(at(audioPath), at("assets/takes/t1.wav"));
+      doc.takes[0].audio.path = "assets/takes/t1.wav";
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+      const was = readFileSync(at("artifacts/narration/takes.json"), "utf-8");
+      tone("theirs.wav", 0.4, 500);
+      for (const audio of ["artifacts/narration/n1.wav", "assets/takes/t1.wav"]) {
+        const mine = readFileSync(at(audio));
+        // What the read got is another file's; by the time the step looks, the first is back.
+        const by = meanwhile(() => writeFileSync(at(audio), mine));
+        await expect(registerTake(root, { take: "t1", audio, text: "b", voice: QWEN, by, read: { beforeOpen: () => writeFileSync(at(audio), readFileSync(at("theirs.wav"))) } }), audio).rejects.toMatchObject({ code: "line-changed" });
+        expect([readFileSync(at("artifacts/narration/takes.json"), "utf-8"), readFileSync(at(audio))]).toEqual([was, mine]);
+      }
+    });
+  });
+
+  it("is registered when only the document moved meanwhile, and the other take with it", async () => {
+    tone("artifacts/narration/n1.wav", 0.2, 300);
+    await registerTake(root, { take: "t0", audio: "artifacts/narration/n1.wav", text: "0", voice: QWEN });
+    const file = at("artifacts/narration/takes.json");
+    const by = meanwhile(() => { const doc = takes(); doc.takes.push({ ...doc.takes[0], id: "t2" }); writeFileSync(file, JSON.stringify(doc)); });
+    await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "1", voice: QWEN, by });
+    expect(takes().takes.map(({ id }: { id: string }) => id)).toEqual(["t0", "t2", "t1"]);
+  });
+
+  it("stays of its line when registered again from its own file", async () => {
+    tone("artifacts/narration/n1.wav", 0.2);
+    const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+    const { take } = await registerTake(root, { take: "t1", audio: audioPath, text: "b", voice: QWEN });
+    expect([take.text, take.registeredFrom]).toEqual(["b", "artifacts/narration/n1.wav"]);
+    const next = Buffer.from("RIFF next");
+    const followed = await takesFollowing(root, [{ path: "artifacts/narration/n1.wav", replaced: readFileSync(at("artifacts/narration/n1.wav")), audio: next, extension: ".wav", record: { provider: "a", text: "c", durationSeconds: 1 } }]);
+    expect(followed!.takes).toEqual(["t1"]);
+    // One that never said its line does not begin to say its own file is it.
+    const doc = takes();
+    delete doc.takes[0].registeredFrom;
+    writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    expect((await registerTake(root, { take: "t1", audio: audioPath, text: "d", voice: QWEN })).take).not.toHaveProperty("registeredFrom");
+  });
+
+  it("is refused from its own file when it followed its line meanwhile", async () => {
+    tone("artifacts/narration/n1.wav", 0.2);
+    const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+    const by = meanwhile(() => { const doc = takes(); doc.takes[0].audio.path = "assets/takes/t1.next.wav"; doc.takes[0].text = "b"; writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc)); });
+    await expect(registerTake(root, { take: "t1", audio: audioPath, text: "a, again", voice: QWEN, by })).rejects.toMatchObject({ code: "line-changed" });
+    expect(takes().takes[0].text).toBe("b");
+  });
+
+  it("reads its sound where only the engine writes, which it does not", async () => {
+    tone("reviews/references/r1/sound.wav", 0.2);
+    const was = readFileSync(at("reviews/references/r1/sound.wav"));
+    const { take } = await registerTake(root, { take: "t1", audio: "reviews/references/r1/sound.wav", text: "a", voice: QWEN });
+    expect([take.registeredFrom, readFileSync(at("reviews/references/r1/sound.wav"))]).toEqual(["reviews/references/r1/sound.wav", was]);
+    // Where only the engine reads too, by its name or through a link: not read.
+    tone(".requests/sound.wav", 0.2);
+    mkdirSync(at("linked"));
+    symlinkSync(at(".requests/sound.wav"), at("linked/sound.wav"));
+    for (const audio of [".requests/sound.wav", "linked/sound.wav"]) await expect(registerTake(root, { take: "t2", audio, text: "a", voice: QWEN })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("only the engine reads") });
+    expect(takes().takes).toHaveLength(1);
+  });
+
+  it("registers a take again from its own file, named as takes were before", async () => {
+    tone("assets/takes/t1.wav", 0.2);
+    await registerTake(root, { take: "t1", audio: "assets/takes/t1.wav", text: "a", voice: QWEN });
+    const doc = takes();
+    doc.takes[0].audio.path = "assets/takes/t1.wav";
+    writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    const again = await registerTake(root, { take: "t1", audio: "assets/takes/t1.wav", text: "a", voice: QWEN });
+    expect([existsSync(at(again.audioPath)), existsSync(at("assets/takes/t1.wav"))]).toEqual([true, false]);
+    expect((await registerTake(root, { take: "t1", audio: again.audioPath, text: "a", voice: QWEN })).audioPath).toBe(again.audioPath);
   });
 
   it("appends a second take to the unit with its pause, and keeps a take's place when registered again", async () => {
