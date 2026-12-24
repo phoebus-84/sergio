@@ -76,7 +76,8 @@ place is told by the file's bytes, as before.
   and their timing goes, for it measured another sound. A take that may be the line and is not shown to be (two lines had its sound, or its own is not the one that was
   in place) stays as it is, and the answer says which and why. `pva_register_take` writes through the
   history now, all or none, over the document and the line as they are when it is written: takes registered at once are all kept, and one registered
-  while its line is spoken again, or another result of it chosen, is the new line. A person may run it.
+  as its line is spoken again, or another result of it chosen, is the new line. When the line changes while the registration is being made, it is refused, to be asked
+  again (`line-changed`): the text given was for the sound it named. Registered from its own file, to change its text or its place, a take stays of its line. A person may run it.
 - **A kept version is played as a file in place is**: `/library/<unit>/.revisions/<path>/<id>`, signed the same,
   with ranges. The listing gives each result's `address`. `GET {level}/revisions?path=&id=` takes ranges too.
 - **A person chooses and undoes by the gateway**, with the operator's key; the agent chooses by
@@ -111,6 +112,7 @@ place is told by the file's bytes, as before.
 - A take whose sound is not that of its line's file any more, cut since or left behind by a file written by hand, follows nothing: it is registered again.
 - **Speech is not one step.** The line and its takes are written one after the other under their locks, so a process killed in the
   middle can leave the new line beside the old take, and no `unfinished` says it: the take is registered again.
+- **Two speeches of the same line at once** could give a take the sound of the one that lost. It was not seen, and nothing rules it out.
 - **Aligning a take still writes `takes.json` outside the history**, and can be lost, though it was answered as done, to a registration
   or a line spoken at the same instant. It is aligned again; a paid aligner is paid again.
 - When the voice was given other words than the written ones (`spokenText`), new words are what it was

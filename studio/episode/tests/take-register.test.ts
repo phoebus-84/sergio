@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alignTake } from "../src/take-align.js";
-import { registerTake, RegisterTakeError } from "../src/take-register.js";
+import { registerTake, RegisterTakeError, takesFollowing } from "../src/take-register.js";
 import { sha256 } from "../src/testing.js";
 
 /**
@@ -94,7 +94,28 @@ describe("registerTake", () => {
     expect(takes().takes.map(({ id }: { id: string }) => id)).toEqual(["t0", "t2", "t1"]);
   });
 
+  it("stays of its line when registered again from its own file", async () => {
+    tone("artifacts/narration/n1.wav", 0.2);
+    const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+    const { take } = await registerTake(root, { take: "t1", audio: audioPath, text: "b", voice: QWEN });
+    expect([take.text, take.registeredFrom]).toEqual(["b", "artifacts/narration/n1.wav"]);
+    const next = Buffer.from("RIFF next");
+    const followed = await takesFollowing(root, [{ path: "artifacts/narration/n1.wav", replaced: readFileSync(at("artifacts/narration/n1.wav")), audio: next, extension: ".wav", record: { provider: "a", text: "c", durationSeconds: 1 } }]);
+    expect(followed!.takes).toEqual(["t1"]);
+    // One that never said its line does not begin to say its own file is it.
+    const doc = takes();
+    delete doc.takes[0].registeredFrom;
+    writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    expect((await registerTake(root, { take: "t1", audio: audioPath, text: "d", voice: QWEN })).take).not.toHaveProperty("registeredFrom");
+  });
 
+  it("is refused from its own file when it followed its line meanwhile", async () => {
+    tone("artifacts/narration/n1.wav", 0.2);
+    const { audioPath } = await registerTake(root, { take: "t1", audio: "artifacts/narration/n1.wav", text: "a", voice: QWEN });
+    const by = meanwhile(() => { const doc = takes(); doc.takes[0].audio.path = "assets/takes/t1.next.wav"; doc.takes[0].text = "b"; writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc)); });
+    await expect(registerTake(root, { take: "t1", audio: audioPath, text: "a, again", voice: QWEN, by })).rejects.toMatchObject({ code: "line-changed" });
+    expect(takes().takes[0].text).toBe("b");
+  });
 
   it("reads its sound where only the engine writes, which it does not", async () => {
     tone("reviews/references/r1/sound.wav", 0.2);

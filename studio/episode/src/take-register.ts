@@ -152,6 +152,11 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     : { apiVersion: "studio.video/v1alpha1", kind: "NarrationTakes", takes: [], units: [] };
 
   const previous = doc.takes.find((t: { id: string }) => t.id === options.take);
+  // From the take's own file, its text or its place is what changes: it is of the line it was.
+  const isItsOwn = typeof previous?.audio?.path === "string" && !climbs(previous.audio.path) && reallyAt(episodeDir, previous.audio.path) === from;
+  // Named as its own, and it has another by now: it followed its line meanwhile.
+  if (previous && !isItsOwn && from === reallyAt(episodeDir, audioPath)) throw lineChanged(options);
+  const registeredFrom: string | undefined = isItsOwn ? previous.registeredFrom : from;
   // What the take said before, unless told otherwise — for the same audio only: new audio was made from what the voice was given then.
   const spokenText = options.spokenText !== undefined ? options.spokenText
     : previous?.text === options.text && previous?.audio?.hash === hash ? previous?.spokenText : undefined;
@@ -168,7 +173,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     ...(role !== undefined ? { role } : {}),
     ...(language !== undefined ? { language } : {}),
     voice: { ...options.voice, ...spokenBy(episodeDir, hash) },
-    registeredFrom: from,
+    ...(registeredFrom === undefined ? {} : { registeredFrom }),
     ...(previous?.timing && !timingDropped ? { timing: previous.timing } : {}),
     ...(previous?.source ? { source: previous.source } : {}),
   };
