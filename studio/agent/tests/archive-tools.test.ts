@@ -108,6 +108,15 @@ describe("archive tools", () => {
     expect(readdirSync(join(EP(), "assets", "images"))).toEqual([]);
   });
 
+  it.each(["Apache-2.0", "OFL-1.1"])("brings in what is under a licence the default policy allows, %s, with its record", async (spdx) => {
+    const id = `provider:${spdx.toLowerCase()}`;
+    expect(DEFAULT_POLICY.allow).toContain(id);
+    const free = { ...item("free", "pdm"), licence: { id, url: "https://licence.example/", attributionRequired: true, statement: spdx } };
+    const got = await tools([free])("pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "free", name: "free" });
+    expect(got.isError, got.content[0].text).toBeUndefined();
+    expect(got.details.record.licence.id).toBe(id);
+  });
+
   it("says why an SVG was not drawn, and which pictures of one that was are left out", async () => {
     const drawing = { ...item("svg", "pdm"), fileUrl: "https://files.example/svg.svg" };
     const fetched = (inside: string, name: string) => tools([drawing], async () => new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${inside}</svg>`, { headers: { "content-type": "image/svg+xml" } }))(

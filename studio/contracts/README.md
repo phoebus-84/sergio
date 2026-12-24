@@ -341,7 +341,9 @@ the policy, and compares no schema with the one before.
 providers, each with its media, its key and whether it is set, its licences and what a search of it is asked by; and
 what a search answers. It only adds: a result has `preview`, its small picture's address at the gateway, or null, beside
 the `previewUrl` it had, and the `details` of `pva_search_media` have `leftOut`. A preview's address is signed as a
-library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it.
+library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it. A
+`MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
+reader at an earlier version refuses.
 
 ## A signed address of a library file
 
