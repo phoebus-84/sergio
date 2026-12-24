@@ -9,6 +9,8 @@ and the lines of one step share an id) and on
 [ADR-0105](0105-an-assets-generations-are-read-from-its-history.md) (the listing of generations).
 Amends [ADR-0071](0071-a-library-file-is-served-only-with-a-credential.md): a kept version has an
 address of its own under `/library/`.
+Amends [ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md): what `pva_register_take` replaces is kept in
+the history, so a person may run it.
 
 ## Context
 

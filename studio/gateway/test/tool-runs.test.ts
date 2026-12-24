@@ -211,7 +211,7 @@ describe("what is refused, and starts nothing", () => {
   });
 
   it("a tool that is registered and not on the list, one that is on the list and not registered, one there is not", async () => {
-    for (const tool of ["pva_claim_stage", "pva_register_take", "pva_render_terminal", "pva_music_render", "pva_nothing"]) {
+    for (const tool of ["pva_claim_stage", "pva_release_model", "pva_render_terminal", "pva_music_render", "pva_nothing"]) {
       expect(await run(EPISODE, tool)).toMatchObject({ status: 404, body: { error: "TOOL_NOT_RUNNABLE" } });
     }
     nothingStarted();
