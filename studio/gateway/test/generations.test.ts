@@ -677,10 +677,16 @@ describe("what a page costs", () => {
     on = false;
     return { ms, held, page };
   };
-  const best = async (ref: Ref, query: Parameters<typeof took>[1], times = 9) => {
+  /** The best of a page, and of the page of 50 runs asked in turn with it: what slows the machine slows both. */
+  const beside = async (ref: Ref, query: Parameters<typeof took>[1], times = 9) => {
     const all = [];
-    for (let i = 0; i < times; i += 1) all.push(await took(ref, query));
-    return { ms: Math.min(...all.map(({ ms }) => ms)), held: all.map(({ held }) => held).sort((a, b) => a - b)[Math.floor(times / 2)]!, page: all[0]!.page };
+    const quiet = [];
+    for (let i = 0; i < times; i += 1) {
+      quiet.push(await took(small, { limit: 20 }));
+      all.push(await took(ref, query));
+    }
+    const least = (of: { ms: number }[]) => Math.min(...of.map(({ ms }) => ms));
+    return { ms: least(all), quiet: least(quiet), held: all.map(({ held }) => held).sort((a, b) => a - b)[Math.floor(times / 2)]!, page: all[0]!.page };
   };
 
   beforeAll(async () => {
@@ -693,19 +699,18 @@ describe("what a page costs", () => {
   afterAll(() => { for (const ref of [small, large, vast]) rmSync(at(ref), { recursive: true, force: true }); });
 
   it("is its own length and not the journal's, whatever is asked of it: of 1,000 and of 10,000 runs against 50", async () => {
-    const quiet = await best(small, { limit: 20 });
     const said: string[] = [];
     for (const [name, ref] of [["1,000", large], ["10,000", vast]] as const) {
       for (const [what, query, most] of [["any", {}, 3], ["one asset", { asset: "assets/images/s7" }, 5], ["a kind with none", { kind: "voice" }, 5], ["an asset with none", { asset: "assets/images/none" }, 5]] as const) {
-        const one = await best(ref, { limit: 20, ...query });
-        said.push(`${name} runs, ${what}: ${one.ms.toFixed(1)} ms, ${(one.ms / quiet.ms).toFixed(2)} times; held ${one.held.toFixed(1)} ms`);
-        expect(one.ms / quiet.ms, `${name} ${what}`).toBeLessThan(most);
-        expect(one.held / quiet.ms, `${name} ${what}: held`).toBeLessThan(1);
+        const one = await beside(ref, { limit: 20, ...query });
+        said.push(`${name} runs, ${what}: ${one.ms.toFixed(1)} ms, ${(one.ms / one.quiet).toFixed(2)} times; held ${one.held.toFixed(1)} ms`);
+        expect(one.ms / one.quiet, `${name} ${what}`).toBeLessThan(most);
+        expect(one.held / one.quiet, `${name} ${what}: held`).toBeLessThan(1);
         // Whether there may be more is said.
         if (what.startsWith("a") && what.endsWith("none")) expect(one.page.generations).toEqual([]);
       }
     }
-    console.log(`a page of 20 of 50 runs: ${quiet.ms.toFixed(1)} ms, held ${quiet.held.toFixed(1)} ms\n${said.join("\n")}`);
+    console.log(`a page of 20, against one of 50 runs:\n${said.join("\n")}`);
   }, 60_000);
 
   it("reads none of what it does not answer: no record, and as many lines as it may look at", async () => {
