@@ -155,7 +155,7 @@ export default function (api: ExtensionAPI): void {
   // the last around a tool is the first asked, so a name that leads out is refused before any file is looked for by it.
   // Within them all, one that asks a model says what its unit's files hold of it that is passed over (ADR-0096):
   // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
-  const pi = sayingPassedOver(refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name))),
+  const pi = sayingPassedOver(refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name), libraryRootNow)),
     { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);

@@ -10,7 +10,12 @@
 // files (#280), stays the tool's.
 // ---------------------------------------------------------------------------
 
+import * as path from "node:path";
+import { isUnread } from "@studio/contracts/src/engine-records.mjs";
+import { workspacePath } from "@studio/contracts/src/layout.mjs";
+import { PATH_ENGINE_ONLY, isEngineOnly, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { guardUnitNames, guardUnitNamesWithin, namesUnit } from "@studio/contracts/src/unit-address.mjs";
+import { PathRefused } from "./trust-guards.js";
 
 type Tool = { name: string; parameters?: unknown; execute: (...args: never[]) => unknown };
 
@@ -47,8 +52,40 @@ function holdNames(tool: { name?: string; parameters?: unknown }, params: Record
   guardUnitNamesWithin(params, { free: [...Object.keys(FREE[tool.name ?? ""] ?? {}), ...elsewhere] });
 }
 
-/** The extension's API, with the names of a unit held for every tool it registers. `toolOf` finds the tool that a call asks about, for one that prices another's. */
-export function holdingUnitNames<T extends object>(api: T, toolOf: (name: string) => { name?: string; parameters?: unknown } | undefined = () => undefined): T {
+/**
+ * Refuse a call of which any text is a path into a folder that only the engine
+ * reads (contracts engine-records.mjs, ADR-0103), by its values as the names
+ * are, whichever parameter has it: by the text of it, and, where the library
+ * is known, by where it leads from there and from each level the call names.
+ */
+async function holdFromEngineOnly(params: Record<string, unknown>, root?: string): Promise<void> {
+  const { film, project, owner, channel, series, scene, episode, shot } = params as Record<string, string | undefined>;
+  const names = [film || project || owner || channel, scene || series, shot || episode].map((name) => (typeof name === "string" && name !== "" ? name : undefined));
+  const from = new Set<string>();
+  if (root) {
+    from.add(path.resolve(root));
+    if (names[0]) from.add(workspacePath(root, { channel: names[0] }));
+    if (names[0] && names[1]) from.add(workspacePath(root, { channel: names[0], series: names[1] }));
+    if (names[0] && names[1] && names[2]) from.add(workspacePath(root, { channel: names[0], series: names[1], episode: names[2] }));
+  }
+  const refuse = (text: string) => new PathRefused(`Path "${text}" is in a folder only the engine reads`, PATH_ENGINE_ONLY);
+  const library = root && await realPathOf(path.resolve(root));
+  const left: unknown[] = [params];
+  const seen = new Set<string>();
+  while (left.length > 0) {
+    const value = left.pop();
+    if (value && typeof value === "object" && !ArrayBuffer.isView(value)) left.push(...Object.values(value));
+    if (typeof value !== "string" || seen.has(value)) continue;
+    seen.add(value);
+    if (isUnread(value.split(/[\\/]/))) throw refuse(value);
+    // A path has no line's end, and is not this long: prose is not looked for on the disk.
+    if (!library || value === "" || value.length > 1024 || /[\0\n]/.test(value)) continue;
+    for (const dir of from) if (isEngineOnly(library, await realPathOf(path.resolve(dir, value)))) throw refuse(value);
+  }
+}
+
+/** The extension's API, with the names of a unit held for every tool it registers. `toolOf` finds the tool that a call asks about, for one that prices another's; `root` is the library, now. */
+export function holdingUnitNames<T extends object>(api: T, toolOf: (name: string) => { name?: string; parameters?: unknown } | undefined = () => undefined, root?: () => string): T {
   const registerTool = (tool: Tool) => (api as unknown as { registerTool(tool: Tool): unknown }).registerTool({
     ...tool,
     async execute(...args: never[]) {
@@ -57,6 +94,7 @@ export function holdingUnitNames<T extends object>(api: T, toolOf: (name: string
       const asked = typeof params.tool === "string" && params.params && typeof params.params === "object" ? toolOf(params.tool) : undefined;
       holdNames(tool, params, asked ? ["$.params"] : []);
       if (asked) holdNames(asked, params.params as Record<string, unknown>);
+      await holdFromEngineOnly(params, root?.());
       return tool.execute(...args);
     },
   });
