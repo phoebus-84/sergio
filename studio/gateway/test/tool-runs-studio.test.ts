@@ -177,16 +177,16 @@ describe("a picture a person makes", () => {
     const first = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp" });
     const second = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp in the fog" });
     const lines = await step(second.id);
-    // The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
-    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
-    expect(lines[1]!.event.data.note).toMatch(/does not give it back/);
+    // The prompt first, as the run starts (ADR-0105). The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
+    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["file-changed", false], ["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
+    expect(lines[2]!.event.data.note).toMatch(/does not give it back/);
     await undo(second.id, "undo_00000000-0000-4000-8000-000000000001");
     expect(prompt()).toBe("a lamp");
     await undo("undo_00000000-0000-4000-8000-000000000001", "undo_00000000-0000-4000-8000-000000000002");
     expect(prompt()).toBe("a lamp in the fog");
     await undo("undo_00000000-0000-4000-8000-000000000002", "undo_00000000-0000-4000-8000-000000000003");
 
-    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
+    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["file-changed", "spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
     await undo(first.id, "undo_00000000-0000-4000-8000-000000000004");
     expect([existsSync(at("lamp.jpg")), existsSync(at("lamp.provenance.json"))]).toEqual([false, false]);
     const spent = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json().events as Line[];

@@ -27,6 +27,7 @@ import type { RunnableTools, ToolRunAnswer, ToolRunErrorCode, ToolRunRequest, To
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
+import { refusedBeside, unitsOf } from "../tools/at-once.js";
 import type { ToolRuns } from "../tools/tool-runs.js";
 
 export interface ToolRunRouteOptions {
@@ -80,12 +81,12 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => tool) };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => ({ ...tool, units: unitsOf({ episodeOnly, parameters: tool.parameters }) })) };
     return answer;
   });
 
   app.post<{ Params: UnitParams; Body: unknown }>(RUNS, {
-    schema: { description: "Run a tool on the unit, operator only: { tool, params? } (ToolRunRequest in tool-runs.schema.json). Answers 202 with the run at once, its progress and its end on the event stream (tool-run.*) and at …/tool-runs/:run; a read-only tool is answered 200 once it has ended. 409 TOOL_RUNNING while the same tool, unless read-only, runs on the unit.", tags: ["tools"] } as never,
+    schema: { description: "Run a tool on the unit, operator only: { tool, params? } (ToolRunRequest in tool-runs.schema.json). Answers 202 with the run at once, its progress and its end on the event stream (tool-run.*) and at …/tool-runs/:run; a read-only tool is answered 200 once it has ended. 409 TOOL_RUNNING while the same tool, unless read-only, runs on the unit for the same asset; 409 TOO_MANY_RUNS while 4 runs of it do for others.", tags: ["tools"] } as never,
   }, async (request, reply) => {
     if (request.principal !== "operator") {
       return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator runs a tool here: send the operator key, not the gateway's token. The agent calls its tools itself.");
@@ -112,9 +113,12 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
     }
 
     // Asked and started with nothing awaited between, so that two requests cannot both pass.
-    const current = tool.readOnly ? null : runs.running(ref, name);
-    if (current) {
-      return refuse(reply, 409, "TOOL_RUNNING", `${name} is running on ${unitKeyOf(ref)}: wait for it, or stop it.`, { run: current.id }, { retryable: true });
+    const beside = tool.readOnly ? null : refusedBeside(runs.running(ref, name), sent);
+    if (beside?.why === "same") {
+      return refuse(reply, 409, "TOOL_RUNNING", `${name} is running on ${unitKeyOf(ref)}: wait for it, or stop it.`, { run: beside.run.id }, { retryable: true });
+    }
+    if (beside) {
+      return refuse(reply, 409, "TOO_MANY_RUNS", `${beside.runs.length} runs of ${name} are at work on ${unitKeyOf(ref)}, as many as may be at once: wait for one, or stop it.`, { runs: beside.runs.map(({ id }) => id) }, { retryable: true });
     }
     const { run, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params);
     const answer: ToolRunAnswer = run;

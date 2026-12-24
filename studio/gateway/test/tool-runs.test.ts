@@ -107,7 +107,7 @@ describe("the list", () => {
         "pva_generate_image", "pva_generate_images", "pva_render_cut", "pva_synthesize_nonverbal_audio", "pva_location_mesh", "pva_edit_audio", "pva_voices",
       ]);
       expect(body.tools[2]).toEqual({
-        name: "pva_render_cut", label: "Fake render", description: "Waits.", kind: "video", readOnly: false,
+        name: "pva_render_cut", label: "Fake render", description: "Waits.", kind: "video", readOnly: false, units: ["film"],
         parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" }, breaks: { type: "boolean" }, says: { type: "boolean" } } },
       });
       expect(body.tools.at(-1)).toMatchObject({ kind: "read", readOnly: true });

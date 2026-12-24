@@ -38,6 +38,7 @@ import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
 import { registerModelRoutes } from "./routes/models.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
+import { moneyOfRun } from "./generations/spends.js";
 import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
@@ -532,6 +533,7 @@ export async function createGateway(
   // rpc/claude-manager.ts): the library, this gateway, the keys' file.
   const toolRuns = new ToolRuns({
     root: libraryRoot,
+    moneyOf: (ref, run) => moneyOfRun(journals, libraryRoot, ref, run),
     bus: events.bus,
     log: app.log,
     open: async () => {
