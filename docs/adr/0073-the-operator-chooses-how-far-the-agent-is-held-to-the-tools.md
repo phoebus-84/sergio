@@ -132,9 +132,9 @@ Rules that follow:
     time was older than the coarsest tick of a disk's clock; a link, an entry and a
     reference by what is there now. Nothing is taken for as it was because it was so
     lately. On Windows, where a folder's times were not tried, each look reads all.
-  - In a library of 2,000 units a write is answered in some 45 ms where it was 24, and a
-    move in 125 where it was 27; the first write of a process in some 350. A look holds the
-    process for no more than some 10 ms at once.
+  - In a library of 2,000 units a write is answered in some 55 ms where it was 25, and a
+    move in 135 where it was 30; the first write of a process in some 400. A look holds the
+    process for no more than some 20 ms at once.
 
 ## Consequences
 
