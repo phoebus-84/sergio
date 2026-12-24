@@ -56,8 +56,22 @@ beforeAll(async () => {
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
   await start();
+  // The tools are loaded here once, before any is to start late.
+  await ask("GET", "/api/tools");
+  // To see that nothing here counts on a quick start: APART_TOOLS_LATE_MS=5000 has every tool's process start 5 s late.
+  if (process.env.APART_TOOLS_LATE_MS) await writeFile(join(dir, "late"), process.env.APART_TOOLS_LATE_MS);
 });
-afterEach(() => rmSync(join(dir, "said"), { recursive: true, force: true }));
+afterEach(async () => {
+  // A test that failed may have left its run at work, and the next would be refused its own: ended here, whatever became of the test.
+  for (const unit of [EPISODE, SHOT]) {
+    for (const { id, state } of (await ask("GET", `${unit}/tool-runs`)).body.runs as ToolRun[]) {
+      if (state !== "running") continue;
+      await ask("DELETE", `${unit}/tool-runs/${id}`);
+      await ended(unit, id);
+    }
+  }
+  rmSync(join(dir, "said"), { recursive: true, force: true });
+});
 afterAll(async () => {
   await gateway?.stop();
   vi.unstubAllEnvs();
@@ -171,9 +185,14 @@ describe("while a tool holds a processor", () => {
       return async () => started.exitCode !== null;
     });
     const busy = await longestHold(async () => {
-      const { body } = await run(EPISODE, does, {}, "pva_stitch_video_clips");
+      const { status, body } = await run(EPISODE, does, {}, "pva_stitch_video_clips");
+      expect(status, JSON.stringify(body)).toBe(202);
       return async () => {
-        if (does === "burns") writeFileSync(join(dir, "said", "enough"), "");
+        if (does === "burns") {
+          // Told only once it has started, however long that takes: it makes the folder it is told in.
+          if (said("burning").length === 0) return false;
+          writeFileSync(join(dir, "said", "enough"), "");
+        }
         const { state } = (await ask("GET", `${list}/${body.id}`)).body;
         expect(state).not.toBe("failed");
         return state === "completed";
