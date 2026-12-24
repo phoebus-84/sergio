@@ -201,6 +201,32 @@ def test_the_weights_of_before_are_not_the_catalogues_in_its_folder(tmp_path: Pa
         assert lease.source == CheckpointSource("someone/new", "c" * 40, True)
 
 
+def test_one_file_that_is_another_is_enough_not_to_be_the_catalogues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = model_dir(tmp_path)
+    (path / "speech_tokenizer").mkdir()
+    tokenizer = path / "speech_tokenizer" / "model.safetensors"
+    tokenizer.write_bytes(b"tokenizer")
+    pinned = tuple(
+        VerifiedFile(name, (path / name).stat().st_size, hashlib.sha256((path / name).read_bytes()).hexdigest())
+        for name in ("model.safetensors", "config.json", "speech_tokenizer/model.safetensors")
+    )
+    monkeypatch.setattr(catalog, "MODEL_SPECS", (ModelSpec("0.6B", "custom_voice", "someone/this", "c" * 40, 1, pinned),))
+    manager = ModelLifecycleManager(loader=lambda _: object())
+
+    def verified() -> bool:
+        with manager.acquire(path) as lease:
+            return lease.source.verified
+
+    assert verified()
+    for file in pinned:
+        kept = (path / file.path).read_bytes()
+        (path / file.path).write_bytes(kept + b" ")
+        assert not verified(), f"another {file.path}"
+        (path / file.path).write_bytes(kept)
+    tokenizer.unlink()
+    assert not verified(), "one that is missing"
+
+
 def test_every_file_a_catalogue_pins_is_hashed_when_it_is_loaded(tmp_path: Path) -> None:
     path = model_dir(tmp_path)
     (path / "speech_tokenizer").mkdir()
