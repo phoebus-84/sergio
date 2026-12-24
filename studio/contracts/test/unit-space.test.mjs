@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdir as list } from "node:fs";
 import fsp, { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
+import { AT_ONCE } from "../src/disk-gate.mjs";
 import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { withLibraryLocks } from "../src/file-locks.mjs";
 import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
@@ -892,22 +893,46 @@ test("a research source's record stays whichever folder research/ or research/so
   }
 });
 
-test("looking the library through for links costs less than the rest of the plan, and holds nobody for long", async (t) => {
+/**
+ * List every folder under `root` as the looking does, `AT_ONCE` at a time and
+ * by the call that answers to a callback, and do nothing else: the least such a walk can cost here.
+ */
+const bareListing = (root) => new Promise((resolve, reject) => {
+  const left = [root];
+  let busy = 0;
+  const next = () => {
+    if (left.length === 0 && busy === 0) return resolve();
+    while (busy < AT_ONCE && left.length > 0) {
+      const at = left.pop();
+      busy += 1;
+      list(at, { withFileTypes: true }, (error, entries) => {
+        if (error) return reject(error);
+        busy -= 1;
+        for (const entry of entries) if (entry.isDirectory()) left.push(path.join(at, entry.name));
+        next();
+      });
+    }
+  };
+  next();
+});
+
+test("looking the library through for links costs little more than listing its folders, and holds nobody for long", async (t) => {
   const at = await library(t);
-  await at.write(FILM, "a.md", "1", "2", "3");
-  for (let i = 0; i < 400; i++) await at.put(FILM, `notes/${i}.json`, JSON.stringify({ pad: "x".repeat(2000), i }));
   for (let c = 0; c < 10; c++) for (let e = 0; e < 60; e++) for (const dir of ["assets/images", "artifacts", "journal"]) await mkdir(path.join(at.root, `c${c}/series/s/episodes/e${e}/${dir}`), { recursive: true });
   const { projectsAbout } = await import("../src/kept-pointers.mjs");
-  const middle = async (work) => {
-    const took = [];
-    for (let i = 0; i < 7; i++) { const from = performance.now(); await work(); took.push(performance.now() - from); }
-    return took.sort((a, b) => a - b)[3];
-  };
-  await at.plan(FILM); // warm
-  const plan = await middle(() => at.plan(FILM));
-  const looking = await middle(() => projectsAbout(at.root, ["tide"]));
-  // The plan with the looking left out, of the same run.
-  assert.ok(plan / (plan - looking) < 2, `the plan takes ${plan / (plan - looking)} times what it would without looking`);
+  const looking = [], listing = [];
+  const timed = async (took, work) => { const from = performance.now(); await work(); took.push(performance.now() - from); };
+  const middle = (took) => took.toSorted((a, b) => a - b)[Math.floor(took.length / 2)];
+  // Warm, then in turns: what changes on the machine meanwhile changes both.
+  await projectsAbout(at.root, ["tide"]);
+  await bareListing(at.root);
+  for (let i = 0; i < 15; i++) {
+    await timed(listing, () => bareListing(at.root));
+    await timed(looking, () => projectsAbout(at.root, ["tide"]));
+  }
+  const times = middle(looking) / middle(listing);
+  // One walk was 1.24 times at most, quiet or loaded, and the same walk done twice 2.00 at least.
+  assert.ok(times < 1.7, `looking takes ${times} times what listing the same folders does`);
   let turns = 0;
   const beside = setInterval(() => { turns += 1; }, 1);
   await projectsAbout(at.root, ["tide"]);
