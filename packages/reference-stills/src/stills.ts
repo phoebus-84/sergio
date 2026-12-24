@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { ArchiveError, asDrawn, createHttp, extensionOf, imageSize, Line, MAX_PREVIEW_BYTES, PREVIEW_WITHIN_MS, type Asking, type DrawnPicture, type HttpOptions, type PreviewOptions } from "@av/archive-media";
+import { ArchiveError, asDrawn, createHttp, extensionOf, imageSize, Line, MAX_PREVIEW_BYTES, type Asking, type DrawnPicture, type HttpOptions, type PreviewOptions } from "@av/archive-media";
 import { guardedFetch } from "@av/public-fetch";
 import { filmGrab } from "./film-grab.js";
 import { QUERY_FIELDS, type QueryField, type Still, type StillsHttp, type StillsProvider, type StillsQuery } from "./types.js";
@@ -14,6 +14,9 @@ export const PROVIDERS: readonly StillsProvider[] = [filmGrab];
 
 /** A still is a picture to look at: larger than this is something else. */
 export const MAX_STILL_BYTES = 40 * 1024 * 1024;
+
+/** How long a still's preview is waited for: its site is asked one thing at a time, and what comes after it waits as long. */
+export const STILL_PREVIEW_WITHIN_MS = 5_000;
 
 /** The most read of one answer. The largest seen is under 1 MB: ten films of film-grab.com, each with its page. */
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
@@ -165,7 +168,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
      * and the saves that wait, only from the
      * hosts its pictures are on, and a picture by its bytes. The time it is waited for begins when its turn has come.
      */
-    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
+    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = STILL_PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
       await reaches.get(provider)!.download(url, file, maxBytes, { withinMs, retries: 0, behind: true, ...(signal ? { signal } : {}) });
@@ -173,7 +176,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
         return await asDrawn(file, signal);
       } catch (error) {
         rmSync(file, { force: true });
-        throw error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`) : error;
+        throw !signal?.aborted && error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`) : error;
       }
     },
 

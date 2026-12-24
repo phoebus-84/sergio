@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import { connect, createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createStills, MAX_ANSWER_BYTES, stillExtension, type StillsProvider } from "../src/index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createStills, MAX_ANSWER_BYTES, STILL_PREVIEW_WITHIN_MS, stillExtension, type StillsProvider } from "../src/index.js";
 import { FAKE_HOST, fakeFetch, fakePicture, fakeStills, waitingStills } from "../src/testing.js";
 
 let dir: string;
@@ -74,6 +74,16 @@ describe("a still's preview", () => {
     const site = (async (url: string) => { down.push(url); return new Response("no", { status: 503 }); }) as typeof fetch;
     await expect(stills([fakeStills], site).preview("fake-stills", SMALL, { file: join(dir, "q") })).rejects.toMatchObject({ code: "http" });
     expect(down).toHaveLength(1);
+  });
+
+  it("is waited for no longer than what comes after it may wait", async () => {
+    const limits = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await stills().preview("fake-stills", SMALL, { file: join(dir, "p") });
+      expect([limits.mock.calls, STILL_PREVIEW_WITHIN_MS]).toEqual([[[5_000]], 5_000]);
+    } finally {
+      limits.mockRestore();
+    }
   });
 
   it("comes from no host but the provider's, no more than the limit, and only as a picture; nothing is left of a refusal", async () => {
