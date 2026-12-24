@@ -6,7 +6,7 @@
 // waits where a test says: a decision made while it works lets it end.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -56,6 +56,12 @@ let previousRoot: string | undefined;
 const dir = () => join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
 const at = (relative: string) => join(dir(), relative);
 const pipeline = (text: string) => writeFileSync(at("pipeline.yaml"), text);
+
+// Loading the tools takes seconds, which are no test's.
+beforeAll(async () => {
+  await import("../src/capability-tools.js");
+  await import("../extensions/index.js");
+}, 120_000);
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "pva-spec-hold-"));
