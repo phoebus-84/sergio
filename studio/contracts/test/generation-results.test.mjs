@@ -539,6 +539,29 @@ for (const [what, unit] of UNITS) {
     assert.ok(asked > 0);
   });
 
+  test(`past the most steps a unit keeps to be finished, the oldest is named, and that it is not over the same files: ${what}`, async (t) => {
+    const { root, dir, history, run, all } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    const folder = path.join(dir, "journal/steps");
+    await mkdir(folder, { recursive: true });
+    // The oldest is not the first by its name in the folder.
+    const names = Array.from({ length: MOST_LEFT }, (_, n) => `result_${n}`).map((step) => [step, createHash("sha256").update(step).digest("hex").slice(0, 32)]).sort((a, b) => (a[1] < b[1] ? 1 : -1));
+    for (const [n, [step, called]] of names.entries()) {
+      const at = new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
+      const file = { path: `assets/${called}.txt`, from: null, to: revisionOf(step), previous: null, restored: null, mode: null, content: `${called}.0` };
+      await writeFile(path.join(folder, `${called}.0`), step);
+      await writeFile(path.join(folder, `${called}.json`), JSON.stringify({ step, what: "result", unit, origin: "human", writer: "human", lines: [], at, owner: "0@elsewhere", files: [file] }));
+    }
+    assert.equal((await unfinishedSteps(root, dir)).filter(({ finishable }) => finishable).length, MOST_LEFT);
+    const refused = await chooseResult(history, { asset: ASSET, run: first, makes: none });
+    assert.deepEqual([refused.outcome, refused.step, refused.waiting], ["unfinished", names[0][0], MOST_LEFT]);
+    assert.match(whyNot(refused), new RegExp(`^${MOST_LEFT} steps .* the oldest, ${names[0][0]}, first`));
+    assert.doesNotMatch(whyNot(refused), /same files|this one/);
+    assert.deepEqual(await all(), now(2));
+    assert.equal((await finishStep(history, refused.step)).outcome, "finished");
+    assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
+  });
 
 
 

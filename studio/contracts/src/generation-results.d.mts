@@ -67,7 +67,7 @@ export type StepUndone =
   /** Takes the step made were aligned, or changed, since: the earlier result of the line is chosen instead. */
   | (Extract<Refused, { outcome: "stale" }> & { takes?: string[]; aligned?: boolean })
   /** The step itself was stopped before it was made whole: it is finished first. */
-  | { outcome: "unfinished"; path?: string; step: string }
+  | { outcome: "unfinished"; path?: string; step: string; waiting?: number }
   | Refused;
 
 /** Put back every file a step changed, together or not at all, as a step of its own: undone in turn, it makes the first again. */

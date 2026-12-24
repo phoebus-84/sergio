@@ -182,8 +182,8 @@ export type FilesChanged =
   | { outcome: "unknown"; path: string }
   | { outcome: "not-kept"; path: string; id: string; droppedAt: string | null }
   | { outcome: "damaged"; path: string; id: string }
-  /** A step stopped before it was made whole is over one of the files, and can be finished: it is, first. */
-  | { outcome: "unfinished"; path: string; step: string }
+  /** A step stopped before it was made whole is over one of the files, and can be finished: it is, first. With `waiting`, it is not over them: the unit has as many to be finished as it keeps, and this is the oldest. */
+  | { outcome: "unfinished"; path: string; step: string; waiting?: number }
   | FileRefusal;
 
 /** Change several files of a unit together or none, each kept, and say each in its journal as one step, with `lines` after them (ADR-0106). It is written down before the first file is changed, so that one a process is stopped in is told (`unfinishedSteps`) and finished. An error it throws, or a refusal, leaves them as they were; one that could not be put back says so. */

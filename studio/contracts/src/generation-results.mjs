@@ -355,6 +355,7 @@ export function whyNot(refused) {
       if (refused.takes) return `The unit's takes were changed since: ${refused.takes.join(", ")}${refused.aligned ? ", aligned" : ""} (${at}). Nothing was undone. To go back to the line before, choose its earlier result: its takes follow it, and are aligned again.`;
       return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
     case "unfinished": if (refused.message) return refused.message;
+      if (refused.waiting) return `${refused.waiting} steps that were stopped wait to be finished in this unit, which keeps no more: finish the oldest, ${refused.step}, first. Nothing was changed.`;
       return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
     case "not-kept": case "unknown": if (refused.message) return refused.message;
       return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;

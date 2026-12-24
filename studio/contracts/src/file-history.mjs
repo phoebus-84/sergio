@@ -704,7 +704,10 @@ export async function changeTogether(history, changes, { lines = [], what = "res
     const going = [...unreadable.map((name) => ({ name })), ...kept.filter(({ states }) => !canBeFinished(states)).sort((a, b) => (a.left.at < b.left.at ? -1 : 1))];
     for (let over = kept.length + unreadable.length - (MOST_LEFT - 1); over > 0; over -= 1) {
       const one = going.shift();
-      if (!one) return { outcome: "unfinished", path: kept[0].left.files[0].path, step: kept[0].left.step };
+      if (!one) {
+        const [oldest] = kept.map(({ left }) => left).sort((a, b) => (a.at < b.at ? -1 : 1));
+        return { outcome: "unfinished", path: oldest.files[0].path, step: oldest.step, waiting: kept.length };
+      }
       if (one.name) await dropStep(levelDir, one.name);
       else givenUp.push(one);
     }

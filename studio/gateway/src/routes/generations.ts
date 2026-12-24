@@ -56,7 +56,7 @@ function refused(reply: FastifyReply, why: Refusal): FastifyReply {
   const [status, code, retryable] = REFUSED[why.outcome];
   return refuse(reply, status, code, whyNot(why), {
     ...("path" in why && why.path !== undefined ? { path: why.path } : {}), ...("run" in why ? { run: why.run } : {}),
-    ...(why.outcome === "stale" ? { currentRevision: why.stale.currentRevision, changedBy: why.by, ...("takes" in why && why.takes ? { takes: why.takes } : {}) } : {}), ...(why.outcome === "unfinished" ? { step: why.step } : {}), ...("droppedAt" in why ? { droppedAt: why.droppedAt } : {}),
+    ...(why.outcome === "stale" ? { currentRevision: why.stale.currentRevision, changedBy: why.by, ...("takes" in why && why.takes ? { takes: why.takes } : {}) } : {}), ...(why.outcome === "unfinished" ? { step: why.step, ...("waiting" in why && why.waiting ? { waiting: why.waiting } : {}) } : {}), ...("droppedAt" in why ? { droppedAt: why.droppedAt } : {}),
   }, retryable ? { retryable } : undefined);
 }
 
