@@ -17,7 +17,7 @@ import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
+import { engineRecordAt, guardedName, isUnread } from "@studio/contracts/src/engine-records.mjs";
 import { probeCaseFolding, type CaseProbeFs } from "@studio/contracts/src/file-place.mjs";
 import { isSessionRecord } from "../src/agent/session-record.js";
 
@@ -136,6 +136,23 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       expect(engineRecordAt(["Journal", "Events.jsonl"], true)).toBe("journal");
       expect(engineRecordAt([".Revisions", "a.md"], true)).toBe("revisions");
       expect(engineRecordAt(["Journal", "Events.jsonl"], false)).toBeNull();
+    });
+
+    // No disk that folds was tried: the names are asked of the function, as if one had answered that it does.
+    it("folds as such a disk may: a letter whose other case is another letter's, a mark in one character or two, a dot or a space at the end", () => {
+      for (const name of ["event\u017f.jsonl", "events.jsonl.", "events.jsonl ", "events.jsonl . .", "events.jsonl::$DATA", "eve\u200cnts.jsonl"]) {
+        expect(engineRecordAt(["journal", name], true), JSON.stringify(name)).toBe("journal");
+        expect(engineRecordAt(["journal", name], false), JSON.stringify(name)).toBeNull();
+      }
+      expect(engineRecordAt([".loc\u212as", "a.lock"], true)).toBe("locks");
+      expect(engineRecordAt([".revi\u017fions ", "a.md"], true)).toBe("revisions");
+      expect(engineRecordAt([".making.", "a1"], true)).toBe("staging");
+      expect(engineRecordAt(["journal", "events.jsonl.md"], true)).toBeNull();
+      expect(guardedName("stra\u00dfe.MD")).toBe(guardedName("STRASSE.md"));
+      expect(guardedName("caf\u00e9")).toBe(guardedName("CAFE\u0301"));
+      expect(guardedName("..a")).toBe("..a");
+      // A folder only the engine reads is held by every such name on any disk.
+      for (const name of [".reque\u017fts", ".requests.", ".Requests "]) expect(isUnread(["acme", name, "k.json"]), JSON.stringify(name)).toBe(true);
     });
 
     it("asks the disk whether it folds case, and takes either answer", async () => {
@@ -326,6 +343,21 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       });
     });
   }
+
+  it("refuses the journal kept through a link by the name of where it is kept, at every level", async () => {
+    await fs.mkdir(at(...EPISODE, "kept"));
+    await fs.rename(journalFile(), at(...EPISODE, "kept", "lines.jsonl"));
+    await fs.symlink("../kept/lines.jsonl", journalFile());
+    for (const level of LEVEL_NAMES) {
+      const { prefix, toEpisode } = LEVELS[level];
+      const path = `${toEpisode}kept/lines.jsonl`;
+      await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path, content: "" }) }), path);
+      await refused(await fetch(`${base}${prefix}/files?path=${path}`, { method: "DELETE", headers: auth() }), path);
+      await refused(await fetch(`${base}${prefix}/files?path=${toEpisode}kept&recursive=true`, { method: "DELETE", headers: auth() }));
+      await refused(await fetch(`${base}${prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: `${toEpisode}kept`, to: `${toEpisode}other` }) }));
+    }
+    untouched();
+  });
 
   it("lets a unit's folder travel or go whole, its journal unchanged with it (ADR-0073)", async () => {
     const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });

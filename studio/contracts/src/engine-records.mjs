@@ -101,7 +101,7 @@ export const REQUESTS_DIR = ".requests";
  * answers given to one credential are not another's (ADR-0103). Case is folded
  * whatever the disk does: a spelling too many is refused, and none gets by.
  */
-export const isUnread = (parts) => parts.some((part) => foldName(part, true) === REQUESTS_DIR);
+export const isUnread = (parts) => parts.some((part) => guardedName(part) === REQUESTS_DIR);
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -128,9 +128,27 @@ function matches(pattern, name) {
 }
 
 /**
+ * A name as the widest of the disks that do not tell names apart takes it:
+ * what a name is compared by where the question is whether a change is held.
+ * More than `foldName`, which says when two paths are one file: a letter whose
+ * other case is another letter's or two letters (`ſ` and `s`, the Kelvin sign
+ * and `k`, `ß` and `ss`), a mark in one character or in two, a character that
+ * shows nothing, a dot or a space at the end, and what follows a colon (Windows
+ * leaves the first two out, and reads the third as a part of the file). A
+ * spelling too many is held, and none gets by; so it never says that a path is
+ * inside a folder, or that two files are one.
+ */
+export const guardedName = (name) =>
+  name.normalize("NFD")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/(?<=.):.*$/s, "")
+    .replace(/(?<=[^. ])[. ]+$/, "")
+    .toUpperCase().toLowerCase().normalize("NFC");
+
+/**
  * The record a path is, by its names (a level's path, or a whole one): null
  * when it is none. With `folds`, names are compared as a file system that
- * folds case compares them, so `Journal/Events.jsonl` is the journal there and
+ * folds case may compare them (`guardedName`), so `Journal/Events.jsonl` is the journal there and
  * another file where case is kept.
  */
 export function engineRecordAt(parts, folds = false) {
@@ -145,7 +163,7 @@ export function engineRecordAt(parts, folds = false) {
  * always has (ADR-0073: the cut and its record travel with their unit).
  */
 export function engineRecordIn(parts, folds = false) {
-  const at = parts.map((part) => foldName(part, folds));
+  const at = parts.map((part) => (folds ? guardedName(part) : part));
   const store = at.indexOf(REVISIONS_DIR);
   if (store >= 0) return { record: "revisions", owner: store };
   const locks = at.indexOf(LOCKS_DIR);
@@ -171,6 +189,9 @@ export function engineRecordIn(parts, folds = false) {
   }
   return null;
 }
+
+/** The records that are one file of a unit, by their place in it, forward-slashed: what a link of the unit's owner may lead to under another name. */
+export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "agent-session": AGENT_SESSION_PATH, "sheet-review": SHEET_REVIEW_PATH });
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
 export function isAgentSessionRecord(dir, name) {

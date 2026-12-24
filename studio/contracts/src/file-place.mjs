@@ -13,7 +13,7 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
-import { engineRecordAt, engineRecordIn, foldName } from "./engine-records.mjs";
+import { RECORD_FILES, engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -125,6 +125,31 @@ export function namesIn(level, file) {
   return at.slice(base.length + 1).split(path.sep);
 }
 
+/** Whether two real paths are one file: one spelling as the disk takes it, or one entry of the disk that has no other name (a hard link is written apart). */
+async function sameFile(level, a, b) {
+  if (foldPath(a, level.folds) === foldPath(b, level.folds)) return true;
+  if (!level.folds) return false;
+  const [x, y] = await Promise.all([a, b].map((file) => fs.lstat(file).catch(() => null)));
+  return x !== null && y !== null && x.nlink === 1 && x.ino !== 0 && x.ino === y.ino && x.dev === y.dev;
+}
+
+/**
+ * The records of the units around `target`, up to the level's own folder, that
+ * a person keeps through a link: which, and where each really is. A write
+ * there is a write of the record, by whatever name it is called.
+ */
+async function recordsElsewhere(level, target) {
+  const parts = path.relative(level.dir, target).split(path.sep);
+  const units = parts[0] === ".." ? [level.dir] : [level.dir, ...parts.flatMap((name, i) =>
+    (Object.values(CONTAINERS).flat().includes(guardedName(name)) && i + 2 < parts.length ? [path.join(level.dir, ...parts.slice(0, i + 2))] : []))];
+  const found = await Promise.all(units.flatMap((unit) => Object.entries(RECORD_FILES).map(async ([record, file]) => {
+    const place = path.join(unit, ...file.split(/[\\/]/));
+    const real = await realPathOf(place);
+    return real === place ? null : { record, real };
+  })));
+  return found.filter((each) => each !== null);
+}
+
 async function recordAtPath(level, target, entryOnly = false) {
   const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), await realPathOf(target)];
   for (const where of new Set(places)) {
@@ -132,6 +157,10 @@ async function recordAtPath(level, target, entryOnly = false) {
     const record = names && engineRecordAt(names, level.folds);
     if (record) return record;
     if (names && (await namedByReference(where, level.folds))) return "reference-source";
+    if (!names || entryOnly) continue;
+    for (const elsewhere of await recordsElsewhere(level, where)) {
+      if (await sameFile(level, elsewhere.real, where)) return elsewhere.record;
+    }
   }
   return null;
 }
@@ -147,7 +176,7 @@ async function recordAtPath(level, target, entryOnly = false) {
 export async function namedByReference(file, folds) {
   const parts = file.split(path.sep);
   const n = parts.length;
-  const fold = (name) => foldName(name, folds);
+  const fold = (name) => (folds ? guardedName(name) : name);
   if (n < 6 || fold(parts[n - 2]) !== "output" || fold(parts[n - 4]) !== fold(EPISODES_CONTAINER)) return false;
   const name = fold(parts[n - 1]);
   if (!name.endsWith(".mp4") && !name.endsWith(".report.json")) return false;
@@ -225,6 +254,11 @@ export async function recordTouched(
   const real = await realPathOf(target);
   const isFolder = await fs.lstat(real).then((stat) => stat.isDirectory(), () => false);
   if (!isFolder) return null;
+  // One kept in it through a link of its unit's, by whatever name: the unit stays, and its record would not.
+  for (const { record, real: at } of await recordsElsewhere(level, real)) {
+    const inside = foldPath(at, level.folds).startsWith(foldPath(real, level.folds) + path.sep);
+    if (inside && (await fs.lstat(at).then(() => true, () => false))) return { record, path: namesIn(level, at)?.join("/") ?? named };
+  }
   const from = namesIn(level, real);
   const into = to ? namesIn(level, await realPathOf(to.target)) : null;
   for (const below of await treeUnder(real)) {
