@@ -243,6 +243,15 @@ export interface StepFinished {
   files: ChangedFile[];
 }
 
+export interface StepDropped {
+  step: string;
+  /** Each file of the step as it stands, by what `unfinished` said of it; none of one whose record could not be read. */
+  files: ({
+    path: string;
+    state: "done" | "owed" | "lost" | "changed";
+  })[];
+}
+
 export type GenerationsErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE" | "OPERATOR_REQUIRED" | "RESULT_NOT_FOUND" | "STEP_NOT_FOUND" | "CONFLICT" | "REVISION_NOT_KEPT" | "REVISION_DAMAGED" | "STEP_UNFINISHED" | "TOOL_RUNNING" | "NOTHING_TO_UNDO" | "NOT_UNDOABLE" | "FILE_BUSY" | "FORBIDDEN" | "ENGINE_RECORD" | "ENGINE_FOLDER";
 
 export type GenerationsRefusal = GatewayError & {
@@ -261,5 +270,9 @@ export interface ParamLeftOut {
 }
 
 export interface StepToFinish {
+  step: string;
+}
+
+export interface StepToDrop {
   step: string;
 }

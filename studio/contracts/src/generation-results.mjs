@@ -16,14 +16,14 @@ import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import { changeTogether, finishStep as finish } from "./file-history.mjs";
+import { changeTogether, finishStep as finish, giveUpStep } from "./file-history.mjs";
 import { isNameHeld } from "./file-locks.mjs";
 import { placeIn } from "./file-place.mjs";
 import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
-import { unfinishedSteps } from "./step-record.mjs";
+import { stepsLock, unfinishedSteps } from "./step-record.mjs";
 
 const STARTED = "tool-run-started";
 const extensionOf = (file) => path.posix.extname(file).slice(1);
@@ -58,7 +58,7 @@ async function lastChange(dir, at, revision) {
 const told = async (dir, refused) => (refused.outcome === "stale" ? { ...refused, by: await lastChange(dir, refused.path, refused.stale.currentRevision) } : refused);
 
 /** The step left undone that is over one of these files and can be finished; null when there is none. */
-const leftOver = async (dir, names) => (await unfinishedSteps(dir)).find((one) => one.finishable && one.files.some((file) => names.includes(file.path))) ?? null;
+const leftOver = async (root, dir, names) => (await unfinishedSteps(root, dir)).find((one) => one.finishable && one.files.some((file) => names.includes(file.path))) ?? null;
 
 /** The lines of a step in a unit's journal, in order, and the runs that began in it and have no end there. */
 export async function readSteps(dir, step) {
@@ -172,6 +172,7 @@ async function bytesAt(state, revision) {
 export async function chooseResult(history, { asset, run, result = 1, expected, makes, alongside }) {
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
   const { lines, open } = await readSteps(dir, run);
   for (const [id, { data }] of open) {
     if (makes(data) && await isNameHeld(root, runName(id))) return { outcome: "making", run: id };
@@ -211,7 +212,7 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
     if (!putting.has(name)) changes.push({ path: name, put: null, expected: (await at(name))?.revision, there: false });
   }
 
-  const left = await leftOver(dir, changes.map((one) => one.path));
+  const left = await leftOver(root, dir, changes.map((one) => one.path));
   if (left) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
   if (changes.every(({ there }) => there)) return { outcome: "in-place" };
   const inPlace = [];
@@ -247,7 +248,8 @@ const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled"
 export async function undoStep(history, step) {
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
-  if ((await unfinishedSteps(dir)).some((one) => one.step === step && one.finishable)) return { outcome: "unfinished", step };
+  if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
+  if ((await unfinishedSteps(root, dir)).some((one) => one.step === step && one.finishable)) return { outcome: "unfinished", step };
   const { lines, open } = await readSteps(dir, step);
   if (lines.length === 0) return { outcome: "no-step" };
   if (open.has(step) && await isNameHeld(root, runName(step))) return { outcome: "making", run: step };
@@ -297,9 +299,15 @@ export async function finishStep(history, step) {
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
   const finished = await told(dir, await finish(history, step));
-  if (finished.outcome !== "stale") return finished;
-  const left = (await unfinishedSteps(dir)).find((one) => one.step === step);
+  if (finished.outcome !== "stale" && finished.outcome !== "not-kept") return finished;
+  const left = (await unfinishedSteps(root, dir)).find((one) => one.step === step);
   return left ? { ...finished, message: left.message } : finished;
+}
+
+/** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed. */
+export async function dropStep(history, step) {
+  const dropped = await giveUpStep(history, step);
+  return dropped.outcome === "unfinished" ? { ...dropped, message: `The step ${step} can be finished: it is, and not dropped, so that its files are not left half made. Nothing was changed.` } : dropped;
 }
 
 /** What a file held before a change, by its line: the id it is kept under, null for no file, undefined when nothing says it. */
@@ -321,8 +329,10 @@ export function whyNot(refused) {
     case "stale": if (refused.message) return refused.message;
       if (refused.takes) return `The take${refused.takes.length > 1 ? "s" : ""} ${refused.takes.join(", ")} (${at}) ${refused.takes.length > 1 ? "were" : "was"} ${refused.aligned ? "aligned" : "changed"} since: nothing was undone. To go back to the line before, choose its earlier result: the take follows it, and is aligned again.`;
       return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
-    case "unfinished": return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
-    case "not-kept": case "unknown": return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;
+    case "unfinished": if (refused.message) return refused.message;
+      return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
+    case "not-kept": case "unknown": if (refused.message) return refused.message;
+      return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;
     case "damaged": return `What is kept of ${at} is damaged: its bytes are not those that were kept. Nothing was changed.`;
     case "record": return `${at} is a record only the engine writes. Nothing was changed.`;
     case "outside": return `${at} is reached through a link, or is not the unit's. Nothing was changed.`;

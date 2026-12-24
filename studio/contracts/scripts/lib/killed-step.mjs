@@ -2,21 +2,22 @@
 // and the gateway's generations-choose.test.ts): undoes a step, or chooses a
 // result, in a process of its own that kills itself just before the nth of the
 // renames that put the step's files in place. Its arguments: the library, the
-// unit as JSON, what is asked as JSON, and n, from 1.
+// unit as JSON, what is asked as JSON, and n, from 1; and `locked` for its
+// locks to stay, as a killed process leaves them.
 
 import fsp from "node:fs/promises";
 import { rmSync, readdirSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 
-const [root, unit, asked, n] = process.argv.slice(2);
+const [root, unit, asked, n, locked] = process.argv.slice(2);
 const call = fsp.rename;
 let count = 0;
 fsp.rename = async (from, to) => {
   // One made ready beside its place, given it; not a kept content, a record of the step, or a lock.
   if (/\.sergio-write$/.test(from) && !/[\\/](?:journal|\.revisions|\.locks)[\\/]/.test(to) && ++count === Number(n)) {
     // Its locks would lapse with their lease: as if that time had passed.
-    for (const name of readdirSync(path.join(root, ".locks"))) if (name.endsWith(".lock")) rmSync(path.join(root, ".locks", name));
+    if (!locked) for (const name of readdirSync(path.join(root, ".locks"))) if (name.endsWith(".lock")) rmSync(path.join(root, ".locks", name));
     process.kill(process.pid, "SIGKILL");
     await new Promise(() => {});
   }

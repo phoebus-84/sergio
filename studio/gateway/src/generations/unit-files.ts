@@ -51,7 +51,7 @@ export class UnitFiles {
   private readonly folders = new Map<string, Promise<string[]>>();
   private realRoot: Promise<string> | undefined;
 
-  constructor(private readonly root: string, private readonly dir: string, private readonly hashOf: (file: string) => Promise<string>) {}
+  constructor(private readonly root: string, private readonly dir: string, private readonly hashOf: (file: string) => Promise<string>, /** Whether a step can be made in the unit: its journal does not lead out of it. */ readonly canChange = true) {}
 
   /** Where a path of the unit really is; null when that is out of it, or is not shown. */
   private async place(path: string) {

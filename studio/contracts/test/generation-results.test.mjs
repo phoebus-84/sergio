@@ -5,8 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import fsp, { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import fsp, { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,11 +14,11 @@ import { fileURLToPath } from "node:url";
 import { changeTogether, keepContents, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { withNameHeld } from "../src/file-locks.mjs";
 import { runName } from "../src/generation-assets.mjs";
-import { chooseResult, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
+import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { episodePath } from "../src/layout.mjs";
-import { unfinishedSteps } from "../src/step-record.mjs";
+import { MOST_LEFT, unfinishedSteps } from "../src/step-record.mjs";
 import { reconcileTurn, takeBaseline } from "../src/turn-files.mjs";
 
 const UNITS = [["a series' episode", { channel: "lessons", series: "physics", episode: "tides" }], ["a film's shot", { channel: "tide", series: "010-shore", episode: "010-sky" }]];
@@ -236,7 +236,7 @@ for (const [what, unit] of UNITS) {
       assert.deepEqual([killed.signal, killed.stdout], ["SIGKILL", ""], killed.stderr);
       // No line says it, and it is told all the same, with each file as it is.
       assert.equal((await lines()).length, count);
-      const [left, ...others] = await unfinishedSteps(dir);
+      const [left, ...others] = await unfinishedSteps(root, dir);
       assert.deepEqual(others, []);
       assert.deepEqual([left.what, left.by, left.finishable, left.files.map(({ state }) => state)], ["undo", "human", true, [0, 1, 2].map((i) => (i < n - 1 ? "done" : "owed"))]);
       // Nothing is made over it, nor is it asked again as another: the engine names the step to finish.
@@ -250,7 +250,7 @@ for (const [what, unit] of UNITS) {
       const said = await step(left.step);
       assert.deepEqual(said.map(({ type }) => type), ["file-changed", "file-changed", "file-changed", "step-undone"]);
       for (const line of said) assert.ok(isJournalEvent(line));
-      assert.deepEqual([await unfinishedSteps(dir), await readdir(path.join(dir, "journal/steps")), (await finishStep(history, left.step)).outcome], [[], [], "no-step"]);
+      assert.deepEqual([await unfinishedSteps(root, dir), await readdir(path.join(dir, "journal/steps")), (await finishStep(history, left.step)).outcome], [[], [], "no-step"]);
       // As any step, it is undone: the run is made again.
       assert.equal((await undoStep(history, left.step)).outcome, "undone");
       assert.deepEqual(await all(), now(2));
@@ -263,19 +263,19 @@ for (const [what, unit] of UNITS) {
     const second = await run(picture(2));
     const killed = spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: first }), "2"], { encoding: "utf-8" });
     assert.equal(killed.signal, "SIGKILL", killed.stderr);
-    const [left] = await unfinishedSteps(dir);
+    const [left] = await unfinishedSteps(root, dir);
     assert.deepEqual([left.what, left.files], ["choice", [{ path: PICTURE, state: "done" }, { path: RECORD, state: "owed" }]]);
     await writeFiles({ ...history, origin: "agent", correlationId: "edit_1" }, [{ path: RECORD, content: Buffer.from('{"n":"mine"}') }]);
-    const [stuck] = await unfinishedSteps(dir);
+    const [stuck] = await unfinishedSteps(root, dir);
     assert.equal(stuck.finishable, false);
-    assert.match(stuck.message, /as it was to leave them: assets\/images\/s1\.jpg; changed by something else since: assets\/images\/s1\.provenance\.json\. It can be finished no more.*dropped by the next result chosen/);
+    assert.match(stuck.message, /as it was to leave them: assets\/images\/s1\.jpg; changed by something else since: assets\/images\/s1\.provenance\.json\. It can be finished no more.*dropped when a person says so, or by the next result chosen/);
     const refused = await finishStep(history, left.step);
     assert.deepEqual([refused.outcome, refused.path, refused.by.step, refused.by.origin, whyNot(refused)], ["stale", RECORD, "edit_1", "agent", stuck.message]);
     assert.equal((await all())[RECORD], '{"n":"mine"}');
     // The next step over them goes on, and what the one before had made is said first.
     const chosen = await chooseResult(history, { asset: ASSET, run: second, makes: none });
     assert.equal(chosen.outcome, "chosen");
-    assert.deepEqual([await all(), await unfinishedSteps(dir)], [now(2), []]);
+    assert.deepEqual([await all(), await unfinishedSteps(root, dir)], [now(2), []]);
     assert.deepEqual((await lines()).filter((line) => line.correlationId === left.step).map(({ data }) => [data.change, data.path]), [["restored", PICTURE]]);
   });
 
@@ -314,6 +314,109 @@ for (const [what, unit] of UNITS) {
     assert.deepEqual(await all(), now(1, 2));
   });
 
+  test(`a step's record that does not hold is told by its name alone, is no step to finish, and is dropped: ${what}`, async (t) => {
+    const { root, dir, history, run, all } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    const second = await run(picture(2));
+    assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ step: second }), "2"]).signal, "SIGKILL");
+    const folder = path.join(dir, "journal/steps");
+    const [file] = (await readdir(folder)).filter((name) => name.endsWith(".json"));
+    const whole = JSON.parse(await readFile(path.join(folder, file), "utf-8"));
+    const outside = path.join(root, "outside.txt");
+    await writeFile(outside, "not the unit's");
+    const with0 = (more) => ({ ...whole, files: [{ ...whole.files[0], ...more }, ...whole.files.slice(1)] });
+    const wrong = [
+      { step: whole.step, files: whole.files.map(({ path, from, to }) => ({ path, from, to })) }, with0({ path: "../../../../../outside.txt" }), with0({ path: "journal/events.jsonl" }), with0({ path: "/etc/hostname" }),
+      with0({ content: "../../secret" }), { ...whole, step: "another" }, { ...whole, more: 1 }, { ...whole, files: [whole.files[0], whole.files[0]] }, [], null, "{ half",
+    ];
+    const called = file.slice(0, -5);
+    for (const doc of wrong) {
+      await writeFile(path.join(folder, file), typeof doc === "string" ? doc : JSON.stringify(doc));
+      const [told, ...others] = await unfinishedSteps(root, dir);
+      assert.deepEqual([others, told.step, told.what, told.by, told.at, told.files, told.finishable], [[], called, "unreadable", null, null, [], false], JSON.stringify(doc));
+      assert.equal((await finishStep(history, whole.step)).outcome, "no-step");
+    }
+    // It stops nothing, and goes when it is asked.
+    assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
+    assert.deepEqual(await all().then((files) => [files[PICTURE], files[RECORD]]), ["picture 1", '{"n":1}']);
+    assert.equal((await dropStep(history, called)).outcome, "dropped");
+    assert.deepEqual([await unfinishedSteps(root, dir), await readdir(folder)], [[], []]);
+    assert.equal(await readFile(outside, "utf-8"), "not the unit's");
+  });
+
+  test(`what is written down of steps is bounded, and what is no record of one is cleared by the next: ${what}`, async (t) => {
+    const { root, dir, history, run } = await unitOf(t, unit);
+    const [first, second] = [await run(picture(1)), await run(picture(2))];
+    const folder = path.join(dir, "journal/steps");
+    await mkdir(folder, { recursive: true });
+    const hex = (n) => n.toString(16).padStart(32, "0");
+    // Contents whose record never came, a half written record, and records nobody can read, more than are kept.
+    for (const name of [`${hex(1)}.0`, `${hex(1)}.1`, ".abc.sergio-write", "notes.txt"]) await writeFile(path.join(folder, name), "left");
+    for (let n = 2; n < MOST_LEFT + 10; n += 1) await writeFile(path.join(folder, `${hex(n)}.json`), "{}");
+    for (const id of [first, second, first]) assert.equal((await chooseResult(history, { asset: ASSET, run: id, makes: none })).outcome, "chosen");
+    const left = await readdir(folder);
+    assert.ok(left.length < MOST_LEFT, String(left.length));
+    assert.deepEqual(left.filter((name) => !name.endsWith(".json")), []);
+    assert.equal((await unfinishedSteps(root, dir)).length, left.length);
+  });
+
+  test(`a journal's folder that is a link in the unit holds its steps, and one that leads out makes none: ${what}`, async (t) => {
+    const { root, dir, history, run, all } = await unitOf(t, unit);
+    const [first, second] = [await run(picture(1)), await run(picture(2))];
+    await rename(path.join(dir, "journal"), path.join(dir, "history"));
+    await symlink("history", path.join(dir, "journal"));
+    const chosen = await chooseResult(history, { asset: ASSET, run: first, makes: none });
+    assert.equal(chosen.outcome, "chosen");
+    assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ step: chosen.step }), "2"]).signal, "SIGKILL");
+    const [left] = await unfinishedSteps(root, dir);
+    assert.equal((await finishStep(history, left.step)).outcome, "finished");
+    assert.deepEqual(await all(), now(2));
+
+    await rm(path.join(dir, "journal"));
+    await rename(path.join(dir, "history"), path.join(root, "away"));
+    await symlink(path.join(root, "away"), path.join(dir, "journal"));
+    for (const refused of [await chooseResult(history, { asset: ASSET, run: first, makes: none }), await undoStep(history, second), await finishStep(history, second), await dropStep(history, second)]) {
+      assert.deepEqual([refused.outcome, refused.path], ["outside", "journal"]);
+    }
+    assert.deepEqual([await all(), (await readdir(path.join(root, "away", "steps")))], [now(2), []]);
+  });
+
+  test(`a step made whole as it is read, by a process that then ended, is not told as left: ${what}`, async (t) => {
+    const { root, dir, history, run } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    const killed = spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: first }), "2"]);
+    assert.equal(killed.signal, "SIGKILL");
+    const folder = path.join(dir, "journal/steps");
+    // Its record goes between the reading of it and the question whether its process is there.
+    const kill = process.kill;
+    t.after(() => { process.kill = kill; });
+    let asked = 0;
+    process.kill = (pid, signal) => {
+      if (pid === killed.pid) {
+        asked += 1;
+        for (const name of readdirSync(folder)) rmSync(path.join(folder, name));
+      }
+      return kill.call(process, pid, signal);
+    };
+    assert.deepEqual([await unfinishedSteps(root, dir), asked], [[], 1]);
+    assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
+  });
+
+  test(`a step waits out the locks of a process that was killed, and is then made: ${what}`, async (t) => {
+    const { root, dir, history, run, all } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    const second = await run(picture(2));
+    assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: first }), "2", "locked"]).signal, "SIGKILL");
+    assert.ok((await readdir(path.join(root, ".locks"))).some((name) => name.endsWith(".lock")));
+    const [left] = await unfinishedSteps(root, dir);
+    // With no time to wait it is refused, and nothing is changed.
+    assert.equal((await finishStep({ ...history, waitMs: 0 }, left.step)).outcome, "busy");
+    // A lock nobody renews is let go once a waiter has seen it unchanged for a lease: here, one of two seconds.
+    assert.equal((await finishStep({ ...history, lockClock: { ttlMs: 2_000 } }, left.step)).outcome, "finished");
+    assert.deepEqual(await all(), now(1, 2));
+    assert.ok(second);
+  });
 }
 
 test("a content kept and not put in place is not taken for what the file holds when the agent's turn ends", async (t) => {

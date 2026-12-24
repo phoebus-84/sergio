@@ -37,6 +37,7 @@ import { isNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { assetOfFile, assetOfPrompt, assetOfRecord, boundedParams, isAsset, kindOfAsset, moneyOfSpends, promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
 import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { stepsLock } from "@studio/contracts/src/step-record.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalUnreadable, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 import { planTexts, type PlanText } from "./plan-texts.js";
@@ -296,7 +297,7 @@ class Run {
       const same = states.length === 0 && own ? outputOf(own) : null;
       if (same && assetOfFile(same.path) === asset) states.push(await files.state(same.path, same.revision));
       const all = [...states, ...(recordState ? [recordState] : [])];
-      const choosable = all.every(({ available }) => available) && !all.every(({ inPlace }) => inPlace);
+      const choosable = files.canChange && all.every(({ available }) => available) && !all.every(({ inPlace }) => inPlace);
       const { reserved, settled } = several.length > 0 ? this.paidOn(text(own?.reserveId), spends) : spent.of === "asset" ? spent : NO_MONEY;
       for (const state of states) results.push({ ...state, record: recordState, result: i + 1, seed: seedOf(own, several.length > 0 ? null : params), reserved, settled, choosable });
     }
@@ -414,7 +415,7 @@ const CURSOR = /^(evt_[0-9A-HJKMNP-TV-Z]{26})#([0-9]+)\+([0-9]+)$/;
 export async function listGenerations(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery): Promise<Generations> {
   const { root, reader } = options;
   const dir = unitFolder(root, ref)!;
-  const files = new UnitFiles(root, dir, (file) => options.hashOf(file));
+  const files = new UnitFiles(root, dir, (file) => options.hashOf(file), (await stepsLock(dir)) !== null);
   const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: await unfinishedOf(root, ref) };
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
   answer.malformed = index?.malformed ?? 0;

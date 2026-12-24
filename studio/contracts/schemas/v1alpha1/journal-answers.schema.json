@@ -71,43 +71,46 @@
     "UnfinishedStep": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["step", "what", "by", "at", "files", "message", "finish"],
+      "required": ["step", "what", "by", "at", "files", "message", "finish", "drop"],
       "description": "A step that changes several files together, and that a process was stopped in (ADR-0106): some of its files may be made and others not. It wrote down what it was to do before it began, and is finished from that.",
       "properties": {
-        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have." },
-        "what": { "enum": ["choice", "undo", "result"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them." },
-        "by": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin", "description": "Who asked for it." },
-        "at": { "type": "string", "format": "date-time", "description": "When it began to change files." },
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record." },
+        "what": { "enum": ["choice", "undo", "result", "unreadable"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name." },
+        "by": { "oneOf": [{ "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin" }, { "type": "null" }], "description": "Who asked for it; null when it is `unreadable`." },
+        "at": { "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When it began to change files; null when it is `unreadable`." },
         "files": {
           "type": "array",
-          "minItems": 1,
+          "description": "Each file of the step; none when it is `unreadable`.",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["path", "state"],
             "properties": {
               "path": { "type": "string", "minLength": 1 },
-              "state": { "enum": ["done", "owed", "changed"], "description": "`done`: it is as the step was to leave it; `owed`: it is as it was before the step; `changed`: it is neither, something else changed it since." }
+              "state": { "enum": ["done", "owed", "lost", "changed"], "description": "`done`: it is as the step was to leave it; `owed`: it is as it was before the step; `lost`: as `owed`, and what it was to hold is no longer kept, or is damaged; `changed`: it is neither, something else changed it since." }
             }
           }
         },
-        "message": { "type": "string", "minLength": 1, "description": "What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since, and that the step is dropped by the next result chosen, or step undone, over one of its files." },
+        "message": { "type": "string", "minLength": 1, "description": "What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since or cannot be made any more, and that the step is dropped when a person says so (`drop`), or by the next result chosen, or step undone, over one of its files." },
         "finish": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["method", "path", "body"],
-              "properties": {
-                "method": { "const": "POST" },
-                "path": { "type": "string", "pattern": "^/api/" },
-                "body": { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "type": "string", "minLength": 1 } } }
-              }
-            },
-            { "type": "null" }
-          ],
-          "description": "What a person's client asks to finish it, whole. Null when a file of it was changed by something else since: it can be finished no more, and goes with the next result chosen, or step undone, over one of its files."
+          "oneOf": [{ "$ref": "#/$defs/StepRequest" }, { "type": "null" }],
+          "description": "What a person's client asks to finish it, whole. Null when it can be finished no more: a file of it is `lost` or `changed`, or it is `unreadable`."
+        },
+        "drop": {
+          "oneOf": [{ "$ref": "#/$defs/StepRequest" }, { "type": "null" }],
+          "description": "What a person's client asks to drop it, changing no file, when it can be finished no more; null while it can."
         }
+      }
+    },
+    "StepRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path", "body"],
+      "description": "A request on a step left undone, as a client sends it.",
+      "properties": {
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/api/" },
+        "body": { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "type": "string", "minLength": 1 } } }
       }
     },
     "StepElsewhere": {

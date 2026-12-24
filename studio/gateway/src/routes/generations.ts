@@ -5,6 +5,7 @@
 //   POST {unit}/generations/choose   { asset, run, result?, expectedRevision }
 //   POST {unit}/generations/undo     { step }
 //   POST {unit}/generations/finish   { step }
+//   POST {unit}/generations/drop     { step }
 //
 // `{unit}` is /api/channels/:channel/series/:series/episodes/:episode, an
 // episode or a film's unit with `_` for a level itself. A person's runs and
@@ -16,15 +17,16 @@
 // file a step changed (ADR-0106): each one step of the history, made whole or
 // not at all by the contracts' own functions, which the agent's tool calls too.
 // A step a process was stopped in is said by the listing and by the journal
-// (generations/unfinished.ts), and finished by the third.
+// (generations/unfinished.ts), and finished by the third, or dropped by the
+// fourth when it can be finished no more.
 // All are a person's here: the agent has its tool.
 // ---------------------------------------------------------------------------
 
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorCode, GenerationsQuery, StepFinished, StepToFinish, StepToUndo, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
+import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorCode, GenerationsQuery, StepDropped, StepFinished, StepToDrop, StepToFinish, StepToUndo, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
 import { makesAsset } from "@studio/agent/mcp/made-assets.mjs";
-import { chooseResult, finishStep, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
+import { chooseResult, dropStep, finishStep, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
 import { GENERATIONS_PAGE_LIMIT, validateGenerations } from "@studio/contracts/src/generations.mjs";
 import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { takesAlongside, type TakesChosen } from "@studio/episode";
@@ -95,7 +97,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
   });
 
   /** A person's change of the unit, asked with a body held to `definition`; null with the refusal sent. */
-  const asked = <T>(request: FastifyRequest<{ Params: UnitParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo" | "StepToFinish", takes: string) => {
+  const asked = <T>(request: FastifyRequest<{ Params: UnitParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo" | "StepToFinish" | "StepToDrop", takes: string) => {
     if (request.principal !== "operator") {
       refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator does this here: send the operator key, not the gateway's token. The agent chooses a result by its tool.");
       return null;
@@ -163,5 +165,20 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (finished.outcome !== "finished") return refused(reply, finished);
     noteCutWrites(root, request, finished.files.map((file) => join(call.dir, file.path)), request.log);
     return { step: finished.step, files: finished.files } satisfies StepFinished;
+  });
+
+  app.post<{ Params: UnitParams }>(`${UNIT}/generations/drop`, {
+    schema: {
+      description:
+        "Drop a step a process was stopped in and that can be finished no more, operator only: { step } (StepToDrop in generations.schema.json), as `drop` of `unfinished` says it. " +
+        "No file is changed, and the journal says what the step had made: StepDropped. 409 STEP_UNFINISHED when it can be finished.",
+      tags: ["tools"],
+    } as never,
+  }, async (request, reply) => {
+    const call = asked<StepToDrop>(request, reply, "StepToDrop", "{ step }: a step that `unfinished` names, with what drops it");
+    if (!call) return reply;
+    const dropped = await dropStep(call.history, call.body.step);
+    if (dropped.outcome !== "dropped") return refused(reply, dropped);
+    return { step: dropped.step, files: dropped.files } satisfies StepDropped;
   });
 }

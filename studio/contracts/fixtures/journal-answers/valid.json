@@ -130,7 +130,8 @@
             "body": {
               "step": "undo_01K6000000000000000000000D"
             }
-          }
+          },
+          "drop": null
         },
         {
           "step": "choice_01K6000000000000000000000E",
@@ -144,7 +145,30 @@
             }
           ],
           "message": "The choice of a result was stopped before it was made whole. Its files stand so: changed by something else since: assets/images/s1.jpg. It can be finished no more, and nothing is put back by itself: the step is dropped by the next result chosen, or step undone, over one of these files.",
-          "finish": null
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "choice_01K6000000000000000000000E"
+            }
+          }
+        },
+        {
+          "step": "0123456789abcdef0123456789abcdef",
+          "what": "unreadable",
+          "by": null,
+          "at": null,
+          "files": [],
+          "message": "The record 0123456789abcdef0123456789abcdef of a step that was stopped cannot be read: which files it was to change is not known, and it can be finished no more.",
+          "finish": null,
+          "drop": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/drop",
+            "body": {
+              "step": "0123456789abcdef0123456789abcdef"
+            }
+          }
         }
       ]
     },
@@ -518,7 +542,8 @@
                 "body": {
                   "step": "undo_01K6000000000000000000000D"
                 }
-              }
+              },
+              "drop": null
             }
           ]
         }

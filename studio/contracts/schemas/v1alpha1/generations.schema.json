@@ -1022,6 +1022,47 @@
         }
       }
     },
+    "StepDropped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "files"
+      ],
+      "description": "POST {unit}/generations/drop, `{ step }`: the step is left undone no more, and no file was changed. The journal says what it had made, under its own id.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "description": "Each file of the step as it stands, by what `unfinished` said of it; none of one whose record could not be read.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "state"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "enum": [
+                  "done",
+                  "owed",
+                  "lost",
+                  "changed"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "GenerationsErrorCode": {
       "type": "string",
       "enum": [
@@ -1043,7 +1084,7 @@
         "ENGINE_RECORD",
         "ENGINE_FOLDER"
       ],
-      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read. Of a choice and an undo: 403 OPERATOR_REQUIRED, for any credential but the operator's; 404 RESULT_NOT_FOUND, STEP_NOT_FOUND; 409 CONFLICT, a file is not as it was read, or as the step left it (`details.path`, `currentRevision`, and `changedBy`: the `step`, `origin` and `at` of what changed it, null when the unit's history does not say it; and, of an undo over a line of narration whose takes were aligned or changed since, `takes`, their ids: the earlier result is chosen instead, and they follow it); 409 STEP_UNFINISHED, a step stopped before it was made whole is over one of the files (`details.step`), and is finished first; 410 REVISION_NOT_KEPT, what is to be put back is no longer kept; 409 REVISION_DAMAGED, it is not what was kept; 409 TOOL_RUNNING, a run at work makes the asset, or is the step (`details.run`), retryable; 409 NOTHING_TO_UNDO, the step changed no file, or each is already as it was before; 409 NOT_UNDOABLE, something it changed was not kept; 409 FILE_BUSY, retryable; 403 FORBIDDEN, ENGINE_RECORD and 409 ENGINE_FOLDER, as the file routes refuse a path. Whatever is refused, no file was changed."
+      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read. Of a choice and an undo: 403 OPERATOR_REQUIRED, for any credential but the operator's; 404 RESULT_NOT_FOUND, STEP_NOT_FOUND; 409 CONFLICT, a file is not as it was read, or as the step left it (`details.path`, `currentRevision`, and `changedBy`: the `step`, `origin` and `at` of what changed it, null when the unit's history does not say it; and, of an undo over a line of narration whose takes were aligned or changed since, `takes`, their ids: the earlier result is chosen instead, and they follow it); 409 STEP_UNFINISHED, a step stopped before it was made whole is over one of the files (`details.step`), and is finished first, or the step to drop can be finished; 410 REVISION_NOT_KEPT, what is to be put back is no longer kept; 409 REVISION_DAMAGED, it is not what was kept; 409 TOOL_RUNNING, a run at work makes the asset, or is the step (`details.run`), retryable; 409 NOTHING_TO_UNDO, the step changed no file, or each is already as it was before; 409 NOT_UNDOABLE, something it changed was not kept; 409 FILE_BUSY, retryable; 403 FORBIDDEN, ENGINE_RECORD and 409 ENGINE_FOLDER, as the file routes refuse a path. Whatever is refused, no file was changed."
     },
     "GenerationsRefusal": {
       "type": "object",
@@ -1115,6 +1156,21 @@
         "step"
       ],
       "description": "POST {unit}/generations/finish, by a person (ADR-0106): the step `unfinished` names, as its `finish.body`.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "StepToDrop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "description": "POST {unit}/generations/drop, by a person (ADR-0106): the step `unfinished` names, as its `drop.body`: one that can be finished no more.",
       "properties": {
         "step": {
           "type": "string",

@@ -400,7 +400,8 @@
             "body": {
               "step": "undo_01K6000000000000000000000D"
             }
-          }
+          },
+          "drop": null
         }
       ]
     },
@@ -472,6 +473,25 @@
       ]
     }
   ],
+  "StepDropped": [
+    {
+      "step": "choice_01K6000000000000000000000E",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "state": "done"
+        },
+        {
+          "path": "assets/images/s1.provenance.json",
+          "state": "lost"
+        }
+      ]
+    },
+    {
+      "step": "0123456789abcdef0123456789abcdef",
+      "files": []
+    }
+  ],
   "GenerationsQuery": [
     {},
     {
@@ -502,6 +522,11 @@
   "StepToFinish": [
     {
       "step": "undo_01K6000000000000000000000D"
+    }
+  ],
+  "StepToDrop": [
+    {
+      "step": "choice_01K6000000000000000000000E"
     }
   ],
   "GenerationsRefusal": [

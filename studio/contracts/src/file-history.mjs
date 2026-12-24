@@ -51,7 +51,7 @@ import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTo
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
-import { dropStep, readRecorded, statesOf, writeStep } from "./step-record.mjs";
+import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, statesOf, stepsLock, writeStep } from "./step-record.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
@@ -647,9 +647,10 @@ const revisionToBe = (put) => (put === null ? null : put.as ?? (put.id === undef
  * (step-record.mjs), so that what is left is a rename a file. One that fails
  * puts back those before it, and nothing is said. A process killed between two
  * leaves the step written down, for `finishStep`: until it is finished, a
- * change of one of its files by a step is refused (`unfinished`), unless
- * something else changed one since, and it can be finished no more. When each file
- * holds already what it is to hold, nothing changes: `same`.
+ * change of one of its files by a step is refused (`unfinished`), unless it can
+ * be finished no more: then it is given up. When each file holds already what
+ * it is to hold, nothing changes: `same`. The steps of a unit are made one at a
+ * time.
  *
  * The journal then says each, and `lines` after them, under the history's one
  * id: one step, whose kind is `what`. A path that goes through a link, or is
@@ -661,7 +662,9 @@ export async function changeTogether(history, changes, { lines = [], what = "res
   const step = history.correlationId ?? newStepId();
   const asked = await placesOf(history, levelDir, changes);
   if (!Array.isArray(asked)) return asked;
-  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
+  const steps = await stepsLock(levelDir);
+  if (steps === null) return { outcome: "outside", path: "journal" };
+  return locked(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held) => {
     const look = leftovers();
     const todo = [];
     for (const one of asked) {
@@ -687,21 +690,26 @@ export async function changeTogether(history, changes, { lines = [], what = "res
       if (put !== null && !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
       todo.push({ ...one, now, mode: there ? there.mode & 0o7777 : null, restored: put?.id ?? null });
     }
-    // Its locks are ours, so nobody is at work on a step over one of these files: it was left.
-    const givenUp = [];
-    for (const left of await readRecorded(levelDir)) {
-      if (!left.files.some((file) => asked.some(({ place }) => place.key === file.path))) continue;
-      const states = await statesOf(levelDir, left);
-      const changed = states.find(({ state }) => state === "changed");
-      if (!changed) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
-      givenUp.push({ left, done: new Set(states.filter(({ state }) => state === "done").map((one) => one.path)) });
+    // The lock on the unit's steps is ours, so nobody is at work on one: each that is there was left.
+    const { steps: others, unreadable } = await readSteps(levelDir);
+    const givenUp = [], kept = [];
+    for (const left of others) {
+      const states = await statesOf(history.root, levelDir, left);
+      const isOver = left.files.some((file) => asked.some(({ place }) => place.key === file.path));
+      if (isOver && canBeFinished(states)) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
+      (isOver ? givenUp : kept).push({ left, states });
     }
     if (todo.length === 0) return { outcome: "same", files: [] };
-    // What was made of them is said; the rest will not be.
-    for (const { left, done } of givenUp) {
-      await sayStep(history, { ...left, lines: [], files: left.files.filter((file) => done.has(file.path)) }, await stepLines(levelDir, left.step));
-      await dropStep(levelDir, left.step);
+    // Bounded: those that can be finished no more go, the oldest first; and when every one can be, one is to be before another is made.
+    const going = [...unreadable.map((name) => ({ name })), ...kept.filter(({ states }) => !canBeFinished(states)).sort((a, b) => (a.left.at < b.left.at ? -1 : 1))];
+    for (let over = kept.length + unreadable.length - (MOST_LEFT - 1); over > 0; over -= 1) {
+      const one = going.shift();
+      if (!one) return { outcome: "unfinished", path: kept[0].left.files[0].path, step: kept[0].left.step };
+      if (one.name) await dropStep(levelDir, one.name);
+      else givenUp.push(one);
     }
+    for (const { left, states } of givenUp) await giveUp(history, levelDir, left, states);
+    await clearSteps(levelDir);
 
     const changed = await besideTurns(history, held, todo.map(({ place }) => place.real));
     const record = { step, what, unit: history.unit, origin: history.origin, writer: history.writer ?? "gateway", lines };
@@ -733,6 +741,13 @@ export async function changeTogether(history, changes, { lines = [], what = "res
     await dropStep(levelDir, step).catch((error) => history.warn?.(`the step ${step} is made, and its record could not be removed: ${error.message}`));
     return { outcome: "changed", files: record.files.map(({ path: key, to, previous }) => ({ path: key, revision: to, previous })) };
   });
+}
+
+/** Give up a step that can be finished no more: what it had made is said, and the rest will not be made. Under the lock on the unit's steps. */
+async function giveUp(history, levelDir, left, states) {
+  const done = new Set(states.filter(({ state }) => state === "done").map((one) => one.path));
+  await sayStep(history, { ...left, lines: [], files: left.files.filter((file) => done.has(file.path)) }, await stepLines(levelDir, left.step));
+  await dropStep(levelDir, left.step);
 }
 
 /** Where each file of a step is, or why the step is refused: one not in the unit, reached through a link, a record of the engine's, or named twice. */
@@ -809,30 +824,28 @@ async function stepLines(dir, step) {
 export async function finishStep(history, step) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: "" };
-  const found = async () => (await readRecorded(levelDir)).find((one) => one.step === step);
+  const steps = await stepsLock(levelDir);
+  if (steps === null) return { outcome: "outside", path: "journal" };
+  const found = async () => (await readSteps(levelDir)).steps.find((one) => one.step === step);
   const first = await found();
   if (!first) return { outcome: "no-step" };
   const asked = await placesOf(history, levelDir, first.files);
   if (!Array.isArray(asked)) return asked;
-  return locked(history, first.files[0].path, asked.map(({ place }) => place.lock), async (held) => {
+  return locked(history, first.files[0].path, [steps, ...asked.map(({ place }) => place.lock)], async (held) => {
     const record = await found();
     if (!record) return { outcome: "no-step" }; // finished meanwhile, by whoever was at it
     const look = leftovers();
     for (const { place } of asked) await clear(history, levelDir, held, leftOf(place), look);
-    const states = new Map((await statesOf(levelDir, record)).map((one) => [one.path, one]));
+    const states = new Map((await statesOf(history.root, levelDir, record)).map((one) => [one.path, one]));
     for (const { path: named, state, now } of states.values()) {
-      if (state === "changed") return { outcome: "stale", path: named, stale: { message: "It is neither as the step found it nor as it was to leave it", currentRevision: now || null } };
+      if (state === "changed") return { outcome: "stale", path: named, stale: { message: "It is neither as the step found it nor as it was to leave it", currentRevision: now } };
+      if (state === "lost") return { outcome: "not-kept", path: named, id: record.files.find((one) => one.path === named).restored ?? "", droppedAt: null };
     }
     const todo = [];
-    for (const { place, from, to, previous, restored, mode, content } of asked) {
-      if (states.get(place.key).state === "done") continue;
-      const one = { named: place.key, place, now: from, revision: to, previous: previous === null ? null : { id: previous }, mode };
-      if (to !== null) {
-        const at = restored === null ? { file: path.join(record.folder, path.basename(content)) } : await revisionFile(place.store, restored);
-        if (!at || (await revisionOfFile(at.file).catch(() => null)) !== to) return { outcome: "not-kept", path: place.key, id: restored ?? content, droppedAt: null };
-        one.source = at.file;
-      }
-      todo.push(one);
+    for (const { place, path: named, from, to, previous, mode } of asked) {
+      if (states.get(named).state === "done") continue;
+      const file = record.files.find((one) => one.path === named);
+      todo.push({ named, place, now: from, revision: to, previous: previous === null ? null : { id: previous }, mode, ...(to === null ? {} : { source: await bytesOwed(place.store, record, file) }) });
     }
     const changed = await besideTurns(history, held, todo.map(({ place }) => place.real));
     try {
@@ -866,6 +879,33 @@ async function takeBack({ place, revision, previous, remove, mode }) {
   else await fs.rename(ready, place.real);
   await fs.rm(ready, { force: true });
   await remove?.();
+}
+
+/**
+ * Drop a step a process was stopped in and that can be finished no more, or a
+ * record that cannot be read, by its name: no file is changed, and the journal
+ * says what the step had made. One that can be finished is not dropped
+ * (`unfinished`): its files would stay half made.
+ */
+export async function giveUpStep(history, step) {
+  const levelDir = levelOf(history);
+  if (!levelDir) return { outcome: "no-unit", path: "" };
+  const steps = await stepsLock(levelDir);
+  if (steps === null) return { outcome: "outside", path: "journal" };
+  return locked(history, "journal/steps", [steps], async (held) => {
+    const { steps: all, unreadable } = await readSteps(levelDir);
+    await held.check();
+    if (unreadable.includes(step)) {
+      await dropStep(levelDir, step);
+      return { outcome: "dropped", step, files: [] };
+    }
+    const left = all.find((one) => one.step === step);
+    if (!left) return { outcome: "no-step" };
+    const states = await statesOf(history.root, levelDir, left);
+    if (canBeFinished(states)) return { outcome: "unfinished", path: left.files[0].path, step };
+    await giveUp(history, levelDir, left, states);
+    return { outcome: "dropped", step, files: states.map(({ path: at, state }) => ({ path: at, state })) };
+  });
 }
 
 /**

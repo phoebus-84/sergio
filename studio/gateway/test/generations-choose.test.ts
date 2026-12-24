@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +41,7 @@ const PROMPT = `prompts/${ASSET}.txt`;
 const LINE = "artifacts/narration/n1";
 const TAKES = "artifacts/narration/takes.json";
 const VOICES = "http://voices.test";
+const KILLED_STEP = fileURLToPath(new URL("../../contracts/scripts/lib/killed-step.mjs", import.meta.url));
 
 let dir: string;
 let library: string;
@@ -140,9 +141,9 @@ async function list(ref: Ref, asset = ASSET): Promise<Generations> {
   expect(res.body).not.toContain(library);
   return res.json() as Generations;
 }
-async function post<T>(ref: Ref, what: "choose" | "undo" | "finish", payload: object, headers = operator) {
+async function post<T>(ref: Ref, what: "choose" | "undo" | "finish" | "drop", payload: object, headers = operator) {
   const res = await gateway.app.inject({ method: "POST", url: `${unit(ref)}/generations/${what}`, headers, payload });
-  const definition: GenerationsDefinition = res.statusCode >= 400 ? "GenerationsRefusal" : ({ choose: "GenerationChosen", undo: "StepUndone", finish: "StepFinished" } as const)[what];
+  const definition: GenerationsDefinition = res.statusCode >= 400 ? "GenerationsRefusal" : ({ choose: "GenerationChosen", undo: "StepUndone", finish: "StepFinished", drop: "StepDropped" } as const)[what];
   expect(validateGenerations(definition, res.json()), res.body).toEqual([]);
   expect(res.body).not.toContain(library);
   return { status: res.statusCode, body: res.json() as T & { error?: string; details?: Record<string, unknown> } };
@@ -323,12 +324,76 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect(state(ref)).toEqual(is);
   });
 
+  it("a step left undone that can be finished no more, or whose record cannot be read, says so and is dropped by its own request", async () => {
+    await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const kill = () => expect(spawnSync(process.execPath, [KILLED_STEP, library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"]).signal).toBe("SIGKILL");
+    const left = async () => {
+      const { unfinished } = await list(ref);
+      const journal = (await gateway.app.inject({ method: "GET", url: `${unit(ref)}/journal`, headers: token })).json() as UnitJournal;
+      expect([validateJournalAnswer("UnitJournal", journal), journal.unfinished, unfinished.length]).toEqual([[], unfinished, 1]);
+      return unfinished[0]!;
+    };
+    kill();
+    const whole = await left();
+    expect(whole.drop).toBeNull();
+    expect(await post(ref, "drop", whole.finish!.body)).toMatchObject({ status: 409, body: { error: "STEP_UNFINISHED", message: expect.stringContaining("can be finished") } });
+    // What it owes is gone from what is kept.
+    for (const owed of [PICTURE, RECORD, PROMPT]) rmSync(at(ref, ".revisions", owed), { recursive: true, force: true });
+    const stuck = await left();
+    expect([stuck.finish, stuck.files.map(({ state }) => state).sort(), stuck.message]).toEqual([null, ["done", "lost", "lost"], expect.stringContaining("no longer kept")]);
+    expect(await post(ref, "finish", stuck.drop!.body)).toMatchObject({ status: 410, body: { error: "REVISION_NOT_KEPT", message: stuck.message } });
+    const is = state(ref);
+    const { method, path, body } = stuck.drop!;
+    expect((await gateway.app.inject({ method, url: path, headers: token, payload: body })).statusCode).toBe(403);
+    const dropped = await gateway.app.inject({ method, url: path, headers: operator, payload: body });
+    expect(validateGenerations("StepDropped", dropped.json()), dropped.body).toEqual([]);
+    expect([dropped.statusCode, dropped.json(), state(ref)]).toEqual([200, { step: stuck.step, files: stuck.files }, is]);
+    expect(await post(ref, "drop", body)).toMatchObject({ status: 404, body: { error: "STEP_NOT_FOUND" } });
+
+    // A record that is whole in no way is told by its name alone.
+    const name = "0123456789abcdef0123456789abcdef";
+    mkdirSync(at(ref, "journal/steps"), { recursive: true });
+    writeFileSync(at(ref, "journal/steps", `${name}.json`), JSON.stringify({ step: "a", files: [{ path: "../../../x", from: null, to: null }] }));
+    const unread = await left();
+    expect(unread).toMatchObject({ step: name, what: "unreadable", by: null, at: null, files: [], finish: null, message: expect.stringContaining(name) });
+    expect(unread.message).not.toContain("..");
+    expect(await post(ref, "drop", unread.drop!.body)).toMatchObject({ status: 200, body: { step: name, files: [] } });
+    expect((await list(ref)).unfinished).toEqual([]);
+  });
+
+  it("nothing is offered to be chosen where the journal's folder leads out of the unit, and it is where it stays in", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const choosable = async () => (await list(ref)).generations.at(-1)?.results.map((result) => result.choosable);
+    const ask = { asset: ASSET, run: first.id, expectedRevision: read(ref, PICTURE) };
+    const [journal, inside, outside] = [at(ref, "journal"), at(ref, "history"), join(dir, `away-${ref.channel}`)];
+    await rename(journal, inside);
+    try {
+      await symlink("history", journal);
+      expect(await choosable()).toEqual([true]);
+      const chosen = await choose(ref, ask);
+      expect(chosen.status, JSON.stringify(chosen.body)).toBe(200);
+      expect((await undo(ref, chosen.body.step!)).status).toBe(200);
+      const is = state(ref);
+      await rm(journal);
+      await rename(inside, outside);
+      await symlink(outside, journal);
+      expect((await choosable()) ?? []).not.toContain(true);
+      for (const refused of [await choose(ref, ask), await undo(ref, first.id), await post(ref, "drop", { step: first.id })]) expect([refused.status, refused.body.error]).toEqual([403, "FORBIDDEN"]);
+      expect(state(ref)).toEqual(is);
+    } finally {
+      await rm(journal, { force: true });
+      await rename(existsSync(outside) ? outside : inside, journal);
+    }
+  });
+
   it("a step a process was killed in is said by the listing and the journal, with what finishes it, and is then undone", async () => {
     await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const was = state(ref);
     const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
     const is = state(ref);
-    const killed = spawnSync(process.execPath, [fileURLToPath(new URL("../../contracts/scripts/lib/killed-step.mjs", import.meta.url)), library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"], { encoding: "utf-8" });
+    const killed = spawnSync(process.execPath, [KILLED_STEP, library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"], { encoding: "utf-8" });
     expect([killed.signal, killed.stdout], killed.stderr).toEqual(["SIGKILL", ""]);
     // One of the three is back, and the others are not.
     expect(state(ref).filter((one, i) => one !== is[i])).toHaveLength(1);

@@ -200,6 +200,15 @@ export declare function finishStep(history: FileHistory & { unit: EpisodeRef }, 
   | Exclude<FilesChanged, { outcome: "changed" | "same" }>
 >;
 
+/** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed. */
+export declare function giveUpStep(history: FileHistory & { unit: EpisodeRef }, step: string): Promise<
+  | { outcome: "dropped"; step: string; files: { path: string; state: "done" | "owed" | "lost" | "changed" }[] }
+  | { outcome: "no-step" }
+  /** It can be finished: it is, and not dropped. */
+  | { outcome: "unfinished"; path: string; step: string; message?: string }
+  | Exclude<FileRefusal, { outcome: "stale" }>
+>;
+
 /** Keep contents made for files of a unit, one result's, without putting any in place (ADR-0106); the id each is kept under. */
 export declare function keepContents(history: FileHistory, files: readonly { path: string; content: Uint8Array }[]): Promise<
   | { outcome: "kept"; files: { path: string; revision: string; id: string }[] }

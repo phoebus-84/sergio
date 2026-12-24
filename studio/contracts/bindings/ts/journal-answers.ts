@@ -58,29 +58,34 @@ export interface NoLongerKept {
 }
 
 export interface UnfinishedStep {
-  /** The `correlationId` its lines have, or will have. */
+  /** The `correlationId` its lines have, or will have; of one that is `unreadable`, the name of its record. */
   step: string;
-  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them. */
-  what: "choice" | "undo" | "result";
-  /** Who asked for it. */
-  by: Origin;
-  /** When it began to change files. */
-  at: string;
+  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them; `unreadable`: what it wrote down does not hold, so that nothing of it is known but its name. */
+  what: "choice" | "undo" | "result" | "unreadable";
+  /** Who asked for it; null when it is `unreadable`. */
+  by: Origin | null;
+  /** When it began to change files; null when it is `unreadable`. */
+  at: string | null;
+  /** Each file of the step; none when it is `unreadable`. */
   files: ({
     path: string;
-    /** `done`: it is as the step was to leave it; `owed`: it is as it was before the step; `changed`: it is neither, something else changed it since. */
-    state: "done" | "owed" | "changed";
+    /** `done`: it is as the step was to leave it; `owed`: it is as it was before the step; `lost`: as `owed`, and what it was to hold is no longer kept, or is damaged; `changed`: it is neither, something else changed it since. */
+    state: "done" | "owed" | "lost" | "changed";
   })[];
-  /** What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since, and that the step is dropped by the next result chosen, or step undone, over one of its files. */
+  /** What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since or cannot be made any more, and that the step is dropped when a person says so (`drop`), or by the next result chosen, or step undone, over one of its files. */
   message: string;
-  /** What a person's client asks to finish it, whole. Null when a file of it was changed by something else since: it can be finished no more, and goes with the next result chosen, or step undone, over one of its files. */
-  finish: {
-    method: "POST";
-    path: string;
-    body: {
+  /** What a person's client asks to finish it, whole. Null when it can be finished no more: a file of it is `lost` or `changed`, or it is `unreadable`. */
+  finish: StepRequest | null;
+  /** What a person's client asks to drop it, changing no file, when it can be finished no more; null while it can. */
+  drop: StepRequest | null;
+}
+
+export interface StepRequest {
+  method: "POST";
+  path: string;
+  body: {
     step: string;
   };
-  } | null;
 }
 
 export interface StepElsewhere {

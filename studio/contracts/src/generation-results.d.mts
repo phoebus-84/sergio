@@ -2,7 +2,7 @@
 // Kept alongside generation-results.mjs so TypeScript consumers get the same contract.
 
 import type { ToolRunStartedData } from "../bindings/ts/journal-event.ts";
-import type { ChangedFile, FileHistory, FileToChange, FilesChanged } from "./file-history.mjs";
+import type { ChangedFile, FileHistory, FileToChange, FilesChanged, giveUpStep } from "./file-history.mjs";
 import type { EpisodeRef, JournalEvent } from "./journal.mjs";
 
 /** The lines of a step in the journal of the unit at `dir`, in order, and the runs that began in that journal and have no end there, by their ids. */
@@ -74,7 +74,10 @@ export type StepUndone =
 export declare function undoStep(history: Unit, step: string): Promise<StepUndone>;
 
 /** Finish a step a process was stopped in, under its own id; `no-step` when none of that id was left. */
-export declare function finishStep(history: Unit, step: string): Promise<{ outcome: "finished"; step: string; files: ChangedFile[] } | { outcome: "no-step" } | (Extract<Refused, { outcome: "stale" }> & { message?: string }) | Refused>;
+export declare function finishStep(history: Unit, step: string): Promise<{ outcome: "finished"; step: string; files: ChangedFile[] } | { outcome: "no-step" } | (Extract<Refused, { outcome: "stale" | "not-kept" }> & { message?: string }) | Refused>;
+
+/** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed, and the journal says what it had made. */
+export declare function dropStep(history: Unit, step: string): ReturnType<typeof giveUpStep>;
 
 /** Why a result was not put in place, or a step not undone, in words a person can be shown. */
 export declare function whyNot(refused: Exclude<ResultChosen<unknown>, { outcome: "chosen" | "in-place" }> | Exclude<StepUndone, { outcome: "undone" }>): string;
