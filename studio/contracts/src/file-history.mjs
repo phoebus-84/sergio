@@ -800,7 +800,8 @@ async function placesOf(history, levelDir, changes) {
   for (const change of changes) {
     const named = change.path;
     const target = path.resolve(levelDir, named);
-    const hit = await recordTouched(levelDir, target, named);
+    // One the step only counts on (`as`) is read, and a record may be.
+    const hit = change.put?.as === undefined ? await recordTouched(levelDir, target, named) : null;
     if (hit) return { outcome: "record", path: named, hit };
     const place = await placeIn(history.root, levelDir, target);
     if (!place || place.real !== path.resolve(realLevel, named)) return { outcome: "outside", path: named };

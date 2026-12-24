@@ -77,6 +77,13 @@ describe("registerTake", () => {
     expect(readdirSync(at("assets/takes"))).toHaveLength(1);
   });
 
+  it("reads its sound where only the engine writes, which it does not", async () => {
+    tone("reviews/references/r1/sound.wav", 0.2);
+    const was = readFileSync(at("reviews/references/r1/sound.wav"));
+    const { take } = await registerTake(root, { take: "t1", audio: "reviews/references/r1/sound.wav", text: "a", voice: QWEN });
+    expect([take.registeredFrom, readFileSync(at("reviews/references/r1/sound.wav"))]).toEqual(["reviews/references/r1/sound.wav", was]);
+  });
+
   it("registers a take again from its own file, named as takes were before", async () => {
     tone("assets/takes/t1.wav", 0.2);
     await registerTake(root, { take: "t1", audio: "assets/takes/t1.wav", text: "a", voice: QWEN });
