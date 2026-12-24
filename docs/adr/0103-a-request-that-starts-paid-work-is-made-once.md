@@ -86,6 +86,8 @@ stage's `execute` or a tool's run, and are covered there.
    reads `.requests`, while an agent's own shell reads the library's folder as it always could, and
    finds there what the unit's journal, session and files already say, but for the result of a
    tool that only reads, which the journal does not keep.
+   Not in `journal/`, as each unit has: a piece of music is rendered at a channel's or a series'
+   level too, which has none.
 8. **One function serves it** (`studio/gateway/src/requests/keys.ts`): two hooks, over the list
    `REQUEST_KEY_ROUTES` of the contracts, which a client reads too. A route joins by its line
    there. A test holds that every other route that is posted to is in `LEFT_OUT`, with why.
