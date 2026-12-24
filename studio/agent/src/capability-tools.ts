@@ -11,13 +11,14 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
-import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { fileInput, refusedAsList } from "@av/media-input";
+import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
@@ -105,6 +106,20 @@ import {
 
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
+
+/** What FFprobe says of a file of the unit: the file alone, no shell, for as long as the caller waits. */
+function probeAsset(file: string, asked: string, signal?: AbortSignal): Promise<any> {
+  return new Promise((resolve, reject) => {
+    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(file)],
+      { encoding: "utf-8", windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal } : {}) },
+      (error, stdout, stderr) => {
+        if (signal?.aborted) return reject(signal.reason);
+        if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return reject(new Error("ffprobe was not found: install FFmpeg"));
+        if (error) return reject(new Error(`${asked} cannot be read: ${refusedAsList(stderr) ?? (stderr.trim().split("\n").pop()?.replace(file, asked) || error.message)}`));
+        try { resolve(JSON.parse(stdout)); } catch { reject(new Error(`ffprobe said nothing readable of ${asked}`)); }
+      });
+  });
+}
 
 /** An episode as a person reads it. */
 const unitName = (unit: { channel: string; series: string; episode: string }) => `${unit.channel}/${unit.series}/${unit.episode}`;
@@ -2476,15 +2491,21 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (params.tapeContent) {
           tape = { content: params.tapeContent };
         } else if (params.tapePath) {
-          tape = { path: join(dir, params.tapePath) };
+          const held = await guardPath(dir, params.tapePath, "its unit");
+          if (!held.allowed) throw new Error(held.reason ?? `Tape path rejected: ${params.tapePath}`);
+          tape = { path: held.resolved! };
         } else {
           throw new Error("Either tapeContent or tapePath is required");
         }
 
+        // The recording and its tape are named by the scene: each held in the unit before its folder is made (ADR-0104).
+        const outputPath = await writePlace(dir, dir, join(dir, "assets", "tapes", `${params.sceneId}.mp4`));
+        await writePlace(dir, dir, join(dir, "assets", "tapes", `${params.sceneId}.tape`));
+
         const { record } = await import("@av/terminal-recorder");
         const recording = record({
           tape,
-          outputPath: join(dir, "assets", "tapes", `${params.sceneId}.mp4`),
+          outputPath,
         });
 
         // Probing is the media.probe capability, provided by the composer.
@@ -2536,18 +2557,13 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...WORKSPACE_PARAMS,
       assetPath: Type.String({ description: "Relative path within episode (e.g. assets/images/s1.jpg)" }),
     }),
-    async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal) {
       try {
         const dir = where(params).dir;
-        const fullPath = join(dir, params.assetPath);
-        const { execSync } = await import("node:child_process");
-
-        const out = execSync(
-          `ffprobe -v quiet -print_format json -show_format -show_streams "${fullPath}"`,
-          { encoding: "utf-8" },
-        ).toString();
-
-        const meta = JSON.parse(out);
+        const held = await guardPath(dir, params.assetPath, "its unit");
+        if (!held.allowed) throw new Error(held.reason ?? `Asset path rejected: ${params.assetPath}`);
+        const fullPath = held.resolved!;
+        const meta = await probeAsset(fullPath, params.assetPath, signal);
         const summary = {
           path: fullPath,
           exists: existsSync(fullPath),
@@ -2565,12 +2581,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         return {
           content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }],
-          details: { probe: summary },
+          details: { probe: summary } as Record<string, unknown>,
         };
       } catch (err) {
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
-          details: {},
+          details: {} as Record<string, unknown>,
           isError: true as unknown as boolean,
         };
       }
@@ -2626,8 +2642,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // FFmpeg
       try {
-        const { execSync } = await import("node:child_process");
-        const ver = execSync("ffmpeg -version 2>&1 | head -1", { encoding: "utf-8" }).toString().trim();
+        const asked = spawnSync("ffmpeg", ["-version"], { encoding: "utf-8", windowsHide: true });
+        if (asked.error) throw asked.error;
+        const ver = asked.stdout.split("\n")[0]!.trim();
         caps["video-composition"] = { available: true, detail: ver || "ffmpeg available" };
       } catch {
         caps["video-composition"] = { available: false, detail: "ffmpeg not found" };
@@ -2660,8 +2677,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // Deterministic rigged vector animation
       try {
-        const { execSync } = await import("node:child_process");
-        execSync("magick -version", { stdio: "ignore" });
+        const asked = spawnSync("magick", ["-version"], { stdio: "ignore", windowsHide: true });
+        if (asked.status !== 0) throw asked.error ?? new Error("magick failed");
         caps["vector-animation"] = { available: true, detail: "SVG rigs via ImageMagick + FFmpeg" };
       } catch {
         caps["vector-animation"] = { available: false, detail: "ImageMagick not found" };

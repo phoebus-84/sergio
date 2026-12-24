@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Offline studio-to-editor preflight. Live Resolve control stays in upstream MCP. */
+import { fileInput } from "@av/media-input";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, realpath, stat, mkdir, writeFile, link, rm } from "node:fs/promises";
@@ -42,7 +43,7 @@ async function checksum(path, signal) {
 }
 export async function probeResolveMedia(path, { signal } = {}) {
   const { stdout } = await exec(process.env.FFPROBE_BIN || "ffprobe", [
-    "-v", "error", "-show_streams", "-show_format", "-of", "json", path,
+    "-v", "error", "-show_streams", "-show_format", "-of", "json", ...fileInput(path),
   ], { timeout: 30_000, maxBuffer: 1024 * 1024, signal });
   return JSON.parse(stdout);
 }

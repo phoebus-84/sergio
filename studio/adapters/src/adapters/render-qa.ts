@@ -1,3 +1,4 @@
+import { fileInput } from "@av/media-input";
 import { writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -115,7 +116,7 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
     try {
       const { execFileSync } = await import("node:child_process");
       measured = Number(execFileSync(process.env.QA_FFPROBE ?? "ffprobe", [
-        "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4Path,
+        "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ...fileInput(mp4Path),
       ], { encoding: "utf-8" }).trim());
     } catch { /* ffprobe unavailable too */ }
 

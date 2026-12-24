@@ -77,6 +77,8 @@ export function buildFaceTimeline(episodeDir: string, takeId: string, options: F
   const takes = JSON.parse(readFileSync(takesPath, "utf8"));
   const take = (takes.takes ?? []).find((t: { id?: string }) => t?.id === takeId);
   if (!take) throw new Error(`${TAKES_PATH} has no take "${takeId}"`);
+  // Files the takes document names: inside the episode, links followed (ADR-0104).
+  for (const path of [take.timing?.path, take.audio?.path]) if (typeof path === "string") writePlaceSync(episodeDir, episodeDir, join(episodeDir, path));
   if (!take.timing?.path || !existsSync(join(episodeDir, take.timing.path))) throw new Error(`take "${takeId}" has no timing: align it first (pva_align_take)`);
   const timingText = readFileSync(join(episodeDir, take.timing.path));
   if (take.timing.hash && sha(timingText) !== take.timing.hash) throw new Error(`the timing of take "${takeId}" is not the one ${TAKES_PATH} records: align it again (pva_align_take)`);

@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
-import { writePlace } from "./trust-guards.js";
+import { fileInput } from "@av/media-input";
+import { guardPath, writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
 export interface AudioCue {
@@ -93,7 +94,7 @@ async function probe(filePath: string, signal?: AbortSignal): Promise<{ duration
     "-v", "error",
     "-show_entries", "format=duration,size",
     "-of", "json",
-    filePath,
+    ...fileInput(filePath),
   ], signal);
   const parsed = JSON.parse(result.stdout) as { format?: { duration?: string; size?: string } };
   return {
@@ -135,7 +136,14 @@ export async function composeMultitrackVideo(options: {
   const cueSheet = parseSoundCueSheet(options.cueSheet);
   const audioCues = cueSheet.cues.filter((cue) => cue.kind !== "silence");
   const silenceCues = cueSheet.cues.filter((cue) => cue.kind === "silence");
-  for (const cue of audioCues) await stat(path.join(episodeDir, cue.assetPath!));
+  // A cue's file is the caller's word: where it really is, inside the episode (ADR-0104).
+  const cueFiles = new Map<AudioCue, string>();
+  for (const cue of audioCues) {
+    const place = await guardPath(episodeDir, cue.assetPath!, "the episode");
+    if (!place.allowed) throw new Error(`Cue ${cue.id}: ${place.reason}`);
+    await stat(place.resolved!);
+    cueFiles.set(cue, place.resolved!);
+  }
 
   const label = options.label?.trim() || "wordless-short";
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(label)) throw new Error("label must be a lowercase kebab-case value of at most 40 characters");
@@ -162,7 +170,7 @@ export async function composeMultitrackVideo(options: {
         "-t", sourceMedia.durationSeconds.toFixed(6),
       );
     } else {
-      for (const cue of audioCues) mixArgs.push("-i", path.join(episodeDir, cue.assetPath!));
+      for (const cue of audioCues) mixArgs.push(...fileInput(cueFiles.get(cue)!));
       const chains: string[] = [];
       audioCues.forEach((cue, index) => {
         const duration = cue.durationFrames / cueSheet.fps;

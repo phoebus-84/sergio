@@ -205,7 +205,7 @@ describe("a sound a person makes", () => {
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; kind: string }[] };
     const kinds = Object.fromEntries(tools.map(({ name, kind }) => [name, kind]));
     expect(kinds).toMatchObject({ pva_synthesize_sound: "sound", pva_stitch_video_clips: "video", pva_render_graphics: "image" });
-    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
+    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_register_take", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
   });
 
   it.each([["an episode", EPISODE], ["a film", FILM]])("is made in a process of its own, and is in the unit and its history: %s", async (_what, unit) => {
@@ -223,6 +223,22 @@ describe("a sound a person makes", () => {
     expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"], ["file-changed", "human"], ["tool-run", "human"]]);
     expect(lines[2]!.data).toMatchObject({ tool: "pva_synthesize_sound", outcome: "completed", files: 2 });
   }, 90_000);
+});
+
+describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("what a file is, asked by a person", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is offered, answers of a file of %s, and refuses one elsewhere and a playlist", async (_what, unit, folder) => {
+    const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; readOnly: boolean }[] };
+    expect(tools.find(({ name }) => name === "pva_probe_media")).toMatchObject({ readOnly: true });
+    const sound = join(dir, "theirs $(date).wav");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", sound]);
+    writeFileSync(join(folder(), "mine $(date).wav"), readFileSync(sound));
+    writeFileSync(join(folder(), "list.m3u8"), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${sound}\n#EXT-X-ENDLIST\n`);
+    const answered = await run(unit, "pva_probe_media", { assetPath: "mine $(date).wav" });
+    expect(answered).toMatchObject({ status: 200, body: { state: "completed", result: { details: { probe: { format: "wav", streams: [{ type: "audio" }] } } } } });
+    for (const [assetPath, why] of [[sound, /escapes/], ["../../../../../../theirs $(date).wav", /escapes|suspicious/], ["list.m3u8", /a playlist/]] as const) {
+      expect((await run(unit, "pva_probe_media", { assetPath })).body, assetPath).toMatchObject({ state: "failed", error: expect.stringMatching(why) });
+    }
+  });
 });
 
 describe("what a call would cost, asked first", () => {

@@ -18,6 +18,7 @@
 // uploaded, not streamed from disk.
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
@@ -106,7 +107,7 @@ function ebur128Summary(stderr: string): { integrated: number; truePeak: number 
 
 async function probe(file: string): Promise<{ duration: number; streams: Array<{ codec_type: string; codec_name: string; duration?: string }> }> {
   const out = await new Promise<string>((resolve, reject) => {
-    const child = spawn(FFPROBE(), ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,duration", "-of", "json", file], { windowsHide: true });
+    const child = spawn(FFPROBE(), ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,duration", "-of", "json", ...fileInput(file)], { windowsHide: true });
     let text = "";
     child.stdout.on("data", (d: Buffer) => (text += d.toString()));
     child.on("error", reject);
