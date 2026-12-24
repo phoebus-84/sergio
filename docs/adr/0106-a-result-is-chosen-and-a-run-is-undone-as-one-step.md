@@ -77,7 +77,17 @@ place is told by the file's bytes, as before.
   in place) stays as it is, and the answer says which and why. `pva_register_take` writes through the
   history now, all or none, over the document and the line as they are when it is written: takes registered at once are all kept, and one registered
   as its line is spoken again, or another result of it chosen, is the new line. When the line changes while the registration is being made, it is refused, to be asked
-  again (`line-changed`): the text given was for the sound it named. Registered from its own file, to change its text or its place, a take stays of its line. A person may run it.
+  again (`line-changed`): the text given was for the sound it named. Registered from its own file, to change its text or its place, a take stays of its line.
+- **A person may run `pva_register_take`.** ADR-0104 left it off the list of what a person runs, since nothing it replaced was
+  kept. It is now, in one step that is undone as any other, so it is on the list. What a person reaches through it:
+  - **It reads** one sound (`.wav`, `.mp3`, `.m4a`) of the unit the request names, wherever in the unit it is, a record only the engine
+    writes among them, as the file routes read those. The place is asked with its links followed: a file really outside the unit is
+    refused, and so is one in `.requests/`, which only the engine reads.
+  - **It writes** the take's own audio, `assets/takes/<take>.<hash>.<ext>`, and `artifacts/narration/takes.json`, and takes away the
+    audio the take had, in `assets/takes/`. Each place is asked before anything is made. A take's id is a name and no path.
+  - **It cannot** write, replace or remove any other file but the history's own records, leave the unit's folder (a film's
+    holds its scenes' and its shots'), run a command the caller names, or spend. The voice and its
+    settings are written down as they were given, and nothing acts on them.
 - **A kept version is played as a file in place is**: `/library/<unit>/.revisions/<path>/<id>`, signed the same,
   with ranges. The listing gives each result's `address`. `GET {level}/revisions?path=&id=` takes ranges too.
 - **A person chooses and undoes by the gateway**, with the operator's key; the agent chooses by

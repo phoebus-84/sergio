@@ -579,6 +579,28 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect(second.state).toBe("completed");
   });
 
+  it("a person registers a take from a sound of the unit alone, and only the take's files are written (ADR-0104)", async () => {
+    const outside = join(dir, `sounds-${ref.channel}`);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "theirs.wav"), wav(9));
+    for (const folder of ["artifacts/narration", ".requests"]) mkdirSync(at(ref, folder), { recursive: true });
+    writeFileSync(at(ref, `${LINE}.wav`), wav(7));
+    writeFileSync(at(ref, ".requests/key.wav"), wav(8));
+    await symlink(outside, at(ref, "artifacts/away"), "dir");
+    const ask = (take: string, audio: string) => ({ take, audio, text: "A line.", language: "en", provider: "qwen-local" });
+    for (const [take, audio] of [["t1", "artifacts/away/theirs.wav"], ["t1", "../theirs.wav"], ["t1", join(outside, "theirs.wav")], ["t1", ".requests/key.wav"], ["../t1", `${LINE}.wav`]] as const) {
+      const asked = await gateway.app.inject({ method: "POST", url: `${unit(ref)}/tool-runs`, headers: operator, payload: { tool: "pva_register_take", params: ask(take, audio) } });
+      if (asked.statusCode === 202) expect((await ended(ref, (asked.json() as ToolRun).id)).state, `${take} ${audio}`).toBe("failed");
+      else expect(asked.statusCode, asked.body).toBe(400);
+    }
+    expect([existsSync(at(ref, TAKES)), existsSync(at(ref, "assets/takes")), readdirSync(outside)]).toEqual([false, false, ["theirs.wav"]]);
+    const run = await person(ref, ask("t1", `${LINE}.wav`), "pva_register_take");
+    const changed = step(ref, run.id).filter(({ type }) => type === "file-changed").map(({ data }) => data.path);
+    expect(changed).toEqual([expect.stringMatching(/^assets\/takes\/t1\.[0-9a-f]{8}\.wav$/), TAKES]);
+    rmSync(outside, { recursive: true });
+    await rm(at(ref, ".requests"), { recursive: true, force: true });
+  });
+
   it("a kept version is played from the middle, by the address of a file in place", async () => {
     await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const bytes = readFileSync(at(ref, PICTURE));

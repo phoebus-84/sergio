@@ -316,7 +316,10 @@ the policy, and compares no schema with the one before.
   and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
 - the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of
   their units, each with the request that finishes it or drops it;
-- a tool says whether it makes `several` results; `TakeRefusal` is why `pva_register_take` registered nothing.
+- a tool says whether it makes `several` results; `TakeRefusal` is why `pva_register_take` registered nothing;
+- `GET /api/tools` lists `pva_register_take`: a person may run it, since what it replaces is kept as one step of the history (ADR-0104 had
+  left it out). It reads a sound of the unit, links followed and `.requests/` refused, and writes the take's audio and the takes
+  document in that unit, and nothing else.
 
 **What breaks for a client**, the schemas being closed and the new fields of the answers required:
 
