@@ -137,7 +137,7 @@ export function heldBy(libraryRoot: string, binding: ModelBinding, { revision, p
   // What else the choice's note says holds, whatever the worker says of its model.
   const more = note?.replace(unsaid, "").replace(/^; /, "");
   const noted = (...notes: (string | undefined)[]) => { const all = notes.filter(Boolean); return all.length > 0 ? { note: all.join("; ") } : {}; };
-  if (held) return { ...known, model: held.id, declared: true, ...noted(more) };
+  if (held) return { ...known, model: held.id, ...(held.revision ? { revision: held.revision } : {}), declared: true, ...noted(more) };
   const said = revision ?? parts.at(-1);
   return { ...known, declared: false, ...noted(said ? `the voice worker says it used ${said}, which no profile declares` : unsaid, more) };
 }

@@ -294,6 +294,7 @@ export type {
 
 // Execution (one meaning for run/status/rerun)
 export {
+  provenBy,
   ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
   JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability, stalenessOf,
 } from "./execution/index.js";

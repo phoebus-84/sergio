@@ -223,6 +223,7 @@ export default defineIntegration({
         heartbeat.unref?.();
 
         let result;
+        let reserveId: string | undefined;
         try {
           // On the unit's ledger, reserved at this resolution's price and settled at what fal reports.
           result = await services.money.paid(
@@ -232,6 +233,7 @@ export default defineIntegration({
               binding,
             },
             async (spend) => {
+              reserveId = spend.reserveId;
               spend.sending();
               try {
                 const generated = await client.submitAndWait({
@@ -272,6 +274,7 @@ export default defineIntegration({
           binding,
           schemaFingerprint: result.schemaFingerprint,
           providerRequestId: result.providerRequestId,
+          reserveId,
           idempotencyKey: result.idempotencyKey,
           prompt: params.prompt,
           imagePath: params.imagePath,

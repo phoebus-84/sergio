@@ -124,6 +124,13 @@ export interface StageOutcome {
   /** On `claimed` and `would-run`: the claim is the one the operator took for the agent (#216). */
   forAgent?: true;
   durationMs: number;
+  /** On a person's approval of a stage that asks a model for work (ADR-0102): what it proved. The approval stands whatever is here. */
+  pairings?: {
+    /** Each model now proven in the stage, or proven there already, in a sentence. */
+    made: string[];
+    /** Why another proves nothing: which link of its evidence is missing, in a sentence. */
+    missing: string[];
+  };
   /** True when this was a dry run: nothing was leased, dispatched or written (the agent's dry run of a stage held for it says so too, #216). */
   dryRun?: boolean;
 }

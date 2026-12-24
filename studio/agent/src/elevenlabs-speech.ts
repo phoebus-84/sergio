@@ -75,6 +75,7 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
   const narrationDir = await writePlace(r.dir, r.dir, join(r.dir, "artifacts", "narration"));
   const audioPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.wav`));
   const receiptPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.synthesis.json`));
+  let reserveId: string | undefined;
   const speech = await paidCall(
     r.target,
     {
@@ -83,6 +84,7 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
       binding: r.binding,
     },
     async (spend) => {
+      reserveId = spend.reserveId;
       spend.sending();
       try {
         const value = await synthesizeSpeech({
@@ -110,6 +112,7 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     ...(r.binding ? { binding: r.binding } : {}),
     endpoint: "POST /v1/text-to-speech/{voice_id}/with-timestamps",
     ...(speech.requestId ? { requestId: speech.requestId } : {}),
+    reserveId,
     voiceId: r.voiceId,
     model: speech.modelId,
     outputFormat: speech.outputFormat,

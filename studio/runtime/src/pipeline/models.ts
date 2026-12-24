@@ -25,9 +25,13 @@ import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { channelPath, episodePath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
 import { modelsIn, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
+import { planHashOf } from "@studio/contracts/src/receipt.mjs";
+import type { ProvenIn } from "@studio/contracts/src/model-pairings.mjs";
 import { nameable } from "@studio/contracts/src/nameable.mjs";
 import { PipelineDeclarationError, pipelineOf } from "./declared.js";
-import { libraryPipelineFolders } from "./fs-loader.js";
+import { libraryPipelineFolders, pipelineIn } from "./fs-loader.js";
+import { mergeStages } from "./resolver.js";
+import type { PipelineDefinition } from "./types.js";
 import { lineOf, whyNotYaml } from "./yaml-text.js";
 
 /** The unit a model is asked for: what is not given is the level above it. */
@@ -118,7 +122,7 @@ const strangers = ({ problems }: Declared, from: string, { unlike = false } = {}
 /** A pipeline as a sentence names it: what a file calls it, when that can be a name. */
 const called = (id: string): string => (nameable(id) ? id : "the unit's pipeline");
 
-interface Manifest { models: Declared; parent?: string }
+interface Manifest { models: Declared; parent?: string; /** What it declares, when it is a pipeline the loader takes. */ definition?: () => PipelineDefinition | null }
 
 /** The id a manifest that does not parse gives its pipeline, where its text leaves no doubt of it. */
 function idInText(raw: string): string | null {
@@ -162,7 +166,7 @@ function manifests(folders: readonly string[], named: (file: string) => string):
       const pipeline = doc?.pipeline as { id?: unknown; extends?: { pipeline?: unknown } } | null | undefined;
       if (typeof pipeline?.id !== "string") continue;
       const parent = pipeline.extends?.pipeline;
-      found.set(pipeline.id, { models: { ...modelsIn(pipeline, (keys) => lineOf(raw, ["pipeline", ...keys])), lines: (role) => lineOf(raw, ["pipeline", "models", role]) }, ...(typeof parent === "string" ? { parent } : {}) });
+      found.set(pipeline.id, { models: { ...modelsIn(pipeline, (keys) => lineOf(raw, ["pipeline", ...keys])), lines: (role) => lineOf(raw, ["pipeline", "models", role]) }, ...(typeof parent === "string" ? { parent } : {}), definition: () => pipelineIn(doc) });
     }
   };
   folders.forEach(scan);
@@ -257,4 +261,43 @@ export function modelsPassedOver(libraryRoot: string, unit: ModelUnit, { builtin
   });
   const { chain, missing } = pipelineOfUnit(libraryRoot, unit, { builtin });
   return [...over, ...chain.flatMap(({ id, models }) => (models ? strangers(models, nameable(id) ? `the pipeline ${id}` : called(id)) : [])), ...(missing !== undefined ? [missing] : [])];
+}
+
+/** A stage of a pipeline that asks a model for work: which declares it, what it is, and the kinds of work. */
+export interface AskingStage extends ProvenIn { asks: readonly string[] }
+
+/**
+ * The stages of a pipeline that ask a model for work, with what of each a
+ * pairing is of (ADR-0102): the pipeline that declares it, and the hash of
+ * what it is once inherited, as an approval is signed with it. The pipeline
+ * is read as the unit reads it, or without one as the library does. Null when
+ * it, or one it extends, is not there or cannot be read: nothing is then
+ * known of its stages. `stages`, all its stages' names.
+ */
+export function askingStages(
+  libraryRoot: string, { unit, pipeline, builtin }: { unit?: ModelUnit | undefined; pipeline?: string | undefined; builtin?: string | undefined },
+): { asking: AskingStage[]; stages: string[] } | null {
+  let name = pipeline;
+  try {
+    if (name === undefined && unit?.series !== undefined && unit.episode !== undefined) name = pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode });
+  } catch {
+    return null;
+  }
+  if (name === undefined) return null;
+  const folders = libraryPipelineFolders(libraryRoot, unit ? { channel: unit.channel, series: unit.series ?? SELF } : undefined);
+  const { found } = manifests([...(builtin ? [path.resolve(builtin)] : []), ...folders], (file) => path.basename(file));
+  const chain: PipelineDefinition[] = [];
+  for (let at: string | undefined = name; at !== undefined; at = chain[0]!.extends?.pipeline) {
+    const definition = chain.some((one) => one.name === at) ? null : found.get(at)?.definition?.();
+    if (!definition) return null;
+    chain.unshift(definition);
+  }
+  let merged: ReturnType<typeof mergeStages> = { stages: [], sources: [] };
+  for (const one of chain) merged = mergeStages(merged.stages, merged.sources, one.stages, [], one.name);
+  return {
+    stages: merged.stages.map(({ id }) => id),
+    asking: merged.stages.flatMap((stage) => (stage.asks?.length ? [{
+      pipeline: merged.sources.find(({ id }) => id === stage.id)!.source, stage: stage.id, stagePlan: planHashOf(stage), asks: stage.asks,
+    }] : [])),
+  };
 }
