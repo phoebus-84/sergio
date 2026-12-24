@@ -17,12 +17,33 @@ what it may open:
 
 - **files**, by `-protocol_whitelist file,crypto,data`;
 - **media that is whole in one file**, by `-format_whitelist`: video, sound,
-  pictures and subtitles (`SELF_CONTAINED_FORMATS`). A playlist is refused before
-  anything it names is looked at.
+  pictures and subtitles (`SELF_CONTAINED_FORMATS`). A list is refused before
+  anything it names is looked at, whatever its own name says it is.
 
-`ONLY_THIS_FILE` is the options alone. They are an input's: right before its
-`-i`, once for each. `refusedAsList` turns the refusal into a sentence.
+And it opens **the file of exactly that name**. FFmpeg reads `%02d` and `*` in a
+picture's name as a pattern, and opens each file it matches; here a name is a
+name. A folder, a pipe or a device is refused (`NotAFileError`), and so is a
+name with a pattern in it when no file has it.
 
-It starts no program and has no dependency. It needs FFmpeg 2.5 or later. A file
-whose name has `%d` in it is read by FFmpeg as a sequence of pictures of its own
-folder: that is not held here, nor is where the file is.
+What it returns goes right after what else is said of the input (`-ss`,
+`-loop`), once for each input.
+
+```ts
+import { listOfFiles } from "@av/media-input";
+
+// Several, one after the other: a list this program writes, of files it was given.
+const list = listOfFiles(files);
+writeFileSync("joined.txt", list.text);
+spawnSync("ffmpeg", [...list.input("joined.txt"), "-c", "copy", "joined.mp4"]);
+```
+
+Each file of the list is opened as `fileInput` opens one, so a list among them
+is not followed. For sounds and clips; FFmpeg 5 or later.
+
+`openedAlone(args, files)` opens so the inputs of a command built before.
+`withoutWhitelists(args)` is a command without these options, to name a cache
+by, or to record. `refusedAsList` turns the refusal into a sentence.
+
+It starts no program and has no dependency. `fileInput` needs FFmpeg 2.5 or
+later. A numbered sequence a program made itself is not opened by this package,
+and where a file is, is not its to hold.

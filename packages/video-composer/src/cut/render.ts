@@ -12,6 +12,7 @@
 // changed in one place does the work of that place.
 // ---------------------------------------------------------------------------
 
+import { openedAlone } from "@av/media-input";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -127,7 +128,8 @@ async function piece(
   // Written beside its name and moved into it: a render that stops halfway leaves no piece that looks whole.
   const partial = path.join(runner.pieces, `${key}.partial${extension}`);
   try {
-    await run(runner, [...job.args, ...encoding, partial], what);
+    // What the job names is a caller's file, or a piece made here: each is opened alone. Its key is the job's own.
+    await run(runner, [...openedAlone(job.args, job.files), ...encoding, partial], what);
     await rename(partial, file);
   } catch (error) {
     await rm(partial, { force: true });
@@ -353,6 +355,6 @@ export async function renderCutFrame(
   const job = pictureJob(cut, [at, at + 1], media, { width, height, resolveFile: options.resolveFile ?? ((file) => file) });
   await mkdir(path.dirname(output), { recursive: true });
   const runner: Runner = { ffmpeg: options.ffmpegPath ?? "ffmpeg", signal: options.signal, pieces: "", used: new Set() };
-  await run(runner, [...job.args, "-q:v", "3", output], `frame ${at}`);
+  await run(runner, [...openedAlone(job.args, job.files), "-q:v", "3", output], `frame ${at}`);
   return output;
 }
