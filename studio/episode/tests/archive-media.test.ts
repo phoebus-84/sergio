@@ -38,7 +38,7 @@ const ITEM: ArchiveItem = {
 };
 
 function archiveWith(item: ArchiveItem, body: Buffer) {
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [item], item: async () => item };
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => [item], item: async () => item };
   const fake = (async () => new Response(body, { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   return createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
 }
@@ -93,7 +93,7 @@ describe("fetchIntoWorkspace", () => {
       ...ITEM, mediaType: "video", fileUrl: "https://files.example/wave.mp4",
       renditions: [{ id: "gif", fileUrl: "https://files.example/wave.gif", mediaType: "image", width: 2000, height: 2000 }],
     };
-    const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["video"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [animation], item: async () => animation };
+    const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["video"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => [animation], item: async () => animation };
     const fake = (async () => new Response(gif(2000, 2000), { headers: { "content-type": "image/gif" } })) as unknown as typeof fetch;
     const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
     const got = await fetchIntoWorkspace(ws, { archive, provider: "museum", id: "24645", name: "wave", rendition: "gif" });

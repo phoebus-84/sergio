@@ -224,7 +224,7 @@ describe("download safety and filters", () => {
   });
   it("interleaves providers and does not treat unknown dimensions as matching filters", async () => {
     const base = await pexels.item("image/1", http(pexelsPhoto), key);
-    const make = (id: string): Provider => ({ id, label: id, mediaTypes: ["image"], hosts: ["stock.example"], downloadHosts: ["images.pexels.com"], item: async () => base,
+    const make = (id: string): Provider => ({ id, label: id, mediaTypes: ["image"], hosts: ["stock.example"], downloadHosts: ["images.pexels.com"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, item: async () => base,
       search: async () => [1, 2].map((n): ArchiveItem => ({ ...base, provider: id, id: `${id}${n}`, width: n === 1 ? 1080 : undefined, height: n === 1 ? 1920 : undefined })) });
     const a = createArchive({ userAgent: "test", registry: [make("a"), make("b")] });
     expect((await a.search("x", { diverse: true })).candidates.map((x) => x.id)).toEqual(["a1", "b1", "a2", "b2"]);

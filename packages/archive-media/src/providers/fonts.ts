@@ -4,8 +4,8 @@
 // weight and style, and the TTF of each, are renditions.
 
 import type { ArchiveItem, ArchiveRendition, Provider } from "../types.js";
-import { requiredItem, safeUrl, simpleId, softwareLicence, stockItem } from "./stock-common.js";
-import { licenceFromName, unknownLicence } from "../licence.js";
+import { requiredItem, safeUrl, simpleId, softwareLicence, stockItem, SOFTWARE_KINDS } from "./stock-common.js";
+import { licenceFromName, OPEN_KINDS, unknownLicence } from "../licence.js";
 
 const API = "https://api.fontsource.org/v1/fonts";
 const HOSTS = ["cdn.jsdelivr.net"];
@@ -45,6 +45,8 @@ function fontItem(f: any): ArchiveItem | null {
 
 export const fontsource: Provider = {
   id: "fontsource", label: "Fontsource", mediaTypes: ["font"], hosts: ["api.fontsource.org"], downloadHosts: HOSTS,
+  previewHosts: [],
+  site: "https://fontsource.org", searchedBy: "words", licences: [...SOFTWARE_KINDS, ...OPEN_KINDS], licencePerItem: true,
   async search(q, { limit }, http) {
     const list: any = await http.json(API);
     const wanted = words(q);

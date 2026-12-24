@@ -37,6 +37,8 @@ import { registerAgentRunRoutes } from "./routes/agent-run.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
+import { registerArchiveRoutes } from "./routes/archives.js";
+import { Previews, previewsDir } from "./previews/previews.js";
 import { registerModelRoutes } from "./routes/models.js";
 import { registerToolRunRoutes } from "./routes/tool-runs.js";
 import { registerGenerationRoutes } from "./routes/generations.js";
@@ -90,6 +92,8 @@ export interface GatewayInstance {
   events: EventStreamManager;
   /** Pipeline runtime client. */
   runtime: RuntimeClient;
+  /** The small pictures of what the searches found (ADR-0109). */
+  previews: Previews;
   /** Start listening. Returns the assigned address. */
   start: () => Promise<string>;
   /** Gracefully shut down the server. */
@@ -124,6 +128,8 @@ export interface GatewayOptions {
    * agent's extension: tests give fake ones (ADR-0085).
    */
   toolsExtension?: string;
+  /** Where the previews of what a search found are kept, in place of the engine's own cache: tests give a folder of theirs. */
+  previewsDir?: string;
 }
 
 /**
@@ -469,9 +475,17 @@ export async function createGateway(
   // (#221, ADR-0071). @fastify/static only sends the file the mount has
   // checked: it serves no route of its own.
   await app.register(fastifyStatic, { root: libraryRoot, serve: false });
+  // The small pictures of what a search found, fetched and kept by the engine (ADR-0109).
+  const previews = new Previews({
+    dir: options.previewsDir ?? previewsDir(),
+    shown: async () => new Set((await (await import("@studio/agent/mcp/archives.mjs")).listArchives(keysEnvFile() ?? undefined)).archives.filter((one) => one.previews).map((one) => one.id)),
+    fetch: async (preview, how) => (await import("@studio/agent/mcp/archives.mjs")).savePreview(preview, how),
+    warn: (message) => app.log.warn(message),
+  });
   registerLibraryMount(app, {
     root: libraryRoot,
     signer: createLibrarySigner(token),
+    previews,
     principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
@@ -540,6 +554,7 @@ export async function createGateway(
   const toolRuns = new ToolRuns({
     root: libraryRoot,
     moneyOf: (ref, run) => moneyOfRun(journals, libraryRoot, ref, run),
+    named: (tool, details) => previews.name(tool, details),
     bus: events.bus,
     log: app.log,
     open: async () => {
@@ -565,6 +580,8 @@ export async function createGateway(
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });
+  // The archives a person can search (ADR-0109).
+  registerArchiveRoutes(app, { envFile: keysEnvFile });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────
@@ -576,6 +593,7 @@ export async function createGateway(
     token,
     events,
     runtime,
+    previews,
     misplacedPipelines: misplaced,
     routes,
     start: async () => {
@@ -608,6 +626,7 @@ export async function createGateway(
       // First, while the journal and the events are still followed: a run
       // asked to stop writes its line and says its end.
       await toolRuns.stop();
+      await previews.close();
       // So does one that frees space.
       stoppedForGood = true;
       clearTimeout(lookAgain);

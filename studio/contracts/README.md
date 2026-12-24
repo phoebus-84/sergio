@@ -57,6 +57,7 @@ ADR-0090).
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
+| `archives.schema.json` | The archives of media and of stills a person can search, as `GET /api/archives` lists them; the `details` of the two tools that search them, each result with its preview's address at the gateway, and how a preview is refused (ADR-0109); `validateArchives`, `ARCHIVE_ROUTES`, `ARCHIVE_TOOLS` and `PREVIEW_PREFIX` in `src/archives.mjs` |
 | `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
@@ -341,6 +342,14 @@ the policy, and compares no schema with the one before.
 and as the `details` of a tool's refusal; `src/spec-hold.mjs` has the rule, a person's rejection until a person's later
 approval, and `requireNotSentBack`, which what builds asks. **What breaks for a client**, the schemas being closed: `StageReasonCode` has `spec-sent-back`,
 and a `StatusAnswer`'s `data` and a `StageStatusReport` may have `hold`.
+
+**0.34.0** (ADR-0109) has the archives a person can search (`archives.schema.json`): the list of the
+providers, each with its media, its key and whether it is set, its licences and what a search of it is asked by; and
+what a search answers. It only adds: a result has `preview`, its small picture's address at the gateway, or null, beside
+the `previewUrl` it had, and the `details` of `pva_search_media` have `leftOut`. A preview's address is signed as a
+library file's is, by the same recipe: its path begins with `/library/`, and no folder of the library has it. A
+`MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
+reader at an earlier version refuses.
 
 ## A signed address of a library file
 

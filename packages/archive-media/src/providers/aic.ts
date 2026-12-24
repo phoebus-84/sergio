@@ -36,7 +36,8 @@ function toItem(work: any, iiifBase: string, userAgent: string): ArchiveItem | n
     institution,
     landingUrl: `https://www.artic.edu/artworks/${work.id}`,
     fileUrl: `${iiifBase}/${work.image_id}/full/${width},/0/default.jpg`,
-    // No preview URL: AIC's IIIF answers only requests naming themselves (AIC-User-Agent), which a viewer does not.
+    // No preview URL: AIC's IIIF answers only requests naming themselves (AIC-User-Agent), which a viewer does not. 843 px is the width its API recommends.
+    clientPreviewUrl: `${iiifBase}/${work.image_id}/full/843,/0/default.jpg`,
     mime: "image/jpeg",
     width,
     ...(height ? { height } : {}),
@@ -55,6 +56,9 @@ export const aic: Provider = {
   mediaTypes: ["image"],
   hosts: ["api.artic.edu"],
   downloadHosts: ["www.artic.edu"],
+  previewHosts: ["www.artic.edu"],
+  previewHeaders: (userAgent) => ({ "AIC-User-Agent": userAgent }),
+  site: "https://www.artic.edu", searchedBy: "words", licences: ["public-domain"], licencePerItem: true,
   async search(query, { limit }, http: Http) {
     const params = new URLSearchParams({ q: query, limit: String(limit), fields: FIELDS, "query[term][is_public_domain]": "true" });
     const body: any = await http.json(`${API}/search?${params}`, { headers: { "AIC-User-Agent": http.userAgent } });

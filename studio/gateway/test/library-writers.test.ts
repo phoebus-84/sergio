@@ -61,6 +61,7 @@ const APART: Record<string, readonly [string, string]> = {
   "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
   "gateway/src/agent/session-record.ts": ["the engine's record of a unit's session, by its own appender", "open×5 ….appendFile"],
   "gateway/src/auth/token.ts": ["the credentials, outside the library", "writeFileSync"],
+  "gateway/src/previews/previews.ts": ["the archives' previews, in a cache outside the library", "rename rm×3"],
   "gateway/src/requests/keys.ts": ["the engine's own .requests", "open×3 rename rm×4 writeFile ….writeFile"],
   "gateway/src/rpc/claude-manager.ts": ["a session's folder, outside the library", "rmSync×2"],
   "gateway/src/rpc/codex-manager.ts": ["a session's folder, outside the library", "rmSync×3"],

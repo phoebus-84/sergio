@@ -5,8 +5,8 @@ export type ArchiveErrorCode =
   | "host-refused";
 
 export class ArchiveError extends Error {
-  constructor(readonly code: ArchiveErrorCode, message: string) {
-    super(message);
+  constructor(readonly code: ArchiveErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "ArchiveError";
   }
 }

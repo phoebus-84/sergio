@@ -1920,6 +1920,11 @@ Pixabay, Unsplash, Coverr, Smithsonian, Jamendo, Mapillary and Freesound.
 - **Finding and fetching.** Pi finds them with `pva_search_media` and fetches
   the original with `pva_fetch_media` (pass `rendition` to pick a listed
   provider rendition). The `find-archive-media` skill says how to choose.
+  From the application, the archives there are come from `GET /api/archives`, and
+  each result's small picture from the gateway, which keeps up to 256 MiB of them
+  for a week in `~/.cache/sergio/archive-previews`
+  ([ADR-0109](adr/0109-what-a-search-found-is-shown-by-the-engine.md)). A key added
+  is used by the next search.
 - **Reuse before re-fetching.** `pva_search_local_media` finds an asset already
   licensed in the channel; `pva_reuse_local_media` copies its bytes, record and
   evidence without calling a provider, and never copies the same SHA-256 twice.

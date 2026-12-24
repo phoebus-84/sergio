@@ -1,0 +1,577 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/archives.schema.json",
+  "title": "The archives a person can search, and what a search of them answers",
+  "description": "What the gateway answers to `GET /api/archives`; the `details` of a run of `pva_search_media` and of `pva_search_reference_pictures` (`result.details` of a ToolRun in tool-runs.schema.json); and how a preview is refused (ADR-0109). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "$defs": {
+    "ArchiveMedium": {
+      "type": "string",
+      "enum": [
+        "image",
+        "video",
+        "audio",
+        "animation",
+        "font"
+      ],
+      "description": "A kind of media, as `mediaType` of `pva_search_media` names it."
+    },
+    "ArchiveId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "A provider's id: what `providers` of a search takes, and `provider` of a result says."
+    },
+    "ArchiveSearchField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "param"
+      ],
+      "description": "One thing a search of it can be asked by.",
+      "properties": {
+        "by": {
+          "type": "string",
+          "enum": [
+            "words",
+            "place",
+            "title",
+            "director",
+            "cinematographer",
+            "year",
+            "genre"
+          ],
+          "description": "What it is: `words`, anything; `place`, a place's name or its `lat,lng`; the rest, of the film a still is of."
+        },
+        "param": {
+          "type": "string",
+          "description": "The parameter of the search's tool that takes it.",
+          "minLength": 1
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The only ones it takes, when it has a list of its own. Absent when any is taken."
+        }
+      }
+    },
+    "Archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "site",
+        "use",
+        "media",
+        "key",
+        "ready",
+        "licences",
+        "licencePerItem",
+        "previews",
+        "search"
+      ],
+      "description": "A provider a person can search, as its own code declares it.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ArchiveId"
+        },
+        "name": {
+          "type": "string",
+          "description": "Its name, for a person.",
+          "minLength": 1
+        },
+        "site": {
+          "type": "string",
+          "description": "Where a person looks at it.",
+          "pattern": "^https://"
+        },
+        "use": {
+          "type": "string",
+          "enum": [
+            "material",
+            "reference-only"
+          ],
+          "description": "What it finds is for: `material`, media that may become part of a production, each by its licence and the channel's policy; `reference-only`, stills of films, to look at and never material of a cut (ADR-0095)."
+        },
+        "media": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ArchiveMedium"
+          },
+          "description": "The kinds of media it has."
+        },
+        "key": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "set"
+              ],
+              "description": "The key it needs.",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Its name in the environment, as `GET /api/keys` lists it.",
+                  "minLength": 1
+                },
+                "set": {
+                  "type": "boolean",
+                  "description": "Whether a search made now would have it. Never whether the provider takes it."
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it needs none."
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Whether a search made now would ask it."
+        },
+        "why": {
+          "type": "string",
+          "description": "Why it would not, in a sentence. Absent when it would.",
+          "minLength": 1
+        },
+        "licences": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The kinds of licence its items can have, as `archiveMedia.licences` of a channel's settings names them: `public-domain`, `CC0`, `CC-BY`…, `provider:<name>` for one's own. Empty for one whose pictures are nobody's to license here (`reference-only`)."
+        },
+        "licencePerItem": {
+          "type": "boolean",
+          "description": "Whether each item says its own, so that one may be `unknown`, which is never fetched. False when all have the one there is."
+        },
+        "previews": {
+          "type": "boolean",
+          "description": "Whether its results come with a small picture (`preview`)."
+        },
+        "search": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tool",
+            "by"
+          ],
+          "description": "How it is searched.",
+          "properties": {
+            "tool": {
+              "$ref": "tool-runs.schema.json#/$defs/ToolName"
+            },
+            "by": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/ArchiveSearchField"
+              }
+            }
+          }
+        }
+      }
+    },
+    "ArchiveList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "archives"
+      ],
+      "description": "GET /api/archives: every provider of media, then every provider of stills, in the order their results are listed. The same for every unit: what a channel's policy allows is in a search's answer.",
+      "properties": {
+        "archives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Archive"
+          }
+        }
+      }
+    },
+    "PreviewAddress": {
+      "type": "string",
+      "pattern": "^/library/\\.archive-previews/[A-Za-z0-9_-]{43}$",
+      "description": "Where the gateway gives a result's small picture: a path signed as a library file's is (`src/library-signature.mjs`, or `POST /api/library/signatures`), or read with the Authorization header. No folder of the library has it. It is good while the gateway that answered it runs, for the latest 20,000 it named: after, it answers `404 PREVIEW_NOT_KNOWN`, until a search names it again."
+    },
+    "ProviderSaid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "message"
+      ],
+      "description": "Something of one provider, in a sentence.",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ArchiveId"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "MediaCandidate": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "provider",
+        "id",
+        "mediaType",
+        "title",
+        "landingUrl",
+        "fileUrl",
+        "licence",
+        "attribution",
+        "allowed"
+      ],
+      "description": "What an archive has (open: the provider's other facts, sizes, renditions and dates, come with it).",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ArchiveId"
+        },
+        "id": {
+          "type": "string",
+          "description": "As `pva_fetch_media` takes it.",
+          "minLength": 1
+        },
+        "mediaType": {
+          "$ref": "#/$defs/ArchiveMedium"
+        },
+        "title": {
+          "type": "string"
+        },
+        "landingUrl": {
+          "type": "string",
+          "description": "The page a person opens to see it and its licence."
+        },
+        "fileUrl": {
+          "type": "string",
+          "description": "The original file; empty when only `pva_fetch_media` finds it."
+        },
+        "previewUrl": {
+          "type": "string",
+          "description": "The provider's own address of its small picture, or of its short sound. To show it, use `preview`."
+        },
+        "clientPreviewUrl": {
+          "type": "string",
+          "description": "In place of `previewUrl`, one that a viewer cannot open: its server answers only who names itself. To show it, use `preview`."
+        },
+        "preview": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PreviewAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its small picture, from the gateway, fetched when it is first asked for. Null when the provider gives none. Absent when the tool was not run through the gateway."
+        },
+        "licence": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "id",
+            "attributionRequired",
+            "statement"
+          ],
+          "description": "Its licence, and what the provider said of it.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "attributionRequired": {
+              "type": "boolean"
+            },
+            "statement": {
+              "type": "string"
+            }
+          }
+        },
+        "attribution": {
+          "type": "string",
+          "description": "A credit line ready to print."
+        },
+        "allowed": {
+          "type": "boolean",
+          "description": "Whether the channel's policy lets it be fetched, as far as the search knows."
+        },
+        "refusal": {
+          "type": "string",
+          "description": "Why not, when not."
+        }
+      }
+    },
+    "MediaSearch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidates",
+        "leftOut",
+        "errors",
+        "policy"
+      ],
+      "description": "The `details` of `pva_search_media`.",
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaCandidate"
+          }
+        },
+        "leftOut": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "licence",
+            "size"
+          ],
+          "description": "How many were found and are not among the candidates, by why. Both 0 with `onlyAllowed: false`, which leaves none out.",
+          "properties": {
+            "licence": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The policy does not allow their licence, or it could not be read."
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Their licence is allowed, and they are smaller than the least the channel takes."
+            }
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderSaid"
+          },
+          "description": "The providers that failed: one failing leaves the others' results."
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allow"
+          ],
+          "description": "The policy they were held to.",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "ReferenceStill": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "provider",
+        "id",
+        "film",
+        "pageUrl"
+      ],
+      "description": "A still of a film (open).",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/ArchiveId"
+        },
+        "id": {
+          "type": "string",
+          "description": "As `pva_save_reference_picture` takes it (`still`).",
+          "minLength": 1
+        },
+        "film": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "title"
+          ],
+          "description": "The film it is of, as far as the provider says.",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "director": {
+              "type": "string"
+            },
+            "cinematographer": {
+              "type": "string"
+            },
+            "year": {
+              "type": "integer"
+            }
+          }
+        },
+        "pageUrl": {
+          "type": "string",
+          "description": "The page a person opens to see it."
+        },
+        "previewUrl": {
+          "type": "string",
+          "description": "The provider's own address of its small picture. To show it, use `preview`."
+        },
+        "preview": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PreviewAddress"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its small picture, from the gateway, fetched when it is first asked for. Null when the provider gives none. Absent when the tool was not run through the gateway."
+        }
+      }
+    },
+    "ReferenceSearch": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "stills",
+        "asked",
+        "notAsked",
+        "said",
+        "errors"
+      ],
+      "description": "The `details` of `pva_search_reference_pictures`.",
+      "properties": {
+        "stills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceStill"
+          }
+        },
+        "asked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "provider",
+              "ignored"
+            ],
+            "description": "One asked, and what of the question it did not look at.",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/ArchiveId"
+              },
+              "ignored": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "notAsked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "provider",
+              "why"
+            ],
+            "description": "One not asked, and why.",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/ArchiveId"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "said": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderSaid"
+          },
+          "description": "What a provider says of its own answer."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderSaid"
+          },
+          "description": "The providers that failed."
+        }
+      }
+    },
+    "PreviewErrorCode": {
+      "type": "string",
+      "enum": [
+        "PREVIEW_NOT_KNOWN",
+        "PREVIEW_UNAVAILABLE",
+        "PREVIEW_HOST_REFUSED",
+        "PREVIEW_TOO_LARGE",
+        "PREVIEW_NOT_A_PICTURE",
+        "PREVIEW_DRAWING_UNAVAILABLE"
+      ],
+      "description": "404 PREVIEW_NOT_KNOWN: no search of this gateway since it started named it, or 20,000 were named since. 502 PREVIEW_UNAVAILABLE: the provider did not give it, or not in time, or it is an SVG that was not drawn in time (`too-slow`, `too-busy`); `retryable`, unless the site has it no more. 502 PREVIEW_HOST_REFUSED: it is not where the provider says its previews are, or leads elsewhere. 502 PREVIEW_TOO_LARGE. 502 PREVIEW_NOT_A_PICTURE: its bytes are no PNG, JPEG, GIF or WebP, nor an SVG that could be drawn as one. 502 PREVIEW_DRAWING_UNAVAILABLE: it is an SVG, and this installation could not start the process that draws one (`not-started`, `no-bound`): no SVG is shown until it is mended."
+    },
+    "PreviewReason": {
+      "type": "string",
+      "enum": [
+        "names-a-file",
+        "too-many-pixels",
+        "too-large-a-picture",
+        "too-deep",
+        "too-many-attributes",
+        "too-many-elements",
+        "entities",
+        "not-xml",
+        "too-much-memory",
+        "too-slow",
+        "too-busy",
+        "not-started",
+        "no-bound",
+        "not-drawn"
+      ],
+      "description": "Why a preview that is an SVG was not drawn. Of the picture: it names a file; the pictures it carries, or the drawing, would have too many pixels; its elements are too deep, too many, or one has too many attributes; its entities are not plain text; it is not XML; it takes too much memory to read; or the renderer could not draw it. Of the moment: `too-slow`, `too-busy`. Of this installation: `not-started`, and `no-bound`, a Node that cannot bound a drawing's memory."
+    },
+    "PreviewRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "A refusal of a preview, in the gateway's error. A credential that is missing or does not open it is refused as a library file's is.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/PreviewErrorCode"
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/PreviewReason"
+            }
+          },
+          "description": "`reason`, of one that is an SVG and was not drawn. Absent otherwise."
+        }
+      }
+    }
+  }
+}

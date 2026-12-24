@@ -83,7 +83,7 @@ beforeAll(async () => {
     provider: "museum", id, mediaType: "image", title: `The ${id}`, landingUrl: `https://museum.example/${id}`, fileUrl: `https://files.example/${id}.png`,
     width: 1600, height: 900, licence: licenceFromName(items[id]![1])!, attribution: `«The ${id}»`, raw: { id },
   });
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [], item: async (id) => item(id) };
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => [], item: async (id) => item(id) };
   const fake = (async (url: string) => new Response(new Uint8Array(readFileSync(join(scratch, url.split("/").pop()!))), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined, minIntervalMs: 0 });
   mkdirSync(join(template, "tide", "scenes", "010-shore", "shots", "010-sky"), { recursive: true });

@@ -3,7 +3,7 @@
 // item's own original (source: original), never a derivative.
 
 import { ArchiveError } from "../errors.js";
-import { licenceFromUrl, unknownLicence } from "../licence.js";
+import { licenceFromUrl, OPEN_KINDS, unknownLicence } from "../licence.js";
 import { creditLine } from "../text.js";
 import type { ArchiveItem, Http, MediaType, Provider } from "../types.js";
 
@@ -55,6 +55,8 @@ export const internetArchive: Provider = {
   // A file is asked at archive.org, which sends to the machine that keeps it (ia800100.us.archive.org).
   // Not all of archive.org: web.archive.org keeps anyone's pages.
   downloadHosts: ["archive.org", ".us.archive.org", ".ca.archive.org"],
+  previewHosts: ["archive.org", ".us.archive.org", ".ca.archive.org"],
+  site: "https://archive.org", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   async search(query, { mediaType, limit }, http: Http) {
     const params = new URLSearchParams({ q: `(${query}) AND mediatype:${MEDIATYPE[mediaType]!} AND licenseurl:*`, rows: String(limit), output: "json" });
     for (const f of ["identifier", "title", "creator", "date", "licenseurl"]) params.append("fl[]", f);

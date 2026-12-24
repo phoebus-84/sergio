@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, DEFAULT_POLICY, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
+import { validateArchives } from "@studio/contracts/src/archives.mjs";
+import { saysStopped } from "../src/stopped.js";
 import { archiveSettings, registerArchiveTools } from "../src/archive-tools.js";
 
 /** Pi's archive tools (avg-fe8.2), on a fake museum: the channel's policy decides what may be fetched. */
@@ -34,14 +36,15 @@ const item = (id: string, licence: string): ArchiveItem => ({
   width: 3000, height: 2000, licence: licenceFromName(licence)!, attribution: `«Storm ${id}». ${licence}`, raw: { id },
 });
 const ITEMS = [item("pd", "pdm"), item("nc", "CC BY-NC 4.0")];
+const SMALL = [{ ...item("small", "pdm"), width: 300, height: 200 }, { ...item("small-nc", "CC BY-NC 4.0"), width: 300, height: 200 }];
 
-function tools() {
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => ITEMS, item: async (id) => ITEMS.find((i) => i.id === id)! };
-  const fake = (async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
+function tools(items = ITEMS, answer: (init: RequestInit) => Promise<Response> = async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) {
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => items, item: async (id) => items.find((i) => i.id === id)! };
+  const fake = ((_url: string, init: RequestInit) => answer(init)) as unknown as typeof fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
   const registered = new Map<string, any>();
   registerArchiveTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, { archive });
-  return (name: string, params: Record<string, unknown>) => registered.get(name)!.execute("call", params);
+  return (name: string, params: Record<string, unknown>, signal?: AbortSignal) => registered.get(name)!.execute("call", params, signal);
 }
 
 describe("archive tools", () => {
@@ -73,6 +76,17 @@ describe("archive tools", () => {
     expect(all.content[0].text).toContain("refused: CC-BY-NC-4.0 is not allowed");
   });
 
+  it("counts what it left out by why, in the answer's own field, and none when it leaves none out", async () => {
+    const search = async (more = {}) => (await tools([...ITEMS, ...SMALL])("pva_search_media", { channel: "sample", query: "storm", ...more })).details;
+    const found = await search();
+    expect([found.candidates.length, found.leftOut]).toEqual([1, { licence: 2, size: 1 }]);
+    expect(validateArchives("MediaSearch", found)).toEqual([]);
+    const all = await search({ onlyAllowed: false });
+    expect([all.candidates.length, all.leftOut]).toEqual([4, { licence: 0, size: 0 }]);
+    writeFileSync(join(root, "sample", "settings.yaml"), "archiveMedia:\n  licences: [public-domain, CC-BY-NC]\n");
+    expect((await search()).leftOut).toEqual({ licence: 0, size: 2 });
+  });
+
   it("fetches into the episode with its record and attributions; refuses what the channel does not allow", async () => {
     const run = tools();
     const ok = await run("pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "pd", name: "storm" });
@@ -84,6 +98,36 @@ describe("archive tools", () => {
     const checked = await run("pva_check_provenance", { channel: "sample", series: "poetry", episode: "morning" });
     expect(checked.content[0].text).toContain("✅ 1 archive files");
   });
+
+  it("a fetch told to stop ends, says so, and puts nothing in the episode", async () => {
+    const stop = new AbortController();
+    // The file never comes: what ends the fetch is that it was told to stop.
+    const run = tools(ITEMS, (init) => new Promise((_resolve, reject) => { init.signal!.addEventListener("abort", () => reject(init.signal!.reason as Error)); stop.abort(); }));
+    const stopped = await run("pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "pd", name: "storm" }, stop.signal);
+    expect(saysStopped(stopped, stop.signal), stopped.content[0].text).toBe(true);
+    expect(readdirSync(join(EP(), "assets", "images"))).toEqual([]);
+  });
+
+  it.each(["Apache-2.0", "OFL-1.1"])("brings in what is under a licence the default policy allows, %s, with its record", async (spdx) => {
+    const id = `provider:${spdx.toLowerCase()}`;
+    expect(DEFAULT_POLICY.allow).toContain(id);
+    const free = { ...item("free", "pdm"), licence: { id, url: "https://licence.example/", attributionRequired: true, statement: spdx } };
+    const got = await tools([free])("pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "free", name: "free" });
+    expect(got.isError, got.content[0].text).toBeUndefined();
+    expect(got.details.record.licence.id).toBe(id);
+  });
+
+  it("says why an SVG was not drawn, and which pictures of one that was are left out", async () => {
+    const drawing = { ...item("svg", "pdm"), fileUrl: "https://files.example/svg.svg" };
+    const fetched = (inside: string, name: string) => tools([drawing], async () => new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${inside}</svg>`, { headers: { "content-type": "image/svg+xml" } }))(
+      "pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "svg", name });
+    const refused = await fetched('<image href="/etc/x.png"/>', "one");
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringMatching(/its SVG was not drawn: a picture in it names a file/)]);
+    const drawn = await fetched('<image href="https://museum.example/1.png"/>', "two");
+    expect(drawn.isError).toBeUndefined();
+    expect(drawn.content[0].text).toMatch(/⚠️ 1 picture in the SVG was left out: on the web, which is not asked/);
+    expect(drawn.details.leftOut).toHaveLength(1);
+  }, 60_000);
 
   it("follows the channel's settings, the series' over them", async () => {
     writeFileSync(join(root, "sample", "settings.yaml"), "archiveMedia:\n  licences: [public-domain, CC0, CC-BY, CC-BY-SA, CC-BY-NC]\n  minImageLongSide: 2400\n");

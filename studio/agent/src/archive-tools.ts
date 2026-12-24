@@ -13,16 +13,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
-import { ArchiveError, createArchive, DEFAULT_POLICY, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
+import { ArchiveError, DEFAULT_POLICY, licenceAllowed, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
 import { checkPictures, checkProvenance, checkReferences, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
-import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
+import { sharedArchive } from "./archives.js";
 
-const USER_AGENT = "sergio-archive-media/0.1 (https://github.com/phoebus-84/sergio)";
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 
 export interface ArchiveSettings {
@@ -76,18 +74,7 @@ const fail = (error: unknown) => ({
 
 export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Archive } = {}): void {
   const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
-  let shared: Archive | undefined = options.archive;
-  // Provider keys from the environment, else the project's .env, never in output.
-  const archive = async () => {
-    if (!shared) {
-      const keys = await readEnv();
-      shared = createArchive({
-        userAgent: USER_AGENT, cacheDir: join(homedir(), ".cache", "sergio", "archive-media"),
-        env: Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, keys[key]])),
-      });
-    }
-    return shared;
-  };
+  const archive = async () => options.archive ?? sharedArchive();
   const checkNames = (...names: (string | undefined)[]) => {
     for (const n of names) if (n !== undefined && !SLUG.test(n)) throw new Error(`"${n}" is not a slug`);
   };
@@ -131,15 +118,16 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
             `${c.allowed ? "" : ` — refused: ${c.refusal}`}\n  preview ${c.previewUrl ?? "none"} · page ${c.landingUrl}` +
             `${c.renditions?.length ? `\n  renditions ${c.renditions.map((r) => r.id).join(", ")}` : ""}`;
         });
-        const refused = result.candidates.length - result.candidates.filter((c) => c.allowed).length;
+        const refused = params.onlyAllowed === false ? [] : result.candidates.filter((c) => !c.allowed);
+        const size = refused.filter((c) => licenceAllowed(c.licence, settings.policy).ok).length;
         const errors = result.errors.map((e) => `⚠️ ${e.provider}: ${e.message}`);
         const text = [
-          `${shown.length} candidates for "${params.query}" (${params.mediaType ?? "image"})${params.onlyAllowed === false ? "" : `, ${refused} left out by the policy (${settings.policy.allow.join(", ")})`}:`,
+          `${shown.length} candidates for "${params.query}" (${params.mediaType ?? "image"})${params.onlyAllowed === false ? "" : `, ${refused.length} left out by the policy (${settings.policy.allow.join(", ")})`}:`,
           ...lines, ...errors,
         ].join("\n");
         return {
           content: [{ type: "text" as const, text }],
-          details: { candidates: shown.map(({ raw: _raw, fileHeaders: _h, ...c }) => c), errors: result.errors, policy: settings.policy } as Record<string, unknown>,
+          details: { candidates: shown.map(({ raw: _raw, fileHeaders: _h, ...c }) => c), leftOut: { licence: refused.length - size, size }, errors: result.errors, policy: settings.policy } as Record<string, unknown>,
         };
       } catch (error) {
         return fail(error);
@@ -162,7 +150,7 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
       rendition: Type.Optional(Type.String({ description: "Provider rendition id advertised by search; default is the quality-first choice" })),
       replace: Type.Optional(Type.Boolean({ description: "Replace a file of that name" })),
     }),
-    async execute(_id, params) {
+    async execute(_id, params, signal) {
       try {
         const ws = workspaceOf(libraryRoot(), params);
         const dir = ws.dir;
@@ -170,13 +158,13 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
         const settings = archiveSettings(libraryRoot(), params.channel, params.series);
         const got = await fetchIntoWorkspace(dir, {
           archive: await archive(), provider: params.provider, id: params.id, name: params.name,
-          policy: settings.policy, quality: settings.quality, ...(params.rendition ? { rendition: params.rendition } : {}), ...(params.replace ? { replace: true } : {}),
+          policy: settings.policy, quality: settings.quality, ...(params.rendition ? { rendition: params.rendition } : {}), ...(params.replace ? { replace: true } : {}), ...(signal ? { signal } : {}),
         });
         const f = got.record.file;
         const size = f.width && f.height ? `${f.width}×${f.height}` : f.durationSeconds ? `${f.durationSeconds.toFixed(1)} s` : "";
         return {
-          content: [{ type: "text" as const, text: `✅ ${got.path} (${size}${size ? ", " : ""}${(f.bytes / 1e6).toFixed(1)} MB): ${got.record.attribution}\nRecord ${got.recordPath}; ATTRIBUTIONS.md updated.` }],
-          details: { path: got.path, recordPath: got.recordPath, record: got.record } as Record<string, unknown>,
+          content: [{ type: "text" as const, text: `✅ ${got.path} (${size}${size ? ", " : ""}${(f.bytes / 1e6).toFixed(1)} MB): ${got.record.attribution}\nRecord ${got.recordPath}; ATTRIBUTIONS.md updated.${(got.leftOut ?? []).map((one) => `\n⚠️ ${one}`).join("")}` }],
+          details: { path: got.path, recordPath: got.recordPath, record: got.record, ...(got.leftOut ? { leftOut: got.leftOut } : {}) } as Record<string, unknown>,
         };
       } catch (error) {
         return fail(error);

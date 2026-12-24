@@ -81,6 +81,8 @@ export const nasa: Provider = {
   mediaTypes: ["image", "video", "audio"],
   hosts: ["images-api.nasa.gov"],
   downloadHosts: ["images-assets.nasa.gov"],
+  previewHosts: ["images-assets.nasa.gov"],
+  site: "https://images.nasa.gov", searchedBy: "words", licences: ["public-domain"], licencePerItem: true,
   async search(query, { mediaType, limit }, http: Http) {
     const body: any = await http.json(`${API}/search?${new URLSearchParams({ q: query, media_type: mediaType, page_size: String(Math.max(limit, 1)) })}`);
     return (body?.collection?.items ?? []).slice(0, limit).map((e: any) => toItem(e)).filter((i: ArchiveItem | null): i is ArchiveItem => i !== null);

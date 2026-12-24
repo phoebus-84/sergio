@@ -69,6 +69,20 @@ Passing `onlyAllowed: false` to the agent search explains refusals; it does
 not override them. Missing keys or unknown providers explicitly selected
 by name produce errors instead of misleading empty results.
 
+`providers()` lists them as they declare themselves (`src/types.ts`): the site, the
+media, the key each needs and whether it is there, what a search's text is (words,
+or a place), and the kinds of licence its items can have. `test/declared.test.ts`
+holds each declaration to what the provider's code gives; a provider added without
+a sample there fails.
+
+`preview(provider, previewUrl, { file })` saves a candidate's small picture, for
+whoever shows it by another way than its address: only from the hosts the provider
+declares for its previews (`previewHosts`; none for one that gives no picture), 8
+MiB and 15 seconds at most, asked once, and only a PNG, a JPEG, a GIF or a WebP by its
+bytes. An SVG is drawn as a PNG of 512 px, in a process of its own that is ended after
+5 seconds, and is never what is given. Previews leave after whatever else waits for the
+same host. One whose server wants a header is the item's `clientPreviewUrl`.
+
 `search` additionally accepts `orientation` (portrait/landscape/square),
 `minWidth`, `maxDurationSeconds`, and `diverse` (interleaved providers).
 Explicit size/duration filters exclude records whose metadata cannot prove
@@ -93,8 +107,14 @@ downloadable assets.
 
 ### Vector, emoji and animation
 
-SVG is active XML in a browser. `fetch` never writes provider SVG: it is parsed
-with `@resvg/resvg-js` (scripts and remote references are not executed) and
+SVG is active XML in a browser. `fetch` never writes provider SVG. Nothing of it
+is read in the process that asks: one of its own (`src/draw-child.mjs`) reads it as
+XML, writes it again with what it holds (its links into itself, the pictures it
+carries as data) and draws that with `@resvg/resvg-wasm`, which has no way to a
+file or to the network. It has bounds on what it reads (`LIMITS` in
+`src/svg-reading.mjs`), on its memory and on its time. What is refused says why
+(`names a file`, `nested more than 256 deep`), and `leftOut` of what was fetched
+says which pictures are not in the drawing. An SVG is
 emitted as an inert PNG at least as large as the quality floor. A vector that
 cannot be rasterized is refused, never saved raw. Icons carry their icon set's
 software licence (`provider:mit`, `provider:ofl-1.1`, CC BY…); brand/logo sets

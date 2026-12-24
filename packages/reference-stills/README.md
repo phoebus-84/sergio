@@ -24,6 +24,9 @@ its own answer (`said`: none of its films has the credits asked for), and which
 failed. No more than 4 MB of an answer is read.
 `save` reads the still again, downloads it only from the hosts its provider
 names, at every redirect, up to 40 MB, and refuses bytes that are no picture.
+`preview` saves the small picture a search gave as a still's `previewUrl`, for
+whoever shows it by another way than its address: the same hosts and pace, 8 MiB
+at most, asked once and after the searches and saves that wait, and only a PNG, a JPEG, a GIF or a WebP by its bytes.
 The requests are `@av/archive-media`'s: they say who asks, are spaced per host
 and retried when the server says so.
 
@@ -42,7 +45,7 @@ and says so: its words are each still's `terms`.
 ## A new provider
 
 One file with a `StillsProvider`, added to `PROVIDERS`. `searches` says what it
-can be searched by, `hosts` the only hosts it is asked at and `downloadHosts`
+can be searched by, `genres` the only ones it takes if it has a list, `hosts` the only hosts it is asked at and `downloadHosts`
 the only ones a picture comes from, both over https and at every redirect,
 `minIntervalMs` the least time between two requests, for all of a process:
 `createStills` can be told a slower pace, never a faster one. While

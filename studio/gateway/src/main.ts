@@ -34,6 +34,8 @@ export async function main(configPath?: string, options: { relativeTo?: string }
   // 4. Create & start server
   const gateway = await createGateway(config, token);
   const addr = await gateway.start();
+  // What an engine kept of the previews before, held to its bounds (ADR-0109): here, so that a test's gateway leaves the person's own cache alone.
+  void gateway.previews.sweep();
   for (const line of startBanner(addr)) console.error(line);
   if (config.addressFile) console.error(`[gateway] Address written to ${config.addressFile}`);
 

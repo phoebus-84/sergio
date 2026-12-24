@@ -32,6 +32,8 @@ async function coordinates(query: string, http: Parameters<Provider["item"]>[1])
 }
 export const mapillary: Provider = {
   id: "mapillary", label: "Mapillary", keyEnv: "MAPILLARY_TOKEN", mediaTypes: ["image"], hosts: MAPILLARY_HOSTS, downloadHosts: CDN,
+  previewHosts: [],
+  site: "https://www.mapillary.com", searchedBy: "place", licences: ["CC-BY-SA"], licencePerItem: false,
   async search(query, { limit }, http, key) {
     const [lat, lng] = await coordinates(query, http);
     const token = requiredKey(key, "mapillary");
