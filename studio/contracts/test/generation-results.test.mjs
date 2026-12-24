@@ -516,6 +516,32 @@ for (const [what, unit] of UNITS) {
     assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
   });
 
+  test(`a step made whole between the look at a file and at its bytes is not told as lost: ${what}`, async (t) => {
+    const { root, dir, run } = await unitOf(t, unit);
+    const first = await run(picture(1));
+    await run(picture(2));
+    assert.equal(spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: first }), "2"]).signal, "SIGKILL");
+    const folder = path.join(dir, "journal/steps");
+    const lstat = fsp.lstat;
+    t.after(() => { fsp.lstat = lstat; syncBuiltinESMExports(); });
+    let asked = 0;
+    fsp.lstat = async (at, ...more) => {
+      // The bytes it owes: gone, and its record with them, as the finish of another process and a freeing leave them.
+      if (String(at).includes(`.revisions/${RECORD}`)) {
+        asked += 1;
+        for (const name of readdirSync(folder)) rmSync(path.join(folder, name));
+        rmSync(path.join(dir, ".revisions", RECORD), { recursive: true, force: true });
+      }
+      return lstat(at, ...more);
+    };
+    syncBuiltinESMExports();
+    assert.deepEqual(await unfinishedSteps(root, dir), []);
+    assert.ok(asked > 0);
+  });
+
+
+
+
   test(`a step waits out the locks of a process that was killed, and is then made: ${what}`, async (t) => {
     const { root, dir, history, run, all } = await unitOf(t, unit);
     const first = await run(picture(1));

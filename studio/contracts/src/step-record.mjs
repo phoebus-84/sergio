@@ -266,9 +266,9 @@ export async function unfinishedSteps(root, dir) {
   const found = [];
   for (const step of steps) {
     if (isAtWork(step)) continue;
-    // Whoever made it may have ended since it was read, with the step whole: it was left only when it is written down still.
-    if (!(await isWritten(step))) continue;
     const files = (await statesOf(root, dir, step)).map(({ path: at, state }) => ({ path: at, state }));
+    // It may have been made whole since it was read, by whoever was at it or finished it: it was left, and its files stand so, only when it is written down still.
+    if (!(await isWritten(step))) continue;
     found.push({ step: step.step, what: step.what, by: step.origin, at: step.at, files, message: wordsOf(step.what, files), finishable: canBeFinished(files) });
   }
   found.sort((a, b) => (a.at < b.at ? -1 : 1));
