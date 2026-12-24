@@ -262,7 +262,7 @@ describe("every way to build goes through the functions that refuse", () => {
     expect(using(/\brenderLayoutSheet\b/)).toEqual(["studio/episode/src/layout-sheet.ts"]);
     expect(using(/\breplaceTimeline\(/)).toEqual(["studio/episode/src/episode-render.ts"]);
     // What lets a render go on without asking is said by the one that asked before its machine started.
-    expect(using(/\bunderWay\b/)).toEqual(["studio/agent/src/rented-render.ts", "studio/episode/src/episode-render.ts"]);
+    expect(using(/\bspecAsked\b/)).toEqual(["studio/agent/src/rented-render.ts", "studio/episode/src/episode-render.ts"]);
   });
 
   it("each refuses, whoever calls it", async () => {
