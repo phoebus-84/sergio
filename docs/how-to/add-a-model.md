@@ -55,7 +55,8 @@ export const paperLantern: EndpointProfile = registered({
 
 `inputs` says which parameters carry a text or a file, and what for; `outputs` what comes
 back. The kinds of work it can do are worked out from those two. The shape, the seed and
-the steps are sent under the names written here.
+the steps are sent under the names written here; one that offers a `resolution` of 2K is asked
+for that, and for a PNG and one picture where it takes them.
 
 Left out, `cd studio/agent && npx vitest run tests/model-roles-table.test.ts` says:
 
@@ -116,7 +117,8 @@ put what changed in tests/fixtures/model-roles.json, once it is meant
 ```
 
 **Its price** is the rule in `pricing`: by `request`, `second`, `megapixel` or `token`, with
-what changes it ([ADR-0089](../adr/0089-a-fal-price-is-a-rule-in-the-models-profile.md)). The
+what changes it. By `megapixel` it also needs `size`, which says the parameter that sets the
+size and the pixels behind each of its names ([ADR-0089](../adr/0089-a-fal-price-is-a-rule-in-the-models-profile.md)). The
 estimate a person sees and what is reserved on the budget are both read from it.
 
 ## A ComfyUI workflow
@@ -216,11 +218,13 @@ and what was proven of the other is not proven of it.
 }
 ```
 
-The revision is the repository's commit, and the hashes are the files' own: the worker
-refuses a checkpoint whose files are others. What a checkpoint of its kind takes is in
+The revision is the repository's commit, and the hashes are the files' own: the installer
+refuses others, and by them a take's record says which checkpoint spoke. What a checkpoint of its kind takes is in
 `model-profiles.json` beside it, and is not written again. `mlx-catalog.json` is the same for
 Apple Silicon, with one more file to change:
-`packages/voice/tests/fixtures/mlx-catalog-before.json`.
+`packages/voice/tests/fixtures/mlx-catalog-before.json`. The `1.7B` voice of this file is what
+a rented machine speaks with: `studio/agent/tests/qwen-rented.test.ts` has its name and
+revision written, to be changed with it.
 
 Left out, `cd studio/agent && npx vitest run tests/model-roles-table.test.ts` says:
 
@@ -257,7 +261,12 @@ put what changed in tests/fixtures/model-roles.json, once it is meant
 
 Its price is nothing on your own machine, and on a rented one the time that machine is held.
 A unit does not choose a checkpoint: it chooses the worker, `local:worker`, which speaks with
-the one it holds and says which it was. That one is then proven.
+the one it holds and says which it was, by its files. That one is then proven.
+
+**Install it.** The new checkpoint goes in the folder of the one it replaces, and the worker
+speaks with whatever is there. Until it is installed over the other
+(`python -m qwen_tts_worker.cli 0.6B --profile custom_voice --replace`), a take is recorded as
+of files that are not the catalogue's: the answer says so, and approving it proves nothing.
 
 ## A voice model of ElevenLabs
 

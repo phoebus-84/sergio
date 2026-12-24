@@ -21,7 +21,10 @@ const TEXT = "Good morning.";
 const work = mkdtempSync(join(tmpdir(), "a-model-added-"));
 const root = join(work, "library");
 const REF = { channel: "a-channel", series: "a-series", episode: "ep001" };
-const unit = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
+const unitOf = ({ channel, series, episode }) => join(root, channel, "series", series, "episodes", episode);
+const unit = unitOf(REF);
+/** Another unit, where the work is done before the model is there. */
+const EARLIER = { ...REF, episode: "ep000" };
 const json = (body) => Response.json(body);
 /** A second of silence, as a WAV. */
 const WAV = (() => {
@@ -30,6 +33,10 @@ const WAV = (() => {
   head.writeUInt32LE(16_000, 24); head.writeUInt32LE(32_000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(32_000, 40);
   return Buffer.concat([head, Buffer.alloc(32_000)]);
 })();
+
+/** What the voice worker says it loaded, all from the one folder: the checkpoint of before, until `before` installs the new one. */
+let loaded = { repository: "acme/Voice-Of-Before", revision: "before", verified: false };
+const installed = { repository: "acme/Lantern-Voice", revision: "0123456789abcdef0123456789abcdef01234567", verified: true };
 
 const picture = { role: "still-from-prompt", stage: { pipeline: "narrated-illustrated-video", stage: "illustrations" } };
 const line = { role: "speech-from-text", stage: { pipeline: "series-production", stage: "takes" } };
@@ -54,11 +61,11 @@ const WAYS = {
     },
   },
   "A checkpoint of the local voice": {
-    ...line, model: "local:acme/Lantern-Voice", revision: "0123456789abcdef0123456789abcdef01234567", chosen: "local:worker",
+    ...line, model: "local:acme/Lantern-Voice", revision: installed.revision, chosen: "local:worker", before: () => { loaded = installed; },
     call: ["pva_synthesize_speech", { sceneId: "s1", text: TEXT }], makes: "artifacts/narration/s1.wav", price: { answer: "nothing" }, spend: { basis: "own-machine" },
     answers: { "http://voices.test/": () => {
       writeFileSync(join(work, "said.wav"), WAV);
-      return json({ ok: true, result: { job_id: "job-1", wav_path: join(work, "said.wav"), duration_sec: 1, model_path: "/models/qwen3-tts-0.6b-customvoice-torch", completed_at: "2026-12-24T10:00:00Z" } });
+      return json({ ok: true, result: { job_id: "job-1", wav_path: join(work, "said.wav"), duration_sec: 1, model_path: "/models/qwen3-tts-0.6b-customvoice-torch", model_source: loaded, completed_at: "2026-12-24T10:00:00Z" } });
     } },
   },
   "A voice model of ElevenLabs": {
@@ -90,7 +97,7 @@ put(join(root, "pipelines", "one-stage.yaml"), `pipeline:
       gates: { autopilot: true, review: human, retry_on_failure: 2 }
       depends_on: []
 `);
-put(join(unit, "pipeline.yaml"), `pipeline: one-stage\nmodels:\n  ${way.role}: ${way.chosen ?? way.model}\n`);
+for (const one of [REF, EARLIER]) put(join(unitOf(one), "pipeline.yaml"), `pipeline: one-stage\nmodels:\n  ${way.role}: ${way.chosen ?? way.model}\n`);
 Object.assign(process.env, { AVG_LIBRARY_ROOT: root, FAL_KEY: "a-key-for-tests", ELEVENLABS_API_KEY: "a-key-for-tests", AVG_COMFYUI_URL: "http://comfy.test:8188", AVG_TTS_WORKER_URL: "http://voices.test" });
 const sent = [];
 globalThis.fetch = async (input, init) => {
@@ -131,16 +138,29 @@ it("is offered on trial, priced, chosen for a unit, and proven by a person's app
     assert.deepEqual({ answer, ...(amount ? { amount } : {}) }, way.price);
 
     // Made, and approved by a person: proven, and only then.
-    const makes = await call(tool, { ...REF, ...params }) && way.makes;
+    const make = (ref) => call(tool, { ...ref, ...params });
+    if (!way.before) await make(REF);
     if (way.sent) for (const [name, value] of Object.entries(way.sent)) assert.deepEqual(sent.at(-1)[name], value, `${name}, as it is sent`);
     const key = "a-key-for-tests";
     const service = new ExecutionService({
       libraryRoot: root, operatorKey: key, review: new JournalReviewGate(key), budget: { maySpend: async () => ({ ok: true, value: { reserveId: "none", estimatedCost: 0 } }) },
-      dispatcher: { dispatch: async () => [join(unit, makes)] },
+      dispatcher: { dispatch: async (_stage, { ref }) => [join(unitOf(ref), way.makes)] },
     });
+    const standing = async () => (await readModels(root, here)).models.find(({ id }) => id === way.model).standing;
+    if (way.before) {
+      // What the catalogue does not say yet of the files that are there: a person approves it, and it proves nothing.
+      const { receipt } = await make(EARLIER);
+      assert.equal(receipt.binding.declared, false);
+      assert.match(receipt.binding.note, /acme\/Voice-Of-Before/);
+      await service.run(EARLIER, "one-stage", { stage: "made" });
+      const { value } = await service.review(EARLIER, "one-stage", "made", { decision: "approved", principal: "operator" });
+      assert.equal(value.pairings.missing.length, 1, JSON.stringify(value));
+      assert.deepEqual(await standing(), { standing: "on-trial" });
+      way.before();
+      await make(REF);
+    }
     const ran = await service.run(REF, "one-stage", { stage: "made" });
     assert.equal(ran.ok && ran.value.status, "awaiting_review", JSON.stringify(ran));
-    const standing = async () => (await readModels(root, here)).models.find(({ id }) => id === way.model).standing;
     assert.deepEqual(await standing(), { standing: "on-trial" });
     await service.review(REF, "one-stage", "made", { decision: "approved", principal: "agent" });
     assert.deepEqual(await standing(), { standing: "on-trial" });
