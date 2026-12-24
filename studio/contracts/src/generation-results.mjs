@@ -23,6 +23,7 @@ import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
+import { guardPath } from "./path-guard.mjs";
 import { stepsLock, unfinishedSteps } from "./step-record.mjs";
 
 const STARTED = "tool-run-started";
@@ -185,6 +186,8 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
   if ((await stepsLock(dir)) === null) return { outcome: "outside", path: "journal" };
+  // Asked before its folder is read (ADR-0104).
+  if (!(await guardPath(dir, asset, "its unit")).allowed) return { outcome: "outside", path: asset };
   const { lines, open } = await readSteps(dir, run);
   for (const [id, { data }] of open) {
     if (makes(data) && await isNameHeld(root, runName(id))) return { outcome: "making", run: id };

@@ -36,7 +36,7 @@ import { engineRecordIn } from "./engine-records.mjs";
 import { placeIn, realPathOf } from "./file-place.mjs";
 import { revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { LOCK_TTL_MS } from "./lock-file.mjs";
-import { isWithin } from "./path-guard.mjs";
+import { PATH_LINK_ESCAPE, guardPath } from "./path-guard.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
 /** The most steps left undone that a unit keeps: past it, those that can be finished no more go first, the oldest first. */
@@ -73,25 +73,37 @@ const SCHEMA = closed({
 });
 let holds;
 
-/** A file's path as a step names one: from the unit, as it is on disk, and no record of the engine's. */
-const isOwnPath = (at) => !path.isAbsolute(at) && !at.includes("\0") && !at.includes("\\") && path.posix.normalize(at) === at && at !== "." && !at.split("/").includes("..") && engineRecordIn(at.split("/")) === null;
+/**
+ * Whether a file is one a step names: by the studio's one guard (ADR-0104), as
+ * its path is on disk, and no record of the engine's. A folder on the way that
+ * was made a link since is no fault of the record: its file is `changed`.
+ */
+async function isOwnPath(dir, at) {
+  if (path.isAbsolute(at) || at.includes("\\") || path.posix.normalize(at) !== at || at === "." || engineRecordIn(at.split("/")) !== null) return false;
+  const guard = await guardPath(dir, at, "its unit");
+  return guard.allowed || guard.code === PATH_LINK_ESCAPE;
+}
 
-/** Whether a document is a whole record of the step its file is named by. */
-function isWhole(doc, called) {
+/** Whether a document is a whole record of the step its file is named by, in the unit at `dir`. */
+async function isWhole(dir, doc, called) {
   holds ??= new Ajv2020({ strict: true }).compile(SCHEMA);
-  return holds(doc) && nameOf(doc.step) === called && new Set(doc.files.map((file) => file.path)).size === doc.files.length
-    && doc.files.every((file) => isOwnPath(file.path) && file.from !== file.to && (file.from === null) === (file.previous === null)
+  const whole = holds(doc) && nameOf(doc.step) === called && new Set(doc.files.map((file) => file.path)).size === doc.files.length
+    && doc.files.every((file) => file.from !== file.to && (file.from === null) === (file.previous === null)
       // What it is to hold is in one place: kept, or beside the record.
       && (file.to === null ? file.restored === null && file.content === null : (file.restored === null) !== (file.content === null))
       && (file.content === null || file.content.startsWith(`${called}.`)));
+  if (!whole) return false;
+  for (const file of doc.files) if (!(await isOwnPath(dir, file.path))) return false;
+  return true;
 }
 
 // ── The folder ──────────────────────────────────────────────────────────────
 
 /** Where the unit's steps are written, and the key of the lock on them. Throws EngineFolderRefused when `journal/` leads out of the unit. */
 async function placeOfSteps(dir) {
+  const guard = await guardPath(dir, "journal", "its unit");
   const [unit, journal] = [await realPathOf(path.resolve(dir)), await realPathOf(path.join(path.resolve(dir), "journal"))];
-  if (journal === unit || !isWithin(unit, journal)) throw new EngineFolderRefused(path.join(dir, "journal"));
+  if (!guard.allowed || journal === unit) throw new EngineFolderRefused(path.join(dir, "journal"));
   return { journal, lock: path.join(journal, "steps") };
 }
 
@@ -166,7 +178,7 @@ export async function readSteps(dir) {
       if (error.code === "ENOENT") continue; // made whole meanwhile
       if (!(error instanceof SyntaxError)) throw error;
     }
-    if (doc !== null && isWhole(doc, called)) found.steps.push({ ...doc, folder });
+    if (doc !== null && await isWhole(dir, doc, called)) found.steps.push({ ...doc, folder });
     else found.unreadable.push(called);
   }
   return found;
@@ -195,7 +207,8 @@ export async function statesOf(root, dir, step) {
   const states = [];
   for (const file of step.files) {
     const at = path.join(unit, ...file.path.split("/"));
-    const place = await placeIn(root, dir, at);
+    const guard = await guardPath(unit, file.path, "its unit");
+    const place = guard.allowed && guard.resolved === at ? await placeIn(root, dir, at) : null;
     if (!place || place.real !== at) {
       states.push({ path: file.path, state: "changed", now: null });
       continue;

@@ -402,6 +402,25 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     }
   });
 
+  it("nothing is chosen, undone, finished or dropped through a folder that leads out of the unit, and nothing is made there", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const current = read(ref, PICTURE);
+    expect(spawnSync(process.execPath, [KILLED_STEP, library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"]).signal).toBe("SIGKILL");
+    const outside = join(dir, `images-${ref.channel}`);
+    await rename(at(ref, "assets/images"), outside);
+    await symlink(outside, at(ref, "assets/images"), "dir");
+    const was = readdirSync(outside).map((name) => [name, revisionOf(readFileSync(join(outside, name)))]);
+    // What it was over is elsewhere now: it is finished no more.
+    const [left] = (await list(ref)).unfinished;
+    expect([left!.finish, left!.files.filter(({ path }) => path.startsWith("assets/")).map(({ state }) => state)]).toEqual([null, ["changed", "changed"]]);
+    for (const refused of [await choose(ref, { asset: ASSET, run: first.id, expectedRevision: current }), await undo(ref, first.id), await post(ref, "finish", { step: left!.step })]) expect([refused.status, refused.body.error]).toEqual([403, "FORBIDDEN"]);
+    expect((await post(ref, "drop", { step: left!.step })).status).toBe(200);
+    expect(readdirSync(outside).map((name) => [name, revisionOf(readFileSync(join(outside, name)))])).toEqual(was);
+    rmSync(at(ref, "assets/images"));
+    rmSync(outside, { recursive: true });
+  });
+
   it("a step a process was killed in is said by the listing and the journal, with what finishes it, and is then undone", async () => {
     await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const was = state(ref);
