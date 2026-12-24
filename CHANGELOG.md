@@ -5,6 +5,49 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.9.0](https://github.com/phoebus-84/sergio/compare/v0.8.0...v0.9.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gateway:** the approve and reject routes require `reviewOf` of the operator, for every stage. `vpr` is as it was. @studio/contracts 0.27.0.
+* **gateway:** contracts 0.26.0. A journal has a new kind of line, `unit-created`, which an earlier reader counts as malformed; the stream's `workspace` `unit-created` is said of an episode too, with `episode`, which an earlier reader's closed schema refuses; a journal's cursor may name a unit with `@` or `#` in it.
+* **contracts:** contracts 0.25.0. Closed schemas gain keys a reader at an earlier version refuses: `binding` in an `ImageProvenance`, a take's `Voice` and a `WordTiming`'s `Alignment`; `choice` in a `ModelList`; `series` and `episode` in a `ModelQuery`; a `CapabilityBinding` or a `ProviderJob` of any capability of the vocabulary. An `image.provider` in a unit's `pipeline.yaml` that cannot be a model's name is refused, where it was sent to fal as one, and a `pipeline.yaml` that does not parse refuses the work asked there, where the default was used.
+* **gateway:** a person frees the space of what is kept, and what went is said wherever a history is read ([#340](https://github.com/phoebus-84/sergio/issues/340))
+* **agent:** research has sources, citations and reference stills, and a reference-only picture never becomes material ([#337](https://github.com/phoebus-84/sergio/issues/337))
+* **gateway:** a unit's name in an address or a tool call can no longer lead out of the library ([#334](https://github.com/phoebus-84/sergio/issues/334))
+* **contracts:** a role is a kind of work a model is asked for, and whether a model fits it is computed ([#327](https://github.com/phoebus-84/sergio/issues/327))
+* **contracts:** what the agent writes by itself in a turn is in the history, and a stage is whose ran it ([#323](https://github.com/phoebus-84/sergio/issues/323))
+* **agent:** what a tool makes goes in the history, and what was paid for is kept or said lost ([#322](https://github.com/phoebus-84/sergio/issues/322))
+* **contracts:** what replaces a file keeps what it replaced, whatever its size and whoever writes it ([#319](https://github.com/phoebus-84/sergio/issues/319))
+
+### Added
+
+* **agent:** a generated picture records what made it, its maker can be chosen, and a cost can be asked first ([#313](https://github.com/phoebus-84/sergio/issues/313)) ([a28dad9](https://github.com/phoebus-84/sergio/commit/a28dad9169444dec6fac676f8b4784ad2e21a534))
+* **agent:** research has sources, citations and reference stills, and a reference-only picture never becomes material ([#337](https://github.com/phoebus-84/sergio/issues/337)) ([603d0a1](https://github.com/phoebus-84/sergio/commit/603d0a189206139818e2fe651df08c3a2189112a))
+* **agent:** what a tool makes goes in the history, and what was paid for is kept or said lost ([#322](https://github.com/phoebus-84/sergio/issues/322)) ([9e6c3f7](https://github.com/phoebus-84/sergio/commit/9e6c3f75547cb9965c942efb253eecc20487ce38))
+* **contracts:** a model is a profile, in one shape whoever runs it, and one list of them ([#324](https://github.com/phoebus-84/sergio/issues/324)) ([38484e0](https://github.com/phoebus-84/sergio/commit/38484e0132a98c35aeec9ddd750247e1f30c4570))
+* **contracts:** a model is chosen by the kind of work, the choice is recorded, and what cannot be taken is refused ([#344](https://github.com/phoebus-84/sergio/issues/344)) ([4085a09](https://github.com/phoebus-84/sergio/commit/4085a0990d2306b378af0722bd37c47c331280bb))
+* **contracts:** a role is a kind of work a model is asked for, and whether a model fits it is computed ([#327](https://github.com/phoebus-84/sergio/issues/327)) ([0805c0a](https://github.com/phoebus-84/sergio/commit/0805c0a1b090ab10ff2c6f0096ba45d11057eaff))
+* **contracts:** what replaces a file keeps what it replaced, whatever its size and whoever writes it ([#319](https://github.com/phoebus-84/sergio/issues/319)) ([b526072](https://github.com/phoebus-84/sergio/commit/b5260723159c6e40592f6cd8f0180e3a8357660e))
+* **contracts:** what the agent writes by itself in a turn is in the history, and a stage is whose ran it ([#323](https://github.com/phoebus-84/sergio/issues/323)) ([892b7a5](https://github.com/phoebus-84/sergio/commit/892b7a52d970955d5f81fcc2f1cffe6af85d2cea))
+* **gateway:** a person can make a sound effect, stitch clips and render graphics from the application ([#330](https://github.com/phoebus-84/sergio/issues/330)) ([2f3e029](https://github.com/phoebus-84/sergio/commit/2f3e0291fbec7ed9cb81b966d8a482ff58eeab23))
+* **gateway:** a person frees the space of what is kept, and what went is said wherever a history is read ([#340](https://github.com/phoebus-84/sergio/issues/340)) ([e020df4](https://github.com/phoebus-84/sergio/commit/e020df4e41d6acb1ec663895568311c698995ead))
+* **gateway:** a person runs the agent's tools on a unit, through the gateway ([#318](https://github.com/phoebus-84/sergio/issues/318)) ([bac2cd9](https://github.com/phoebus-84/sergio/commit/bac2cd94e02990b268e3a0f96dcd1b1bd573eb09))
+* **gateway:** an episode is made and changed by a route, and a series says what waits and what happened ([#347](https://github.com/phoebus-84/sergio/issues/347)) ([2fe3414](https://github.com/phoebus-84/sergio/commit/2fe34147cc402e1d4dbecc56d6a8c62a2b4aa539))
+* **gateway:** an episode's spec is decided on, its sources pinned and its footage logged, from the application ([#359](https://github.com/phoebus-84/sergio/issues/359)) ([b4beb6c](https://github.com/phoebus-84/sergio/commit/b4beb6c922f9ed223217bb060b82d148c407c4be)), closes [#348](https://github.com/phoebus-84/sergio/issues/348) [#353](https://github.com/phoebus-84/sergio/issues/353)
+* **media-index:** media are found by what they show, for an episode as for a film ([#320](https://github.com/phoebus-84/sergio/issues/320)) ([fc5931e](https://github.com/phoebus-84/sergio/commit/fc5931eb7c43c5eb9435047fe909f9d7c6479ab7))
+* **reference-stills:** film-grab.com is searched for reference stills, by a film's credits ([#355](https://github.com/phoebus-84/sergio/issues/355)) ([df915d3](https://github.com/phoebus-84/sergio/commit/df915d34c4d849c33f3394c645ad43c82c437c0e)), closes [#339](https://github.com/phoebus-84/sergio/issues/339)
+
+
+### Fixed
+
+* a provider's file is fetched only at a public address, and a key goes only to its provider's host ([#357](https://github.com/phoebus-84/sergio/issues/357)) ([0d86501](https://github.com/phoebus-84/sergio/commit/0d865014ff435f48d59f28b5d681369969aceebe))
+* **archive-media:** an archive is asked, and its files fetched, only at public hosts its provider names ([#352](https://github.com/phoebus-84/sergio/issues/352)) ([5bc4f8c](https://github.com/phoebus-84/sergio/commit/5bc4f8c945999f3483feda80e8beabce0b5b4890))
+* **contracts:** an approval given before the update still holds for a stage that now says what it asks ([#350](https://github.com/phoebus-84/sergio/issues/350)) ([e132a3a](https://github.com/phoebus-84/sergio/commit/e132a3aacdef40cb0fc295e80d6eec8fbf22e9d2))
+* **fal-media:** a fal model's price is a rule in its profile, and two pictures cost what fal charges ([#315](https://github.com/phoebus-84/sergio/issues/315)) ([9df255b](https://github.com/phoebus-84/sergio/commit/9df255b85841681e9b28cd784430f07948d3721b))
+* **gateway:** a unit's name in an address or a tool call can no longer lead out of the library ([#334](https://github.com/phoebus-84/sergio/issues/334)) ([3b685ac](https://github.com/phoebus-84/sergio/commit/3b685ac60e0d72a77f0daeda6dac249d099df334))
+
 ## [0.8.0](https://github.com/phoebus-84/sergio/compare/v0.7.0...v0.8.0) (2026-12-20)
 
 
