@@ -2,7 +2,7 @@
 // what a person's approval of each proves, what a window is told of a stage,
 // who chose a model, and what the rule would refuse once it is turned on.
 // Every provider is a recorded answer (fixtures/every-ask.ts).
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,11 +10,11 @@ import { dirname, join } from "node:path";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
-import { keepPairing, readLibraryPairings, type ModelPairing } from "@studio/contracts/src/model-pairings.mjs";
+import { keepPairing, pairingId, readLibraryPairings, type ModelPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { provenBy } from "@studio/runtime";
 import { askingStages } from "@studio/runtime/models";
-import { MODEL_DEFAULTS } from "../src/model-choice.js";
+import { MODEL_DEFAULTS, modelFor } from "../src/model-choice.js";
 import { gatherModels } from "../src/model-list.js";
 import { badPairings, builtInPipelines, chosenBy, heldToPairings, shippedPairings } from "../src/model-pairings.js";
 import { describeModels } from "../src/model-profile-tools.js";
@@ -98,6 +98,7 @@ const pairingOf = (model: string, more: Partial<ModelPairing> = {}): ModelPairin
   evidence: { ranAt: "2026-12-20T10:00:00.000Z", approvedAt: "2026-12-20T11:00:00.000Z", approvedBy: "human", spend: { basis: "provider", currency: "USD", micros: 25_000 }, inputs: [], outputs: ["a".repeat(64)] },
   ...more,
 });
+const OWN_RUN: ModelPairing["evidence"] = { ...pairingOf(NANO).evidence, spend: { basis: "own-machine" } };
 const UNIT = { channel: "a-channel", series: "a-series", episode: "ep001" };
 function library(files: Record<string, string> = {}) {
   const root = temp();
@@ -136,7 +137,7 @@ describe("what is said of a stage's models", () => {
   it("a library's workflow in place of a built-in one is on trial: it is another revision", async () => {
     const { root } = library();
     const builtIn = gatherModels(root).models.find(({ id }) => id === "comfyui:z-image-turbo")!;
-    keepPairing(root, pairingOf(builtIn.id, { revision: builtIn.revision! }));
+    keepPairing(root, pairingOf(builtIn.id, { revision: builtIn.revision!, evidence: OWN_RUN }));
     const at = () => readModels(root, { ...UNIT, role: ROLE, pipeline: PIPELINE, stage: STAGE }).then(({ models }) => models.find(({ id }) => id === builtIn.id)!.standing!.standing);
     expect(await at()).toBe("proven");
     mkdirSync(join(root, UNIT.channel, "comfyui", "workflows"), { recursive: true });
@@ -146,14 +147,43 @@ describe("what is said of a stage's models", () => {
     expect(await at()).toBe("on-trial");
   }, 60_000);
 
-  it("refuses a pipeline or a stage that is not there, and one that does not ask the work; and says a file that is no pairing", async () => {
-    const { root } = library({ ".pairings/0000000000000000.json": "a secret" });
+  it("refuses a pipeline or a stage that is not there, and one that does not ask the work; and says a file that should prove a model and is no pairing", async () => {
+    const file = `.pairings/${pairingId(pairingOf(NANO))}.json`;
+    const { root } = library({ [file]: "a secret" });
     const ask = (pipeline: string, stage: string) => readModels(root, { role: ROLE, pipeline, stage });
     await expect(ask("nowhere", STAGE)).rejects.toMatchObject({ code: "none" });
     await expect(ask(PIPELINE, "nowhere")).rejects.toMatchObject({ code: "none", message: expect.stringContaining("it has spec") });
     await expect(ask(PIPELINE, "takes")).rejects.toMatchObject({ code: "not-asked" });
-    const { unusable } = await ask(PIPELINE, STAGE);
-    expect(unusable).toEqual([{ id: ".pairings", origin: "library", file: ".pairings/0000000000000000.json", problems: ["it cannot be read, or is not JSON: it proves nothing"] }]);
+    const { models, unusable } = await ask(PIPELINE, STAGE);
+    expect(models.find(({ id }) => id === NANO)!.standing).toEqual({ standing: "on-trial" });
+    expect(unusable).toEqual([{ id: ".pairings", origin: "library", file, problems: ["it cannot be read, or is not JSON: it proves nothing"] }]);
+  }, 60_000);
+});
+
+describe("a library of many pairings", () => {
+  it("is asked about a stage in the time of one with none: only the files that would prove its models are opened", async () => {
+    const [empty, full] = [library().root, library().root];
+    for (const root of [empty, full]) keepPairing(root, pairingOf(NANO));
+    const one = pairingOf(NANO);
+    // Written as they are kept, by the thousand: keepPairing looks at each before it writes.
+    for (let i = 0; i < 10_000; i++) {
+      const other = { ...one, revision: `v${i + 2}` };
+      writeFileSync(join(full, ".pairings", `${pairingId(other)}.json`), JSON.stringify(other));
+    }
+    const question = { role: ROLE, pipeline: PIPELINE, stage: STAGE };
+    const once = async (root: string) => {
+      const start = performance.now();
+      const { models } = await readModels(root, question);
+      const took = performance.now() - start;
+      expect(models.find(({ id }) => id === NANO)!.standing!.standing).toBe("proven");
+      return took;
+    };
+    await once(empty); await once(full);
+    // In turns, so that what loads the machine loads both.
+    const times: [number, number][] = [];
+    for (let i = 0; i < 7; i++) times.push([await once(empty), await once(full)]);
+    const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)]!;
+    expect(median(times.map(([, many]) => many)) / median(times.map(([none]) => none))).toBeLessThan(2);
   }, 60_000);
 });
 
@@ -195,7 +225,33 @@ describe("who chose a model", () => {
   });
 });
 
+/** The switch as a test turns it; off, as it is, for all but one. */
+const turned = vi.hoisted(() => ({ on: false }));
+vi.mock("@studio/contracts/src/model-pairings.mjs", async (original) => {
+  const actual = await original<typeof import("@studio/contracts/src/model-pairings.mjs")>();
+  return Object.create(Object.getPrototypeOf(actual), { ...Object.getOwnPropertyDescriptors(actual), PAIRINGS_DECIDE: { enumerable: true, get: () => turned.on } });
+});
+
 describe("the rule, which nothing applies yet", () => {
+  it("is applied by its one line, where a model is chosen", () => {
+    const { root } = library();
+    const ask = (call?: { from: string; model: string }) => modelFor(root, { role: ROLE, unit: UNIT, ...(call ? { call } : {}) }).binding.model;
+    const nano = { from: "model", model: NANO };
+    expect(ask(nano)).toBe(NANO);
+    turned.on = true;
+    try {
+      expect(() => ask(nano)).toThrow(/is on trial for still-from-prompt here/);
+      expect(ask()).toBe(FLUX);
+      // The default, once a call names it, is a call's choice: to be decided before it is turned on (ADR-0102).
+      expect(() => ask({ from: "model", model: FLUX })).toThrow(/is on trial/);
+      expect(withRunContext({ origin: "human", actor: "human", correlationId: "run-1" }, () => ask(nano))).toBe(NANO);
+      keepPairing(root, pairingOf(NANO));
+      expect(ask(nano)).toBe(NANO);
+    } finally {
+      turned.on = false;
+    }
+  });
+
   const named = (model: string, role = ROLE): ModelBinding => ({ role, rule: "call", from: "model", provider: "fal", model, revision: "v1", declared: true });
 
   it("refuses the agent's own choice of a model on trial, and neither a person's nor a proven one", () => {
@@ -231,7 +287,7 @@ describe("the pairings Sergio ships", () => {
     expect(shippedPairings()).toEqual([]);
     expect(badPairings([pairingOf(NANO)])).toEqual([]);
     const wrong = (more: Partial<ModelPairing>, why: RegExp) => expect(badPairings([pairingOf(NANO, more)]).join("; ")).toMatch(why);
-    wrong({ model: "comfyui:a-series-own-workflow" }, /no such model/);
+    wrong({ model: "comfyui:a-series-own-workflow", evidence: OWN_RUN }, /no such model/);
     wrong({ revision: "v0" }, /another revision/);
     wrong({ role: "speech-from-text" }, /types do not fit speech-from-text.*does not ask speech-from-text/);
     wrong({ pipeline: "a-series-own-pipeline" }, /no such stage/);
@@ -239,6 +295,8 @@ describe("the pairings Sergio ships", () => {
     wrong({ stagePlan: "0".repeat(64) }, /changed since it was proven/);
     wrong({ pipeline: "fairy-tale-adaptation", stage: "illustrations", stagePlan: stagePlanOf("narrated-illustrated-video", "illustrations") }, /declared in narrated-illustrated-video/);
     wrong({ evidence: { ...pairingOf(NANO).evidence, outputs: [] } }, /is not whole/);
+    wrong({ evidence: { ...pairingOf(NANO).evidence, spend: { basis: "own-machine" } } }, /is not whole.*provider charges for it/);
+    wrong({ evidence: { ...pairingOf(NANO).evidence, requestId: "a-films-name" } }, /is not whole/);
     expect(badPairings([pairingOf(NANO), pairingOf(NANO)])).toEqual([expect.stringMatching(/in the list already/)]);
   });
 });

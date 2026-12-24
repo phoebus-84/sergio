@@ -56,10 +56,7 @@ function inStage(libraryRoot: string, { pipeline, stage, role, channel, series, 
   if (pipeline === undefined || stage === undefined || role === undefined) return { ...list, ...(choice ? { choice } : {}) };
   const unit = channel === undefined ? undefined : { channel, ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}) };
   const { standing, unusable } = standingsIn(libraryRoot, { pipeline, stage, role, unit });
-  return {
-    ...list,
-    models: list.models.map((model) => ({ ...model, standing: standing(model.id, model.revision) })),
-    unusable: [...list.unusable, ...unusable],
-    ...(choice ? { choice: { ...choice, ...(choice.binding ? { standing: choice.binding.model === undefined ? { standing: "on-trial" as const } : standing(choice.binding.model, choice.binding.revision) } : {}) } } : {}),
-  };
+  const models = list.models.map((model) => ({ ...model, standing: standing(model.id, model.revision) }));
+  const chosen = choice?.binding && { ...choice, standing: choice.binding.model === undefined ? { standing: "on-trial" as const } : standing(choice.binding.model, choice.binding.revision) };
+  return { ...list, models, unusable: [...list.unusable, ...unusable()], ...(choice ? { choice: chosen ?? choice } : {}) };
 }

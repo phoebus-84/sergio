@@ -22,7 +22,7 @@ import {
 import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
 import type { ProviderBinding } from "./pipeline/snapshot.js";
 import { modelRole } from "@studio/contracts/src/model-roles.mjs";
-import { pairingId, readLibraryPairings, type ModelPairing } from "@studio/contracts/src/model-pairings.mjs";
+import { asShipped, pairingId, readLibraryPairings, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { doctor } from "./workspace/doctor.js";
 import { NodeFileSystem } from "./ports/filesystem.js";
 import { SystemClock } from "./ports/clock.js";
@@ -854,7 +854,8 @@ async function cmdReject(ctx: CliContext, args: string[]): Promise<number> {
  * this library, and one of them put in the list Sergio ships. `ship` is a
  * maintainer's, in a checkout of the code: it writes a tracked file, and only
  * what the check of that file holds, so a library's own pipeline or workflow,
- * whose name may be a production's, is never written there.
+ * whose name may be a production's, is never written there; and the provider's
+ * id of the request goes as its digest.
  */
 async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
   const libraryRoot = libraryFrom(args);
@@ -885,15 +886,16 @@ async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
   }
   const file = join(pipelines, "..", "model-pairings.json");
   try {
-    const list = JSON.parse(readFileSync(file, "utf-8")) as { pairings: ModelPairing[] };
-    const next = { pairings: [...list.pairings, pairing].sort((a, b) => (pairingId(a) < pairingId(b) ? -1 : 1)) };
+    const list = JSON.parse(readFileSync(file, "utf-8")) as { pairings: ShippedPairing[] };
+    const added = asShipped(pairing);
+    const next = { pairings: [...list.pairings, added].sort((a, b) => (pairingId(a) < pairingId(b) ? -1 : 1)) };
     const bad = (await modelDoor()).badPairings(next.pairings);
     if (bad.length > 0) {
       emit(ctx, { error: `nothing was written: ${bad.join("; ")}` });
       return EX_RUNTIME;
     }
     if (!ctx.dryRun) writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
-    emit(ctx, { message: `${ctx.dryRun ? "[DRY RUN] Would add" : "Added"} ${pairing.model} for ${pairing.role} in ${pairing.pipeline}'s ${pairing.stage} to the pairings Sergio ships`, pairing, dryRun: ctx.dryRun });
+    emit(ctx, { message: `${ctx.dryRun ? "[DRY RUN] Would add" : "Added"} ${pairing.model} for ${pairing.role} in ${pairing.pipeline}'s ${pairing.stage} to the pairings Sergio ships`, pairing: added, dryRun: ctx.dryRun });
     return EX_OK;
   } catch (e) {
     emit(ctx, { error: `the pairings Sergio ships could not be changed: ${e instanceof Error ? e.message : String(e)}` });
@@ -1573,7 +1575,7 @@ async function loadStageEvidence(): Promise<string | null> {
 
 /** What the agent's workspace answers of the models (@studio/agent/mcp/models.mjs), as far as a run's record needs it. */
 interface ModelDoor {
-  badPairings(pairings: readonly ModelPairing[]): string[];
+  badPairings(pairings: readonly ShippedPairing[]): string[];
   chooseModels(libraryRoot: string, unit: { channel: string; series: string; episode: string }, roles: string[], pipeline: string): (Pick<ProviderBinding, "binding" | "refused"> & { role: string })[];
 }
 

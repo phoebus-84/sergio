@@ -7,6 +7,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { keepPairing, type ModelPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { askingStages } from "../../src/pipeline/models.js";
 
@@ -46,6 +47,7 @@ describe("vpr pairing", () => {
     expect(await shipped()).toEqual([]);
     expect(vpr("ship", id).status).toBe(0);
     expect(await shipped()).toEqual([pairing()]);
+
     const again = vpr("ship", id);
     expect(again.status).not.toBe(0);
     expect(again.answer.error).toMatch(/nothing was written.*in the list already/);
@@ -53,12 +55,30 @@ describe("vpr pairing", () => {
 
   it("never writes a library's own pipeline or workflow, whose names may be a production's", async () => {
     const { library, pairing, vpr, shipped } = await studio();
-    for (const more of [{ model: "comfyui:my-film-workflow" }, { pipeline: "my-film-pipeline" }]) {
+    for (const more of [{ model: "comfyui:my-film-workflow", evidence: { ...pairing().evidence, spend: { basis: "own-machine" as const } } }, { pipeline: "my-film-pipeline" }]) {
       const { answer, status } = vpr("ship", keepPairing(library, pairing(more)).id);
       expect(status).not.toBe(0);
       expect(answer.error).toMatch(/nothing was written/);
     }
     expect(vpr("ship", "0000000000000000").answer.error).toMatch(/there is no pairing/);
+    expect(await shipped()).toEqual([]);
+  }, 60_000);
+
+  it("ships a request's id as a digest: what a provider's id field held may be a name", async () => {
+    const { library, pairing, vpr, shipped } = await studio();
+    const { id } = keepPairing(library, pairing({ evidence: { ...pairing().evidence, requestId: "my-secret-film" } }));
+    expect(vpr("ship", id)).toMatchObject({ status: 0 });
+    const [one] = await shipped();
+    expect(JSON.stringify(one)).not.toContain("my-secret-film");
+    expect(one!.evidence).toMatchObject({ requestDigest: createHash("sha256").update("my-secret-film").digest("hex") });
+  }, 60_000);
+
+  it("ships no metered model said to have cost only the person's machine", async () => {
+    const { library, pairing, vpr, shipped } = await studio();
+    const { id } = keepPairing(library, pairing());
+    // A file written by hand: keepPairing would refuse it.
+    await writeFile(path.join(library, ".pairings", `${id}.json`), JSON.stringify(pairing({ evidence: { ...pairing().evidence, spend: { basis: "own-machine" } } })));
+    expect(vpr("ship", id).status).not.toBe(0);
     expect(await shipped()).toEqual([]);
   }, 60_000);
 });
