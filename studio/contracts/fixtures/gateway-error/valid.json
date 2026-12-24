@@ -6,5 +6,11 @@
     { "error": "render-in-progress", "message": "lighthouse/_/_ is being rendered (preview): wait for it, or stop it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e24", "details": { "rendering": "lighthouse/_/_" }, "retryable": true },
     { "error": "INTERNAL", "message": "An unexpected internal error occurred.", "correlationId": "req-17" }
   ],
-  "GatewayErrorCode": ["UNAUTHORIZED", "CHANNEL_NOT_FOUND", "no-unit", "revision-conflict", "operator"]
+  "GatewayErrorCode": ["UNAUTHORIZED", "CHANNEL_NOT_FOUND", "no-unit", "revision-conflict", "operator"],
+  "RequestKey": ["2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11", "01KCAW2Q0000000000000000G1", "render:lighthouse.010"],
+  "RequestKeyErrorCode": ["REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_UNANSWERED"],
+  "RequestKeyRefusal": [
+    { "error": "REQUEST_KEY_REUSED", "message": "This Idempotency-Key was sent before with another request.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e25", "details": { "header": "Idempotency-Key", "takenAt": "2026-01-01T10:00:00.000Z" } },
+    { "error": "REQUEST_KEY_MALFORMED", "message": "The Idempotency-Key is not one this gateway takes.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e26", "details": { "header": "Idempotency-Key" } }
+  ]
 }

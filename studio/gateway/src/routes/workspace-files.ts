@@ -33,7 +33,7 @@ import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
-import { STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
@@ -247,6 +247,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   locks: "in the folder of the locks its writers hold",
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
+  requests: "in the folder of the keys of the requests that started work here",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */
@@ -315,7 +316,7 @@ function presentationOf(contentType: string | null): FileEntry["presentation"] {
 }
 
 /** Names that are never content and are hidden from listings. */
-const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions", STAGING_DIR]);
+const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions", STAGING_DIR, REQUESTS_DIR]);
 
 
 export interface Listing {

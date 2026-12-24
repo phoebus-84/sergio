@@ -17,3 +17,16 @@ export interface GatewayError {
   /** Said only when the gateway knows it: true when the same request, sent again unchanged, may succeed later (the gateway, the runtime or the agent was not ready, a request came too fast, a render holds the film). Absent otherwise: a client changes the request, or the library, before it asks again. */
   retryable?: boolean;
 }
+
+export type RequestKey = string;
+
+export type RequestKeyErrorCode = "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_UNANSWERED";
+
+export type RequestKeyRefusal = GatewayError & {
+  error?: RequestKeyErrorCode;
+  details?: {
+    header?: "Idempotency-Key";
+    /** When the first request with the key came, as a date-time; absent when what was kept of it cannot be read. */
+    takenAt?: string;
+  };
+};

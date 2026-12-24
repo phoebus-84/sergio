@@ -43,6 +43,10 @@
 //   staging         `<unit>/.making/…`: what a tool at work has made so far,
 //                   and who is at work there (unit-outputs.mjs, withStaging):
 //                   removed by its own run, or by the next once it is dead.
+//   requests        `<level>/.requests/…`: the keys clients sent with the requests
+//                   that started paid or long work, each with its answer (the
+//                   gateway's requests/keys.ts, ADR-0103): one removed lets the
+//                   same request do its work again, one written answers for it.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -55,7 +59,7 @@
 //                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
-// A path is matched by its last names (the store, the locks and the staging by any one of them), as the
+// A path is matched by its last names (the store, the locks, the staging and the requests by any one of them), as the
 // watcher always matched the session record: a file of that name in that
 // folder is the record, at whatever level the route that names it is.
 // ---------------------------------------------------------------------------
@@ -77,6 +81,9 @@ export const TURNS_DIR = ".cache/turns";
 
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export const STAGING_DIR = ".making";
+
+/** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
+export const REQUESTS_DIR = ".requests";
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -132,6 +139,8 @@ export function engineRecordIn(parts, folds = false) {
   }
   const staging = at.indexOf(STAGING_DIR);
   if (staging >= 0) return { record: "staging", owner: staging };
+  const requests = at.indexOf(REQUESTS_DIR);
+  if (requests >= 0) return { record: "requests", owner: requests };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }
