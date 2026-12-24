@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, DEFAULT_POLICY, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
+import { validateArchives } from "@studio/contracts/src/archives.mjs";
 import { archiveSettings, registerArchiveTools } from "../src/archive-tools.js";
 
 /** Pi's archive tools (avg-fe8.2), on a fake museum: the channel's policy decides what may be fetched. */
@@ -34,9 +35,10 @@ const item = (id: string, licence: string): ArchiveItem => ({
   width: 3000, height: 2000, licence: licenceFromName(licence)!, attribution: `«Storm ${id}». ${licence}`, raw: { id },
 });
 const ITEMS = [item("pd", "pdm"), item("nc", "CC BY-NC 4.0")];
+const SMALL = [{ ...item("small", "pdm"), width: 300, height: 200 }, { ...item("small-nc", "CC BY-NC 4.0"), width: 300, height: 200 }];
 
-function tools() {
-  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => ITEMS, item: async (id) => ITEMS.find((i) => i.id === id)! };
+function tools(items = ITEMS) {
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => items, item: async (id) => items.find((i) => i.id === id)! };
   const fake = (async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
   const registered = new Map<string, any>();
@@ -71,6 +73,17 @@ describe("archive tools", () => {
     expect(result.details.candidates[0].raw).toBeUndefined();
     const all = await run("pva_search_media", { channel: "sample", query: "storm", onlyAllowed: false });
     expect(all.content[0].text).toContain("refused: CC-BY-NC-4.0 is not allowed");
+  });
+
+  it("counts what it left out by why, in the answer's own field, and none when it leaves none out", async () => {
+    const search = async (more = {}) => (await tools([...ITEMS, ...SMALL])("pva_search_media", { channel: "sample", query: "storm", ...more })).details;
+    const found = await search();
+    expect([found.candidates.length, found.leftOut]).toEqual([1, { licence: 2, size: 1 }]);
+    expect(validateArchives("MediaSearch", found)).toEqual([]);
+    const all = await search({ onlyAllowed: false });
+    expect([all.candidates.length, all.leftOut]).toEqual([4, { licence: 0, size: 0 }]);
+    writeFileSync(join(root, "sample", "settings.yaml"), "archiveMedia:\n  licences: [public-domain, CC-BY-NC]\n");
+    expect((await search()).leftOut).toEqual({ licence: 0, size: 2 });
   });
 
   it("fetches into the episode with its record and attributions; refuses what the channel does not allow", async () => {

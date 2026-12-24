@@ -106,6 +106,6 @@ it("an archive lists them as they declare themselves, with the key each needs an
   for (const provider of PROVIDERS) {
     const { id, label, site, mediaTypes, searchedBy, licences, licencePerItem } = provider;
     const enabled = !provider.keyEnv || id === "pexels";
-    expect(listed.find((one) => one.id === id)).toEqual({ id, label, site, mediaTypes, searchedBy, licences, licencePerItem, enabled, ...(provider.keyEnv ? { keyEnv: provider.keyEnv } : {}), ...(enabled ? {} : { reason: `needs ${provider.keyEnv}` }) });
+    expect(listed.find((one) => one.id === id)).toEqual({ id, label, site, mediaTypes, searchedBy, licences, licencePerItem, previews: !NONE[id], enabled, ...(provider.keyEnv ? { keyEnv: provider.keyEnv } : {}), ...(enabled ? {} : { reason: `needs ${provider.keyEnv}` }) });
   }
 });

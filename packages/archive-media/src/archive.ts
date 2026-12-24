@@ -178,8 +178,8 @@ export function createArchive(options: ArchiveOptions) {
     },
 
     /** Every provider, as it declares itself, whether it is enabled, and why not. */
-    providers: () => status.map(({ enabled, reason, provider: { id, label, site, mediaTypes, searchedBy, licences, licencePerItem, keyEnv } }) => ({
-      id, label, site, mediaTypes, searchedBy, licences, licencePerItem, enabled, ...(keyEnv ? { keyEnv } : {}), ...(reason ? { reason } : {}),
+    providers: () => status.map(({ enabled, reason, provider: { id, label, site, mediaTypes, searchedBy, licences, licencePerItem, keyEnv, previewHosts } }) => ({
+      id, label, site, mediaTypes, searchedBy, licences, licencePerItem, previews: !!previewHosts?.length, enabled, ...(keyEnv ? { keyEnv } : {}), ...(reason ? { reason } : {}),
     })),
 
     async search(query: string, opts: SearchFilters & { mediaType?: MediaType; limit?: number; providers?: string[]; policy?: LicencePolicy; quality?: Quality } = {}): Promise<SearchResult> {

@@ -13,16 +13,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
-import { ArchiveError, createArchive, DEFAULT_POLICY, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
+import { ArchiveError, DEFAULT_POLICY, licenceAllowed, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
 import { checkPictures, checkProvenance, checkReferences, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
-import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
+import { sharedArchive } from "./archives.js";
 
-const USER_AGENT = "sergio-archive-media/0.1 (https://github.com/phoebus-84/sergio)";
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 
 export interface ArchiveSettings {
@@ -76,18 +74,7 @@ const fail = (error: unknown) => ({
 
 export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Archive } = {}): void {
   const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
-  let shared: Archive | undefined = options.archive;
-  // Provider keys from the environment, else the project's .env, never in output.
-  const archive = async () => {
-    if (!shared) {
-      const keys = await readEnv();
-      shared = createArchive({
-        userAgent: USER_AGENT, cacheDir: join(homedir(), ".cache", "sergio", "archive-media"),
-        env: Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, keys[key]])),
-      });
-    }
-    return shared;
-  };
+  const archive = async () => options.archive ?? sharedArchive();
   const checkNames = (...names: (string | undefined)[]) => {
     for (const n of names) if (n !== undefined && !SLUG.test(n)) throw new Error(`"${n}" is not a slug`);
   };
@@ -131,15 +118,16 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
             `${c.allowed ? "" : ` — refused: ${c.refusal}`}\n  preview ${c.previewUrl ?? "none"} · page ${c.landingUrl}` +
             `${c.renditions?.length ? `\n  renditions ${c.renditions.map((r) => r.id).join(", ")}` : ""}`;
         });
-        const refused = result.candidates.length - result.candidates.filter((c) => c.allowed).length;
+        const refused = params.onlyAllowed === false ? [] : result.candidates.filter((c) => !c.allowed);
+        const size = refused.filter((c) => licenceAllowed(c.licence, settings.policy).ok).length;
         const errors = result.errors.map((e) => `⚠️ ${e.provider}: ${e.message}`);
         const text = [
-          `${shown.length} candidates for "${params.query}" (${params.mediaType ?? "image"})${params.onlyAllowed === false ? "" : `, ${refused} left out by the policy (${settings.policy.allow.join(", ")})`}:`,
+          `${shown.length} candidates for "${params.query}" (${params.mediaType ?? "image"})${params.onlyAllowed === false ? "" : `, ${refused.length} left out by the policy (${settings.policy.allow.join(", ")})`}:`,
           ...lines, ...errors,
         ].join("\n");
         return {
           content: [{ type: "text" as const, text }],
-          details: { candidates: shown.map(({ raw: _raw, fileHeaders: _h, ...c }) => c), errors: result.errors, policy: settings.policy } as Record<string, unknown>,
+          details: { candidates: shown.map(({ raw: _raw, fileHeaders: _h, ...c }) => c), leftOut: { licence: refused.length - size, size }, errors: result.errors, policy: settings.policy } as Record<string, unknown>,
         };
       } catch (error) {
         return fail(error);

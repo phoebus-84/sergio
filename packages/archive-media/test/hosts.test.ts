@@ -37,7 +37,7 @@ const refused = { code: "host-refused" };
 const mp3 = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200)]);
 const record = (over: Partial<ArchiveItem> = {}): ArchiveItem => ({ provider: "fake", id: "1", mediaType: "audio", title: "Wind", landingUrl: "https://fake.example/1", fileUrl: "https://files.example/a.mp3",
   licence: licenceFromName("CC0")!, attribution: "Wind", raw: {}, ...over });
-const fake = (over: Partial<Provider> = {}): Provider => ({ id: "fake", label: "Fake", mediaTypes: ["audio"], hosts: ["api.example"], downloadHosts: ["files.example"],
+const fake = (over: Partial<Provider> = {}): Provider => ({ id: "fake", label: "Fake", mediaTypes: ["audio"], hosts: ["api.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true,
   search: async (_q, _o, http) => { await http.json("https://api.example/search"); return [record()]; },
   item: async () => record(), ...over });
 
