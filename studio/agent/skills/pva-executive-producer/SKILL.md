@@ -103,6 +103,10 @@ commands become available through the agent.
   holds the seed, where the model takes one, which keeps the composition near: drop it for another
   take. The person may have
   corrected the prompt themselves and generated again: the record is what is true now, not what you sent.
+  The text last sent, or prepared, for any generated asset is `prompts/<its path, with no extension>.txt`
+  (`prompts/assets/images/s1.txt`), and each run writes it. To **prepare a prompt without generating**,
+  write that file: it is a new version, for the person to read and generate from. Read it before you
+  generate: the person may have prepared one.
 - `pva_list_models { role, channel, series, episode }` — **Which model does a kind of work
   here, and why.** A tool asks for a kind of work (`still-from-prompt`, `speech-from-text`,
   `clip-from-first-frame`…), and who does it is written down: in the unit's `pipeline.yaml`

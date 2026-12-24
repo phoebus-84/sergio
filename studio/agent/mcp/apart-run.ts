@@ -8,6 +8,7 @@
 // this process is ended, the gateway knows what stays.
 // ---------------------------------------------------------------------------
 
+import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { reserveNothingHere } from "@studio/contracts/src/budget.mjs";
 import { fileLocksAsked } from "@studio/contracts/src/file-locks.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -36,6 +37,7 @@ export type FromRun =
   | { placed: Parameters<NonNullable<ChangeBy["placed"]>> }
   | { recovered: string }
   | { lost: LostFile }
+  | { asset: RunAsset }
   | { log: [message: string, level: NoticeLevel] }
   | { placing: boolean }
   | { answer: OperatorResult };
@@ -66,6 +68,7 @@ export function openRun(send: (message: FromRun) => void): (message: ToRun) => v
         placed: (...placed) => send({ placed }),
         recovered: (path) => send({ recovered: path }),
         lost: (file) => send({ lost: file }),
+        asset: (asset) => send({ asset }),
       },
       onUpdate: ({ text, details }) => send({ update: boundedUpdate({ text: said(text), ...(details !== undefined ? { details: said(asJson(details)) } : {}) }) }),
     });

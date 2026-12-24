@@ -46,6 +46,7 @@
         "manifest-changed",
         "unit-created",
         "tool-run",
+        "tool-run-started",
         "turn-unrecorded",
         "space-freed",
         "pairing-made",
@@ -239,16 +240,20 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["tool", "origin", "outcome", "correlationId", "params"],
-      "description": "`tool-run` (ADR-0085): a tool run on the unit through the gateway (`POST {unit}/tool-runs`) ended. Nothing puts it back by itself.",
+      "description": "`tool-run` (ADR-0085): a tool run on the unit ended: by a person through the gateway (`POST {unit}/tool-runs`), or, of a tool that makes files, by the agent (ADR-0105). Nothing puts it back by itself.",
       "properties": {
         "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
         "origin": { "$ref": "#/$defs/Origin" },
         "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that." },
         "correlationId": { "type": "string", "minLength": 1, "description": "The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only." },
-        "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
+        "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed. A text too long for a line is not there, and `left` says it." },
+        "left": { "$ref": "#/$defs/LeftOut" },
+        "waitsFor": { "$ref": "#/$defs/WaitsFor" },
+        "startedAt": { "type": "string", "format": "date-time", "description": "When it started, as its `tool-run-started` line says; absent when it left none (a tool that generates no asset, and a run made before there were any)." },
         "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
         "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." },
-        "files": { "type": "integer", "minimum": 0, "description": "How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted." },
+        "files": { "type": "integer", "minimum": 0, "description": "How many files the run changed, in every unit it went through: the ones its `file-changed` lines name, each counted once (ADR-0088), but for the prompts it was given (`assets`). The lines themselves are asked of the journal with `correlationId`. Absent from a line written before it was counted." },
+        "assets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RunAsset" }, "description": "The assets the run was asked to make (ADR-0105), whatever became of it. Absent from a line written before it was said, and of a run whose tool makes no asset by a name it is given." },
         "partial": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "Of a run that did not complete: the files it had changed all the same, which stay as it left them (the first 20 of `files`). By their paths in the unit; one of another unit has that unit's key before it. Absent when there are none." },
         "recovered": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "What the run made and could not put in its unit, kept by the engine: the first 20 of the files, by their paths in the library (`…/.cache/recovered/<run>/<n>`; the `files.jsonl` beside them says what each was to be called). No file of the unit, and no address serves them. A file no place in the library could hold is in the system's temporary folder, by its whole path. Absent when there are none." },
         "lost": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/LostFile" }, "description": "What was made for the run, or a provider was paid to make, and is neither in its unit nor kept anywhere: the first 20. Absent when there is none." }
@@ -256,6 +261,68 @@
       "if": { "properties": { "outcome": { "const": "completed" } }, "required": ["outcome"] },
       "then": { "properties": { "error": false, "partial": false } },
       "else": { "required": ["error"], "properties": { "error": {} } }
+    },
+    "ToolRunStartedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "origin", "params"],
+      "description": "`tool-run-started` (ADR-0105): a run of a tool that generates an asset began, by a person or by the agent; the event's `correlationId` is the run's id. Its place in the journal is the run's in the listing of the unit's generations, and does not move when it ends. A run with this line and no `tool-run` line is at work, or whoever ran it stopped with no word.",
+      "properties": {
+        "tool": { "type": "string", "minLength": 1 },
+        "origin": { "$ref": "#/$defs/Origin" },
+        "params": { "type": "object", "description": "The parameters as they were sent, as the `tool-run` line has them." },
+        "left": { "$ref": "#/$defs/LeftOut" },
+        "assets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RunAsset" }, "description": "The assets it is asked to make, as far as the parameters say them. Absent when they say none yet (a workflow's folder)." }
+      }
+    },
+    "WaitsFor": {
+      "type": "string",
+      "enum": ["cost-approval"],
+      "description": "The run made nothing, because it waits for a person: `cost-approval`, to approve what a rented machine may cost (ADR-0060). Asked again with the approval, it is another run. The same field, with the same value, is on the gateway's `ToolRun`, on the run's line and on its entry in the listing of generations, whatever the state of each says (ADR-0105). Absent from any other run."
+    },
+    "LeftOut": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What of the parameters is too long for a line: a text over 16 KiB, or the longest ones when together they are over 64 KiB. Each is whole in the file of the unit that `path` names. Absent when nothing was left out.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "bytes", "sha256"],
+        "properties": {
+          "at": { "type": "string", "pattern": "^\\$", "description": "Where it was: `$.images[0].prompt`; `$` for all of them." },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "path": { "type": "string", "minLength": 1, "description": "The file that has it, at the revision that is the first 16 digits of `sha256`: the asset's prompt when it is that, else beside it (`prompts/<asset>.<parameter>.txt`), or the run's own when it makes no asset by name (`prompts/runs/<run>.<parameter>.txt`); all of them, for `$`, in one `.params.json`. Absent when it could not be kept." }
+        }
+      }
+    },
+    "AssetKind": {
+      "type": "string",
+      "enum": ["image", "video", "voice", "music", "sound", "model3d", "unknown"],
+      "description": "What an asset is, as the tool that makes it says. `unknown`: a workflow that was not read, or a file nothing says it of."
+    },
+    "RunAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset"],
+      "description": "An asset a run was asked to make, and the text it was made from (ADR-0105).",
+      "properties": {
+        "asset": { "type": "string", "minLength": 1, "description": "Where it is in the unit, without its extension: `assets/images/s1`." },
+        "kind": { "$ref": "#/$defs/AssetKind" },
+        "outcome": { "enum": ["failed", "cancelled"], "description": "What became of this one, of a run that makes several, when it was not made. Absent for one that was, and when the run's own outcome is all there is to say." },
+        "error": { "type": "string", "minLength": 1, "description": "Why it was not made: with `outcome`, 1,000 characters at most." },
+        "prompt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "revision", "written"],
+          "description": "The file of the unit that held the text when the run started. Absent when the asset is made from none, and when the text could not be put there.",
+          "properties": {
+            "path": { "type": "string", "minLength": 1, "description": "`prompts/<asset>.txt`; for a piece of music, its code." },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The revision of the file that is the text sent." },
+            "written": { "type": "boolean", "description": "Whether the run wrote it; false when the file held that text already." }
+          }
+        }
+      }
     },
     "LostFile": {
       "type": "object",
@@ -278,6 +345,7 @@
         { "if": { "properties": { "type": { "const": "unit-created" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/UnitCreatedData" } } } },
         { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
+        { "if": { "properties": { "type": { "const": "tool-run-started" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunStartedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
         { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }

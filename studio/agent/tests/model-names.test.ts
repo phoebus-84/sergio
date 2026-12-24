@@ -16,7 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { listModels } from "../src/model-profiles.js";
+import { gatherModels } from "../src/model-list.js";
 import known from "@studio/pipelines/lint/model-names.json" with { type: "json" };
 import debt from "./fixtures/model-names-debt.json" with { type: "json" };
 
@@ -29,12 +29,20 @@ const MODEL = new RegExp([...NAMES, ...known.others, ...known.shapes].join("|"),
 /** A heading's tag too, when it is not in capitals. */
 const H3 = /\bH3\b/;
 
+const PHRASE = /nano banana|ace step|z image turbo|stable diffusion|\bwan 2[\d.]*/i;
+
+/** Whether a source can name one at all, comments and code included: most cannot, and are not parsed. The letter of an escape (\n) is not a word's. */
+function mayName(source: string): boolean {
+  const text = source.replace(/\\[a-z]/gi, " ");
+  return MODEL.test(text) || H3.test(text) || PHRASE.test(text);
+}
+
 /** What a text names: each word of it that is, or holds, a model's name, whole, so that one id is not taken for another. */
 function namesIn(text: string): string[] {
   // The voice's worker is called after its model: its own name is not a model's.
   const words = [...text.matchAll(/[\w@][\w./@:-]*/g)].map((m) => m[0].replace(/[.:/-]+$/, "")).filter((word) => !/qwen[-_]?tts[-_]?worker/i.test(word) && (MODEL.test(word) || H3.test(word)));
   // A name of two words is none of them alone.
-  const phrases = [...text.matchAll(/nano banana|ace step|z image turbo|stable diffusion|\bwan 2[\d.]*/gi)].map((m) => m[0]).filter((phrase) => !phrase.split(" ").some((word) => MODEL.test(word)));
+  const phrases = [...text.matchAll(new RegExp(PHRASE, "gi"))].map((m) => m[0]).filter((phrase) => !phrase.split(" ").some((word) => MODEL.test(word)));
   return [...words, ...phrases];
 }
 
@@ -69,6 +77,7 @@ function* sources(dir: string): Generator<string> {
 
 /** Every name of a model in the strings of a source, as it is written. */
 function named(path: string, source: string): string[] {
+  if (!mayName(source)) return [];
   if (path.endsWith(".py")) return namesIn(pythonStrings(source));
   // A component's script and markup are not one program: what is in its quotes is not told apart, so all of it is read.
   if (path.endsWith(".svelte")) return namesIn(source.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<!:)\/\/.*$/gm, ""));
@@ -106,12 +115,13 @@ function inventory(): Debt {
 describe("a model is named where it is declared", () => {
   it("and every model there is can be recognised by name", () => {
     const named = new RegExp(NAMES.join("|"), "i");
-    const unknown = listModels("/nowhere").models.filter((m) => !named.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
+    const unknown = gatherModels("/nowhere").models.filter((m) => !named.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
     expect(unknown.map((m) => m.id), "add how these are called to NAMES").toEqual([]);
   });
 
   it("reads strings, not comments, imports or the names of constants", () => {
     expect(named("a.ts", 'const M = "fal-ai/flux/dev"; const t = `with FLUX ${M} and Meshy`;')).toEqual(["fal-ai/flux/dev", "FLUX", "Meshy"]);
+    expect(named("a.ts", 'const t = "one\\nVeo 3";')).toEqual(["Veo"]);
     expect(named("a.ts", '// flux\nimport { FLUX } from "./flux.js";\n/** Meshy */ const a = FLUX_SIZES.length;')).toEqual([]);
     expect(named("a.svelte", "<h3>Flux</h3><!-- Meshy --><p>MiniMax H3</p>")).toEqual(["Flux", "MiniMax", "H3"]);
     expect(named("a.py", 'M = "Qwen/x"  # meshy\nT = \'\'\'a "flux" one\'\'\'\nQWEN = 1')).toEqual(["Qwen/x", "flux"]);

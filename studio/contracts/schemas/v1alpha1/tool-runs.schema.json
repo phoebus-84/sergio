@@ -60,6 +60,19 @@
         "readOnly": {
           "type": "boolean",
           "description": "It writes no file and spends nothing: the route that runs it answers when it has ended (200), not before."
+        },
+        "units": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "episode",
+              "film"
+            ]
+          },
+          "description": "The units it works on: a series' episode, a film's (the film itself, its scenes, its shots), or both (ADR-0105). On another it is refused `UNIT_MISMATCH`. Absent from an engine that does not say it."
         }
       }
     },
@@ -294,6 +307,31 @@
             }
           ],
           "description": "Why it did not complete; null while it runs and when it did."
+        },
+        "reserved": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it put aside on the ledger, all its calls together (ADR-0105), once it ended: null while it runs, when it put nothing aside, and when a price was not known. Absent from an engine that does not say it."
+        },
+        "settled": {
+          "oneOf": [
+            {
+              "$ref": "identity.schema.json#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it cost, as the ledger closed it, once it ended: null while it runs, when it has nothing on the ledger, and when something put aside is still open. Absent from an engine that does not say it."
+        },
+        "waitsFor": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/WaitsFor"
         }
       }
     },
@@ -327,12 +365,13 @@
         "UNIT_MISMATCH",
         "BAD_PARAMS",
         "TOOL_RUNNING",
+        "TOO_MANY_RUNS",
         "RUN_NOT_FOUND",
         "RUN_ENDED",
         "TOOLS_UNAVAILABLE",
         "GATEWAY_NOT_READY"
       ],
-      "description": "400 BAD_REQUEST: a body that is not a ToolRunRequest, or a unit not named by three folder names. 403 OPERATOR_REQUIRED: only the operator runs and stops a tool here. 404 UNIT_NOT_FOUND. 404 TOOL_NOT_RUNNABLE: not a tool GET /api/tools lists. 400 UNIT_MISMATCH: the parameters name another unit, or the tool does not work at this one. 400 BAD_PARAMS: they are not what the tool takes. 409 TOOL_RUNNING: the same tool runs on the unit (never for a read-only one), `details.run` its id. 404 RUN_NOT_FOUND. 409 RUN_ENDED: nothing to stop. 503 TOOLS_UNAVAILABLE: the engine's tools could not be loaded; the gateway's log says why. 503 GATEWAY_NOT_READY: the gateway is stopping."
+      "description": "400 BAD_REQUEST: a body that is not a ToolRunRequest, or a unit not named by three folder names. 403 OPERATOR_REQUIRED: only the operator runs and stops a tool here. 404 UNIT_NOT_FOUND. 404 TOOL_NOT_RUNNABLE: not a tool GET /api/tools lists. 400 UNIT_MISMATCH: the parameters name another unit, or the tool does not work at this one. 400 BAD_PARAMS: they are not what the tool takes. 409 TOOL_RUNNING: a run on the unit, of this tool or another, makes one of the same assets; or the same tool runs on it and its assets are not known from its parameters (never for a read-only one), `details.run` its id. 409 TOO_MANY_RUNS: as many runs of the tool as may be at once are running on the unit for other assets, `details.runs` their ids. 404 RUN_NOT_FOUND. 409 RUN_ENDED: nothing to stop. 503 TOOLS_UNAVAILABLE: the engine's tools could not be loaded; the gateway's log says why. 503 GATEWAY_NOT_READY: the gateway is stopping."
     },
     "ToolRunRefusal": {
       "type": "object",

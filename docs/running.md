@@ -101,6 +101,13 @@ it from answering (`pva_synthesize_sound`, `pva_music_render`,
 `pva_stitch_video_clips`, `pva_render_graphics`) in a process of their own, which takes some seconds to
 start ([ADR-0093](adr/0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.md)).
 
+The text a tool generates an asset from is kept as a file of the unit,
+`prompts/<asset>.txt` (`prompts/assets/images/s1.txt`), with its versions, when
+the run starts. Writing that file prepares a version and generates nothing.
+How each asset was made, each time, by the operator and by the agent, is
+`GET {unit}/generations` of the gateway
+([ADR-0105](adr/0105-an-assets-generations-are-read-from-its-history.md)).
+
 - **Health:** `pva_version`, `pva_diagnostics`, `pva_config`, `pva_health`,
   `pva_rpc_health`, `pva_capability_status`.
 - **Workspace:** `pva_channels`, `pva_series`, `pva_episodes`,

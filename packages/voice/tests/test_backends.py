@@ -118,16 +118,17 @@ def test_catalogues_are_pinned_and_do_not_alias_quantized_weights(monkeypatch):
             assert all(len(file.sha256) == 64 for file in spec.verified_files)
     monkeypatch.setenv("QTW_BACKEND", "torch")
     official = get_model_spec("0.6B", "custom_voice")
-    assert official.repository.startswith("Qwen/")
+    quantized = get_model_spec("0.6B", "custom_voice", backend="mlx")
+    assert official in TORCH_MODEL_SPECS and official.repository != quantized.repository
     assert official.directory_name.endswith("-torch")
-    assert official.directory_name != get_model_spec("0.6B", "custom_voice", backend="mlx").directory_name
+    assert official.directory_name != quantized.directory_name
 
 
 def test_explicit_registry_backend_does_not_follow_process_default(tmp_path):
     from qwen_tts_worker.models.registry import ModelRegistry, ModelEntry, ModelSize, ModelProfile
     registry = ModelRegistry(tmp_path, backend="torch")
     status = registry.validate_directory(ModelEntry(ModelSize.S_0_6B, ModelProfile.CUSTOM_VOICE))
-    assert status.repository.startswith("Qwen/") and status.path.name.endswith("-torch")
+    assert status.repository == get_model_spec("0.6B", "custom_voice", backend="torch").repository and status.path.name.endswith("-torch")
 
 
 def test_loader_uses_local_official_checkpoint_and_explicit_options(tmp_path,monkeypatch):

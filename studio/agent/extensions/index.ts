@@ -21,6 +21,7 @@ import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { closeRentedOnShutdown } from "../src/rented.js";
+import { journalingRuns, keepingPrompts } from "../src/generations.js";
 import { stepPerCall } from "../src/run-context.js";
 import { holdingUnitNames } from "../src/unit-params.js";
 import { registerJobTools } from "../src/job-tools.js";
@@ -155,7 +156,9 @@ export default function (api: ExtensionAPI): void {
   // the last around a tool is the first asked, so a name that leads out is refused before any file is looked for by it.
   // Within them all, one that asks a model says what its unit's files hold of it that is passed over (ADR-0096):
   // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
-  const pi = sayingPassedOver(refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name))),
+  // Then the text it is given is kept as its asset's prompt, before it asks anyone (ADR-0105); and, outermost,
+  // the agent's call leaves the line in the journal that a person's run does.
+  const pi = sayingPassedOver(keepingPrompts(refusingReferences(holdingUnitNames(stepPerCall(journalingRuns(api, libraryRootNow)), (name) => definitions.get(name))), libraryRootNow),
     { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);

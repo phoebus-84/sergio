@@ -142,14 +142,15 @@ not a plugin API.
 
 ## Adding a model
 
-A model is declared as a profile in its provider's package, in one shape
-([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else: tests in
-`studio/agent/tests/` hold both (`model-profiles.test.ts`, `model-names.test.ts`).
-No model goes in without having been tried in the pipeline that is to use it.
-Which kinds of work it fits is computed
-([ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)) and shows as
-a line in `tests/fixtures/model-roles.json`; a tool that asks a model says for which
-kind, beside itself.
+[Adding a model](how-to/add-a-model.md) is the whole of it, step by step, for each way a
+model comes in: at fal, a ComfyUI workflow, a checkpoint of the local voice, a voice model of
+ElevenLabs. It is two or three files. A model is declared as a profile in its provider's
+package, in one shape ([ADR-0091](adr/0091-a-model-is-a-profile.md)), and named nowhere else.
+
+No model goes in without a reason to try it, and none is proven in a stage until a person has
+approved what it made there
+([ADR-0102](adr/0102-a-model-is-proven-in-a-stage-by-a-persons-approval.md)). The page is held
+to the code by `tools/test/add-a-model.test.mjs`, which follows it: change the two together.
 
 ## Adding a skill
 
@@ -211,7 +212,7 @@ What is hand-written and what is generated:
 
 | Path | |
 |---|---|
-| `docs/*.md`, `docs/adr/` | hand-written |
+| `docs/*.md`, `docs/how-to/`, `docs/adr/` | hand-written |
 | `docs/packages/`, `docs/studio/` | **generated** by `tools/gen-docs.mjs` from `compose.config.json` |
 | `docs/reference/` | **generated** by `tools/sync-doc-sources.mjs`, gitignored |
 

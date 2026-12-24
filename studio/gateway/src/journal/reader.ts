@@ -309,6 +309,11 @@ export class JournalIndex {
     return this.lines().starts[place]!;
   }
 
+  /** How many bytes the line of the event at a place takes. */
+  lengthAt(place: number): number {
+    return this.lines().lengths[place]!;
+  }
+
   kindAt(place: number): string {
     return KINDS[this.lines().kinds[place]!]!;
   }
@@ -745,6 +750,50 @@ export class JournalReader {
     }
     if (batch.length > 0) await take();
     return found;
+  }
+
+  /**
+   * The events at places that lie near each other, in the order given: what
+   * is between them is read with them, in stretches of the file, so that many
+   * lines cost a few reads. Checked against the table as `events` is.
+   */
+  async eventsNear(index: JournalIndex, places: readonly number[]): Promise<JournalEvent[]> {
+    const table = index.table;
+    if (places.length === 0) return [];
+    if (!table) throw new JournalUnreadable("it changed while it was read");
+    const order = places.map((place, i) => ({ place, i })).sort((a, b) => a.place - b.place);
+    const out = new Array<JournalEvent>(places.length);
+    let handle;
+    try {
+      handle = await open(index.file, "r");
+    } catch (error) {
+      throw new JournalUnreadable(reasonOf(error));
+    }
+    let moved = false;
+    try {
+      for (let at = 0; at < order.length && !moved;) {
+        const start = table.starts[order[at]!.place]!;
+        let to = at;
+        const endOf = (n: number) => table.starts[order[n]!.place]! + table.lengths[order[n]!.place]!;
+        while (to + 1 < order.length && endOf(to + 1) - start <= CHUNK_BYTES / 4) to += 1;
+        const bytes = Buffer.alloc(endOf(to) - start);
+        const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
+        this.bytesRead += bytesRead;
+        for (; at <= to; at += 1) {
+          const { place, i } = order[at]!;
+          const from = table.starts[place]! - start;
+          let event: JournalEvent | null = null;
+          try {
+            event = JSON.parse(bytes.toString("utf-8", from, from + table.lengths[place]!)) as JournalEvent;
+          } catch { /* no longer the line it was */ }
+          if (event?.id !== index.idAt(place)) moved = true;
+          else out[i] = event;
+        }
+      }
+    } finally {
+      await handle.close();
+    }
+    return moved ? this.events(index, [...places]) : out;
   }
 
   private async readPlaces(index: JournalIndex, places: number[]): Promise<JournalEvent[] | null> {

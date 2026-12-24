@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { listWorkflows } from "@av/comfyui";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
@@ -166,7 +167,7 @@ describe("pva_comfyui_workflows", () => {
     expect(r.text).not.toMatch(/- z-image-turbo .*never run/);
     expect(r.text).not.toContain(URL_BASE);
     expect(queued).toHaveLength(0);
-    expect(r.details.workflows.map((w: { name: string }) => w.name)).toEqual(["ace-step-v1-music", "flux2-klein-edit", "wan22-ti2v-5b", "z-image-turbo"]);
+    expect(r.details.workflows.map((w: { name: string }) => w.name)).toEqual(listWorkflows([]).map(({ name }) => name));
   });
 
   it("adds the operator's and a channel's own, a later one hiding an earlier one, and shows one in full", async () => {

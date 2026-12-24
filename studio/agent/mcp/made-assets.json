@@ -1,0 +1,16 @@
+{
+  "pva_generate_image": { "kind": "image", "folder": "assets/images", "by": "sceneId", "text": "prompt" },
+  "pva_generate_images": { "kind": "image", "each": "images", "folder": "assets/images", "by": "sceneId", "text": "prompt" },
+  "pva_generate_minimax_h3_video": { "kind": "video", "folder": "assets/video", "by": "shotId", "text": "prompt" },
+  "pva_generate_flux3_max_video": { "kind": "video", "folder": "assets/video/flux-3-max", "by": "name", "text": "prompt" },
+  "pva_generate_wan_video": { "kind": "video", "folder": "assets/video/wan", "by": "name", "text": "prompt" },
+  "pva_generate_avatar_speech": { "kind": "video", "folder": "assets/video", "by": "shotId" },
+  "pva_rig_shot": { "kind": "video", "folder": "assets/video", "by": "shotId" },
+  "pva_stage_shot": { "kind": "video", "folder": "assets/video", "by": "shotId" },
+  "pva_synthesize_speech": { "kind": "voice", "each": "lines", "folder": "artifacts/narration", "by": "sceneId", "text": "text" },
+  "pva_synthesize_sound": { "kind": "sound", "folder": "assets/sounds", "by": "soundId" },
+  "pva_synthesize_nonverbal_audio": { "kind": "sound", "folder": "assets/audio", "by": "cueId" },
+  "pva_generate_model": { "kind": "model3d", "folder": "assets/models", "by": "modelId" },
+  "pva_rig_model": { "kind": "model3d", "folder": "assets/models", "by": "rigId" },
+  "pva_generate_motion": { "kind": "model3d", "folder": "assets/motion", "by": "name", "text": "prompt", "longest": 48 }
+}

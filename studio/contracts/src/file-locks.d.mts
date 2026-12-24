@@ -40,3 +40,6 @@ export interface LibraryLockOptions {
 export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: (held: HeldLocks) => Promise<T>, options?: LibraryLockOptions): Promise<T>;
 /** Run `work` while `name` is held against every process of the machine; a second holder gets `taken`'s error at once. No lock on a file: nobody waits for it, so it can be held while a provider or a program works. */
 export declare function withNameHeld<T>(root: string, name: string, work: () => Promise<T>, taken: () => Error): Promise<T>;
+
+/** Whether a name is held now, by any process of the machine (`withNameHeld`). Only read. */
+export declare function isNameHeld(root: string, name: string, now?: () => number): Promise<boolean>;

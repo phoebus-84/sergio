@@ -15,12 +15,14 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyBaseLogger } from "fastify";
+import { assetsAsked, noted, waitsForApproval } from "@studio/agent/mcp/made-assets.mjs";
+import { keepTexts } from "@studio/agent/mcp/run-texts.mjs";
 import { MAX_SIZE, asJson, boundedAnswer, boundedUpdate, partsOf, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
-import type { LostFile } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { LostFile, RunAsset, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
-import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { withoutLibraryPlace } from "../errors/index.js";
 import { createEvent, type EventBus } from "../events/bus.js";
 import { journalEdit } from "../journal/edits.js";
@@ -45,11 +47,17 @@ export interface ToolRunsOptions {
   log: Pick<FastifyBaseLogger, "warn" | "error" | "info">;
   /** Load the tools: called once, at the first need, and again after it failed. */
   open: () => Promise<OperatorTools>;
+  /** What a run put aside and what it cost, by its unit's ledger (ADR-0105). */
+  moneyOf?: (ref: UnitRef, run: string) => Promise<Pick<ToolRun, "reserved" | "settled">>;
 }
 
 interface Held {
   ref: UnitRef;
   run: ToolRun;
+  /** The assets it is asked to make, by their place, each with its prompt once it is kept (ADR-0105). */
+  assets: Map<string, RunAsset>;
+  /** What its lines say was sent. */
+  sent: Pick<ToolRunStartedData, "params" | "left">;
   controller: AbortController;
   /** The size of each update kept, in the order of `run.updates`, and their sum. */
   sizes: number[];
@@ -109,17 +117,25 @@ export class ToolRuns {
     return run && run.unit === unitKeyOf(ref) ? run : null;
   }
 
-  /** The run of this tool in progress on the unit, if there is one. Not asked of a read-only tool, which may run as often as it is asked. */
-  running(ref: UnitRef, tool: string): ToolRun | null {
-    return this.of(ref).find((run) => run.tool === tool && run.state === "running") ?? null;
+  /** The runs in progress on the unit, latest first, but for those of read-only tools, which may run as often as they are asked. */
+  running(ref: UnitRef): ToolRun[] {
+    return this.of(ref).filter((run) => run.state === "running" && !run.readOnly);
+  }
+
+  /** The assets a run in progress is asked to make, as far as its tool has said; null when no such run is. */
+  assetsOf(id: string): RunAsset[] | null {
+    const held = this.runs.get(id);
+    return held?.run.state === "running" ? [...held.assets.values()] : null;
   }
 
   /**
    * Start `tool` on the unit. `sent` is what the person sent, kept and
    * journaled; `params` what the tool is called with. The caller has asked
-   * `running` in the same turn of the event loop.
+   * `running` in the same turn of the event loop. `begun` resolves once what
+   * was sent is kept and, when it generates an asset, the journal says that
+   * it started.
    */
-  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; ended: Promise<void> } {
+  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; begun: Promise<void>; ended: Promise<void> } {
     const run: ToolRun = {
       id: `run_${ulid()}`,
       unit: unitKeyOf(ref),
@@ -137,12 +153,17 @@ export class ToolRuns {
       cut: [],
       result: null,
       error: null,
+      reserved: null,
+      settled: null,
     };
-    const held: Held = { ref, run, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
+    const asked = assetsAsked(tool.name, sent);
+    const assets = new Map<string, RunAsset>(asked.flatMap(({ asset, kind }) => (asset === null ? [] : [[asset, { asset, kind }] as const])));
+    const held: Held = { ref, run, assets, sent: { params: sent }, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
     this.runs.set(run.id, held);
     this.say("tool-run.started", run, { kind: run.kind, readOnly: run.readOnly, origin, startedAt: run.startedAt });
-    held.ended = this.perform(tools, held, params);
-    return { run, ended: held.ended };
+    const begun = this.keepSent(held).then(() => (asked.length > 0 ? this.sayStarted(held) : false));
+    held.ended = begun.then((said) => this.perform(tools, held, params, said));
+    return { run, begun: begun.then(() => undefined), ended: held.ended };
   }
 
   /** Ask a run to stop: its tool is told by its signal, and ends when it does. */
@@ -175,7 +196,24 @@ export class ToolRuns {
     await tools?.close();
   }
 
-  private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>): Promise<void> {
+  /** Keep what was sent and is too long for a line (ADR-0105). Not of a read-only tool, which writes no file: its line has all of it, as it was. */
+  private async keepSent(held: Held): Promise<void> {
+    const { ref, run } = held;
+    const dir = run.readOnly ? null : unitFolder(this.options.root, ref);
+    if (!dir) return;
+    held.sent = await keepTexts(dir, { tool: run.tool, params: run.params, run: run.id }, {
+      origin: run.origin, writer: "gateway", correlationId: run.id, warn: (message) => this.options.log.warn(message),
+    });
+  }
+
+  /** The first line of a run that generates an asset: its place among the unit's generations (ADR-0105). Whether it was written. */
+  private sayStarted({ ref, run, assets, sent }: Held): Promise<boolean> {
+    return journalEdit(this.options.root, ref, {
+      type: "tool-run-started", data: { tool: run.tool, origin: run.origin, ...sent, ...(assets.size > 0 ? { assets: [...assets.values()] } : {}) },
+    }, this.options.log, run.id);
+  }
+
+  private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>, started: boolean): Promise<void> {
     const { root, log } = this.options;
     const { ref, run, controller } = held;
     const said = <T>(value: T): T => withoutLibraryPlace(value, root);
@@ -194,7 +232,8 @@ export class ToolRuns {
     try {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
-        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); }, lost: (file) => { lost.push(file); } },
+        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); }, lost: (file) => { lost.push(file); },
+          asset: (asset) => { noted(held.assets, asset); } },
         onUpdate: (update) => {
           // A tool that goes on talking after it ended says nothing of the run any more.
           if (over) return;
@@ -232,6 +271,8 @@ export class ToolRuns {
     // gave its result all the same completed, and its files are there; one
     // that broke for another reason failed, and says a stop had been asked.
     const outcome = !failed ? "completed" as const : stopped ? "cancelled" as const : "failed" as const;
+    // It answered, and what it answered is that nothing was started: a client reads it in the result, and the history that the run did not go on.
+    const waits = failed ? null : waitsForApproval(result.details);
     let error: string | null = null;
     if (failed) {
       const words = wordsOf(result.content) || (outcome === "cancelled" ? "stopped" : "the tool failed and did not say why");
@@ -245,19 +286,30 @@ export class ToolRuns {
     const endedAt = new Date().toISOString();
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : {}),
-        files: changed.size, ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
+      data: { tool: run.tool, origin: run.origin, outcome: waits === null ? outcome : "failed", correlationId: run.id, ...held.sent, ...(waits ? { waitsFor: waits.waitsFor } : {}), ...(started ? { startedAt: run.startedAt } : {}), ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : waits !== null ? { error: waits.words } : {}),
+        files: changed.size, ...(held.assets.size > 0 ? { assets: [...held.assets.values()] } : {}), ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
         ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}), ...(lost.length > 0 ? { lost: lost.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
     }, log, run.id);
+    Object.assign(run, await this.moneyOf(ref, run));
     run.result = boundedResult(run, result, cut);
     run.error = error;
+    if (waits) run.waitsFor = waits.waitsFor;
     run.endedAt = endedAt;
     run.state = outcome;
     this.forgetOldest();
     const end = { origin: run.origin, startedAt: run.startedAt, endedAt: run.endedAt };
     if (outcome === "completed") this.say("tool-run.completed", run, end);
     else this.say("tool-run.failed", run, { ...end, state: outcome, error: run.error, cancelRequestedAt: run.cancelRequestedAt });
+  }
+
+  /** What the run put aside and what it cost; nulls when the ledger cannot say. */
+  private async moneyOf(ref: UnitRef, run: ToolRun): Promise<Pick<ToolRun, "reserved" | "settled">> {
+    if (run.readOnly || !this.options.moneyOf) return { reserved: null, settled: null };
+    return this.options.moneyOf(ref, run.id).catch((err: unknown) => {
+      this.options.log.warn(`what ${run.tool} on ${run.unit} (${run.id}) cost could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      return { reserved: null, settled: null };
+    });
   }
 
   private forgetOldest(): void {

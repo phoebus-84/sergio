@@ -44,7 +44,9 @@ export interface OperatorRunOptions {
     /** Told of each file the run made and could not put in its unit, by where it is kept in the library. */
     recovered?: ((path: string) => void) | undefined;
     /** Told of each thing made for the run that is nowhere, with what its maker gave to fetch it again. */
-    lost?: ((file: { file: string; requestId?: string; address?: string }) => void) | undefined };
+    lost?: ((file: { file: string; requestId?: string; address?: string }) => void) | undefined;
+    /** Told of each asset the run is asked to make, with the version of its prompt before the tool works, and of one of several that was not made, with why. */
+    asset?: ((asset: import("@studio/contracts/bindings/ts/journal-event.ts").RunAsset) => void) | undefined };
   /** `cut`: of a tool that runs apart, too large to come whole (answer-size.mjs). */
   onUpdate(update: { text: string | null; details?: unknown; cut?: true }): void;
 }

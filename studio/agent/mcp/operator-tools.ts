@@ -21,6 +21,7 @@ import { createApartRunner } from "./apart.js";
 import { createModelRegistry } from "./credentials.js";
 import { createToolHost, runHostedTool, updateText, type HostedToolResult, type ModelRegistryLike, type NoticeLevel } from "./host.js";
 import type { RunContext } from "../src/run-context.js";
+import { saysStopped } from "../src/stopped.js";
 
 export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
 
@@ -399,27 +400,6 @@ export interface OperatorRunOptions {
 
 /** What a tool answered, up to a size when it ran apart (`cut` says of what), and whether it failed; `stopped` when it failed because its signal told it to stop. */
 export type OperatorResult = HostedToolResult & { isError: boolean; stopped: boolean; cut?: ("content" | "details")[] };
-
-/** The codes the studio's packages give a stop, and Node's own. */
-const STOP_CODES = new Set(["cancelled", "PROCESS_CANCELLED", "aborted", "interrupted", "ABORT_ERR"]);
-/** The words they say it in, for the tools that keep only an error's words. */
-const STOP_WORDS = /\b(cancell?ed|aborted|interrupted|stopped)\b/i;
-
-/**
- * Whether a failure is the stop that was asked: the signal's own error, one
- * with a stop's name or code, or an answer that says so. A tool that broke
- * for another reason after a stop was asked failed, and is not this.
- */
-function saysStopped(result: HostedToolResult & { isError: boolean; thrown?: unknown }, signal: AbortSignal): boolean {
-  if (!result.isError || !signal.aborted) return false;
-  for (let error = result.thrown, depth = 0; error && typeof error === "object" && depth < 5; error = (error as { cause?: unknown }).cause, depth++) {
-    const { name, code } = error as { name?: unknown; code?: unknown };
-    if (error === signal.reason || name === "AbortError" || (typeof code === "string" && STOP_CODES.has(code))) return true;
-  }
-  const code = (result.details as { code?: unknown } | null | undefined)?.code;
-  if (typeof code === "string") return STOP_CODES.has(code);
-  return (result.content ?? []).some((part) => part?.type === "text" && typeof part.text === "string" && STOP_WORDS.test(part.text));
-}
 
 export interface OperatorTools {
   /** The tools a person may run that this engine registers, in the list's order. */

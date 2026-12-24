@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+
+from qwen_tts_worker import backends, cloning
+from qwen_tts_worker.model_lifecycle import ModelLifecycleManager
+from qwen_tts_worker.models.catalog import get_model_spec
+from qwen_tts_worker.models.registry import InstallStatus
 
 
 def reference_wav(path: Path, seconds: float = 4.0) -> None:
@@ -64,6 +71,7 @@ def test_enroll_copy_fake_synthesize_and_revoke(
     assert result["provider_mode"] == "fake"
     assert result["model_profile"] == "base"
     assert "must not be published" in result["warning"]
+    assert result["model_source"] is None
     assert Path(result["wav_path"]).is_file()
 
     profile_dir = stored.parent
@@ -99,3 +107,22 @@ def test_reference_duration_and_integrity_fail_closed(
     synthesis = client.post(f"/voices/{profile['id']}/synthesize", json={"text": "Should fail."})
     assert synthesis.status_code == 409
     assert "integrity mismatch" in synthesis.text
+
+
+def test_a_clone_says_which_checkpoint_was_loaded(client: TestClient, tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "source.wav"; reference_wav(source)
+    voice_id = client.post("/voices/enroll", json=enrollment(source)).json()["id"]
+    # The folder passes for an installed one, and its weights are others.
+    folder = get_model_spec("1.7B", "base").path_under(tmp_path / "models"); folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}"); (folder / "model.safetensors").write_bytes(b"before")
+    (folder / ".download.json").write_text(json.dumps({"repository": "someone/before", "revision": "b" * 40}))
+    monkeypatch.setattr(cloning.ModelRegistry, "validate_directory", lambda *_: SimpleNamespace(status=InstallStatus.COMPLETE, verified=True))
+    monkeypatch.setattr(cloning, "model_lifecycle", ModelLifecycleManager(loader=lambda path: object()))
+    monkeypatch.setattr(cloning, "_seed_mlx", lambda seed: None)
+    monkeypatch.setattr(backends, "generate_audio", lambda **asked: reference_wav(Path(asked["output_path"]) / "clone.wav"))
+    monkeypatch.setenv("QTW_TTS_MODE", "live")
+
+    answer = client.post(f"/voices/{voice_id}/synthesize", json={"text": "Good morning."})
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["model_source"] == {"repository": "someone/before", "revision": "b" * 40, "verified": False}
