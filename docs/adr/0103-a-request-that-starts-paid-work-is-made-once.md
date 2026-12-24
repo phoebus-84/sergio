@@ -54,23 +54,36 @@ stage's `execute` or a tool's run, and are covered there.
    not answered with what the operator was.
 5. **A key is taken before the work and answered after it.** It is a file made exclusively, so
    two gateways on one library cannot both have it. The answer is written before it is sent,
-   whether or not the connection is still there. A key whose request never had an answer, since
-   the gateway was killed at work, stays taken: a repeat is told so, `409
-   REQUEST_KEY_UNANSWERED`, and nothing is started, then or by the gateway itself later. So that a
-   client can go on without guessing, a route notes beside the key what it starts as it starts it
-   (`workStarted`), and the refusal says each with how it ended by the unit's records: the
-   message's entry and its turn, the run and its line in the journal, the stage's attempts and
-   their ends, the clips that are in. `not-known` is one that was in flight. For a cut's render,
-   a piece's and a review nothing is noted: the first and the last are answered in moments, and a
-   piece that was rendered is in the unit with its record.
-6. **A refusal that started nothing frees its key**: a `4xx`, or a `503`. `retryable` promises
-   that the same request may succeed later, and it holds with the same key. Once work began the
-   key is kept whatever came of it. A `500` keeps it: it may have come after a provider was paid. A
-   route says `workStarted` where a `4xx` can follow work done: a stage's run, footage of several
-   files.
+   whether or not the connection is still there.
+   - **What is about to start is noted beside the key before it starts** (`workStarts`): the run by
+     its id, the message by its entry's, the stage. So no work is ever under way that the key says
+     nothing of, and work that cannot be noted is not started.
+   - **A key at work has an owner**: its gateway's machine and process, and the time of the key's
+     file, which the owner renews every 10 s. Another gateway on the library, while the owner
+     lives, answers `409 REQUEST_KEY_AT_WORK`, `retryable`, with `Retry-After`: wait, and ask again
+     with the same key. On the owner's machine a process that is gone is known at once; on another
+     it is thought gone 5 minutes after its last renewal, more than any program holds the gateway's
+     thread for.
+   - **A key whose owner is gone** stays taken: `409 REQUEST_KEY_UNANSWERED`, and nothing is
+     started, then or by the gateway itself later. The refusal lists what was noted with how it
+     ended by the unit's records: the message's turn, the run's line in the journal, the stage's
+     attempts, the clips that are in. `details.work` is `not-begun` only where the records, which
+     are written before the work, show that it never began: a new key is safe then. Everywhere else
+     it is `not-known`, and the message says that a new key may pay for the work twice.
+6. **What started nothing frees its key**: a `4xx`, a `503`, and a `500` that came before anything
+   was noted as about to start, as a review's thread that cannot be read. The engine knows it there,
+   and a key that repeated the failure after its cause was mended would help nobody. `retryable`
+   holds with the same key for the same reason. After the note a `500` keeps the key: it may have
+   come after a provider was paid. So does a `4xx` where some of the work is done (`workStarted`): a
+   stage's run, footage of several files.
 7. **The keys are kept in the level's folder, `.requests/`**, a file a key, beside what they
    started: they are there after a restart, and go when the unit does. It is a folder of the engine's own (`makeEngineFolder`): a link at it, or at a key's
    file, is refused, no route of a level's files writes in it, and no listing or watcher says it.
+   Nor is it read: an answer is its credential's (4). The engine's other records are readable by the
+   file routes; this one is refused to every route that takes a path, in its address, its query or
+   its body, by where the path is and by where it leads (one hook, `registerUnreadGuard`), and to
+   every path a tool is given (`guardPath`). The agent's own shell and file reader are held by
+   neither, as for every file of a library: that boundary is the machine's user.
    Not in `journal/`, as each unit has: a piece of music is rendered at a channel's or a series'
    level too, which has none.
 8. **One function serves it** (`studio/gateway/src/requests/keys.ts`): two hooks, over the list
@@ -93,8 +106,15 @@ key an hour old in a busy unit, so neither bound acts without the other: within 
 bounds the store is the work itself. The files are looked at when the gateway first takes a key at
 a level, and at each hundredth after.
 
-A key is some 350 bytes and its answer, which for a message is the message, for a read-only tool's
-run its result (up to some 2 MiB). A refusal that started nothing leaves none.
+A key is some 450 bytes and its answer. **An answer is kept up to 256 KiB, and a level's keys take 16
+MiB together at most.** The first holds every answer of these routes but one that carries a very
+long text back, or a reading tool's long result (up to some 2 MiB). The second is the latest
+thousand at 16 kB each, where an answer is some hundreds of bytes to a few kB. Past either the key
+stays, with the status it was answered with, and a repeat gets `409 REQUEST_KEY_ANSWER_NOT_KEPT` with
+where to read what the work made: it is not done again. The oldest answers go first, down to 12 MiB,
+so that it is not looked at again for every answer; one at work has none to lose. The bound is held
+after each answer, by the gateway that wrote it: two gateways can be over it by what one wrote since
+the other looked. Keys alone, at 450 bytes, are bounded as said above and not by it.
 
 ### What counts and moves a level
 
@@ -140,6 +160,14 @@ without; what a route notes adds one write of the file.
 - A tool run's `202` is given again after a restart, though the gateway no longer holds the run:
   the unit's journal has its line.
 - A level renamed while its request is at work leaves the key taken with no answer.
+- `details.started` for a stage lists every attempt at it since the key was taken: a later one may be
+  somebody else's. The runtime gives an attempt its id, and the key does not know which was its own.
+- A key let go past both bounds can have its work done again. One at work is renewed by its owner and
+  is never old; one whose owner is gone, or cannot write to the disk, ages as any other, however long
+  its work would have been.
+- The contracts' compatibility check passes, and that says nothing of this change: it holds its own
+  example cases to the policy and reads no schema's difference. By that policy a value added to a
+  closed list is breaking; the contracts' README says which were.
 - A restore of a library from a copy brings back the keys the copy has, with the work they
   started. A key sent since is not known there, as its work is not.
 - The gateway does not try anything again by itself, and a provider's own keys are not used: a

@@ -20,7 +20,7 @@ export interface GatewayError {
 
 export type RequestKey = string;
 
-export type RequestKeyErrorCode = "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_UNANSWERED";
+export type RequestKeyErrorCode = "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
 
 export type RequestKeyRefusal = GatewayError & {
   error?: RequestKeyErrorCode;
@@ -30,6 +30,12 @@ export type RequestKeyRefusal = GatewayError & {
     takenAt?: string;
     /** With REQUEST_KEY_UNANSWERED: what the request had started, as far as the records of the unit know. Empty when they know of nothing: it may have been at work all the same. Absent when what was kept of the request cannot be read. */
     started?: RequestStarted[];
+    /** With REQUEST_KEY_UNANSWERED: `not-begun` when the gateway knows that the work never began, so that a new key starts it for the first time; `not-known` when it can have begun, and may have paid. */
+    work?: "not-begun" | "not-known";
+    /** With REQUEST_KEY_ANSWER_NOT_KEPT: the status the first request was answered with. */
+    status?: number;
+    /** With REQUEST_KEY_ANSWER_NOT_KEPT: the path to GET that says what the request made. */
+    read?: string;
   };
 };
 
@@ -40,6 +46,6 @@ export interface RequestStarted {
   id: string;
   /** A stage's attempt: the id of its lease. */
   attempt?: string;
-  /** How it ended, by the records: a message's is its turn's. `not-known` when they do not say: it was in flight when the gateway stopped, or still is in another gateway. */
-  state: "completed" | "failed" | "cancelled" | "released" | "not-known";
+  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. */
+  state: "not-started" | "completed" | "failed" | "cancelled" | "released" | "not-known";
 }

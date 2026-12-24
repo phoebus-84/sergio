@@ -19,6 +19,7 @@ import { existsSync, statSync } from "node:fs";
 import { byOf } from "../journal/edits.js";
 import { MusicError, checkMusic, listMusic, musicReadiness, renderMusic, type MusicCheckRequest, type MusicRequest } from "@studio/episode";
 import { levelRoot, resolveInside, type Level } from "./workspace-files.js";
+import { workStarts } from "../requests/keys.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 
 export interface MusicRoutesOptions {
@@ -95,6 +96,7 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     }
     rendering.add(dir);
     try {
+      await workStarts(request);
       return await renderMusic(dir, render, { by: byOf(request) });
     } catch (error) {
       return sendError(reply, error, root);

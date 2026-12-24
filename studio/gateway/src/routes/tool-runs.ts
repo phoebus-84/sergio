@@ -27,8 +27,8 @@ import type { RunnableTools, ToolRunAnswer, ToolRunErrorCode, ToolRunRequest, To
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
-import { workStarted } from "../requests/keys.js";
-import type { ToolRuns } from "../tools/tool-runs.js";
+import { workStarts } from "../requests/keys.js";
+import { newRunId, type ToolRuns } from "../tools/tool-runs.js";
 
 export interface ToolRunRouteOptions {
   /** The library the gateway serves. */
@@ -112,13 +112,14 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
         : refuse(reply, 400, "BAD_PARAMS", `These are not what ${name} takes: ${said}`, { problems: prepared.problems });
     }
 
+    const id = newRunId();
+    await workStarts(request, { what: "run", id });
     // Asked and started with nothing awaited between, so that two requests cannot both pass.
     const current = tool.readOnly ? null : runs.running(ref, name);
     if (current) {
       return refuse(reply, 409, "TOOL_RUNNING", `${name} is running on ${unitKeyOf(ref)}: wait for it, or stop it.`, { run: current.id }, { retryable: true });
     }
-    const { run, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params);
-    await workStarted(request, { what: "run", id: run.id });
+    const { run, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params, id);
     const answer: ToolRunAnswer = run;
     if (!tool.readOnly) return reply.status(202).send(answer);
     await ended;

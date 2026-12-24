@@ -44,7 +44,7 @@ ADR-0090).
 | `review-thread.schema.json` | Review threads as the gateway stores and serves them: an anchor, messages each with a status (ADR-0080) |
 | `provider-job.schema.json` | Tracked provider invocations with cost and idempotency |
 | `error-envelope.schema.json` | Error envelope for a cross-process boundary that is not the gateway's HTTP (the runtime CLI, an adapter job); nothing emits it yet |
-| `gateway-error.schema.json` | How the gateway answers every error it serves over HTTP, one shape for every route: `{ error, message, correlationId, details?, retryable? }`, `error` a code a client switches on (ADR-0079, #186); each family's refusal (`FilmRefusal`, `JournalRefusal`, `FileRefusal`, `EngineRecordRefusal`, `AgentSessionError`, `LibraryRefusal`) narrows it; `validateGatewayError` and `GATEWAY_ERROR_CODE` in `src/gateway-error.mjs`. Also what the key of a request that starts paid or long work is, and how it is refused (`RequestKey`, `RequestKeyRefusal`, ADR-0103): the headers and the routes that take one, `REQUEST_KEY_ROUTES`, in `src/request-key.mjs`, which a page can import |
+| `gateway-error.schema.json` | How the gateway answers every error it serves over HTTP, one shape for every route: `{ error, message, correlationId, details?, retryable? }`, `error` a code a client switches on (ADR-0079, #186); each family's refusal (`FilmRefusal`, `JournalRefusal`, `FileRefusal`, `EngineRecordRefusal`, `AgentSessionError`, `LibraryRefusal`) narrows it; `validateGatewayError` and `GATEWAY_ERROR_CODE` in `src/gateway-error.mjs`. Also what the key of a request that starts paid or long work is, and how it is refused (`RequestKey`, `RequestKeyRefusal`, `RequestStarted`, ADR-0103): the headers and the routes that take one, `REQUEST_KEY_ROUTES`, in `src/request-key.mjs`, which a page can import |
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
@@ -283,6 +283,19 @@ the schemas being closed:
   and `stage`; a choice may have `standing` and `chosenBy`;
 - the outcome of a person's approval may have `pairings`: what it proved, and what it did not;
 - a refusal's code may be `on-trial`, and a file that is refused of the record `pairings`.
+
+**0.31.0** (ADR-0103) has the key of a request that starts paid or long work (`RequestKey` and
+its refusals in `gateway-error.schema.json`, `src/request-key.mjs`). **What breaks for a client**,
+these lists being closed:
+
+- `AgentSessionErrorCode` and `ToolRunErrorCode` have `REQUEST_KEY_MALFORMED`, `REQUEST_KEY_REUSED`,
+  `REQUEST_KEY_AT_WORK`, `REQUEST_KEY_UNANSWERED` and `REQUEST_KEY_ANSWER_NOT_KEPT`, answered only to
+  a request that sent a key;
+- `EngineRecord` has `requests`, a level's `.requests/`; `EngineRecordRefusal` is the answer to a read
+  of one too, where a read of the engine's other records stays.
+
+`check:compatibility` passes on this change and says nothing of it: it holds its own example cases to
+the policy, and compares no schema with the one before.
 
 ## A signed address of a library file
 

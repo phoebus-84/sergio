@@ -297,8 +297,8 @@
     },
     "AgentSessionErrorCode": {
       "type": "string",
-      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "AGENT_NOT_WIRED", "REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_UNANSWERED"],
-      "description": "Why a route of the session refused: the request is not one it takes (400: a blank text, a reference outside the unit, a query out of bounds), the unit is not in the library (404), or the agent's backend cannot converse through the gateway (503, the write and the stop only: Pi, until its RPC is wired). On the route that starts work, a request's key can be refused too: 400 REQUEST_KEY_MALFORMED, 422 REQUEST_KEY_REUSED, 409 REQUEST_KEY_UNANSWERED (RequestKeyRefusal in gateway-error.schema.json, ADR-0103)."
+      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "AGENT_NOT_WIRED", "REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_AT_WORK", "REQUEST_KEY_UNANSWERED", "REQUEST_KEY_ANSWER_NOT_KEPT"],
+      "description": "Why a route of the session refused: the request is not one it takes (400: a blank text, a reference outside the unit, a query out of bounds), the unit is not in the library (404), or the agent's backend cannot converse through the gateway (503, the write and the stop only: Pi, until its RPC is wired). On the route that starts work, a request's key can be refused too: 400 REQUEST_KEY_MALFORMED, 422 REQUEST_KEY_REUSED, 409 REQUEST_KEY_AT_WORK, REQUEST_KEY_UNANSWERED or REQUEST_KEY_ANSWER_NOT_KEPT (RequestKeyRefusal in gateway-error.schema.json, ADR-0103)."
     },
     "AgentSessionError": {
       "type": "object",

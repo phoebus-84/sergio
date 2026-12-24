@@ -194,11 +194,11 @@ export class SessionRecord {
   /**
    * Append one entry to a unit's record, after every entry asked for before
    * it. Refused for a unit that is not in the library: the record never makes
-   * a unit's folder.
+   * a unit's folder. `before` is told the entry's id and waited for before it is written.
    */
-  append<E extends NewEntry>(ref: UnitRef, entry: E): Promise<Stamped<E>> {
+  append<E extends NewEntry>(ref: UnitRef, entry: E, before?: (id: EntryId) => Promise<void>): Promise<Stamped<E>> {
     const key = unitKeyOf(ref);
-    const run = (this.tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.write(ref, key, entry));
+    const run = (this.tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.write(ref, key, entry, before));
     this.tails.set(key, run);
     return run;
   }
@@ -260,7 +260,7 @@ export class SessionRecord {
     return { entries, earlier: older && entries.length > 0 ? entries[0]!.id : null, skipped };
   }
 
-  private async write<E extends NewEntry>(ref: UnitRef, key: string, fields: E): Promise<Stamped<E>> {
+  private async write<E extends NewEntry>(ref: UnitRef, key: string, fields: E, before?: (id: EntryId) => Promise<void>): Promise<Stamped<E>> {
     const folder = unitFolder(this.options.root, ref);
     if (!folder) throw new Error(`there is no unit ${key} in the library`);
     const file = join(folder, AGENT_SESSION_PATH);
@@ -286,6 +286,7 @@ export class SessionRecord {
       if (known.lastId !== null && id <= known.lastId) id = successor(known.lastId);
       const entry: Stamped<E> = { id, at: new Date(now).toISOString(), ...fields };
       const line = `${prefix}${JSON.stringify(entry)}\n`;
+      await before?.(id);
       await handle.appendFile(line, "utf-8");
       this.known.set(key, { size: size + Buffer.byteLength(line, "utf-8"), lastId: id });
       try {

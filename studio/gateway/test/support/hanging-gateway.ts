@@ -10,10 +10,12 @@ import { join } from "node:path";
 import { loadConfig } from "../../src/config/index.js";
 import { resolveToken } from "../../src/auth/index.js";
 import { createGateway } from "../../src/server.js";
+import { noteKeys } from "./note-keys.js";
 import { ClaudeSessionManager } from "../../src/rpc/claude-manager.js";
 
 class Deaf extends ClaudeSessionManager {
   override session(): Promise<never> {
+    noteKeys("agent");
     return new Promise(() => {});
   }
 }

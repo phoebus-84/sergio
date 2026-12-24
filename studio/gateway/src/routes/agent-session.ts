@@ -43,7 +43,7 @@ import type {
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { isName, unitFolder, unitKeyOf, type SessionRecord, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
-import { workStarted } from "../requests/keys.js";
+import { workStarts } from "../requests/keys.js";
 import { agentRun } from "./agent-run.js";
 
 export interface AgentSessionRouteOptions {
@@ -137,8 +137,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "A message is non-blank text, with references inside the unit.", problems(found));
     const { text, references = [] } = request.body as AgentMessage;
 
-    const entry = await record.append(unit.ref, { kind: "person" as const, text, references });
-    await workStarted(request, { what: "message", id: entry.id });
+    const entry = await record.append(unit.ref, { kind: "person" as const, text, references }, (id) => workStarts(request, { what: "message", id }));
     try {
       const session = await manager.session(unit.key);
       await session.request("pva_steer", { guidance: text, references, answers: entry.id });

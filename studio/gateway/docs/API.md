@@ -78,22 +78,32 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   thirty days, and after that while it is among the unit's latest thousand: a run's `202` is given again though the run itself
   is held no longer. A key is known for the unit (for music, the level) it was
   sent to, and for the credential that sent it.
-- **What frees it.** A refusal that started nothing (a `4xx`, a `503`): the
-  same request may be sent again with the same key, as `retryable` says. Once
-  work began its key is kept, whatever came of it: a `500`, a `502`
-  `NotHandedOver`, a footage request refused after one of its files was in. An
-  answer `200` that says a stage is `blocked` is an answer, and is kept.
-- **Refused** (`RequestKeyRefusal`), with nothing started: `400
-  REQUEST_KEY_MALFORMED`; `422 REQUEST_KEY_REUSED` for a key sent before with
-  another request; `409 REQUEST_KEY_UNANSWERED` for one whose request began
-  and has no answer, because the gateway stopped first or could not keep it,
-  or because another gateway on the library is at work on it. Its
-  `details.started` lists what the request had started, as far as the unit's
-  records know: `{ what, id, attempt?, state }`, `what` a `message` (its entry
-  in the session), a `run`, a `stage` (with its `attempt`) or `footage`, and
-  `state` `completed`, `failed`, `cancelled`, `released`, or `not-known` for
-  one in flight when the gateway stopped. The gateway never starts it again by
-  itself: a client sends a new key to have the work done again. No refusal and no log line says the key.
+- **What frees it.** What started nothing: a `4xx`, a `503`, or a `500` that
+  came before the work. The same request may be sent again with the same key,
+  as `retryable` says. Once the work was about to begin its key is kept through
+  a `500` or a `502` `NotHandedOver`, and once some of it is done through a
+  `4xx` too (footage refused after one of its files was in). An answer `200`
+  that says a stage is `blocked` is an answer, and is kept.
+- **Refused** (`RequestKeyRefusal`), with nothing started. No refusal and no log
+  line says the key:
+  - `400 REQUEST_KEY_MALFORMED`;
+  - `422 REQUEST_KEY_REUSED`: the key was sent before with another request;
+  - `409 REQUEST_KEY_AT_WORK`, `retryable`, with `Retry-After` in seconds: another
+    gateway on the library is at work on it. Send the same request with the
+    same key again; a new key would have the work done twice;
+  - `409 REQUEST_KEY_UNANSWERED`: the gateway that took it is gone, or could not
+    write its answer. `details.started` lists what it was to start, as far as
+    the unit's records know: `{ what, id, attempt?, state }`, `what` a `message`
+    (its entry in the session), a `run`, a `stage` (with its `attempt`) or
+    `footage`, and `state` `not-started`, `completed`, `failed`, `cancelled`,
+    `released`, or `not-known` for one in flight when the gateway stopped.
+    `details.work` is `not-begun` when the work is known never to have begun: a
+    new key is safe. It is `not-known` otherwise: a client looks at the unit
+    first, since a new key may pay for the work twice;
+  - `409 REQUEST_KEY_ANSWER_NOT_KEPT`: the work was done and answered,
+    `details.status`, and that answer was over 256 KiB or made room for later
+    ones (a level's keys take 16 MiB together). `details.read` is the path to
+    `GET` that says what it made.
 - **Without the header** nothing is told from anything else, and nothing is
   kept. Every other route ignores it.
 
@@ -1743,8 +1753,10 @@ Uploads are multipart and capped on their own.
 | `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
 | `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
 | `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
-| `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose request began and whose answer is not known, with `details.takenAt` and `details.started`; nothing was started again |
-| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), with `details.path` and `details.record`; nothing changed |
+| `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
+| `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
+| `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
+| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

@@ -7,11 +7,11 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
@@ -203,6 +203,9 @@ describe("every route where a repeat is a second piece of work takes a key", () 
       });
       const second = await post(at, body(), { key });
       expect([second.status, second.text, second.replayed]).toEqual([status, first.text, "true"]);
+      // What it was to start was noted before it did: a failure that comes after keeps the key.
+      const dir = join(library, url.startsWith("/api/films/tide/units") ? "tide/scenes/010-shore/shots/010-sky" : url.startsWith("/api/films") ? "tide" : url.startsWith(EPISODE) ? "kitchen/series/basics/episodes/ep-one" : url.includes("/series/") ? "kitchen/series/basics" : "kitchen");
+      expect(keysAt(dir).map((name) => JSON.parse(readFileSync(join(dir, ".requests", name), "utf-8"))).filter((kept) => kept.route === route).every((kept) => kept.begins === true)).toBe(true);
       expect(second.headers.get("content-type")).toBe(first.headers.get("content-type"));
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(count()).toBe(worked);
@@ -330,6 +333,49 @@ describe("one key, one piece of work", () => {
     expect((await post(url, body, { key })).replayed).toBe("true");
   });
 
+  it("a failure before anything was started frees the key: mended, the same request works", async () => {
+    const thread = (await post(`${EPISODE}/reviews`, { anchor: "torn", body: "Here." })).json.id as string;
+    const file = join(episode, "reviews", `${thread}.json`);
+    const whole = readFileSync(file, "utf-8");
+    writeFileSync(file, "{torn");
+    const [key, url, body] = [newRequestKey(), `${EPISODE}/reviews/${thread}/messages`, { author: "operator", body: "And here." }];
+    expect((await post(url, body, { key })).status).toBe(500);
+    writeFileSync(file, whole);
+    const mended = await post(url, body, { key });
+    expect([mended.status, mended.replayed]).toEqual([201, null]);
+    expect((await post(url, body, { key })).replayed).toBe("true");
+    expect(JSON.parse(readFileSync(file, "utf-8")).messages).toHaveLength(2);
+  });
+
+  it("an answer too large to keep: the key keeps that the work was done and where to read it, and starts nothing", async () => {
+    const [key, body, before] = [newRequestKey(), { anchor: "long", body: "x".repeat(900_000) }, threads().length];
+    const first = await post(`${EPISODE}/reviews`, body, { key });
+    expect(first.status).toBe(201);
+    expect(threads()).toHaveLength(before + 1);
+    const again = await post(`${EPISODE}/reviews`, body, { key });
+    expect([again.status, again.json.error]).toEqual([409, "REQUEST_KEY_ANSWER_NOT_KEPT"]);
+    expect(again.json.details).toMatchObject({ status: 201, read: `${EPISODE}/reviews` });
+    refusal(again.json);
+    expect(threads()).toHaveLength(before + 1);
+    for (const name of keysAt(episode)) expect(statSync(join(episode, ".requests", name)).size).toBeLessThan(300 * 1024);
+  });
+
+  it("a level's kept answers have a bound together: the oldest lose their body, never their key", { timeout: 60_000 }, async () => {
+    const unit = join(library, "kitchen/series/heavy/episodes/ep");
+    mkdirSync(unit, { recursive: true });
+    const url = "/api/channels/kitchen/series/heavy/episodes/ep/reviews";
+    const body = (i: number) => ({ anchor: `n${i}`, body: "x".repeat(200_000) });
+    const keys = Array.from({ length: 100 }, () => newRequestKey());
+    const made = [];
+    for (const [i, key] of keys.entries()) made.push(await post(url, body(i), { key }));
+    const total = () => keysAt(unit).reduce((sum, name) => sum + statSync(join(unit, ".requests", name)).size, 0);
+    await vi.waitFor(() => expect(total()).toBeLessThanOrEqual(16 * 1024 * 1024));
+    expect(keysAt(unit).filter((name) => name.endsWith(".json") && !name.startsWith("."))).toHaveLength(100);
+    expect(await post(url, body(0), { key: keys[0]! })).toMatchObject({ status: 409, json: { error: "REQUEST_KEY_ANSWER_NOT_KEPT", details: { status: 201 } } });
+    expect(await post(url, body(99), { key: keys[99]! })).toMatchObject({ status: 201, text: made[99]!.text, replayed: "true" });
+    expect(readdirSync(join(unit, "reviews"))).toHaveLength(100);
+  });
+
   it("a tool that only reads is run once too, and has one line in the journal", async () => {
     const [key, before] = [newRequestKey(), journal("tool-run")];
     const [first, second] = [await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key }), await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key })];
@@ -377,6 +423,47 @@ describe("where the keys are kept", () => {
     expect(await listed.text()).not.toContain(".requests");
     const written = await post(`${EPISODE}/files`, { path: `.requests/${"0".repeat(64)}.json`, content: "{}" });
     expect([written.status, written.json.error, written.json.details.record]).toEqual([403, "ENGINE_RECORD", "requests"]);
+  });
+
+  it("no route that reads reaches them, with either credential, by their place or through a link", async () => {
+    const key = newRequestKey();
+    await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key });
+    const name = keysAt(episode).find((each) => each.endsWith(".json"))!;
+    symlinkSync(join(episode, ".requests"), join(episode, "notes-link"));
+    symlinkSync(join(episode, ".requests", name), join(episode, "note.json"));
+    try {
+      const places = [`.requests/${name}`, ".requests", `./assets/../.requests/${name}`, `.Requests/${name}`, "notes-link", `notes-link/${name}`, "note.json"];
+      const levels = [[EPISODE, ""], ["/api/channels/kitchen/series/basics", "episodes/ep-one/"], ["/api/channels/kitchen", "series/basics/episodes/ep-one/"]] as const;
+      // Every route served that takes a path, whether in its address or its query, so that one added is asked too.
+      const wild = one.gateway.routes.filter(({ method, url }) => method === "GET" && url.endsWith("/*"));
+      const asked: string[] = [];
+      for (const place of places) {
+        const encoded = place.split("/").map(encodeURIComponent).join("/");
+        for (const [level, below] of levels) {
+          const depth = level.split("/").length;
+          for (const { url } of wild.filter(({ url }) => url.startsWith("/api/") && url.split("/").length === depth + 2)) asked.push(`${level}/${url.split("/").at(-2)}/${below}${encoded}`);
+          asked.push(`${level}/files?path=${encodeURIComponent(below + place)}`, `${level}/files?recursive=true&showIgnored=true&path=${encodeURIComponent(below + place)}`);
+          asked.push(`${level}/revisions?path=${encodeURIComponent(below + place)}`, `${level}/music?within=${encodeURIComponent(below + place)}`);
+        }
+        asked.push(`/library/kitchen/series/basics/episodes/ep-one/${encoded}`);
+      }
+      expect(asked.length).toBeGreaterThan(100);
+      for (const url of asked) for (const credential of [one.operator, one.token]) {
+        const answer = await fetch(one.base + url, { headers: { authorization: `Bearer ${credential}` } });
+        const text = await answer.text();
+        // On a disk that tells case apart, `.Requests` is another folder, and is not there.
+        expect(answer.status, `${url}: ${text}`).toBeGreaterThanOrEqual(400);
+        expect(text, url).not.toMatch(/takenAt|"answer"/);
+      }
+      const listed = await (await fetch(`${one.base}${EPISODE}/files?recursive=true&showIgnored=true`, { headers: { authorization: `Bearer ${one.operator}` } })).text();
+      expect(listed).not.toContain(name.slice(0, 64) + ".json");
+      for (const [from, to] of [[".requests", "kept"], [`.requests/${name}`, "kept.json"]]) {
+        expect((await post(`${EPISODE}/move`, { from, to })).status).toBe(403);
+      }
+    } finally {
+      rmSync(join(episode, "notes-link"));
+      rmSync(join(episode, "note.json"));
+    }
   });
 
   it("a link there is refused, and nothing is started, written or read through it", async () => {
@@ -427,9 +514,11 @@ describe("where the keys are kept", () => {
       const body = { path: "music/b.strudel", cycles: 1 };
       const first = post(url, body, { key });
       await vi.waitFor(() => expect(music.made).toBe(before + 1));
-      // What a gateway started again after one was killed finds is this same record.
       const refused = await post(url, body, { key, to: two });
-      expect([refused.status, refused.json.error, typeof refused.json.details.takenAt]).toEqual([409, "REQUEST_KEY_UNANSWERED", "string"]);
+      // Its owner is alive: told to wait, never to send a new key.
+      expect([refused.status, refused.json.error, refused.json.retryable, typeof refused.json.details.takenAt]).toEqual([409, "REQUEST_KEY_AT_WORK", true, "string"]);
+      expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(refused.json.message).not.toMatch(/new key/);
       refusal(refused.json);
       letGo();
       const answer = await first;
@@ -465,6 +554,8 @@ describe("where the keys are kept", () => {
     const cut = Promise.allSettled(send(first.to));
     // Each has noted what it started.
     await vi.waitFor(() => expect(keysAt(unit).filter((name) => name.endsWith(".json") && !name.startsWith(".")).map((name) => JSON.parse(readFileSync(join(unit, ".requests", name), "utf-8")).started.length)).toEqual([1, 1]), { timeout: 20_000 });
+    // Each was noted before its work began, so no moment is left in which it began unnoted.
+    await vi.waitFor(() => expect(readFileSync(join(at, "began.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line)).map(({ who, noted }) => noted.includes(who === "tool" ? "run" : "message"))).toEqual([true, true]), { timeout: 20_000 });
     await kill(first.child);
     expect((await cut).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
 
@@ -474,6 +565,10 @@ describe("where the keys are kept", () => {
       for (const { status, json } of [said, ran]) {
         expect([status, json.error]).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
         refusal(json);
+        // It may have paid: no word of a new key without saying so.
+        expect(json.details.work).toBe("not-known");
+        expect(json.message).toMatch(/new key.*(twice|again)/);
+        expect(json.message).toMatch(/pay/);
       }
       const entries = readFileSync(join(unit, "journal", "agent-session.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line));
       expect(entries.map(({ kind }) => kind)).toEqual(["person"]);
@@ -492,8 +587,8 @@ describe("where the keys are kept", () => {
       const [key, before] = [newRequestKey(), new Set(keysAt(episode))];
       const first = await post(url, body, { key });
       const file = join(episode, ".requests", keysAt(episode).find((name) => !before.has(name))!);
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null }));
-      return { first, ask: async () => (await post(url, body, { key })).json.details.started };
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null, by: { host: hostname(), pid: process.pid, id: "gone" } }));
+      return { first, file, ask: async () => (await post(url, body, { key })).json.details.started };
     };
     const attempts = journal("stage-leased");
     const stage = await unanswered(`${EPISODE}/stages/illustrations/execute`, { rerun: true });
@@ -507,6 +602,40 @@ describe("where the keys are kept", () => {
     const refused = await unanswered(`${EPISODE}/agent/messages`, { text: "Refused." });
     expect(await refused.ask()).toEqual([{ what: "message", id: refused.first.json.entry.id, state: "failed" }]);
     expect(journal("stage-leased")).toBe(attempts + 1);
+  });
+
+  it("where the work is known never to have begun, it is said, and a new key is safe", async () => {
+    const [key, before] = [newRequestKey(), new Set(keysAt(episode))];
+    const body = { text: "Never written." };
+    await post(`${EPISODE}/agent/messages`, body, { key });
+    const file = join(episode, ".requests", keysAt(episode).find((name) => !before.has(name))!);
+    const kept = { ...JSON.parse(readFileSync(file, "utf-8")), answer: null, by: { host: hostname(), pid: process.pid, id: "gone" } };
+    for (const [state, started] of [
+      [{ begins: false, started: [] }, []],
+      [{ begins: true, started: [{ what: "message", id: "01KCAW2Q0000000000000000G1" }] }, [{ what: "message", id: "01KCAW2Q0000000000000000G1", state: "not-started" }]],
+    ]) {
+      writeFileSync(file, JSON.stringify({ ...kept, ...state }));
+      const { status, json } = await post(`${EPISODE}/agent/messages`, body, { key });
+      expect([status, json.error, json.details.work, json.details.started]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-begun", started]);
+      expect(json.message).not.toMatch(/twice/);
+      refusal(json);
+    }
+  });
+
+  it("an answer that could not be written: the gateway that is still there does not say it is at work", async () => {
+    const unit = join(library, "kitchen/series/unwritten/episodes/ep");
+    mkdirSync(unit, { recursive: true });
+    const url = "/api/channels/kitchen/series/unwritten/episodes/ep/music/render";
+    const [key, before, letGo] = [newRequestKey(), music.made, held()];
+    const first = post(url, { path: "a", cycles: 1 }, { key });
+    await vi.waitFor(() => expect(music.made).toBe(before + 1));
+    renameSync(join(unit, ".requests"), join(unit, "aside"));
+    letGo();
+    expect((await first).status).toBe(200);
+    renameSync(join(unit, "aside"), join(unit, ".requests"));
+    const again = await post(url, { path: "a", cycles: 1 }, { key });
+    expect([again.status, again.json.error, again.json.details.work]).toEqual([409, "REQUEST_KEY_UNANSWERED", "not-known"]);
+    expect(music.made).toBe(before + 1);
   });
 
   it("the oldest keys go: those past thirty days, but for the level's latest thousand", async () => {

@@ -38,6 +38,7 @@ import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
 import { withoutLibraryPlace, refuse, refuseCarried } from "../errors/index.js";
+import { workStarts } from "../requests/keys.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -564,6 +565,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     const body = (request.body ?? {}) as { quality?: unknown; from?: number; to?: number; cascade?: boolean; force?: boolean };
     const quality = qualityOf(body.quality);
     if (!quality) return refuseQuality(reply);
+    await workStarts(request);
+    // Asked and started with nothing awaited between, so that two requests cannot both pass.
     const current = running.get(ref.channel);
     if (current) {
       return refuse(reply, 409, "render-in-progress", `${current.key} is being rendered (${current.quality}): wait for it, or stop it`, { rendering: current.key });

@@ -17,7 +17,7 @@ import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { annotateFootage, ingestFootage, projectOfLog, readFootage, type FootageOwner } from "@studio/film";
 import { refuse } from "../errors/index.js";
-import { workStarted } from "../requests/keys.js";
+import { workStarted, workStarts } from "../requests/keys.js";
 import { sendError } from "./films.js";
 
 /** Where a log's routes are: whose it is, how its files are addressed, and what the bodies are held to. */
@@ -84,6 +84,7 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
         const owner = ownerOf(paramsOf(request));
         // One for all the files, after what the body says: the project's reference pictures are read once (ADR-0095).
         const options = { ...rest, references: referenceLook(root, projectOfLog(owner)) } as Parameters<typeof ingestFootage>[3];
+        await workStarts(request);
         for (const file of files as string[]) {
           const brought = await ingestFootage(root, owner, file, options);
           results.push(brought);
