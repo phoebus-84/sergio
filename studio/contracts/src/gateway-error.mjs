@@ -10,8 +10,8 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import schema from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 
-/** Every definition a document can be held to: the error, and its code. */
-export const GATEWAY_ERROR_DEFINITIONS = Object.freeze(["GatewayError", "GatewayErrorCode"]);
+/** Every definition a document can be held to: the error, its code, and what a request's key is and how it is refused (ADR-0103). */
+export const GATEWAY_ERROR_DEFINITIONS = Object.freeze(["GatewayError", "GatewayErrorCode", "RequestKey", "RequestKeyErrorCode", "RequestKeyRefusal", "RequestStarted"]);
 
 /** What a code of the gateway's errors looks like: SCREAMING_SNAKE_CASE, or kebab-case. */
 export const GATEWAY_ERROR_CODE = new RegExp(schema.$defs.GatewayErrorCode.pattern);

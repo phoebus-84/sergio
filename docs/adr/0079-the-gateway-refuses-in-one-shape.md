@@ -7,7 +7,9 @@ Builds on
 [ADR-0028](0028-contracts-scope-six-schema-families-with-typescript-bindings)
 (its error envelope stays, for what is not an HTTP answer) and
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas)
-(an answer a client reads is a schema). Supersedes nothing.
+(an answer a client reads is a schema). Supersedes nothing. Amended by
+[ADR-0103](0103-a-request-that-starts-paid-work-is-made-once): a refusal given
+again to a request with a key says the first request's correlation id.
 
 ## Context
 

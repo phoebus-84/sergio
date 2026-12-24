@@ -16,24 +16,21 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import {
-  channelPath,
-  seriesPath,
-  episodePath,
-} from "@studio/contracts/src/layout.mjs";
+import { channelPath, seriesPath, episodePath, SELF, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
 import { placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
-import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
+import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
+import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
-import { STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
@@ -236,6 +233,39 @@ export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply 
   return reply.status(error.statusCode).send(error.toJSON());
 }
 
+/**
+ * Hold every path of a level that a request names, in its address, its query
+ * or its body, out of the folders only the engine reads (ADR-0103): by where
+ * the path is, and by where it leads. One hook for every route, so that one
+ * added is held without asking. After the hooks that say who asks and hold the
+ * unit's names.
+ */
+export function registerUnreadGuard(app: FastifyInstance, root: string): void {
+  app.addHook("preHandler", async (request, reply) => {
+    const params = (request.params ?? {}) as Record<string, string | undefined>;
+    const { channel, series, episode, film, scene, shot } = params;
+    if (!channel && !film) return; // the library's mount serves no dot folder at all
+    const said = [request.query, request.body].filter((from): from is Record<string, unknown> => from !== null && typeof from === "object");
+    const inLevel = [params["*"], ...said.flatMap(({ path: at, from, to, within }) => [at, from, to, within])];
+    // Footage is named by its place on the machine.
+    const onMachine = said.flatMap(({ files }) => (Array.isArray(files) ? files : []));
+    let level: string;
+    try {
+      level = workspacePath(root, film ? { channel: film, series: scene ?? SELF, episode: shot ?? SELF } : { channel, series, episode });
+    } catch {
+      return; // a unit the layout cannot place is its route's to refuse
+    }
+    const isPath = (name: unknown): name is string => typeof name === "string" && name !== "" && !name.includes("\0");
+    const places = [...inLevel.filter(isPath).map((name) => ({ name, at: path.resolve(level, name.replace(/^\/+/, "")) })), ...onMachine.filter(isPath).map((name) => ({ name, at: path.resolve(name) }))];
+    if (places.length === 0) return;
+    const library = await realPathOf(path.resolve(root));
+    for (const { name, at } of places) {
+      if (!isEngineOnly(path.resolve(root), at) && !isEngineOnly(library, await realPathOf(at))) continue;
+      return refuse(reply, 403, ErrorCode.ENGINE_RECORD, `${withoutLibraryPlace(name, root)} is ${RECORD_NAMES.requests}, which only the engine reads and writes. Nothing was read or changed`, { path: withoutLibraryPlace(name, root), record: "requests" });
+    }
+  });
+}
+
 const RECORD_NAMES: Record<RecordHit["record"], string> = {
   journal: "a unit's journal",
   "agent-session": "a unit's record of its session with the agent",
@@ -248,6 +278,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
   pairings: "among the library's proven pairings, which a person's approval alone makes",
+  requests: "in the folder of the keys of the requests that started work here",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */
@@ -316,7 +347,7 @@ function presentationOf(contentType: string | null): FileEntry["presentation"] {
 }
 
 /** Names that are never content and are hidden from listings. */
-const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions", STAGING_DIR]);
+const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions", STAGING_DIR, REQUESTS_DIR]);
 
 
 export interface Listing {

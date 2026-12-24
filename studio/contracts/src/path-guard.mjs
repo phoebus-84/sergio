@@ -9,9 +9,16 @@
 
 import * as path from "node:path";
 import { readlink, realpath } from "./disk.mjs";
+import { isUnread } from "./engine-records.mjs";
 
 /** The code of a path whose text stays inside but whose real place does not. */
 export const PATH_LINK_ESCAPE = "PATH_LINK_ESCAPE";
+
+/** The code of a path into a folder that only the engine reads (engine-records.mjs, ADR-0103). */
+export const PATH_ENGINE_ONLY = "PATH_ENGINE_ONLY";
+
+/** Whether `real` is in such a folder, by its names below `realRoot`. */
+export const isEngineOnly = (realRoot, real) => isUnread(path.relative(realRoot, real).split(path.sep));
 
 // ── The real place of a path (#280) ─────────────────────────────────────────
 
@@ -104,6 +111,11 @@ export async function guardPath(libraryRoot, targetPath, within = "library root"
       reason: `Path "${targetPath}" escapes ${within} through a symbolic link`,
       code: PATH_LINK_ESCAPE,
     };
+  }
+
+  // By the text too: a link of that name leads elsewhere, and is still the engine's.
+  if (isEngineOnly(place.realRoot, place.real) || isEngineOnly(normalizedRoot, resolved)) {
+    return { allowed: false, reason: `Path "${targetPath}" is in a folder only the engine reads`, code: PATH_ENGINE_ONLY };
   }
 
   return { allowed: true, resolved: path.join(normalizedRoot, path.relative(place.realRoot, place.real)) };

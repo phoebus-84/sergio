@@ -181,7 +181,7 @@ export interface AgentStopAnswer {
   stopped: boolean;
 }
 
-export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED";
+export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED" | "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
 
 export type AgentSessionError = GatewayError & {
   error?: AgentSessionErrorCode;
