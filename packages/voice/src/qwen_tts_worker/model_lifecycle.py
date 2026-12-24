@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from qwen_tts_worker.model_state import set_model_status
+from qwen_tts_worker.models.catalog import CheckpointSource, source_of
 from qwen_tts_worker.models.health import ModelStatus
 
 
@@ -29,6 +30,7 @@ class LoadedModel:
     instance: Any
     path: Path
     identity_sha256: str
+    source: CheckpointSource
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,7 @@ class ModelLifecycleManager:
         self._model: Any = None
         self._path: Path | None = None
         self._identity: str | None = None
-        self._identity_cache: dict[tuple[Any, ...], str] = {}
+        self._identity_cache: dict[tuple[Any, ...], tuple[str, dict[str, str]]] = {}
         self._active = 0
         self._load_attempts = 0
         self._loads = 0
@@ -129,7 +131,8 @@ class ModelLifecycleManager:
         self._last_used: float | None = None
         self._last_error: str | None = None
 
-    def _model_identity(self, path: Path) -> str:
+    def _model_identity(self, path: Path) -> tuple[str, CheckpointSource]:
+        """What the files are, all together, and which checkpoint they are: both by their hashes."""
         config = path / "config.json"
         weights = path / "model.safetensors"
         files = [config, weights]
@@ -141,23 +144,25 @@ class ModelLifecycleManager:
                                     for file in files))
         cached = self._identity_cache.get(key)
         if cached:
-            return cached
+            return cached[0], source_of(path, cached[1])
         digest = hashlib.sha256()
         digest.update(b"qwen-model-identity-v2\0")
         digest.update(context.encode())
+        hashes: dict[str, str] = {}
         for file in files:
+            hashes[file.relative_to(path).as_posix()] = hashed = _hash_file(file)
             digest.update(b"\0" + str(file.relative_to(path)).encode() + b"\0")
-            digest.update(_hash_file(file).encode())
+            digest.update(hashed.encode())
         identity = digest.hexdigest()
-        self._identity_cache = {key: identity}
-        return identity
+        self._identity_cache = {key: (identity, hashes)}
+        return identity, source_of(path, hashes)
 
     @contextmanager
     def acquire(self, model_path: str | Path) -> Iterator[LoadedModel]:
         """Load once and lease a reference that blocks unload until release."""
 
         path = Path(model_path).expanduser().resolve()
-        identity = self._model_identity(path)
+        identity, source = self._model_identity(path)
         while True:
             old_model: Any = None
             with self._condition:
@@ -170,7 +175,7 @@ class ModelLifecycleManager:
                     and self._identity == identity
                 ):
                     self._active += 1
-                    lease = LoadedModel(self._model, path, identity)
+                    lease = LoadedModel(self._model, path, identity, source)
                     break
                 if self._state == LifecycleState.READY:
                     if self._active:
@@ -225,7 +230,7 @@ class ModelLifecycleManager:
                 self._last_error = None
                 self._status_setter(ModelStatus.READY)
                 self._condition.notify_all()
-                lease = LoadedModel(instance, path, identity)
+                lease = LoadedModel(instance, path, identity, source)
 
         try:
             yield lease

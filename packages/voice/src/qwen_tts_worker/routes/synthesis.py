@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from qwen_tts_worker.model_lifecycle import model_lifecycle
 from qwen_tts_worker.backends import serialized_generation
+from qwen_tts_worker.models.catalog import CheckpointSource
 
 
 router = APIRouter()
@@ -126,6 +127,8 @@ class SynthesisResult(BaseModel):
     actual_speaker: str | None = None
     model_path: str | None = None
     model_identity_sha256: str | None = None
+    #: Which checkpoint was loaded, by its files: None when none was (fake mode), or the job failed before.
+    model_source: CheckpointSource | None = None
     wav_path: str | None = None
     wav_size_bytes: int | None = None
     created_at: str
@@ -521,6 +524,7 @@ async def synthesize(request: SynthesizeRequest) -> SynthesizeResponse:
                         time.monotonic() - generation_started
                     )
                 model_identity = loaded.identity_sha256
+                result.model_source = loaded.source
                 from qwen_tts_worker.backends import loaded_runtime
                 result.runtime = loaded_runtime(loaded.instance)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Mapping
 
 
 ModelSizeName = Literal["0.6B", "1.7B"]
@@ -38,6 +38,20 @@ class ModelSpec:
         return root / self.directory_name
 
 
+@dataclass(frozen=True)
+class CheckpointSource:
+    """Which checkpoint files are, for a record of what they made.
+
+    ``verified``: they are, by their hashes, the ones a catalogue pins, and the
+    repository and revision are that entry's. Otherwise those are only what the
+    folder's download record says, or None when it has none: nobody checked them.
+    """
+
+    repository: str | None
+    revision: str | None
+    verified: bool
+
+
 def _specs_of(file: str, backend: Literal["mlx", "torch"]) -> tuple[ModelSpec, ...]:
     """A backend's checkpoints, from the file beside this one: data, so that a reader that is not Python has them too."""
     return tuple(
@@ -48,6 +62,20 @@ def _specs_of(file: str, backend: Literal["mlx", "torch"]) -> tuple[ModelSpec, .
 
 MODEL_SPECS: tuple[ModelSpec, ...] = _specs_of("mlx-catalog.json", "mlx")
 TORCH_MODEL_SPECS: tuple[ModelSpec, ...] = _specs_of("torch-catalog.json", "torch")
+
+
+def source_of(directory: Path, sha256: Mapping[str, str]) -> CheckpointSource:
+    """The checkpoint in a folder, by the hashes of its files, whatever the folder is called."""
+    for spec in (*MODEL_SPECS, *TORCH_MODEL_SPECS):
+        if spec.verified_files and all(sha256.get(file.path) == file.sha256 for file in spec.verified_files):
+            return CheckpointSource(spec.repository, spec.revision, True)
+    try:
+        record = json.loads((directory / ".download.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    said = record if isinstance(record, dict) else {}
+    repository, revision = (value if isinstance(value := said.get(name), str) else None for name in ("repository", "revision"))
+    return CheckpointSource(repository, revision, False)
 
 
 def model_profiles() -> dict:
