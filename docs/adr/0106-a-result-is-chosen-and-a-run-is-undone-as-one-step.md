@@ -32,10 +32,20 @@ place is told by the file's bytes, as before.
 - **A step is written down before its first rename** (`journal/steps/`, an engine's record): each file, what it
   held, what it is to hold and where those bytes are. The record goes once the journal has said the step. No file system
   renames several files at once, so a process killed between two leaves some made: the record then says so. The listing
-  and the journal answer such a step in `unfinished`, each file `done`, `owed` or `changed`, with the
-  request that finishes it (`finish`) and what to tell a person (`message`); so do a film's journal and a series',
+  and the journal answer such a step in `unfinished`, each file `done`, `owed`, `lost` (what it was to hold is no longer
+  kept) or `changed`, with the request that finishes it (`finish`), or that drops it when it can be finished no more (`drop`), and what to tell a person (`message`); so do a film's journal and a series',
   for each of their units. A client guesses nothing. It is finished under its own id, as whoever asked for it, and
   can then be undone. Until then no other step is made over its files: it is refused, `STEP_UNFINISHED`, naming it.
+- **The steps of a unit are made one at a time**, under one lock, so that whoever makes one knows that what is written down
+  there was left. A file a step only counts on is checked under the locks as those it changes are: one that moved refuses the whole step.
+- **A record is held to its schema, and its paths to the unit, before anything of it is told or done.** One that does not
+  hold is `unreadable`: told by its name alone, it stops nothing, and is dropped by a request.
+- **What is written down is bounded**: a unit keeps fifty steps left undone; past it, those that can be finished no more
+  go, the oldest first. What is no record, and no record's content, is removed as the next step is made.
+- **Freeing space keeps what a step left undone names**, and its plan says so (`step`).
+- **`journal/` may be a link that stays in the unit**, as for the journal's own lines (ADR-0097). Where it leads out no step is made:
+  a choice and an undo are refused, `FORBIDDEN`, and no result is `choosable`.
+- **The same choice asked twice at once is one step**: the second caller is answered that it is in place.
 - **What makes way for a result**: another format of the asset's name, so that no twin is left,
   and a record that is not this result's. Both are kept. The prompt's file stays: it holds the words being
   worked on, and the listing says each result's own.
@@ -56,11 +66,13 @@ place is told by the file's bytes, as before.
   compiler read the file: a run that left none would complete and give them nothing, or leave the picture
   of another prompt there without a word. The others are kept versions of the file that were never in
   it, and the journal says them (`kept`). A result has a number, by the order they were made.
-- **A take follows its line of narration.** A take is known to be of a line by its sound, which is that
-  file's. When the line is spoken again, or another of its results is chosen, the takes that were the
+- **A take follows its line of narration.** A take says the file it was registered from (`registeredFrom`), and is of that line.
+  One that does not say it, from before this, is known by its sound, and only when no other line's file has the same.
+  When the line is spoken again, or another of its results is chosen, the takes that were the
   file in place become the new one in the same step: their sound, their text and their voice. Their place in the unit stays,
-  and their timing goes, for it measured another sound. `pva_register_take` writes through the
-  history now, and a person may run it.
+  and their timing goes, for it measured another sound. A take that may be the line and is not shown to be (two lines had its sound, or its own is not the one that was
+  in place) stays as it is, and the answer says which and why. `pva_register_take` writes through the
+  history now, all or none, over the document as it is when it is written: takes registered at once are all kept. A person may run it.
 - **A kept version is played as a file in place is**: `/library/<unit>/.revisions/<path>/<id>`, signed the same,
   with ranges. The listing gives each result's `address`. `GET {level}/revisions?path=&id=` takes ranges too.
 - **A person chooses and undoes by the gateway**, with the operator's key; the agent chooses by
@@ -79,20 +91,20 @@ place is told by the file's bytes, as before.
 
 ## Consequences
 
-- A step left undone, one of whose files something else changed since, can be finished no more: `finish` is null, and
-  `message` says how each file stands, that nothing is put back by itself, and that the step is dropped by the next result chosen, or
-  step undone, over one of its files. The journal then says first what it had made.
+- A step left undone, one of whose files something else changed since, or whose bytes are gone or damaged, can be finished no more:
+  `finish` is null, and `message` says how each file stands, that nothing is put back by itself, and that the step is dropped when a
+  person says so (`drop`), or by the next result chosen, or step undone, over one of its files. Dropping changes no file. The journal then says first what it had made.
 - Until a step left undone is finished, a picture can be in place beside the record of another. It is said, and not prevented: a
   tool, or a person's hand, writes those files as before.
 - One stopped less than a lock's lease ago (30 s) on another machine, or whose process id was given again, is taken for one at work until then.
 - A kept result is dropped by a person who frees space as any kept version is, and can then not be chosen: `choosable` is false.
 - **The undo of a run of narration is refused once its take was aligned**: the alignment wrote the same
-  document since. The refusal names the take, says that it was aligned, and what to do instead: the result before is chosen,
-  and the take follows it.
+  document since. The refusal names the takes that changed since, says when they were aligned, and what to do instead: the result before is chosen,
+  and its takes follow it.
 - **A person's run whose gateway was killed reads `running` for up to 30 s**, the lease of the name it held, and `unknown` after: before,
   it was `unknown` as soon as a gateway was back. In that time its asset can be generated again, since the runs a new one is held
   to are the gateway's own, and those are gone; choosing a result of it is refused, `TOOL_RUNNING`, retryable.
-- A take whose sound came from the file before this, and was replaced since, follows nothing: no file has its sound. It is registered again.
+- A take whose sound is not that of its line's file any more, cut since or left behind by a file written by hand, follows nothing: it is registered again.
 - When the voice was given other words than the written ones (`spokenText`), new words are what it was
   given: the written text is a person's to change.
 - Whoever holds a credential can sign the address of a kept version. It is what `GET {level}/revisions` answered to the same credential.

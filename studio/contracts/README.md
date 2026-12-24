@@ -292,9 +292,10 @@ prompt's version and its own end, what of its parameters is in a file (`left`), 
 be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malformed.
 
 **Next** (ADR-0106; its number is given when it lands) has a result chosen and a step undone or finished as one:
-- `generations.schema.json`: `GenerationChoice`, `StepToUndo` and `StepToFinish`, with their answers; a result says its
+- `generations.schema.json`: `GenerationChoice`, `StepToUndo`, `StepToFinish` and `StepToDrop`, with their answers; a result says its
   number, seed, cost, `address` and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
-- the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of their units;
+- the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of their units, each with the request that finishes it or drops it;
+- a take says the file it was `registeredFrom`; freeing space spares what such a step names (`step`);
 - the journal has `result-chosen` and `step-undone`, a file's line may be `kept`, and a run's asset may say `notMade`;
 - a tool says whether it makes `several` results; `EngineRecord` has `steps`.
 

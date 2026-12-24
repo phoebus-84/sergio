@@ -1697,6 +1697,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 | `POST {unit}/generations/choose` | `{ asset, run, result?, expectedRevision }` | `GenerationChosen`: `{ asset, run, result, step, files, takes, takesLeft }` |
 | `POST {unit}/generations/undo` | `{ step }` | `StepUndone`: `{ undone, step, files }` |
 | `POST {unit}/generations/finish` | `{ step }` | `StepFinished`: `{ step, files }` |
+| `POST {unit}/generations/drop` | `{ step }` | `StepDropped`: `{ step, files: [{ path, state }] }` |
 
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
 journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`.
@@ -1705,14 +1706,15 @@ journal under the `step` answered, and a line that says what it was, `result-cho
   said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the
   place of is kept, a file of the same name in another format too. `step` is null when it was in place already.
 - **Of a line of narration**, the takes that were the line in place are this one from then on (`takes`),
-  to be aligned again; `takesLeft` says why when they could not.
+  to be aligned again; `takesLeft` says which could not, or may be it and are not shown to be, and why.
 - **Undoing** takes a run's id, a choice's `step`, or an undo's, which does the first again. Every file
   goes back to what it held before the step, or is taken away when nothing was there.
 - **A step a process was stopped in** is said by `unfinished`, in this listing and in the unit's journal,
   and by a film's and a series' journal as `[{ unit, steps }]`: a step is
-  `{ step, what, by, at, files: [{ path, state }], message, finish }`, each file `done`, `owed`, or `changed` by something else since.
-  `finish` is the request that makes it whole, under its own id; null once a file was changed:
-  `message` then says how each file stands, and that the step is dropped by the next choice or undo over one of them. Until it is finished, another
+  `{ step, what, by, at, files: [{ path, state }], message, finish, drop }`, each file `done`, `owed`, `lost` (owed, and what it was to hold is no longer kept) or `changed` by something else since.
+  `finish` is the request that makes it whole, under its own id; null once a file is `lost` or `changed`:
+  `drop` is then the request that drops it, which changes no file; the next choice or undo over one of its files does too. `message` says all of it to a person.
+  One whose record cannot be read is `what: "unreadable"`: its `step` is the record's name, `by` and `at` are null, `files` is empty, and it is dropped. Until it is finished, another
   step over its files is refused, `409 STEP_UNFINISHED` with `details.step`.
 - **Refused** (`GenerationsRefusal`), and no file changed: `403 OPERATOR_REQUIRED`; `404 RESULT_NOT_FOUND`,
   `STEP_NOT_FOUND`; `409 CONFLICT` when a file is not as it was read, or as the step left it, with
