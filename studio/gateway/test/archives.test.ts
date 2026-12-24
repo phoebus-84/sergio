@@ -220,6 +220,14 @@ describe("a result's preview", () => {
     for (const name of readdirSync(kept())) expect(readFileSync(join(kept(), name)).toString("latin1")).not.toContain("<svg");
   });
 
+  it("that is an SVG and is not drawn says why, by a code and nothing of the picture", async () => {
+    answers = () => new Response('<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/x.png"/></svg>', { headers: { "content-type": "image/svg+xml" } });
+    const res = await get((await media("iconify")).candidates[0].preview);
+    expect([res.statusCode, res.json().error, res.json().details, res.json().retryable]).toEqual([502, "PREVIEW_NOT_A_PICTURE", { reason: "names-a-file" }, undefined]);
+    expect(validateArchives("PreviewRefusal", res.json())).toEqual([]);
+    expect(res.body).not.toMatch(/etc|iconify\.design/);
+  });
+
   it("is given of an archive whose server answers only its client, by that client", async () => {
     const [one] = (await media("aic")).candidates;
     expect(one.previewUrl).toBeUndefined();

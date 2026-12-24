@@ -1563,7 +1563,10 @@ still has **`preview`**, its small picture:
 Refused (`PreviewRefusal`), once the credential is good: `404 PREVIEW_NOT_KNOWN` when no search since the
 gateway started named it, or 20,000 previews were named since: search again; `502 PREVIEW_UNAVAILABLE`, with
 `retryable` unless the site has it no more; `502 PREVIEW_HOST_REFUSED`, `502 PREVIEW_TOO_LARGE` (over 8 MiB)
-and `502 PREVIEW_NOT_A_PICTURE`. The search's result is whole without it. A still's is waited for 5 seconds, any other's 15.
+and `502 PREVIEW_NOT_A_PICTURE`. Of a preview that is an SVG and was not drawn, `details.reason` is why, one of
+`PreviewReason`: `too-slow` and `too-busy` are of the moment, and come as `PREVIEW_UNAVAILABLE`, `retryable`;
+`not-started` and `no-bound` are this installation's fault, `502 PREVIEW_DRAWING_UNAVAILABLE`: no SVG is shown until it
+is mended; the others are the picture's. The search's result is whole without it. A still's is waited for 5 seconds, any other's 15.
 
 A run keeps a mebibyte of `details`: past it they are null, the previews with them, and the run's `cut` says so. 60
 candidates are within it whatever the archives, and several hundred of most: ask fewer archives at once, or a smaller

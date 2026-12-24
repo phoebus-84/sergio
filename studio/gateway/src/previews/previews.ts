@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ARCHIVE_TOOLS, PREVIEW_PREFIX } from "@studio/contracts/src/archives.mjs";
 import type { NamedPreview, PreviewErrorLike, savePreview } from "@studio/agent/mcp/archives.mjs";
-import type { PreviewErrorCode } from "../contracts/types.js";
+import type { PreviewErrorCode, PreviewReason } from "../contracts/types.js";
 
 /** The most the previews kept take on the disk, all together: some thousands of pictures of tens of kB. */
 export const MAX_KEPT_BYTES = 256 * 1024 * 1024;
@@ -46,11 +46,12 @@ const REFUSED: Readonly<Record<PreviewErrorLike["why"], readonly [PreviewErrorCo
   "host-refused": ["PREVIEW_HOST_REFUSED", "names this preview, or sends to it, where its previews are not"],
   "too-large": ["PREVIEW_TOO_LARGE", "answered more than a preview may be"],
   "not-a-picture": ["PREVIEW_NOT_A_PICTURE", "answered what is not a picture that can be shown"],
+  "not-started": ["PREVIEW_DRAWING_UNAVAILABLE", "gave a preview that is drawn here, and what draws did not start"],
 };
 
 /** Why a preview is not given: said to the client as it is. */
 export class PreviewRefused extends Error {
-  constructor(readonly status: 404 | 502, readonly code: PreviewErrorCode, message: string, readonly retryable = false) {
+  constructor(readonly status: 404 | 502, readonly code: PreviewErrorCode, message: string, readonly retryable = false, readonly reason?: PreviewReason) {
     super(message);
     this.name = "PreviewRefused";
   }
@@ -89,6 +90,7 @@ export class Previews {
   /** What the folder takes, as last looked at and what was written since; null before it was. */
   private taken: number | null = null;
   private sweptAt = 0;
+  private saidNotStarted = false;
   private sweeping: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: PreviewsOptions) {
@@ -153,10 +155,12 @@ export class Previews {
       return { bytes, mime };
     } catch (error) {
       await rm(making, { force: true }).catch(() => undefined);
-      const { why, retryable = true, message } = error as Partial<PreviewErrorLike>;
-      this.options.warn(`a preview of ${preview.provider} was not given: ${message ?? String(error)}`);
-      const [code, words] = REFUSED[why ?? "unavailable"];
-      throw new PreviewRefused(502, code, `${preview.provider} ${words}.`, retryable);
+      const { why = "unavailable", retryable = true, reason, message } = error as Partial<PreviewErrorLike>;
+      // What is wrong with this installation is said once, and not for each picture.
+      if (why !== "not-started" || !this.saidNotStarted) this.options.warn(`a preview of ${preview.provider} was not given: ${message ?? String(error)}`);
+      if (why === "not-started") this.saidNotStarted = true;
+      const [code, words] = REFUSED[why];
+      throw new PreviewRefused(502, code, reason ? `${preview.provider}'s preview is an SVG that was not drawn: ${reason}.` : `${preview.provider} ${words}.`, retryable, reason);
     }
   }
 

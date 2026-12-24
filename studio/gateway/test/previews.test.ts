@@ -104,6 +104,29 @@ describe("the previews kept", () => {
   });
 });
 
+describe("a preview that is an SVG and was not drawn", () => {
+  const refusing = (why: string, reason: string, retryable: boolean, said: string[] = []) =>
+    previews({ warn: (message) => { said.push(message); }, fetch: async () => { throw Object.assign(new Error("why, at length"), { why, reason, retryable }); } });
+
+  it("tells later from never, and our own fault from the picture's, with the reason as a code", async () => {
+    for (const [why, reason, retryable, code] of [["unavailable", "too-slow", true, "PREVIEW_UNAVAILABLE"], ["unavailable", "too-busy", true, "PREVIEW_UNAVAILABLE"], ["not-started", "not-started", false, "PREVIEW_DRAWING_UNAVAILABLE"],
+      ["not-started", "no-bound", false, "PREVIEW_DRAWING_UNAVAILABLE"], ["not-a-picture", "too-deep", false, "PREVIEW_NOT_A_PICTURE"]] as const) {
+      const own = refusing(why, reason, retryable);
+      const [one] = await named(own, "1");
+      await expect(own.read(one!), reason).rejects.toMatchObject({ status: 502, code, reason, retryable });
+    }
+  });
+
+  it("is said to the log once when it is this installation's fault, and each time when it is not", async () => {
+    for (const [why, reason, times] of [["not-started", "not-started", 1], ["not-a-picture", "too-deep", 3]] as const) {
+      const said: string[] = [];
+      const own = refusing(why, reason, false, said);
+      for (const id of await named(own, "1", "2", "3")) await own.read(id).catch(() => undefined);
+      expect(said, reason).toHaveLength(times);
+    }
+  });
+});
+
 describe("what a tool answered", () => {
   it("is as it was but for the previews: another tool's, and what is no list of results, are not touched", async () => {
     const own = previews();

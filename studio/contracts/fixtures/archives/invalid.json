@@ -7,5 +7,6 @@
   {"name":"a still's preview in a unit of the library","definition":"ReferenceSearch","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/stills/0/preview","value":"/library/tide/references/a.jpg"}]},
   {"name":"a search that does not count what it left out","definition":"MediaSearch","base":0,"code":"required","patch":[{"op":"remove","path":"/leftOut"}]},
   {"name":"a count that is less than none","definition":"MediaSearch","base":1,"code":"minimum","patch":[{"op":"replace","path":"/leftOut/licence","value":-1}]},
-  {"name":"a refusal with another family's code","definition":"PreviewRefusal","base":0,"code":"enum","patch":[{"op":"replace","path":"/error","value":"RUN_NOT_FOUND"}]}
+  {"name":"a refusal with another family's code","definition":"PreviewRefusal","base":0,"code":"enum","patch":[{"op":"replace","path":"/error","value":"RUN_NOT_FOUND"}]},
+  {"name":"a reason in words of its own","definition":"PreviewRefusal","base":2,"code":"enum","patch":[{"op":"replace","path":"/details/reason","value":"it names /etc/x.png"}]}
 ]

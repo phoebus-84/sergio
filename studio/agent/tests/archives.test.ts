@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PROVIDERS as MEDIA } from "@av/archive-media";
-import { PROVIDERS as STILLS } from "@av/reference-stills";
+import { ArchiveError, NOT_DRAWN, NotDrawn, PROVIDERS as MEDIA, type NotDrawnWhy } from "@av/archive-media";
+import { PROVIDERS as STILLS, StillsError } from "@av/reference-stills";
 import { fakePicture, filmGrabFetch } from "@av/reference-stills/testing";
 import { ARCHIVE_KEY_NAMES } from "@studio/contracts/src/provider-keys.mjs";
 import { validateArchives } from "@studio/contracts/src/archives.mjs";
-import { listArchives, savePreview } from "../src/archives.js";
+import archivesSchema from "@studio/contracts/schemas/v1alpha1/archives.schema.json" with { type: "json" };
+import { listArchives, previewError, savePreview } from "../src/archives.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerResearchTools } from "../src/research-tools.js";
 
@@ -103,4 +104,18 @@ it("a preview is saved from where its provider says, of media whose key is gone 
     [{ of: "media", provider: "freesound", url: "https://cdn.freesound.org/1.mp3" }, "not-a-picture"], [{ of: "media", provider: "none-such", url: "https://images.pexels.com/1m.jpg" }, "unavailable"],
   ] as const) await expect(savePreview(preview, { file: join(dir, "q") }), preview.url).rejects.toMatchObject({ why });
   expect(asked).toHaveLength(2);
+});
+
+describe("a preview that is an SVG and was not drawn", () => {
+  const LATER: readonly NotDrawnWhy[] = ["too-slow", "too-busy"], OURS: readonly NotDrawnWhy[] = ["not-started", "no-bound"];
+  it.each(NOT_DRAWN)("says %s, and whether that is of the moment, of this installation or of the picture", (reason) => {
+    const cause = new NotDrawn(reason);
+    for (const error of [new ArchiveError("wrong-type", "A Museum: it was not drawn", { cause }), new StillsError("wrong-type", "it was not drawn", { cause })]) {
+      expect(previewError(error)).toMatchObject({ reason, why: LATER.includes(reason) ? "unavailable" : OURS.includes(reason) ? "not-started" : "not-a-picture", retryable: LATER.includes(reason) });
+    }
+  });
+
+  it("has its reasons in the contract, those and no other", () => {
+    expect([...archivesSchema.$defs.PreviewReason.enum].sort()).toEqual([...NOT_DRAWN].sort());
+  });
 });

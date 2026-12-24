@@ -10,7 +10,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ArchiveError, createArchive, type Archive, type DrawnPicture, type PreviewOptions } from "@av/archive-media";
+import { ArchiveError, createArchive, NotDrawn, type Archive, type DrawnPicture, type NotDrawnWhy, type PreviewOptions } from "@av/archive-media";
 import { createStills, StillsError, type QueryField, type Stills } from "@av/reference-stills";
 import type { Archive as ListedArchive, ArchiveList } from "@studio/contracts/bindings/ts/archives.ts";
 import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
@@ -62,12 +62,24 @@ export interface NamedPreview {
   url: string;
 }
 
-/** Why a preview is not given. `retryable`: it may be, asked again. */
+/** Why a preview is not given. `retryable`: it may be, asked again. `reason`: of one that is an SVG and was not drawn, why. */
 export class PreviewError extends Error {
-  constructor(readonly why: "unavailable" | "host-refused" | "too-large" | "not-a-picture", message: string, readonly retryable = false) {
+  constructor(readonly why: "unavailable" | "host-refused" | "too-large" | "not-a-picture" | "not-started", message: string, readonly retryable = false, readonly reason?: NotDrawnWhy) {
     super(message);
     this.name = "PreviewError";
   }
+}
+
+/** A client's failure as whoever shows the picture is told it: what is of the moment, of this installation, or of the picture. */
+export function previewError(error: unknown): PreviewError {
+  const code = error instanceof ArchiveError || error instanceof StillsError ? error.code : undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  const reason = error instanceof Error && error.cause instanceof NotDrawn ? error.cause.why : undefined;
+  if (reason === "too-slow" || reason === "too-busy") return new PreviewError("unavailable", message, true, reason);
+  if (reason === "not-started" || reason === "no-bound") return new PreviewError("not-started", message, false, reason);
+  if (code === "host-refused" || code === "too-large") return new PreviewError(code, message);
+  if (code === "wrong-type" || code === "no-file") return new PreviewError("not-a-picture", message, false, reason);
+  return new PreviewError("unavailable", message, code === "http" || code === undefined);
 }
 
 /** Fetch a preview into a file by its provider's own client: what it is, by its bytes. */
@@ -75,10 +87,6 @@ export async function savePreview({ of, provider, url }: NamedPreview, options: 
   try {
     return await (of === "media" ? await sharedArchive() : sharedStills()).preview(provider, url, options);
   } catch (error) {
-    const code = error instanceof ArchiveError || error instanceof StillsError ? error.code : undefined;
-    const message = error instanceof Error ? error.message : String(error);
-    if (code === "host-refused" || code === "too-large") throw new PreviewError(code, message);
-    if (code === "wrong-type" || code === "no-file") throw new PreviewError("not-a-picture", message);
-    throw new PreviewError("unavailable", message, code === "http" || code === undefined);
+    throw previewError(error);
   }
 }

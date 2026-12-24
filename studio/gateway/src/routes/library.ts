@@ -161,7 +161,7 @@ async function servePreview(previews: Pick<Previews, "read">, name: string, requ
   } catch (error) {
     if (!(error instanceof PreviewRefused)) throw error;
     request.log.info({ refused: { statusCode: error.status, reason: error.code } }, "Request refused");
-    return refuse(reply, error.status, error.code, error.message, undefined, error.retryable ? { retryable: true } : {});
+    return refuse(reply, error.status, error.code, error.message, error.reason ? { reason: error.reason } : undefined, error.retryable ? { retryable: true } : {});
   }
 }
 

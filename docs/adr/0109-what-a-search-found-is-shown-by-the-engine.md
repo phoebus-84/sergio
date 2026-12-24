@@ -86,7 +86,12 @@ of its own. How many results were left out for their licence was in a sentence.
    when its time is over or when it is told to stop; and since the work is on a thread, it ends itself
    when its time is over or when the engine is gone. **On a Node that cannot bound a drawing's memory
    none is drawn**, and the reason says so: 18, 20, 22 and 24 can (`--wasm-max-mem-pages`, tried on each).
-   What cannot be drawn is `PREVIEW_NOT_A_PICTURE`, with the reason in the gateway's log.
+   A place among the two is waited for as long as the drawing itself may take.
+   Why one is not drawn is a code of a fixed list, in the answer's `details.reason`. What is of the moment
+   (`too-slow`, `too-busy`) is `PREVIEW_UNAVAILABLE`, and may be asked again. What is wrong with the
+   installation (`not-started`: a file of what draws is missing, or Node cannot be run; `no-bound`) is
+   `PREVIEW_DRAWING_UNAVAILABLE`, not laid on the picture, and in the log once. The rest is
+   `PREVIEW_NOT_A_PICTURE`.
    `pva_fetch_media` draws an SVG by the same function, says the reason in its answer, and names the
    pictures it left out; it stops with its run.
 8. **Given as a picture and nothing more**: the type of its bytes, `nosniff`, and a policy
@@ -98,7 +103,7 @@ of its own. How many results were left out for their licence was in a sentence.
    that something is written; the oldest go first.
 10. **What cannot be given is a refusal with its reason** (`PreviewRefusal`), and the search's
     result is whole without it: `PREVIEW_NOT_KNOWN` (404), and `PREVIEW_UNAVAILABLE`,
-    `PREVIEW_HOST_REFUSED`, `PREVIEW_TOO_LARGE`, `PREVIEW_NOT_A_PICTURE` (502). After a restart
+    `PREVIEW_HOST_REFUSED`, `PREVIEW_TOO_LARGE`, `PREVIEW_NOT_A_PICTURE`, `PREVIEW_DRAWING_UNAVAILABLE` (502). After a restart
     the previews of the searches made before answer the first, as their runs are forgotten; a
     search that names one again has it, from the cache if it is still there.
 

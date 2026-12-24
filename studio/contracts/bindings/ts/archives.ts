@@ -147,8 +147,14 @@ export interface ReferenceSearch {
   errors: ProviderSaid[];
 }
 
-export type PreviewErrorCode = "PREVIEW_NOT_KNOWN" | "PREVIEW_UNAVAILABLE" | "PREVIEW_HOST_REFUSED" | "PREVIEW_TOO_LARGE" | "PREVIEW_NOT_A_PICTURE";
+export type PreviewErrorCode = "PREVIEW_NOT_KNOWN" | "PREVIEW_UNAVAILABLE" | "PREVIEW_HOST_REFUSED" | "PREVIEW_TOO_LARGE" | "PREVIEW_NOT_A_PICTURE" | "PREVIEW_DRAWING_UNAVAILABLE";
+
+export type PreviewReason = "names-a-file" | "too-many-pixels" | "too-large-a-picture" | "too-deep" | "too-many-attributes" | "too-many-elements" | "entities" | "not-xml" | "too-much-memory" | "too-slow" | "too-busy" | "not-started" | "no-bound" | "not-drawn";
 
 export type PreviewRefusal = GatewayError & {
   error?: PreviewErrorCode;
+  /** `reason`, of one that is an SVG and was not drawn. Absent otherwise. */
+  details?: {
+    reason?: PreviewReason;
+  };
 };

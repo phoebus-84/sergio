@@ -221,6 +221,23 @@
       "message": "The provider did not give this preview.",
       "correlationId": "req-2",
       "retryable": true
+    },
+    {
+      "error": "PREVIEW_UNAVAILABLE",
+      "message": "iconify's preview is an SVG that was not drawn: too-slow.",
+      "correlationId": "req-3",
+      "details": {
+        "reason": "too-slow"
+      },
+      "retryable": true
+    },
+    {
+      "error": "PREVIEW_DRAWING_UNAVAILABLE",
+      "message": "iconify's preview is an SVG that was not drawn: not-started.",
+      "correlationId": "req-4",
+      "details": {
+        "reason": "not-started"
+      }
     }
   ]
 }

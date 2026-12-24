@@ -525,9 +525,30 @@
         "PREVIEW_UNAVAILABLE",
         "PREVIEW_HOST_REFUSED",
         "PREVIEW_TOO_LARGE",
-        "PREVIEW_NOT_A_PICTURE"
+        "PREVIEW_NOT_A_PICTURE",
+        "PREVIEW_DRAWING_UNAVAILABLE"
       ],
-      "description": "404 PREVIEW_NOT_KNOWN: no search of this gateway since it started named it, or 20,000 were named since. 502 PREVIEW_UNAVAILABLE: the provider did not give it, or not in time; `retryable`, unless the site has it no more. 502 PREVIEW_HOST_REFUSED: it is not where the provider says its previews are, or leads elsewhere. 502 PREVIEW_TOO_LARGE. 502 PREVIEW_NOT_A_PICTURE: its bytes are no PNG, JPEG, GIF or WebP, nor an SVG that could be drawn as one."
+      "description": "404 PREVIEW_NOT_KNOWN: no search of this gateway since it started named it, or 20,000 were named since. 502 PREVIEW_UNAVAILABLE: the provider did not give it, or not in time, or it is an SVG that was not drawn in time (`too-slow`, `too-busy`); `retryable`, unless the site has it no more. 502 PREVIEW_HOST_REFUSED: it is not where the provider says its previews are, or leads elsewhere. 502 PREVIEW_TOO_LARGE. 502 PREVIEW_NOT_A_PICTURE: its bytes are no PNG, JPEG, GIF or WebP, nor an SVG that could be drawn as one. 502 PREVIEW_DRAWING_UNAVAILABLE: it is an SVG, and this installation could not start the process that draws one (`not-started`, `no-bound`): no SVG is shown until it is mended."
+    },
+    "PreviewReason": {
+      "type": "string",
+      "enum": [
+        "names-a-file",
+        "too-many-pixels",
+        "too-large-a-picture",
+        "too-deep",
+        "too-many-attributes",
+        "too-many-elements",
+        "entities",
+        "not-xml",
+        "too-much-memory",
+        "too-slow",
+        "too-busy",
+        "not-started",
+        "no-bound",
+        "not-drawn"
+      ],
+      "description": "Why a preview that is an SVG was not drawn. Of the picture: it names a file; the pictures it carries, or the drawing, would have too many pixels; its elements are too deep, too many, or one has too many attributes; its entities are not plain text; it is not XML; it takes too much memory to read; or the renderer could not draw it. Of the moment: `too-slow`, `too-busy`. Of this installation: `not-started`, and `no-bound`, a Node that cannot bound a drawing's memory."
     },
     "PreviewRefusal": {
       "type": "object",
@@ -540,6 +561,15 @@
       "properties": {
         "error": {
           "$ref": "#/$defs/PreviewErrorCode"
+        },
+        "details": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/PreviewReason"
+            }
+          },
+          "description": "`reason`, of one that is an SVG and was not drawn. Absent otherwise."
         }
       }
     }
