@@ -10,9 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import { climbs } from "@studio/contracts/src/path-guard.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { episodePath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { reviewSheet, sheetReviewStatus } from "@studio/runtime";
@@ -38,11 +39,22 @@ function parseEpisode(params: Record<string, string>): EpisodeRef {
 }
 
 const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+/** A file's JSON; null for one that is missing, is not JSON, or is no regular file: a pipe there is not waited on, and holds no other request. */
 const readJson = (file: string): any => {
   try {
-    return JSON.parse(readFileSync(file, "utf-8"));
+    return JSON.parse(readRegularFileSync(file).toString("utf-8"));
   } catch {
     return null;
+  }
+};
+
+/** A file's hash; null for what is no regular file, which is not the one pictured. */
+const hashOf = (file: string): string | null => {
+  try {
+    return sha256(readRegularFileSync(file));
+  } catch (error) {
+    if ((error as { code?: string }).code === "NOT_A_REGULAR_FILE") return null;
+    throw error;
   }
 };
 
@@ -69,7 +81,7 @@ export function layoutSheetOf(dir: string): { sheet: null; timelineChanged: fals
     return { sheet: null, timelineChanged: false, invalid: "sheet.json names files outside the sheet: make the sheet again" };
   }
   const timelineFile = join(dir, TIMELINE);
-  const timelineChanged = !report.rebuilt && existsSync(timelineFile) && sha256(readFileSync(timelineFile)) !== report.timeline?.hash;
+  const timelineChanged = !report.rebuilt && existsSync(timelineFile) && hashOf(timelineFile) !== report.timeline?.hash;
   return {
     sheet: {
       createdAt: report.createdAt ?? null,
