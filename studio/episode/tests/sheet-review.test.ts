@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { renderEpisode } from "../src/episode-render.js";
 import { makeLayoutSheet } from "../src/layout-sheet.js";
 import { recordSheetReading, requireSheetReview, sheetApprovalPolicy, SheetReviewError } from "../src/sheet-review.js";
@@ -209,4 +210,20 @@ describe("renderEpisode needs an approval of the current layout sheet", () => {
     approveSheet(dir(), REF, "someone-else's-key");
     expect(await refused({ operatorKey: KEY })).toBe("review-invalid");
   });
+});
+
+it("a reading that would leave the episode is refused as a review's problem, and nothing is written there", async () => {
+  await makeLayoutSheet(dir(), { episodeRef: REF });
+  writeFileSync(join(dirname(dirname(dir())), "settings.yaml"), "sheet:\n  approval: auto\n");
+  const outside = mkdtempSync(join(tmpdir(), "elsewhere-"));
+  try {
+    rmSync(at(SHEET_REVIEW_PATH), { force: true });
+    symlinkSync(join(outside, "review.json"), at(SHEET_REVIEW_PATH));
+    const refused = (() => { try { recordSheetReading(dir(), { episodeRef: REF }, { problems: [] }); return null; } catch (error) { return error as SheetReviewError; } })();
+    expect(refused).toBeInstanceOf(SheetReviewError);
+    expect(refused!.problems).toEqual([{ code: "review-invalid", path: SHEET_REVIEW_PATH, message: expect.stringMatching(/symbolic link/) }]);
+    expect(existsSync(join(outside, "review.json"))).toBe(false);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

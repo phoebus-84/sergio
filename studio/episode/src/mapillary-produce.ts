@@ -1,6 +1,7 @@
 // Mapillary produces immutable scene assets, under the destination's policy.
 // Parent records include the downloaded image hashes and raw provider evidence;
 // derivation evidence embeds those snapshots so reuse is portable.
+import { fileInput } from "@av/media-input";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { angleDiff, bearing, creatorOf, distance, heading, imageSize, MAPILLARY_LICENCE, MAPILLARY_RESTRICTIONS, runs, type Mapillary, type MapillaryImage } from "@av/archive-media";
@@ -66,7 +67,7 @@ export async function saveMapillaryStill(map: Mapillary, workspace: string, imag
   const image = await map.one(imageId, ",thumb_original_url,thumb_2048_url");
   return publishMedia(workspace, "assets/images", name, ".jpg", options, async (file, scratch) => {
     const { file: src, source } = await downloadSource(map, image, !!image.is_pano, scratch, "source", options.signal);
-    if (options.vertical) await mediaFfmpeg(["-i", src, "-vf", viewFilter(!!image.is_pano, view.yaw, view.pitch, view.fov), "-q:v", "2", file], options.signal);
+    if (options.vertical) await mediaFfmpeg([...fileInput(src), "-vf", viewFilter(!!image.is_pano, view.yaw, view.pitch, view.fov), "-q:v", "2", file], options.signal);
     else writeFileSync(file, readFileSync(src));
     const rendition = options.vertical ? image.is_pano ? "360°→9:16 reprojection" : "centre-crop 9:16" : "best still";
     return finish(file, `assets/images/${name}.jpg`, { ...source.record.item, rendition }, [image], { kind: "mapillary-still", vertical: !!options.vertical, ...view }, [source], options.signal);
@@ -99,7 +100,7 @@ export async function renderMapillaryHyperlapse(map: Mapillary, workspace: strin
       yaws.push(yaw);
       const url = urls.get(list[k]!.id); if (!url) throw new Error(`Mapillary image ${list[k]!.id} names no file`);
       const got = await downloadSource(map, list[k]!, pano, scratch, `source-${k}`, options.signal, url); sources.push(got.source);
-      await mediaFfmpeg(["-i", got.file, "-vf", viewFilter(pano, yaw, view.pitch, view.fov), "-q:v", "2", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
+      await mediaFfmpeg([...fileInput(got.file), "-vf", viewFilter(pano, yaw, view.pitch, view.fov), "-q:v", "2", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
     }
     const motion = { mci: `,minterpolate=fps=${timing.fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1`, blend: `,framerate=fps=${timing.fps}`, none: `,fps=${timing.fps}` }[interp];
     await mediaFfmpeg(["-framerate", String(rate), "-i", join(scratch, "f%04d.jpg"), "-vf", `deflicker=size=7${motion},format=yuv420p`, "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-movflags", "+faststart", "-an", file], options.signal);
@@ -116,7 +117,7 @@ export async function renderMapillaryPan(map: Mapillary, workspace: string, imag
     const got = await downloadSource(map, image, true, scratch, "source", options.signal);
     for (let k = 0; k < timing.frames; k++) {
       const p = k / Math.max(1, timing.frames - 1), eased = p * p * (3 - 2 * p);
-      await mediaFfmpeg(["-i", got.file, "-vf", viewFilter(true, view.yaw + turn * eased, view.pitch, view.fov), "-q:v", "3", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
+      await mediaFfmpeg([...fileInput(got.file), "-vf", viewFilter(true, view.yaw + turn * eased, view.pitch, view.fov), "-q:v", "3", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
     }
     await encodeFrames(scratch, file, timing.fps, options.signal);
     return finish(file, `assets/video/${name}.mp4`, { ...got.source.record.item, title: `Mapillary pan ${image.id}`, rendition: `pan inside 360° image (yaw ${view.yaw}→${view.yaw + turn}°)` }, [image], { kind: "mapillary-pan", ...view, ...timing, turn, easing: "smoothstep" }, [got.source], options.signal);
@@ -130,9 +131,9 @@ export async function renderMapillaryPlanet(map: Mapillary, workspace: string, i
   const folder = timing ? "assets/video" : "assets/images", ext = timing ? ".mp4" : ".jpg";
   return publishMedia(workspace, folder, name, ext, options, async (file, scratch) => {
     const got = await downloadSource(map, image, true, scratch, "source", options.signal);
-    if (!timing) await mediaFfmpeg(["-i", got.file, "-vf", planetFilter(yaw), "-q:v", "2", file], options.signal);
+    if (!timing) await mediaFfmpeg([...fileInput(got.file), "-vf", planetFilter(yaw), "-q:v", "2", file], options.signal);
     else {
-      for (let k = 0; k < timing.frames; k++) await mediaFfmpeg(["-i", got.file, "-vf", planetFilter(yaw + turn * k / timing.frames), "-q:v", "3", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
+      for (let k = 0; k < timing.frames; k++) await mediaFfmpeg([...fileInput(got.file), "-vf", planetFilter(yaw + turn * k / timing.frames), "-q:v", "3", join(scratch, `f${String(k).padStart(4, "0")}.jpg`)], options.signal);
       await encodeFrames(scratch, file, timing.fps, options.signal);
     }
     return finish(file, `${folder}/${name}${ext}`, { ...got.source.record.item, title: `Mapillary tiny planet ${image.id}`, rendition: `tiny planet${timing ? " (spinning)" : ""} from 360° image` }, [image], { kind: "mapillary-planet", spinning: !!timing, yaw, turn, ...(timing ?? {}) }, [got.source], options.signal);

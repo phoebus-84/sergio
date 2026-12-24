@@ -10,7 +10,6 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, basename } from "node:path";
 import { EPISODE_SPEC_PATH, SERIES_TEMPLATE_MANIFEST, seriesTemplatePath } from "@studio/contracts/src/layout.mjs";
-import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import {
   instantiateEpisodeSpec,
   placeholderPaths,
@@ -19,6 +18,7 @@ import {
   validateTemplateBundle,
   type EpisodeSpec,
 } from "@studio/contracts/src/series-templates.mjs";
+import { notWritable } from "./inside.js";
 
 export interface SpecInitProblem {
   code: string;
@@ -100,7 +100,8 @@ export function initEpisodeSpec(
   // Written whole beside its name, then linked into place: a link never
   // replaces an existing file, so a spec that appeared meanwhile survives.
   const text = `${JSON.stringify(spec, null, 2)}\n`;
-  if (leadsOut(dir, target)) return fail("outside", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} is not written: a symbolic link leads out of the episode`);
+  const refused = notWritable(dir, target);
+  if (refused) return fail("outside", EPISODE_SPEC_PATH, refused);
   const temp = `${target}.${process.pid}.tmp`;
   const exists = () => fail("spec-exists", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} already exists: edit it, never replace it`);
   mkdirSync(dir, { recursive: true });
@@ -125,17 +126,6 @@ export function initEpisodeSpec(
     rmSync(temp, { force: true });
   }
   return { ok: true, path: EPISODE_SPEC_PATH, spec, placeholders: placeholderPaths(spec.data, "$.data") };
-}
-
-/** Whether a file of the episode is really elsewhere, by the studio's one guard (ADR-0104). */
-function leadsOut(dir: string, target: string): boolean {
-  try {
-    writePlaceSync(dir, dir, target);
-    return false;
-  } catch (error) {
-    if (error instanceof PathRefused) return true;
-    throw error;
-  }
 }
 
 export type SpecUpgradeResult =
@@ -231,7 +221,8 @@ export function upgradeEpisodeSpec(
   if (problems.length > 0) {
     return { ok: false, problems: problems.map((p: SpecInitProblem) => ({ code: "bad-spec", message: `${p.code}: ${p.message}`, path: `${EPISODE_SPEC_PATH}#${p.path}` })) };
   }
-  if (leadsOut(dir, target)) return fail("outside", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} is not written: a symbolic link leads out of the episode`) as SpecUpgradeResult;
+  const refused = notWritable(dir, target);
+  if (refused) return fail("outside", EPISODE_SPEC_PATH, refused) as SpecUpgradeResult;
   const temp = `${target}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(upgraded, null, 2)}\n`, "utf-8");
   renameSync(temp, target);

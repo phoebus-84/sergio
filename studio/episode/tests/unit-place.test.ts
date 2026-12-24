@@ -71,6 +71,13 @@ describe("a take", () => {
     expect(readdirSync(scratch).sort()).toEqual(["elsewhere", "episode"]);
   });
 
+  it("may have two dots in its id, as a file may in its name", async () => {
+    const { audioPath } = await registerTake(ws, take("a..b"));
+    expect(existsSync(join(ws, audioPath))).toBe(true);
+    expect((await registerTake(ws, take("a..b"))).audioPath).toBe(audioPath);
+    expect(Object.keys((await resolveEdit(ws, recipe("assets/sounds/mix..2.wav"))).inputs)).toHaveLength(1);
+  });
+
   it("makes no folder and no file where a link leads out", async () => {
     linkOut("assets");
     await expect(registerTake(ws, take("one"))).rejects.toThrow(/leads out/);

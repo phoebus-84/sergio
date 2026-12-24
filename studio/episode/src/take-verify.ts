@@ -16,8 +16,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { TAKES_PATH } from "./take-align.js";
+import { notWritable } from "./inside.js";
 
 export const verificationPathFor = (takeId: string) => `artifacts/takes/${takeId}.verification.json`;
 
@@ -402,7 +402,9 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
   };
   // Where the report goes, before anything is heard: the id is the document's, and a folder on the way may be a link.
   const path = verificationPathFor(takeId);
-  const full = writePlaceSync(dir, dir, join(dir, path));
+  const full = join(dir, path);
+  const refused = notWritable(dir, full);
+  if (refused) throw new VerifyError("no-such-take", refused);
   const audioPath = inside(take.audio.path);
   if (!audioPath) throw new VerifyError("no-such-take", `take "${takeId}": its audio ${take.audio.path} is not in this workspace`);
   if (sha256(readFileSync(audioPath)) !== take.audio.hash) throw new VerifyError("audio-changed", `take "${takeId}": ${take.audio.path} is not the audio the take recorded`);

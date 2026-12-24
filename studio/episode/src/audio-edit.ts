@@ -14,6 +14,7 @@
 // edit from the takes' timings, so an edited take needs no new alignment.
 // ---------------------------------------------------------------------------
 
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -154,7 +155,7 @@ function roomTone(take: TakeInfo, concerns: string[]): [number, number] {
  * files, words to seconds, pauses to splices and room tone.
  */
 export async function resolveEdit(dir: string, recipe: EditRecipe): Promise<{ resolved: Recipe; takes: Map<string, TakeInfo>; clipTakes: Map<string, string>; roomOf: Map<string, string>; pieceOf: Map<string, string>; inputs: Record<string, string>; concerns: string[]; reshaped: { take: string; word: string; before: number; after: number; p: number; delta: number }[] }> {
-  if (!recipe?.output?.path || !OUTPUT_DIRS.some((d) => recipe.output.path.startsWith(d)) || recipe.output.path.includes("..")) {
+  if (!recipe?.output?.path || !OUTPUT_DIRS.some((d) => recipe.output.path.startsWith(d)) || climbs(recipe.output.path)) {
     throw new EditError("bad-recipe", `$.output.path: an edit writes into ${OUTPUT_DIRS.join(", ")}`, "$.output.path");
   }
   // Where the file and its records go, links followed: asked before a take is read or anything is rendered (ADR-0104).

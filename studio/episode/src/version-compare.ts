@@ -16,7 +16,6 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSy
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { validateSeriesReference } from "@studio/contracts/src/series-templates.mjs";
-import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import {
   alignInstants,
   changedFrame,
@@ -29,6 +28,7 @@ import {
   type StructureChange,
   type Verdict,
 } from "./version-diff.js";
+import { notWritable } from "./inside.js";
 
 const exec = promisify(execFile);
 
@@ -334,7 +334,8 @@ export async function compareVersions(episodeDir: string, options: CompareOption
   });
 
   const compareDir = join(episodeDir, COMPARE_DIR);
-  writePlaceSync(episodeDir, episodeDir, compareDir);
+  const refused = notWritable(episodeDir, compareDir);
+  if (refused) throw new CompareError("outside", refused);
   mkdirSync(compareDir, { recursive: true });
   const name = `${dirName(older.ref)}--${dirName(newer.ref)}`;
   const suffix = `${process.pid}.${temporaries++}`;

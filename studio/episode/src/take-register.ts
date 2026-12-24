@@ -13,11 +13,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
-import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
+import { notWritable } from "./inside.js";
 
 /** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
 function spokenBy(episodeDir: string, hash: string): { binding?: ModelBinding } {
@@ -84,16 +84,6 @@ const outside = (base: string, full: string) => {
 /** The id of a take, as narration-takes.schema.json has it. */
 const TAKE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** Refuse a file of the episode that a link leads out of it, by the studio's one guard, before anything is made there (ADR-0104). */
-function placeOf(episodeDir: string, file: string): void {
-  try {
-    writePlaceSync(episodeDir, episodeDir, file);
-  } catch (error) {
-    if (!(error instanceof PathRefused)) throw error;
-    throw new RegisterTakeError("bad-audio", `${relative(episodeDir, file)} leads out of this episode`);
-  }
-}
-
 /** Register (or replace) a take in artifacts/narration/takes.json. */
 export async function registerTake(episodeDir: string, options: RegisterTakeOptions): Promise<RegisteredTake> {
   // Its audio is named by it, and is written before the document that holds the id is checked.
@@ -112,7 +102,10 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   const audioPath = takeAudioPathFor(options.take, hash, ext);
   const target = join(episodeDir, audioPath);
   const takesFile = join(episodeDir, TAKES_PATH);
-  for (const file of [target, takesFile]) placeOf(episodeDir, file);
+  for (const file of [target, takesFile]) {
+    const refused = notWritable(episodeDir, file);
+    if (refused) throw new RegisterTakeError("bad-audio", refused);
+  }
   mkdirSync(dirname(target), { recursive: true });
   const temp = `${target}.${process.pid}.${temporaries++}.tmp${ext}`;
   writeFileSync(temp, bytes);
