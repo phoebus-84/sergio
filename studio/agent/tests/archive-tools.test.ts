@@ -108,6 +108,18 @@ describe("archive tools", () => {
     expect(readdirSync(join(EP(), "assets", "images"))).toEqual([]);
   });
 
+  it("says why an SVG was not drawn, and which pictures of one that was are left out", async () => {
+    const drawing = { ...item("svg", "pdm"), fileUrl: "https://files.example/svg.svg" };
+    const fetched = (inside: string, name: string) => tools([drawing], async () => new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${inside}</svg>`, { headers: { "content-type": "image/svg+xml" } }))(
+      "pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "svg", name });
+    const refused = await fetched('<image href="/etc/x.png"/>', "one");
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringMatching(/its SVG was not drawn: a picture in it names a file/)]);
+    const drawn = await fetched('<image href="https://museum.example/1.png"/>', "two");
+    expect(drawn.isError).toBeUndefined();
+    expect(drawn.content[0].text).toMatch(/⚠️ 1 picture in the SVG was left out: on the web, which is not asked/);
+    expect(drawn.details.leftOut).toHaveLength(1);
+  }, 60_000);
+
   it("follows the channel's settings, the series' over them", async () => {
     writeFileSync(join(root, "sample", "settings.yaml"), "archiveMedia:\n  licences: [public-domain, CC0, CC-BY, CC-BY-SA, CC-BY-NC]\n  minImageLongSide: 2400\n");
     mkdirSync(join(root, "sample", "series", "poetry"), { recursive: true });

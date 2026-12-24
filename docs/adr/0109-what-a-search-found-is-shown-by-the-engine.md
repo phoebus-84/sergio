@@ -57,23 +57,38 @@ of its own. How many results were left out for their licence was in a sentence.
    animated GIF of a few MB. That is from what the providers give as known, not a measure.
 7. **Only a PNG, a JPEG, a GIF or a WebP, by its bytes**, whatever the site called it. An SVG is a
    document: it is drawn here, 512 px on its long side, and the PNG is what is kept and given.
-   It is read as XML (`saxes`, ISC) and written again with what may be drawn, so that what is drawn
-   is what was read: no doctype, no comment, and of its links those into itself and the pictures it
-   carries as data, each known by its bytes. A link of an element that loads nothing (`<a>`) is left
-   out, and so is a picture on the web, which is not asked. **A picture that names a file is refused,
-   whether or not the file is there.** Entities may be plain text, a hundred of a thousand characters
-   and a mebibyte of text between them; any other kind is refused.
+   **Nothing of it is read in the engine's own process**, which looks at how it begins and at its size
+   and waits. A process of its own reads it as XML (`saxes`, ISC), writes it again with what may be
+   drawn, so that what is drawn is what was read, and draws that. Left out are the doctype, comments,
+   the link of an element that loads nothing (`<a>`) and a picture on the web, which is not asked, or
+   of a kind its bytes do not tell. **A picture that names a file is refused, whether or not the file is
+   there**: the renderer before drew the rest of one whose file was missing.
+   Its bounds, each refused with its own reason:
+
+   | What | Bound | Why |
+   | --- | --- | --- |
+   | elements one inside another | 256 | drawing programs nest groups some tens deep; what reading one costs grows with its depth |
+   | attributes of an element | 500 | the root of an Inkscape file has some forty |
+   | elements and texts | 1,000,000 | the renderer's own |
+   | pixels of the pictures it carries, all together | 64 million | 256 MiB of them, a quarter of what the renderer may take |
+   | pixels it is drawn on | 64 million | the same |
+   | entities | 100 of 1,000 characters, plain text, adding 1 MiB | a dozen are usual, the names of namespaces |
+   | its size | 1 MiB for a preview, 32 MiB for `pva_fetch_media` | |
+   | time, to read and to draw | 5 seconds for a preview, 60 for `pva_fetch_media` | |
+   | memory | 256 MiB to read, 1 GiB to draw | V8's own bounds, the same on every system |
+
    What draws is `@resvg/resvg-wasm` 2.6 (MPL-2.0): the renderer the repository had, by the same
    authors, as WebAssembly, where it **has no way to a file or to the network**, whatever the reading
-   lets through. It reads no font and runs no script.
-   **It is drawn in a process of its own**, two at once at most, given none of this one's settings
-   and no more than 1 GiB for the renderer (V8's own bound, the same on Linux, macOS and Windows) and
-   256 MiB for what surrounds it. The pictures it carries are of 64 million pixels at most, all
-   together, as the drawing is: 256 MiB of each. It is ended after 5 seconds, or when it is told to
-   stop; and since it draws on a thread, it ends itself when its time is over or when this process is
-   gone. One over 1 MiB is not drawn. What cannot be drawn so is `PREVIEW_NOT_A_PICTURE`. The SVG of
-   `pva_fetch_media`, up to 32 MiB, is drawn by the same function, up to a minute, and stops with the
-   run.
+   lets through. It reads no font and runs no script. It is slower: on one machine 0.6 s for an icon,
+   nearly all of it the start of the process; 3 s for 2.3 MiB of small paths, where the one before took
+   1; 27 s for 23 MiB, where it took 5.
+   The process is one of two at once at most and is given none of the engine's settings. It is ended
+   when its time is over or when it is told to stop; and since the work is on a thread, it ends itself
+   when its time is over or when the engine is gone. **On a Node that cannot bound a drawing's memory
+   none is drawn**, and the reason says so: 18, 20, 22 and 24 can (`--wasm-max-mem-pages`, tried on each).
+   What cannot be drawn is `PREVIEW_NOT_A_PICTURE`, with the reason in the gateway's log.
+   `pva_fetch_media` draws an SVG by the same function, says the reason in its answer, and names the
+   pictures it left out; it stops with its run.
 8. **Given as a picture and nothing more**: the type of its bytes, `nosniff`, and a policy
    (`default-src 'none'; sandbox`) by which a page opened at its address runs nothing. A refusal is
    `nosniff` too.

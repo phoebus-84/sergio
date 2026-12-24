@@ -163,8 +163,8 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
         const f = got.record.file;
         const size = f.width && f.height ? `${f.width}×${f.height}` : f.durationSeconds ? `${f.durationSeconds.toFixed(1)} s` : "";
         return {
-          content: [{ type: "text" as const, text: `✅ ${got.path} (${size}${size ? ", " : ""}${(f.bytes / 1e6).toFixed(1)} MB): ${got.record.attribution}\nRecord ${got.recordPath}; ATTRIBUTIONS.md updated.` }],
-          details: { path: got.path, recordPath: got.recordPath, record: got.record } as Record<string, unknown>,
+          content: [{ type: "text" as const, text: `✅ ${got.path} (${size}${size ? ", " : ""}${(f.bytes / 1e6).toFixed(1)} MB): ${got.record.attribution}\nRecord ${got.recordPath}; ATTRIBUTIONS.md updated.${(got.leftOut ?? []).map((one) => `\n⚠️ ${one}`).join("")}` }],
+          details: { path: got.path, recordPath: got.recordPath, record: got.record, ...(got.leftOut ? { leftOut: got.leftOut } : {}) } as Record<string, unknown>,
         };
       } catch (error) {
         return fail(error);
