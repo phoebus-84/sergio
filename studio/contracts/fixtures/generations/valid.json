@@ -387,42 +387,6 @@
       "unread": []
     }
   ],
-  "GenerationsQuery": [
-    {},
-    {
-      "asset": "assets/images/s1",
-      "kind": "image",
-      "limit": 100,
-      "before": "evt_01K0000000000000000000000A#120+1"
-    }
-  ],
-  "GenerationsRefusal": [
-    {
-      "error": "UNIT_NOT_FOUND",
-      "message": "There is no unit kitchen/basics/two in the library.",
-      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
-      "retryable": false
-    },
-    {
-      "error": "CONFLICT",
-      "message": "There is no unit kitchen/basics/two in the library.",
-      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
-      "retryable": false
-    }
-  ],
-  "GenerationChoice": [
-    {
-      "asset": "assets/images/s1",
-      "run": "run_01K6000000000000000000000A",
-      "result": 2,
-      "expectedRevision": "0123456789abcdef"
-    },
-    {
-      "asset": "assets/images/s1",
-      "run": "run_01K6000000000000000000000A",
-      "expectedRevision": null
-    }
-  ],
   "GenerationChosen": [
     {
       "asset": "assets/images/s1",
@@ -456,11 +420,6 @@
       "takesLeft": "the line has no length that can be read"
     }
   ],
-  "StepToUndo": [
-    {
-      "step": "run_01K6000000000000000000000A"
-    }
-  ],
   "StepUndone": [
     {
       "undone": "run_01K6000000000000000000000A",
@@ -472,6 +431,47 @@
           "previous": null
         }
       ]
+    }
+  ],
+  "GenerationsQuery": [
+    {},
+    {
+      "asset": "assets/images/s1",
+      "kind": "image",
+      "limit": 100,
+      "before": "evt_01K0000000000000000000000A#120+1"
+    }
+  ],
+  "GenerationChoice": [
+    {
+      "asset": "assets/images/s1",
+      "run": "run_01K6000000000000000000000A",
+      "result": 2,
+      "expectedRevision": "0123456789abcdef"
+    },
+    {
+      "asset": "assets/images/s1",
+      "run": "run_01K6000000000000000000000A",
+      "expectedRevision": null
+    }
+  ],
+  "StepToUndo": [
+    {
+      "step": "run_01K6000000000000000000000A"
+    }
+  ],
+  "GenerationsRefusal": [
+    {
+      "error": "UNIT_NOT_FOUND",
+      "message": "There is no unit kitchen/basics/two in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "retryable": false
+    },
+    {
+      "error": "CONFLICT",
+      "message": "There is no unit kitchen/basics/two in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11",
+      "retryable": false
     }
   ]
 }

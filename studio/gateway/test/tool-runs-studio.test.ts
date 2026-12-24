@@ -205,7 +205,7 @@ describe("a sound a person makes", () => {
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; kind: string }[] };
     const kinds = Object.fromEntries(tools.map(({ name, kind }) => [name, kind]));
     expect(kinds).toMatchObject({ pva_synthesize_sound: "sound", pva_stitch_video_clips: "video", pva_render_graphics: "image" });
-    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
+    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_probe_media", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
   });
 
   it.each([["an episode", EPISODE], ["a film", FILM]])("is made in a process of its own, and is in the unit and its history: %s", async (_what, unit) => {

@@ -484,7 +484,7 @@ describe("an address that names no unit of the library", () => {
       "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },
       "POST /api/style/:project/:series": {}, "PUT /api/style/:project/:series/params/:param": {}, "PUT /api/style/:project/:series/brief": {}, "POST /api/style/:project/:series/renew": {},
       [`POST ${UNIT}/assets/select`]: {}, [`PATCH ${UNIT}/reviews/:threadId/resolve`]: {}, [`POST ${UNIT}/agent/messages`]: {}, [`POST ${UNIT}/agent/stop`]: {},
-      [`POST ${UNIT}/tool-runs`]: {}, [`DELETE ${UNIT}/tool-runs/:run`]: {}, [`POST ${UNIT}/space/free`]: {}, "PUT /api/agent/choice": {}, "POST /api/pi/start": {}, "POST /api/pi/stop": {}, "POST /api/keys/:provider/check": {},
+      [`POST ${UNIT}/tool-runs`]: {}, [`POST ${UNIT}/generations/choose`]: {}, [`POST ${UNIT}/generations/undo`]: {}, [`DELETE ${UNIT}/tool-runs/:run`]: {}, [`POST ${UNIT}/space/free`]: {}, "PUT /api/agent/choice": {}, "POST /api/pi/start": {}, "POST /api/pi/stop": {}, "POST /api/keys/:provider/check": {},
     };
     const named = (schema: unknown, at = "$"): string[] => {
       const node = (schema ?? {}) as Record<string, unknown>;

@@ -185,7 +185,7 @@ describe("a unit's generations", () => {
         expect(revisionOf(bytes.rawPayload)).toBe(file.revision);
       }
     }
-    expect(assets).toEqual([{ asset: "assets/images/s1", kind: "image", files: ["assets/images/s1.jpg"], twin: false, prompt: { path, revision: fog, text: "a lamp in the fog" }, plan: null }]);
+    expect(assets).toEqual([{ asset: "assets/images/s1", kind: "image", files: ["assets/images/s1.jpg"], revision: generations[0]!.results[0]!.revision, twin: false, prompt: { path, revision: fog, text: "a lamp in the fog" }, plan: null }]);
   });
 
   it.each(BOTH)("of %s are the same after the gateway starts again", async (_what, ref) => {
