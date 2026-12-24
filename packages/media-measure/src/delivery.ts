@@ -3,6 +3,7 @@
 // lasts the promised frames; its loudness is on target. Findings, never
 // exceptions, for a bad file: the caller decides what a failed audit means.
 
+import { fileInput } from "@av/media-input";
 import { availableParallelism } from "node:os";
 import { MeasureError, ffmpegOf, ffprobeOf, ownSignal, run, type Tools } from "./run.js";
 
@@ -85,9 +86,9 @@ const rate = (r: string | undefined): number => {
  * and its exit code. On the signal, every decoder is ended.
  */
 async function decode(ffmpeg: string, ffprobe: string, file: string, parts: number, signal: AbortSignal): Promise<{ code: number; stderr: string }> {
-  const whole = () => run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"], signal);
+  const whole = () => run(ffmpeg, ["-v", "error", ...fileInput(file), "-f", "null", "-"], signal);
   if (parts <= 1) return whole();
-  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", "-i", file], signal)
+  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", ...fileInput(file)], signal)
     .catch((error: unknown) => { if (signal.aborted) throw error; return null; });
   let seconds = 0, video = false, audio = false;
   try {
@@ -100,10 +101,10 @@ async function decode(ffmpeg: string, ffprobe: string, file: string, parts: numb
   if (!probe || probe.code !== 0 || !(seconds > 0) || !video) return whole();
   const stretch = seconds / parts;
   const done = await Promise.all([
-    ...(audio ? [run(ffmpeg, ["-v", "error", "-i", file, "-map", "0:a", "-f", "null", "-"], signal)] : []),
+    ...(audio ? [run(ffmpeg, ["-v", "error", ...fileInput(file), "-map", "0:a", "-f", "null", "-"], signal)] : []),
     // The last stretch has no end: whatever follows the stated length is decoded too.
     ...Array.from({ length: parts }, (_, i) => run(ffmpeg, ["-v", "error", ...(i > 0 ? ["-ss", (i * stretch).toFixed(3)] : []),
-      ...(i < parts - 1 ? ["-t", stretch.toFixed(3)] : []), "-i", file, "-map", "0:v", "-f", "null", "-"], signal)),
+      ...(i < parts - 1 ? ["-t", stretch.toFixed(3)] : []), ...fileInput(file), "-map", "0:v", "-f", "null", "-"], signal)),
   ]);
   return { code: done.find((r) => r.code !== 0)?.code ?? 0, stderr: done.map((r) => r.stderr).join("") };
 }
@@ -141,9 +142,9 @@ async function audit(file: string, expect: DeliveryExpectation, options: Deliver
     ?? Math.min(6, Math.floor(availableParallelism() / 2), Math.floor(expect.frames / expect.fps / DECODE_STRETCH))));
   const passes = {
     decoded: track(decode(ffmpeg, ffprobe, file, decoders, signal)),
-    probed: track(run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", "-i", file], signal)),
+    probed: track(run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", ...fileInput(file)], signal)),
     measured: wantsAudio && loudness
-      ? track(run(ffmpeg, ["-hide_banner", "-i", file, "-vn", "-af", `loudnorm=I=${loudness.integrated}:TP=${loudness.truePeak}${loudness.range !== undefined ? `:LRA=${loudness.range}` : ""}:print_format=json`, "-f", "null", "-"], signal))
+      ? track(run(ffmpeg, ["-hide_banner", ...fileInput(file), "-vn", "-af", `loudnorm=I=${loudness.integrated}:TP=${loudness.truePeak}${loudness.range !== undefined ? `:LRA=${loudness.range}` : ""}:print_format=json`, "-f", "null", "-"], signal))
       : null,
   };
 

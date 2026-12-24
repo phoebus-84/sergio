@@ -3,6 +3,7 @@
 // peaks (for drawing the waveform) and its RMS (for finding quiet points).
 // The PCM is read once, as a stream: a long ambience never sits whole in memory.
 
+import { fileInput } from "@av/media-input";
 import { spawn } from "node:child_process";
 import { AudioEditError } from "./errors.js";
 import { FFMPEG, run } from "./media.js";
@@ -41,7 +42,7 @@ const num = (re: RegExp, text: string) => {
 export async function loudness(file: string, range?: { from: number; to: number }): Promise<Loudness> {
   const trim = range ? ["-ss", String(range.from), "-to", String(range.to)] : [];
   try {
-    const { stderr } = await run(FFMPEG(), ["-hide_banner", "-nostats", ...trim, "-i", file, "-af", "ebur128=peak=true", "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
+    const { stderr } = await run(FFMPEG(), ["-hide_banner", "-nostats", ...trim, ...fileInput(file), "-af", "ebur128=peak=true", "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
     const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
     return {
       integrated: num(/I:\s+(-?[\d.]+|-inf) LUFS/, summary),
@@ -55,7 +56,7 @@ export async function loudness(file: string, range?: { from: number; to: number 
 
 /** Silences of at least `minSeconds` below `noiseDb`. */
 export async function silences(file: string, noiseDb = -50, minSeconds = 0.05): Promise<[number, number][]> {
-  const { stderr } = await run(FFMPEG(), ["-hide_banner", "-nostats", "-i", file, "-af", `silencedetect=noise=${noiseDb}dB:d=${minSeconds}`, "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
+  const { stderr } = await run(FFMPEG(), ["-hide_banner", "-nostats", ...fileInput(file), "-af", `silencedetect=noise=${noiseDb}dB:d=${minSeconds}`, "-f", "null", "-"], { maxBuffer: 64 * 1024 * 1024 });
   const out: [number, number][] = [];
   let start: number | null = null;
   for (const line of stderr.split("\n")) {
@@ -88,7 +89,7 @@ export async function scan(file: string, options: ScanOptions = {}): Promise<Sca
   const signal = options.signal;
   const stopped = () => new AudioEditError("cancelled", `${file}: the scan was stopped`);
   if (signal?.aborted) throw stopped();
-  const ff = spawn(FFMPEG(), ["-hide_banner", "-nostats", "-v", "error", "-i", file, "-ac", String(channels), "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+  const ff = spawn(FFMPEG(), ["-hide_banner", "-nostats", "-v", "error", ...fileInput(file), "-ac", String(channels), "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
   const closed: Promise<number> = new Promise((resolve) => ff.on("close", (code) => resolve(code ?? -1)));
   const spawnFailed: Promise<never> = new Promise((_, reject) => ff.on("error", reject));
   spawnFailed.catch(() => undefined);

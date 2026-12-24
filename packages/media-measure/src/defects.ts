@@ -3,6 +3,7 @@
 // samples at full scale. Measured from the file alone: what a script asked
 // for (a second of black, a held still) is the caller's to pass or to judge.
 
+import { fileInput } from "@av/media-input";
 import { probeMedia, type MediaFacts } from "./probe.js";
 import { MeasureError, ffmpegOf, ownSignal, intersected, merged, run, span, stream, subtracted, type Interval, type Span, type Tools } from "./run.js";
 
@@ -97,7 +98,7 @@ function paired(starts: number[], ends: number[], fileEnd: number): Interval[] {
 
 /** Black and frozen runs of the picture, and the silences of the sound, in one pass of the file. */
 async function detect(file: string, facts: MediaFacts, t: DefectThresholds, tools: Tools): Promise<{ black: Interval[]; frozen: Interval[]; quiet: Interval[] }> {
-  const args = ["-hide_banner", "-nostats", "-v", "info", "-i", file];
+  const args = ["-hide_banner", "-nostats", "-v", "info", ...fileInput(file)];
   if (facts.video) args.push("-map", "0:v:0", "-vf", `blackdetect=d=${t.blackSeconds}:pic_th=${t.blackPicture}:pix_th=${t.blackPixel},freezedetect=n=${t.frozenNoise}:d=${t.frozenSeconds}`);
   // One detector at the length of a pause: a silence that counts as a defect is one of its runs, longer.
   if (facts.audio) args.push("-map", "0:a:0", "-af", `silencedetect=n=${t.silenceLevelDb}dB:d=${t.pauseSeconds}`);
@@ -123,7 +124,7 @@ async function clipping(file: string, facts: MediaFacts, t: DefectThresholds, li
   let total = 0;
   let index = 0;
   let rest: Buffer = Buffer.alloc(0);
-  const done = await stream(ffmpegOf(tools), ["-v", "error", "-i", file, "-map", "0:a:0", "-f", "f32le", "-acodec", "pcm_f32le", "-"], (chunk) => {
+  const done = await stream(ffmpegOf(tools), ["-v", "error", ...fileInput(file), "-map", "0:a:0", "-f", "f32le", "-acodec", "pcm_f32le", "-"], (chunk) => {
     const data = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
     const whole = data.length - (data.length % frameBytes);
     for (let offset = 0; offset < whole; offset += frameBytes, index++) {

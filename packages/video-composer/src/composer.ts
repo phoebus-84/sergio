@@ -6,6 +6,7 @@
 // text overlays, and optional narration audio track.
 // ---------------------------------------------------------------------------
 
+import { fileInput } from "@av/media-input";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -81,8 +82,7 @@ export async function composeVideo(
 
   // Build filter complex for scene concatenation
   const inputs: string[] = [];
-  // An input is a file here: ffmpeg would open an address, or a list of others (`concat:`), as readily.
-  const fileInput = (file: string) => ["-protocol_whitelist", "file,crypto,data", "-i", file];
+  // An input is a file here (fileInput): ffmpeg would open an address, or a list of others, as readily.
 
   // Each scene: scale to target, add title text, then concat
   // Image scenes: loop static image for duration

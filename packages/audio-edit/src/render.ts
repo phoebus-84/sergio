@@ -6,6 +6,7 @@
 // the true peak held, the edges faded, and the file written bit-exact. The
 // report says where every clip went and what the joins sound like.
 
+import { fileInput } from "@av/media-input";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,7 +89,7 @@ export async function renderRecipe(recipe: Recipe, options: { root: string; outp
     const script = join(work, `${file}.graph`);
     writeFileSync(script, `${graph.filter};[${graph.out}]${tail},atrim=end=${graph.duration}[m]`);
     const out = join(work, file);
-    await ffmpeg([...graph.inputs.flatMap((f) => ["-i", f]), "-/filter_complex", script, "-map", "[m]", "-ac", String(channels), "-ar", String(sampleRate), "-c:a", "pcm_f32le", out]);
+    await ffmpeg([...graph.inputs.flatMap(fileInput), "-/filter_complex", script, "-map", "[m]", "-ac", String(channels), "-ar", String(sampleRate), "-c:a", "pcm_f32le", out]);
     return out;
   };
   try {
