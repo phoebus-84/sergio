@@ -632,7 +632,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).catch((error: unknown) => {
       const e = error as { code?: string; message?: string; problems?: unknown[] };
       request.log.warn(`render of ${unitLabel(ref)} failed: ${e.message ?? String(error)}`);
-      publish("render.failed", ref, { quality, code: e.code ?? "render-failed", message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
+      // A stop that came while it read what the cut names has the process's name for one: a client is told the same word whenever it came.
+      const code = job.controller.signal.aborted && e.code === "PROCESS_CANCELLED" ? "cancelled" : e.code ?? "render-failed";
+      publish("render.failed", ref, { quality, code, message: withoutLibraryPlace(e.message ?? String(error), root), problems: e.problems ?? [] });
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });
