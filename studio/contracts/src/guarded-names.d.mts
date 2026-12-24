@@ -38,6 +38,8 @@ export interface GuardedLibrary {
   root: string;
   names: Map<string, GuardedName>;
   levels: Map<string, { kind: "library" | "channel" | "series" | "episode" | "film" | "scene" | "shot"; place: string; real: string; origin: string | null; record: boolean }>;
+  /** Folders kept through a link in which a file so placed is guarded, whether or not it is there. */
+  patterns: { place: string; real: string; level: string; at: (names: string[]) => Guarded | null }[];
   /** Where links lead, to nothing yet, that a level would be read by. */
   lost: string[];
   /** Of each channel, where a file would make it a film. */

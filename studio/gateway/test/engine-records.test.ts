@@ -461,6 +461,25 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     await both("PUT", `${channel}/files`, { path: "kept/events.jsonl", content: "" });
   });
 
+  it("holds a signed reference of a template that is not there yet, where a series keeps its templates through a link, to nothing too", async () => {
+    await fs.mkdir(at("acme", "tpl"), { recursive: true });
+    await fs.rm(at("acme", "series", "s1", "templates"), { recursive: true, force: true });
+    await fs.symlink("../../tpl", at("acme", "series", "s1", "templates"));
+    const own = "series/s1/templates/new2/references/r.json";
+    await both("PUT", `${channel}/files`, { path: "tpl/new/references/r.json", content: "{}" });
+    await both("PUT", `${channel}/files`, { path: own, content: "{}" });
+    await both("POST", `${channel}/files`, { path: "tpl/new/references/r.json", content: "{}" });
+    // By a move too, of the file or of a folder; and none of it is what a template holds beside.
+    for (const [path, content] of [["mine/r.json", "{}"], ["tpl/new/notes.md", "x"], ["tpl/new/references/notes.md", "x"], ["tpl/r.json", "{}"]] as const) {
+      expect((await fetch(`${base}${channel}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path, content }) })).status, path).toBe(200);
+    }
+    await both("POST", `${channel}/move`, { from: "mine/r.json", to: "tpl/other/references/r.json" });
+    await both("POST", `${channel}/move`, { from: "mine", to: "tpl/other/references" });
+    await fs.rm(at("acme", "tpl"), { recursive: true });
+    await both("PUT", `${channel}/files`, { path: "tpl/new/references/r.json", content: "{}" });
+    await both("PUT", `${channel}/files`, { path: own, content: "{}" });
+  });
+
   it("sets an episode aside whose records are its own, which are held there as well", async () => {
     const aside = await fetch(`${base}${channel}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "series/s1/episodes/ep-01", to: "work" }) });
     expect(aside.status, await aside.text()).toBe(200);

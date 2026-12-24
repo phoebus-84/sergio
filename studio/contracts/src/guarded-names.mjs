@@ -25,7 +25,7 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
 import { PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
-import { foldsCaseAt, namedByReference, realPathOf } from "./file-place.mjs";
+import { foldsCaseAt, realPathOf, rendersNamed } from "./file-place.mjs";
 
 /** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
 const CUT_RECORD = ["artifacts", "cut-record.json"];
@@ -266,6 +266,8 @@ async function walked(root, op, before, known) {
 
   /** Where links lead, to nothing yet, that a level, or what one is in, would be read by. */
   const lost = [];
+  /** Folders kept through a link in which files so placed are guarded, whether or not any is there: `at` says what one is by its names below the folder. */
+  const patterns = [];
   /** Where a project would be made a film: what it is, and the place. */
   const marks = [];
 
@@ -326,9 +328,10 @@ async function walked(root, op, before, known) {
       }
       const settings = ["film", "channel", "series"].includes(kind) ? has(real, SETTINGS) ?? (level.linked ? SETTINGS : undefined) : undefined;
       if (settings !== undefined) say(level, "settings", path.join(place, SETTINGS), await disk.resolve(real, [settings]));
-      const container = INNER[kind] && has(real, INNER[kind].container);
+      const container = INNER[kind] && (has(real, INNER[kind].container) ?? (level.linked ? INNER[kind].container : undefined));
       if (container === undefined) continue;
       const at = await disk.resolve(real, [container]);
+      if (level.linked || at.linked) patterns.push({ place: path.join(place, INNER[kind].container), real: at.real, level: place, at: (parts) => ofNewLevel(INNER[kind].kind, parts.map(named)) });
       if (at.kind === null) lost.push(at.real);
       if (at.kind === "folder") inner.push({ level, at, place: path.join(place, INNER[kind].container), kind: INNER[kind].kind });
     }
@@ -375,6 +378,12 @@ async function walked(root, op, before, known) {
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
     if (there.has("templates") && kind === "series") {
       const templates = await disk.resolve(real, ["templates"]);
+      if (linked || templates.linked) {
+        patterns.push({
+          place: path.join(place, "templates"), real: templates.real, level: place,
+          at: (parts) => (parts.length === 3 && named(parts[1]) === "references" && named(parts[2]).endsWith(".json") ? "reference" : null),
+        });
+      }
       for (const id of templates.kind === "folder" ? await disk.names(templates.real) : []) {
         await lookIn("reference", ["templates", id, "references"], (each) => guardedName(each).endsWith(".json"));
       }
@@ -383,13 +392,12 @@ async function walked(root, op, before, known) {
     // A render that a reference of the series names is the series' (file-place.mjs), wherever the episode keeps its output.
     if (kind === "episode" && golden && there.has("output")) {
       const output = await disk.resolve(real, ["output"]);
-      for (const each of output.kind === "folder" ? await disk.names(output.real) : []) {
+      const renders = await rendersNamed(place, folds);
+      disk.renders.set(place, renders.join("\n"));
+      // Also one that is not there: what is made by its name is read as the reference's.
+      for (const each of renders) {
         const found = await disk.resolve(output.real, [each]);
-        if (!(linked || output.linked || found.linked)) continue;
-        const render = path.join(place, "output", each);
-        const yes = await namedByReference(render, folds);
-        disk.renders.set(render, yes);
-        if (yes) {
+        if (linked || output.linked || found.linked) {
           say({ linked, hops: level.hops, place: path.dirname(path.dirname(place)) }, "reference-source", path.join(place, "output", each), { ...found, linked: output.linked || found.linked, hops: [...output.hops, ...found.hops] });
         }
       }
@@ -413,7 +421,7 @@ async function walked(root, op, before, known) {
     projects.push(levelOf(film ? "film" : "channel", path.join(base, project), at, false, false));
   }
   await walk(projects);
-  return { root: base, disk, op, levels, names, lost, marks, asked: () => disk.asked };
+  return { root: base, disk, op, levels, names, patterns, lost, marks, asked: () => disk.asked };
 }
 
 // ── A look, and the next ────────────────────────────────────────────────────
@@ -516,7 +524,7 @@ async function askAgain(disk) {
     same &&= to === was;
     if (letGo.due()) await letGo();
   }
-  for (const [render, was] of disk.renders) same &&= (await namedByReference(render, disk.folds)) === was;
+  for (const [episode, were] of disk.renders) same &&= (await rendersNamed(episode, disk.folds)).join("\n") === were;
   // As it was: what was learned of its folders is kept with it. What it says is not touched: others may hold it.
   if (same) for (const [folder, { read }] of known.again) disk.read.set(folder, read);
   return { known, same };
@@ -534,6 +542,18 @@ const INNER = {
   scene: { kind: "shot", container: CONTAINERS.film[1] },
 };
 
+/**
+ * What a file would be, by its names below the folder that levels of `kind` are
+ * in, of a level that need not be there: it is made with its first file. The
+ * engine's records are known by their own names wherever they are.
+ */
+function ofNewLevel(kind, [level, ...parts]) {
+  if (level === undefined || !mayBeLevel(level)) return null;
+  if (kind === "series" && parts.length === 1 && parts[0] === SETTINGS) return "settings";
+  if (kind === "scene" && parts.length === 4 && parts[0] === INNER.scene.container && mayBeLevel(parts[1])) return ofNewLevel("shot", parts.slice(1));
+  return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
+}
+
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */
 const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
 export const isPersons = (record) => A_PERSONS.has(record);
@@ -550,10 +570,22 @@ export function guardedAt(library, real) {
     }
   }
   const found = [];
+  if (!library.patternsAt) {
+    library.patternsAt = new Map();
+    for (const pattern of library.patterns) {
+      const key = disk.key(pattern.real);
+      library.patternsAt.set(key, [...(library.patternsAt.get(key) ?? []), pattern]);
+    }
+  }
   // The file itself, the folder it is in when some of its files are guarded, and any folder on the way that is guarded whole.
   for (let at = real, depth = 0; ; at = path.dirname(at), depth += 1) {
     for (const name of library.byReal.get(disk.key(at)) ?? []) {
       if (name.holds ? depth === 1 && name.holds(path.basename(real)) : depth === 0 || name.folder) found.push(name);
+    }
+    for (const { place, level, at: is } of depth === 0 ? [] : library.patternsAt.get(disk.key(at)) ?? []) {
+      const parts = path.relative(at, real).split(path.sep);
+      const record = is(parts);
+      if (record) found.push({ record, place: path.join(place, ...parts), level, real, linked: true, origin: null, hops: [] });
     }
     if (path.dirname(at) === at) return found;
   }

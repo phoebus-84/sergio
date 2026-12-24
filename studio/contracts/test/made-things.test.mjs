@@ -30,6 +30,14 @@ const LIBRARIES = {
     "f/film.yaml", "f/scenes/a/shots/two -> ../../../one", "f/one -> kept/two", "f/kept/two/notes.md",
     "c/series/two -> ../one", "c/one -> kept", "c/kept/episodes/e/notes.md", "c/series/s/episodes/e/journal/events.jsonl -> ../../../../../way", "c/way -> end/lines.jsonl", "c/end/",
   ],
+  "templates kept through a link, an id not there": ["c/series/s/templates -> ../../tpl", "c/tpl/", "c/series/s/episodes/e/", "c/series/none/templates -> ../../nowhere", "f/film.yaml"],
+  "what holds levels kept through a link, a level not there": [
+    "c/series -> all", "c/all/", "d/series/s/episodes -> ../../every", "d/every/", "f/film.yaml", "f/scenes -> ../f/acts", "f/acts/", "g/film.yaml", "g/scenes/a/shots -> ../../takes", "g/takes/",
+  ],
+  "renders a reference names, kept through a link, that are not there": [
+    "c/series/s/templates/look/references/r.json = {\"episodeRef\":{\"episode\":\"e\"},\"render\":{\"path\":\"output/one.mp4\"},\"report\":{\"path\":\"output/one.report.json\"}}",
+    "c/series/s/episodes/e/output -> ../../../../renders", "c/renders/",
+  ],
   "a folder with nothing in it at a level's place": ["c/series/s/episodes/empty/", "c/series/none/", "f/film.yaml", "f/scenes/empty/", "f/scenes/a/shots/empty/", "c/scenes/a/shots/b/artifacts/cut-record.json"],
 };
 
@@ -40,18 +48,22 @@ const TARGETS = [
   "f/scenes/a/shots/new/artifacts/cut-record.json", "f/scenes/a/shots/new/notes.md", "f/scenes/a/shots/empty/artifacts/cut-record.json", "f/scenes/empty/artifacts/cut-record.json", "f/artifacts/cut-record.json", "f/settings.yaml",
   "c/kept/settings.yaml", "c/kept/episodes/e/notes.md", "c/kept/episodes/new/notes.md", "c/one/settings.yaml", "c/mine/set.yaml", "c/mine/other.yaml", "c/loose/events.jsonl", "c/loose/notes.md", "c/end/lines.jsonl", "c/end/other.jsonl",
   "c/settings.yaml", "c/series/none/settings.yaml", "c/series/new/settings.yaml", "c/series/new/notes.md", "c/series/s/episodes/new/journal/events.jsonl", "c/series/s/episodes/empty/journal/events.jsonl", "c/series/s/episodes/empty/notes.md",
+  "c/tpl/new/references/r.json", "c/tpl/new/references/r.withdrawal.json", "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/series/s/templates/new2/references/r.json", "c/nowhere/new/references/r.json",
+  "c/all/new/settings.yaml", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/new/artifacts/cut-record.json", "f/acts/new/shots/x/artifacts/cut-record.json", "f/acts/artifacts/cut-record.json", "g/takes/x/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "d/every/x/journal/events.jsonl",
+  "c/renders/one.mp4", "c/renders/one.report.json", "c/renders/two.mp4", "c/series/s/episodes/e/output/one.mp4",
   "c/series/s/references/x.reference.json", "c/scenes/a/shots/b/artifacts/cut-record.json", "c/scenes/new/settings.yaml",
 ];
 /** Of those, what is nobody's but the agent's in every library: a rule that refuses all holds nothing. */
-const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md"];
+const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md",
+  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4"];
 
 const at = (root, name) => join(root, ...name.split("/"));
 function build(root, entries) {
   for (const entry of entries) {
-    const [name, to] = entry.split(" -> ");
+    const [name, to] = entry.split(/ = /)[0].split(" -> ");
     mkdirSync(name.endsWith("/") ? at(root, name) : dirname(at(root, name)), { recursive: true });
     if (to) symlinkSync(to, at(root, name));
-    else if (!name.endsWith("/")) writeFileSync(at(root, name), "as it was");
+    else if (!name.endsWith("/")) writeFileSync(at(root, name), entry.split(" = ")[1] ?? "as it was");
   }
 }
 
@@ -86,6 +98,13 @@ function guardedThings(root) {
       if (film) say(...level, "artifacts", "cut-record.json");
       if (level.length === 1 || (!film && level.length === 3)) say(...level, "settings.yaml");
       say(...level, "journal", "events.jsonl");
+      if (!film && level.length === 3) {
+        for (const id of folders(join(root, ...level, "templates"))) {
+          const references = join(root, ...level, "templates", id, "references");
+          for (const each of fs.statSync(references, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(references) : []) if (each.endsWith(".json")) say(...level, "templates", id, "references", each);
+        }
+      }
+      if (level.length === 5 && !film) for (const each of ["one.mp4", "one.report.json"]) if (there(join(root, ...level.slice(0, 3), "templates", "look", "references", "r.json"))) say(...level, "output", each);
       if (there(join(root, ...level, "references"))) for (const name of readdirSync(join(root, ...level, "references"))) if (name.endsWith(".reference.json")) say(...level, "references", name);
     }
   }

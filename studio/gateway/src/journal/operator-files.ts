@@ -110,7 +110,8 @@ function modeAt(names: GuardedLibrary, place: string, written?: { real: string; 
   const files = [place, ...(parts.length > 2 ? [path.join(names.root, parts[0]!, SETTINGS)] : [])];
   return agentModeOfFiles(files, parseYaml, (candidate) => {
     const name = names.names.get(candidate);
-    if (written && name && same(name.real, written.real)) return written.text ?? gone(candidate);
+    // `place` is where the text is read, also when nothing is there yet.
+    if (written && (candidate === place || (name && same(name.real, written.real)))) return written.text ?? gone(candidate);
     return name?.origin ? readFileSync(name.origin, "utf-8") : gone(candidate);
   }).mode;
 }

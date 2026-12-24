@@ -65,6 +65,8 @@ export interface RecordHit {
  * names nothing.
  */
 export declare function namedByReference(file: string, folds: boolean): Promise<boolean>;
+/** The names, in the output folder of the episode at `place`, of the renders and reports a reference of its series names and that is not withdrawn, there or not. */
+export declare function rendersNamed(place: string, folds: boolean): Promise<string[]>;
 /**
  * The record a change of `target` would touch, if any: `target` itself,
  * reached through a link or not (but a link itself, with `tree`, is judged by
@@ -88,6 +90,8 @@ export declare function recordTouched(levelDir: string, target: string, named: s
   persons?: boolean;
   /** The person's record that the writer keeps for them, as the tool that saves a reference picture does. */
   own?: Guarded;
+  /** Where the target was found to be, and is written: what is judged. */
+  real?: string | undefined;
   /** Whose credential asks: a person takes away the link of a unit kept elsewhere. */
   origin?: "human" | "agent" | "unknown";
 }): Promise<RecordHit | null>;
