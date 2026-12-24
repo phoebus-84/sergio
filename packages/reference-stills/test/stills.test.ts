@@ -139,6 +139,19 @@ describe("a provider's own pace", () => {
     expect(Math.min(...clock.gaps())).toBeGreaterThanOrEqual(1000);
   });
 
+  it("lets a search and a save go before the previews that wait, whoever asked for them", async () => {
+    const clock = made({}, list);
+    const two = [createStills({ ...clock.options, registry: [slow] }), createStills({ ...clock.options, registry: [slow] })];
+    const previews = Array.from({ length: 30 }, (_, i) => two[0]!.preview("fake-stills", `https://${FAKE_HOST}/small/s-${i}.png`, { file: join(dir, String(i)) }));
+    await Promise.all([two[1]!.search({ words: "lamp" }), two[1]!.save("fake-stills", "ferry-1", { dir, name: "a" })]);
+    const names = clock.sent.map(({ url }) => url.split("/").at(-1));
+    expect(names).toEqual(expect.arrayContaining(["search", "ferry-1.png"]));
+    expect(Math.max(names.indexOf("search"), names.indexOf("ferry-1.png"))).toBeLessThanOrEqual(2);
+    await Promise.all(previews);
+    expect(clock.sent).toHaveLength(32);
+    expect(Math.min(...clock.gaps())).toBeGreaterThanOrEqual(1000);
+  });
+
   it("is one for two that ask at once in a process, and for a retry and a redirect", async () => {
     const clock = made({}, list);
     const two = [createStills({ ...clock.options, registry: [slow] }), createStills({ ...clock.options, registry: [slow] })];

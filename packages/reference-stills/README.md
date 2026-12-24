@@ -26,7 +26,7 @@ failed. No more than 4 MB of an answer is read.
 names, at every redirect, up to 40 MB, and refuses bytes that are no picture.
 `preview` saves the small picture a search gave as a still's `previewUrl`, for
 whoever shows it by another way than its address: the same hosts and pace, 8 MiB
-at most, asked once, and only a PNG, a JPEG, a GIF or a WebP by its bytes.
+at most, asked once and after the searches and saves that wait, and only a PNG, a JPEG, a GIF or a WebP by its bytes.
 The requests are `@av/archive-media`'s: they say who asks, are spaced per host
 and retried when the server says so.
 

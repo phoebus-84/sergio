@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { ArchiveError, asDrawn, createHttp, extensionOf, imageSize, MAX_PREVIEW_BYTES, PREVIEW_WITHIN_MS, type Asking, type DrawnPicture, type HttpOptions, type PreviewOptions } from "@av/archive-media";
+import { ArchiveError, asDrawn, createHttp, extensionOf, imageSize, Line, MAX_PREVIEW_BYTES, PREVIEW_WITHIN_MS, type Asking, type DrawnPicture, type HttpOptions, type PreviewOptions } from "@av/archive-media";
 import { guardedFetch } from "@av/public-fetch";
 import { filmGrab } from "./film-grab.js";
 import { QUERY_FIELDS, type QueryField, type Still, type StillsHttp, type StillsProvider, type StillsQuery } from "./types.js";
@@ -71,7 +71,7 @@ function checked(provider: StillsProvider, still: Still): Still {
 interface Pace {
   /** When the last request was answered, or failed. */
   last: number;
-  queue: Promise<unknown>;
+  line: Line;
 }
 const monotonic = (): number => performance.now();
 /** Each site's, by the clock it is told by: the process's own is one for all. */
@@ -79,7 +79,7 @@ const paces = new WeakMap<() => number, Map<string, Pace>>();
 
 /**
  * A provider's own pace, one for every `createStills` of a process. What is
- * asked of its site is asked one at a time (`inTurn`), and each request that
+ * asked of its site is asked one at a time (`inTurn`), previews after the rest, and each request that
  * leaves, a retry, a redirect and a picture among them (`fetch`), waits from
  * when the one before was answered: when it was only asked for, it may still
  * have been waiting for its connection. It connects only to public addresses.
@@ -87,7 +87,7 @@ const paces = new WeakMap<() => number, Map<string, Pace>>();
 function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now = monotonic, sleep = delay }: HttpOptions) {
   const sites = paces.get(now) ?? new Map<string, Pace>();
   paces.set(now, sites);
-  const pace = sites.get(site) ?? { last: Number.NEGATIVE_INFINITY, queue: Promise.resolve() };
+  const pace = sites.get(site) ?? { last: Number.NEGATIVE_INFINITY, line: new Line() };
   sites.set(site, pace);
   const wait = async (): Promise<void> => {
     while (pace.last + interval > now()) await sleep(pace.last + interval - now());
@@ -102,11 +102,7 @@ function paceOf({ site }: StillsProvider, interval: number, { fetch: send, now =
       }
     }) as typeof fetch,
     /** The wait is here too, before the request's own time to be answered begins. */
-    inTurn: <T>(ask: () => Promise<T>): Promise<T> => {
-      const mine = pace.queue.then(wait).then(ask);
-      pace.queue = mine.catch(() => undefined);
-      return mine;
-    },
+    inTurn: <T>(ask: () => Promise<T>, behind = false): Promise<T> => pace.line.take(ask, { ready: wait, behind }),
   };
 }
 
@@ -117,9 +113,9 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
   const reaches = new Map(registry.map((provider) => {
     const pace = provider.minIntervalMs ? paceOf(provider, Math.max(provider.minIntervalMs, httpOptions.minIntervalMs ?? 0), httpOptions) : null;
     const http = pace ? createHttp({ ...httpOptions, fetch: pace.fetch }) : shared;
-    const inTurn = pace?.inTurn ?? (<T>(ask: () => Promise<T>) => ask());
+    const inTurn = pace?.inTurn ?? (<T>(ask: () => Promise<T>, _behind?: boolean) => ask());
     const asking: StillsHttp = { userAgent: http.userAgent, json: (url, more) => inTurn(() => http.json(url, { ...more, allowedHosts: [...provider.hosts], maxBytes: MAX_ANSWER_BYTES })) };
-    const download = (url: string, file: string, maxBytes: number, more: Asking = {}) => inTurn(() => http.download(url, file, { ...more, maxBytes, allowedHosts: [...provider.downloadHosts] }));
+    const download = (url: string, file: string, maxBytes: number, more: Asking = {}) => inTurn(() => http.download(url, file, { ...more, maxBytes, allowedHosts: [...provider.downloadHosts] }), more.behind);
     return [provider, { asking, download }] as const;
   }));
   const isReady = (provider: StillsProvider): boolean => !provider.unverified?.length;
@@ -165,15 +161,16 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
     },
 
     /**
-     * Save the small picture a search gave as a still's `previewUrl`: asked once, at the provider's pace, only from the
+     * Save the small picture a search gave as a still's `previewUrl`: asked once, at the provider's pace, after the searches
+     * and the saves that wait, only from the
      * hosts its pictures are on, and a picture by its bytes. The time it is waited for begins when its turn has come.
      */
     async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
-      await reaches.get(provider)!.download(url, file, maxBytes, { withinMs, retries: 0, ...(signal ? { signal } : {}) });
+      await reaches.get(provider)!.download(url, file, maxBytes, { withinMs, retries: 0, behind: true, ...(signal ? { signal } : {}) });
       try {
-        return await asDrawn(file);
+        return await asDrawn(file, signal);
       } catch (error) {
         rmSync(file, { force: true });
         throw error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`) : error;
