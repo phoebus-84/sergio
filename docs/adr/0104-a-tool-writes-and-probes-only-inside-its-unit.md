@@ -99,6 +99,7 @@ program.
 | `pva_blender_create_scene` and a `.blend` that names other files | what a scene opens is Blender's to follow; ADR-0085 leaves the tool out |
 | A character's release whose tree has links in it | followed on purpose: what a release shows is what it points at |
 | The reference look of a cut being saved | it compares a file's bytes with the references', and says only whether it is one |
+| What `pva_register_take` and `pva_align_take` replace (a take's audio, its timing, the takes document) is not kept in the history | needs the step on an asset's generations; where they write is held here, and neither is offered to the operator |
 | A scene's sequence, refused after the scene is made | it is a name in the film's manifest and no path; a test holds that the scene made is said to be the person's |
 | Caches (`.cache/remotion`, previews) | the machine's own, made again |
 | `GET` of files, listings and an old revisions record | issue 293, the owner's decision |
