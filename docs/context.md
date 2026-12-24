@@ -160,6 +160,10 @@ _Avoid_: Mode, task, operation; a film crew's role; an input's role in a profile
 The record of which model did a piece of work, or is to do it: the role asked for, the model, who runs it and where, and by whose word it was chosen (the call's, the tool's, the unit's, its pipeline's or the default). Kept beside what was made and in the run's record (ADR-0096).
 _Avoid_: Provider setting, model config, fallback
 
+**Proven Pairing**:
+A model at one revision, tried for a kind of work in a pipeline's stage, with the evidence of a real run whose result a person approved. A model with none there is *on trial* (ADR-0102).
+_Avoid_: Verified model, supported model; `verifiedOn`, which is of a workflow alone
+
 **Capability**:
 A provider-neutral production operation required by a stage, such as speech synthesis, illustration generation, deterministic graphics rendering, or video composition.
 _Avoid_: Tool name, provider, model endpoint

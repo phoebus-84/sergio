@@ -14,6 +14,7 @@
 // It reads files and nothing else: no provider is asked, no key is needed.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { modelProfiles as codexModels } from "@av/codex-image";
@@ -24,6 +25,7 @@ import { modelProfiles as falModels } from "@av/fal-media";
 import { modelProfiles as atlasModels } from "@av/worldlabs-atlas";
 import { validateModelProfile, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
 import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
+import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { readAtlasSettings } from "./atlas-settings.js";
 import { COMFYUI_CONFIG_RELATIVE, comfyUiWorkflows, workflowDefaults } from "./comfyui-library.js";
 import { VOICE_MODELS } from "./voice-package.js";
@@ -101,7 +103,8 @@ function comfyUiEntry(libraryRoot: string, entry: WorkflowEntry): { model: Model
   if (!model) return wrong(["it is not usable"]);
   // A person writes these files: what the workflow's own check lets through and the shape does not is said, not listed.
   const problems = validateModelProfile("ModelProfile", model).map((p) => `${p.path} ${p.message}`);
-  return problems.length > 0 ? wrong(problems) : { model };
+  // The file is what is run: its bytes are the revision, as in a run's record.
+  return problems.length > 0 ? wrong(problems) : { model: { ...model, revision: entry.sha256 } };
 }
 
 /** The workflows as models, and those that are not usable, each with why: none is left out in silence. */
@@ -124,6 +127,10 @@ function comfyUiModels(libraryRoot: string, channel?: string): Omit<ModelList, "
 
 // ── All of them ────────────────────────────────────────────────────────────
 
+/** Which revision of a model a run is a run of: the version it says, or else what it declares of itself, by its hash. */
+const revisionOf = ({ runs: { kind, name, version }, inputs, outputs, parameters }: ModelProfile): string =>
+  version ?? createHash("sha256").update(canonicalJson({ kind, name, inputs, outputs, parameters })).digest("hex");
+
 /** The models of a provider, or of all, as a channel or a film sees them; and the declarations that cannot be used. */
 export function gatherModels(libraryRoot: string, { channel, provider }: Pick<ModelQuery, "channel" | "provider"> = {}): Omit<ModelList, "roles" | "choice"> {
   const asked = (name: ModelProvider) => provider === undefined || provider === name;
@@ -136,5 +143,5 @@ export function gatherModels(libraryRoot: string, { channel, provider }: Pick<Mo
     ...(asked("elevenlabs") ? elevenLabsModels() : []),
     ...(asked("atlas") ? atlasModels(readAtlasSettings(libraryRoot).credits) : []),
   ];
-  return { models: all.map((model) => ({ ...model, roles: rolesOf(model) })), unusable: comfyUi.unusable };
+  return { models: all.map((model) => ({ ...model, revision: model.revision ?? revisionOf(model), roles: rolesOf(model) })), unusable: comfyUi.unusable };
 }

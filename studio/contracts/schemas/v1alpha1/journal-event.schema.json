@@ -49,6 +49,7 @@
         "tool-run-started",
         "turn-unrecorded",
         "space-freed",
+        "pairing-made",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -220,6 +221,21 @@
       },
       "dependentRequired": { "rule": ["keptVersions"], "keptVersions": ["rule"] }
     },
+    "PairingMadeData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "stageId", "pairing", "pipeline", "role", "model", "revision"],
+      "description": "`pairing-made` (ADR-0102): a person approved a stage's result, and the run of a model that made it is now a proven pairing of the library. One line a pairing, after the approval's own.",
+      "properties": {
+        "origin": { "const": "human", "description": "Only a person's approval makes one." },
+        "stageId": { "type": "string", "minLength": 1 },
+        "pairing": { "type": "string", "pattern": "^[a-f0-9]{16}$", "description": "Its id: the name of its file in the library's `.pairings/`." },
+        "pipeline": { "type": "string", "minLength": 1, "description": "The pipeline the stage is declared in." },
+        "role": { "type": "string", "minLength": 1, "description": "The kind of work." },
+        "model": { "type": "string", "minLength": 1 },
+        "revision": { "type": "string", "minLength": 1 }
+      }
+    },
     "ToolRunData": {
       "type": "object",
       "additionalProperties": false,
@@ -324,7 +340,8 @@
         { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run-started" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunStartedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
-        { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } }
+        { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
+        { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }
       ],
       "properties": {
         "apiVersion": {

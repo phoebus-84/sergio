@@ -277,7 +277,7 @@ class Run {
     }
     const state = this.state(shape);
     const { params, left } = this.paramsOf(ask, record);
-    const spent = this.moneyFor(asset, spends);
+    const spent = this.moneyFor(asset, text(record?.reserveId), spends);
     return {
       run: this.id, asset, kind: shape.kind,
       tool: tool ?? (/^pva_[a-z0-9_]+$/.test(String(record?.tool)) ? String(record!.tool) : null),
@@ -345,13 +345,20 @@ class Run {
     return shaped(said(sent), {});
   }
 
-  /** What an asset cost, when each spend names one of the run's (its purpose ends with the asset's name); else the whole run's. */
-  private moneyFor(asset: string | null, spends: readonly JournalEvent[]): Money {
+  /**
+   * What an asset cost. Of a run of several: the spend its record names
+   * (ADR-0102); with none named (it was not made, or its record is older),
+   * those whose purpose ends with its name, when each spend of the run names
+   * one so; else the whole run's.
+   */
+  private moneyFor(asset: string | null, named: string | null, spends: readonly JournalEvent[]): Money {
     const bindingIn = (events: readonly JournalEvent[]) => events.find((event) => event.data.binding !== undefined)?.data.binding;
     const reserved = spends.filter((event) => event.type === "spend-reserved");
     const several = this.shapes.length > 1;
     const whole: Money = { ...moneyOfSpends(spends), of: reserved.length === 0 ? null : several ? "run" : "asset", binding: bindingIn(spends) };
     if (!several || asset === null || reserved.length === 0) return whole;
+    const paid = named === null ? [] : spends.filter((event) => event.data.reserveId === named);
+    if (paid.length > 0) return { ...moneyOfSpends(paid), of: "asset", binding: bindingIn(paid) };
     const names = this.shapes.flatMap((one) => (one.asset === null ? [] : [{ asset: one.asset, name: ` ${posix.basename(one.asset)}` }]));
     const owner = new Map(reserved.map((event) => [event.data.reserveId, names.filter(({ name }) => String(event.data.purpose).endsWith(name))]));
     if ([...owner.values()].some((owners) => owners.length !== 1)) return whole;

@@ -4,6 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { PipelineId, StageId } from "./pipeline-manifest.js";
 import type { Capability } from "./vocabulary.js";
 
 export type ModelProvider = "fal" | "comfyui" | "codex" | "local" | "elevenlabs" | "atlas";
@@ -213,6 +214,8 @@ export interface ModelProfile {
   id: string;
   provider: ModelProvider;
   runs: ModelRun;
+  /** Which revision of it this is, as a run's record and a proven pairing name it. Absent in a package's own declaration: the studio adds it. */
+  revision?: ModelRevision;
   description?: string;
   inputs: ModelInput[];
   outputs: ModelOutput[];
@@ -229,6 +232,8 @@ export interface ModelProfile {
   };
   /** Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them. */
   roles?: RoleId[];
+  /** Only when a stage is asked for: whether it is proven there. */
+  standing?: ModelStanding;
 }
 
 export interface UnusableModel {
@@ -262,6 +267,10 @@ export interface ModelQuery {
   series?: string;
   /** With series: the episode, or the film's shot. _ for the scene, or the film, itself. */
   episode?: string;
+  /** With stage and role: the pipeline whose stage is asked about. Read as the unit named reads it; with none, the studio's and the library's. */
+  pipeline?: PipelineId;
+  /** With pipeline and role: the stage in which each model is proven, or on trial. */
+  stage?: StageId;
 }
 
 export type Place = "cloud" | "this-machine" | "own-server" | "rented";
@@ -312,6 +321,8 @@ export interface ModelBinding {
   provider: ModelProvider;
   /** The profile's id. Of a model no profile declares, its provider and the name it was asked by. Absent when it is not known. */
   model?: string;
+  /** The revision of the profile that was chosen. Absent when no profile declares the model, and in a record made before there were revisions. */
+  revision?: ModelRevision;
   /** Whether model is a profile of the list. */
   declared: boolean;
   /** What is not known of it, or does not agree, and why. */
@@ -321,8 +332,8 @@ export interface ModelBinding {
 }
 
 export interface ModelRefusal {
-  /** none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing. */
-  code: "none" | "unreadable" | "not-found" | "does-not-fit" | "not-this-tool" | "not-here";
+  /** none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing. on-trial: it was not proven in the stage, and no person named it (ADR-0102; nothing is refused for it yet). */
+  code: "none" | "unreadable" | "not-found" | "does-not-fit" | "not-this-tool" | "not-here" | "on-trial";
   reason: string;
   rule?: ModelRule;
   from?: string;
@@ -354,6 +365,10 @@ export interface ModelChoice {
   wouldDo: ModelHere[];
   /** The tools that ask for this work, and what each makes of the choice. */
   tools: ChoiceTool[];
+  /** Only when a stage is asked for and a model is chosen: whether it is proven there. */
+  standing?: ModelStanding;
+  /** Whose choice it is; absent of a default, which is the studio's, and when none is chosen. */
+  chosenBy?: ModelChooser;
 }
 
 export interface ChoiceTool {
@@ -363,4 +378,92 @@ export interface ChoiceTool {
   uses: boolean | null;
   /** What it does with the choice, in a sentence. */
   said: string;
+}
+
+export type ModelRevision = string;
+
+export type ModelChooser = "person" | "agent" | "unknown";
+
+export interface ModelStanding {
+  standing: "proven" | "on-trial";
+  /** Whose evidence: the list Sergio ships, or this library's own productions. */
+  from?: "shipped" | "library";
+  /** When the person approved it. */
+  on?: string;
+}
+
+export type Digest = string;
+
+export interface PairingSpend {
+  /** provider, estimate: as the journal's line settled it (ADR-0089). own-machine: it ran on the person's machine or server, which charges nothing and settles no line. */
+  basis: "provider" | "estimate" | "own-machine";
+  currency?: string;
+  micros?: number;
+  /** Of an own machine, how long it worked, where its record says it. */
+  seconds?: number;
+}
+
+export interface PairingEvidence {
+  ranAt: string;
+  approvedAt: string;
+  /** The kind of actor. An agent's approval proves nothing. */
+  approvedBy: "human";
+  /** The provider's id of the request; absent when it gives none. */
+  requestId?: string;
+  spend: PairingSpend;
+  /** The files it was given, as its record has them. */
+  inputs: Digest[];
+  /** What it made and the person approved. */
+  outputs: Digest[];
+}
+
+export interface ModelPairing {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "ModelPairing";
+  /** The pipeline the stage is declared in: one that inherits the stage unchanged shares it. */
+  pipeline: PipelineId;
+  /** As its pipeline calls it. */
+  stage: StageId;
+  /** The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again. */
+  stagePlan: Digest;
+  role: RoleId;
+  /** The profile's id. */
+  model: string;
+  revision: ModelRevision;
+  /** The run. */
+  evidence: PairingEvidence;
+}
+
+export interface ModelPairings {
+  pairings: ShippedPairing[];
+}
+
+export interface ShippedPairing {
+  apiVersion: "studio.video/v1alpha1";
+  kind: "ModelPairing";
+  /** The pipeline the stage is declared in: one that inherits the stage unchanged shares it. */
+  pipeline: PipelineId;
+  /** As its pipeline calls it. */
+  stage: StageId;
+  /** The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again. */
+  stagePlan: Digest;
+  role: RoleId;
+  /** The profile's id. */
+  model: string;
+  revision: ModelRevision;
+  evidence: ShippedEvidence;
+}
+
+export interface ShippedEvidence {
+  ranAt: string;
+  approvedAt: string;
+  /** The kind of actor. An agent's approval proves nothing. */
+  approvedBy: "human";
+  /** The SHA-256 of the provider's id of the request; absent when it gave none. */
+  requestDigest?: Digest;
+  spend: PairingSpend;
+  /** The files it was given, as its record has them. */
+  inputs: Digest[];
+  /** What it made and the person approved. */
+  outputs: Digest[];
 }

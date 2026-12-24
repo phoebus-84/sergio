@@ -455,6 +455,36 @@ describe("each asset of a run", () => {
   });
 });
 
+describe("the spend a record names", () => {
+  it("is the asset's, whatever the spend says it was for (ADR-0102)", async () => {
+    const run = `run_${ulid()}`;
+    const spend = (reserveId: string, micros: number) => [
+      { type: "spend-reserved" as const, actor: "pi" as const, correlationId: run, data: { reserveId, capability: "image.generate", provider: "fal", purpose: "a picture", estimate: usd(micros) } },
+      { type: "spend-settled" as const, actor: "pi" as const, correlationId: run, data: { reserveId, cost: usd(micros), basis: "provider" } },
+    ];
+    const ids = [`rsv_${ulid()}`, `rsv_${ulid()}`];
+    await older(EPISODE, [...spend(ids[0]!, 100), ...spend(ids[1]!, 300)]);
+    // The second picture was paid first.
+    await placeOutputs(at(EPISODE), ["s1", "s2"].flatMap((name, i) => [
+      { path: `assets/images/${name}.jpg`, content: name }, { path: `assets/images/${name}.provenance.json`, content: JSON.stringify({ prompt: name, reserveId: ids[1 - i] }) },
+    ]), { origin: "agent", writer: "pi", correlationId: run });
+    const params = { images: [{ sceneId: "s1", prompt: "s1" }, { sceneId: "s2", prompt: "s2" }, { sceneId: "s3", prompt: "s3" }] };
+    await older(EPISODE, [{ type: "tool-run", actor: "pi", correlationId: run, data: { tool: "pva_generate_images", origin: "agent", outcome: "completed", correlationId: run, params } }]);
+    expect((await list(EPISODE)).generations.map(({ asset, settled, spendOf }) => [asset, settled, spendOf])).toEqual([
+      ["assets/images/s1", usd(300), "asset"], ["assets/images/s2", usd(100), "asset"],
+      // It has no record, and no spend says it was for it: the whole run's.
+      ["assets/images/s3", usd(400), "run"],
+    ]);
+  });
+
+  it("is named by the record of a picture made now, and is the one the listing says", async () => {
+    await person(EPISODE, { images: [{ sceneId: "s1", prompt: "a" }, { sceneId: "s2", prompt: "b" }] }, "pva_generate_images");
+    const { reserveId } = JSON.parse(readFileSync(at(EPISODE, "assets/images/s2.provenance.json"), "utf-8")) as { reserveId: string };
+    expect(journal(EPISODE).filter((line) => line.data.reserveId === reserveId).map(({ type }) => type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect((await list(EPISODE)).generations.map(({ spendOf, settled }) => [spendOf, settled])).toEqual([["asset", usd(25_000)], ["asset", usd(25_000)]]);
+  });
+});
+
 describe("what the listing opens", () => {
   it.each([
     ["the prompt", "prompts/assets/images/s1.txt"], ["the art direction", "artifacts/art-direction.json"], ["the takes", "artifacts/narration/takes.json"],

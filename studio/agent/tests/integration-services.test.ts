@@ -76,7 +76,7 @@ describe("services.models", () => {
   it("says, for a tool's record, the work asked, the model, and that the tool is that model's, whatever the unit chose", () => {
     writeFileSync(join(root, CHANNEL, "pipeline.yaml"), "models:\n  clip-from-first-frame: comfyui:wan22-ti2v-5b\n");
     expect(own("fal:wan/v2.2-a14b/image-to-video/turbo@v1")).toEqual({
-      role: "clip-from-first-frame", rule: "tool", from: "pva_paid", provider: "fal", model: "fal:wan/v2.2-a14b/image-to-video/turbo@v1", declared: true, where: ["cloud"],
+      role: "clip-from-first-frame", rule: "tool", from: "pva_paid", provider: "fal", model: "fal:wan/v2.2-a14b/image-to-video/turbo@v1", revision: "v1", declared: true, where: ["cloud"],
     });
   });
   it("refuses a time the tool does not say it asks, a model nobody declares, and one of other work", () => {

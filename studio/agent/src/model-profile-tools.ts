@@ -28,6 +28,10 @@ function priceText(price: ModelPrice): string {
   }
 }
 
+/** Where a model stands in the stage asked about, in a few words; nothing when no stage was. */
+const standingText = ({ standing }: { standing?: ModelProfile["standing"] }): string | null =>
+  !standing ? null : standing.standing === "on-trial" ? "on trial in this stage" : `proven in this stage on ${standing.on!.slice(0, 10)}, ${standing.from === "shipped" ? "by what Sergio ships" : "in this library"}`;
+
 const inputText = ({ name, kind, role, required }: ModelProfile["inputs"][number]) => `${name}${required ? "" : "?"}: ${kind}${role ? ` (${role})` : ""}`;
 
 function modelLines(model: ModelProfile): string {
@@ -37,6 +41,7 @@ function modelLines(model: ModelProfile): string {
     `    takes ${model.inputs.map(inputText).join(", ") || "no text or file"}; makes ${model.outputs.map(({ kind, role }) => `${kind}${role ? ` (${role})` : ""}`).join(", ")}`,
     `    ${priceText(model.price)}; runs on ${model.where.places.join(", ")}${model.verifiedOn ? `; last ran well: ${model.verifiedOn}` : ""}`,
     `    fits: ${model.roles?.join(", ") || "no work a tool asks for"}`,
+    ...(model.standing ? [`    ${standingText(model)}`] : []),
     ...(model.notFound ? [`    ⚠️ do not use it: ${model.notFound.message}, on ${model.notFound.on}`] : []),
     ...(model.deprecation ? [`    ⚠️ deprecated: ${model.deprecation.message}`] : []),
   ].join("\n");
@@ -50,11 +55,13 @@ const roleLines = (roles: ModelList["roles"], models: ModelList["models"]): stri
 ];
 
 /** The model a unit's work would be done by now, and why; what else would do; what each tool makes of it. */
-function choiceLines({ role, unit, binding, refused, usable, why, wouldDo, tools }: ModelChoice): string[] {
+function choiceLines({ role, unit, binding, refused, usable, why, wouldDo, tools, standing, chosenBy }: ModelChoice): string[] {
   const where = [unit.channel, unit.series, unit.episode].filter(Boolean).join("/");
   const by = { call: "the call", tool: "the tool", unit: "the unit says so", pipeline: "its pipeline says so", default: "the studio's default" };
   return [
     binding ? `In ${where}, ${role} is done by ${binding.model ?? "the voice worker"}: ${by[binding.rule]}${binding.from ? ` (${binding.from})` : ""}.${binding.note ? ` ${binding.note}.` : ""}` : `In ${where}, nobody does ${role} unasked: ${refused!.reason}.`,
+    ...(chosenBy ? [`  chosen by ${{ person: "a person", agent: "the agent", unknown: "whom, nothing recorded says" }[chosenBy]}`] : []),
+    ...(standing ? [`  ${standingText({ standing })}`] : []),
     ...(binding && usable !== true ? [`  ${usable === false ? "⚠️ it cannot be used here now" : "not known whether it can be used now"}: ${why}`] : []),
     ...(binding ? [`  would do too: ${wouldDo.map((one) => `${one.model}${one.usable === false ? ` (not here: ${one.why})` : ""}`).join(", ") || "no other"}`] : []),
     ...tools.map((one) => `  ${one.tool}, ${one.when}: ${one.said}`),
@@ -79,7 +86,7 @@ export function registerModelProfileTools(pi: ExtensionAPI): void {
     description:
       "List the models the studio knows, whoever runs them (fal.ai, ComfyUI, the ChatGPT plan, the local voice, ElevenLabs, World Labs Atlas): what each takes and makes, " +
       "what it costs and where it runs. Filter by provider, by what it takes, by what it makes, or by role: a kind of work a tool asks a model for, as clip-from-first-frame. That a model fits a role says that its types do, and is no advice to use it for that work. Give `id` for one in full, with its parameters, limits and files. " +
-      "With `channel`, that channel's or film's own ComfyUI workflows too. With `channel` and `role` (and `series`, `episode`: a film's scene and shot), it says first which model would do that work in that unit now, by whose choice, what else would do, and which tools follow the choice. It reads the studio's declarations and asks no provider: that a model is here does not say that its key or server " +
+      "With `channel`, that channel's or film's own ComfyUI workflows too. With `channel` and `role` (and `series`, `episode`: a film's scene and shot), it says first which model would do that work in that unit now, by whose choice, what else would do, and which tools follow the choice. With `pipeline`, `stage` and `role`, it says of each whether it is proven in that stage (a person approved what it made there, and when) or on trial. It reads the studio's declarations and asks no provider: that a model is here does not say that its key or server " +
       "is (pva_capability_status), what a call costs (pva_estimate_cost), or that it was ever tried in this kind of production: the skills say which tool to use for what.",
     parameters: Type.Object({
       channel: Type.Optional(Type.String({ description: "A channel's or a film's slug: also its own ComfyUI workflows" })),
@@ -89,13 +96,16 @@ export function registerModelProfileTools(pi: ExtensionAPI): void {
       input: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that take this" })),
       output: Type.Optional(StringEnum(MEDIA_KINDS as unknown as [MediaKind, ...MediaKind[]], { description: "Only those that make this" })),
       role: Type.Optional(StringEnum(MODEL_ROLES.map(({ id }) => id) as [string, ...string[]], { description: "Only those whose types fit this kind of work" })),
+      pipeline: Type.Optional(Type.String({ description: "With stage and role: the pipeline whose stage is asked about" })),
+      stage: Type.Optional(Type.String({ description: "With pipeline and role: the stage in which each model is proven, or on trial" })),
       id: Type.Optional(Type.String({ description: "Only this one, in full, by the id the list gives" })),
     }),
-    async execute(_toolCallId, { id, channel, series, episode, provider, input, output, role }) {
+    async execute(_toolCallId, { id, channel, series, episode, provider, input, output, role, pipeline, stage }) {
       if ((series !== undefined && (channel === undefined || role === undefined)) || (episode !== undefined && series === undefined)) throw new Error("series and episode say in which unit a role's model is asked for: give them with channel and role");
+      if ((pipeline === undefined) !== (stage === undefined) || (stage !== undefined && role === undefined)) throw new Error("pipeline and stage say where a role's models are proven: give both, with role");
       const found = await readModels(libraryRootNow(), {
         ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}),
-        ...(channel !== undefined ? { channel } : {}), ...(provider !== undefined ? { provider } : {}), ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...(role !== undefined ? { role } : {}),
+        ...(channel !== undefined ? { channel } : {}), ...(provider !== undefined ? { provider } : {}), ...(input !== undefined ? { input } : {}), ...(output !== undefined ? { output } : {}), ...(role !== undefined ? { role } : {}), ...(pipeline !== undefined ? { pipeline } : {}), ...(stage !== undefined ? { stage } : {}),
       });
       if (id === undefined) return { content: [{ type: "text" as const, text: describeModels(found) }], details: found };
       const one: ModelList = { models: found.models.filter((m) => m.id === id), roles: [], unusable: found.unusable.filter((m) => m.id === id) };

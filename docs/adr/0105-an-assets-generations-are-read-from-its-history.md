@@ -70,8 +70,9 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
   listing says it, `plan`, and whether it `differs`. A series' spec and a shot's plan say none asset by
   asset, and `plan` is null.
 - **Money is read from the ledger by the run's id**: a shot's from its film's or its scene's
-  journal, whichever holds it. Of a run of several assets each has its own when each spend names one, else
-  the whole run's, and `spendOf` says which.
+  journal, whichever holds it. Of a run of several assets each has the spend
+  its record names ([ADR-0102](0102-a-model-is-proven-in-a-stage-by-a-persons-approval.md)); one with
+  none named, those whose purpose names it; else the whole run's, and `spendOf` says which.
 - **Running is known, not guessed.** A person's run is in the gateway's memory; the agent's
   holds a name in `.locks/` (`withNameHeld`) from before its first line to after its last. A run
   that began, has no end and nobody at work on it is `unknown`.

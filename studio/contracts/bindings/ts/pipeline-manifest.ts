@@ -4,6 +4,10 @@
  * Auto-generated — do not edit directly.
  */
 
+export type PipelineId = string;
+
+export type StageId = string;
+
 export type SemVer = string;
 
 export interface ContractRef {
@@ -23,7 +27,7 @@ export interface StageGates {
 }
 
 export interface PipelineStage {
-  id: string;
+  id: StageId;
   name: string;
   description?: string;
   "type": "editorial" | "capability";
@@ -49,7 +53,7 @@ export interface PipelineExtends {
 
 export interface PipelineManifest {
   pipeline: {
-    id: string;
+    id: PipelineId;
     version: SemVer;
     description?: string;
     "extends"?: PipelineExtends;

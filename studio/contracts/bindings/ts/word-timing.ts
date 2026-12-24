@@ -35,6 +35,8 @@ export interface Alignment {
   method: "forced" | "asr" | "derived";
   /** The model that was asked to align and why it (ADR-0096). Absent when none was asked, and in a timing made before there were bindings. */
   binding?: ModelBinding;
+  /** The spend it was paid on: the reservation the journal closes with what it cost (ADR-0102). Absent when nothing was reserved, and in a record made before it was kept. */
+  reserveId?: string;
   createdAt: string;
 }
 

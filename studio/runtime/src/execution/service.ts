@@ -38,6 +38,7 @@ import { DEFAULT_ENGINE_CONFIG, type StageInstance as EngineStageInstance } from
 import { FileLock } from "../ports/file-lock.js";
 import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
+import { provenBy } from "./pairings.js";
 import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
@@ -2104,6 +2105,7 @@ export class ExecutionService {
     const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
     let written;
+    let signed: ArtifactHash[] = [];
     let instance: Pick<StageInstance, "attempts" | "outputArtifacts">;
     try {
       const fresh = await read();
@@ -2123,6 +2125,7 @@ export class ExecutionService {
       let outputs;
       try {
         outputs = await hashArtifacts(episodeDir, reviewed);
+        signed = outputs;
       } catch (e) {
         return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -2201,6 +2204,12 @@ export class ExecutionService {
     }
     if (!written) return blocked(`the ${decision} decision for "${stageId}" could not be written to the journal`);
 
+    // What a person's approval proves of the models that made the files
+    // (ADR-0102): here alone, so whoever asks for the approval makes the same.
+    const pairings = decision === "approved" && origin === "human"
+      ? await provenBy({ libraryRoot: this.options.libraryRoot, ref, episodeDir, stage, outputs: signed, approvedAt: written.at })
+      : undefined;
+
     // After releasing the stage's own lock, not before: `markStale` writes a
     // SEPARATE event about OTHER stages, so holding `stage:${stageId}` across
     // it would block a concurrent run or review of this stage for no benefit
@@ -2217,6 +2226,7 @@ export class ExecutionService {
       status: decision,
       outputs: instance.outputArtifacts,
       durationMs: Date.now() - startedAt,
+      ...(pairings ? { pairings } : {}),
       ...(asAgentOnHumanGate
         ? { reason: `"${stageId}" declares human review; approval requested — an operator must approve it` }
         : {}),

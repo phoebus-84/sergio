@@ -157,6 +157,12 @@ function validateYamlPipeline(raw: unknown): string[] | null {
   return null;
 }
 
+/** A manifest as parsed, as the pipeline it declares; null when it is none, as the loader skips it. */
+export function pipelineIn(raw: unknown): PipelineDefinition | null {
+  const id = (raw as YamlPipeline | null | undefined)?.pipeline?.id;
+  return !id || validateYamlPipeline(raw) ? null : toPipelineDef("", raw as YamlPipeline);
+}
+
 // ── Loader implementation ───────────────────────────────────────────────────
 
 export class FileSystemPipelineLoader implements PipelineLoader {

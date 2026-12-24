@@ -359,7 +359,7 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
           let phase = "before" as "before" | "sent" | "refused";
           let out: { value: T; cost?: Amount | null; providerRequestId?: string };
           try {
-            out = await perform({ sending: () => { phase = "sent"; }, refused: () => { phase = "refused"; } });
+            out = await perform({ reserveId: `rsv_${String(ledger.length).padStart(26, "0")}`, sending: () => { phase = "sent"; }, refused: () => { phase = "refused"; } });
           } catch (error) {
             if (phase === "sent") ledger.push({ type: "settled", request, cost: request.estimate, basis: "estimate" });
             else ledger.push({ type: "released", request, reason: String((error as Error)?.message ?? error) });

@@ -37,7 +37,10 @@ export const WORKERS = Object.freeze([
 
 const PLACE = { fal: "cloud", codex: "cloud", elevenlabs: "cloud", atlas: "cloud", comfyui: "own-server", local: "this-machine" };
 const MODEL_ID = new RegExp(`^(${Object.keys(PLACE).join("|")}):\\S+$`);
-const providerOf = (id) => id.slice(0, id.indexOf(":"));
+/** Who runs a model, by its id. */
+export const providerOf = (id) => id.slice(0, id.indexOf(":"));
+/** Where a provider's models run, when nothing says it nearer: `cloud` is where they are charged for. */
+export const placeOf = (id) => PLACE[providerOf(id)];
 
 /** The ids of what would do a kind of work, but for one: `runs` and `here` as chooseModel's. */
 export function wouldDo({ role, models, runs = () => null, here = () => null, but }) {
@@ -113,7 +116,7 @@ export function chooseModel({ role, choices, models, unusable = [], note, runs =
   if (runs(profile)) return refuse("not-this-tool", `${says}, and ${runs(profile)}`);
   if (here(profile)) return refuse("not-here", `${says}, and it cannot be used here: ${here(profile)}`);
   return {
-    binding: bind({ model: id, declared: true, ...(satisfied ? {} : { note: `its types do not fit ${role}: ${reasons.join("; ")}` }), where: [...profile.where.places] }),
+    binding: bind({ model: id, ...(profile.revision ? { revision: profile.revision } : {}), declared: true, ...(satisfied ? {} : { note: `its types do not fit ${role}: ${reasons.join("; ")}` }), where: [...profile.where.places] }),
     profile,
   };
 }

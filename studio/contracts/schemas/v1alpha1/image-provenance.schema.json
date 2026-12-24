@@ -100,6 +100,7 @@
         "request": { "type": "object", "description": "What else was sent, under the provider's own names." },
         "again": { "$ref": "#/$defs/PictureAsk", "description": "Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back." },
         "providerRequestId": { "type": "string", "minLength": 1 },
+        "reserveId": { "type": "string", "pattern": "^rsv_[0-9A-HJKMNP-TV-Z]{26}$", "description": "The spend it was paid on: the reservation the journal closes with what it cost (ADR-0102). Absent when nothing was reserved, and in a record made before it was kept." },
         "cost": { "$ref": "#/$defs/PictureCost" },
         "output": { "$ref": "#/$defs/PictureFile", "description": "The picture this record is of." },
         "size": { "$ref": "#/$defs/Size", "description": "The picture's size in pixels, measured. Absent when it could not be read." },

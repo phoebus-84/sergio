@@ -831,6 +831,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     const purpose = `image ${params.sceneId}`;
     const { provider, model, binding } = plan;
     const cannot = (why: string) => notHere(LIBRARY_ROOT, { binding, profile: null }, why, unitOf(params));
+    // The spend it is paid on: its record names it (ADR-0102).
+    let reserveId: string | undefined;
     const result: { data: Buffer; extension: string; provider: string; model: string; seed?: number; revisedPrompt?: string; requestId?: string } =
       plan.provider === "fal"
         // Through the episode's spend ledger (avg-91o): reserved
@@ -839,7 +841,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...await paidCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
               { ...plan.call, purpose, binding },
-              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
+              async (spend) => ({ value: await generateImage(params.prompt, plan, (reserveId = spend.reserveId, spend), signal, (files) => owe({ dir: workspace.dir, what: purpose, files }), cannot) }),
             ),
             model, provider, extension: "jpg",
           }
@@ -851,7 +853,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
               { capability: plan.call.capability, provider, model, purpose, binding },
-              draw,
+              (spend) => { reserveId = spend; return draw(); },
             );
           })();
 
@@ -916,6 +918,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ...(params.outputWidth !== undefined && params.outputHeight !== undefined ? { outputWidth: params.outputWidth, outputHeight: params.outputHeight } : {}),
       },
       ...(result.requestId ? { providerRequestId: result.requestId } : {}),
+      ...(reserveId ? { reserveId } : {}),
       cost: pictureCost(plan.call),
       output: { path: `assets/images/${fileName}`, sha256: sha256(written) },
       ...(size && size.width > 0 && size.height > 0 ? { size } : {}),
@@ -1156,12 +1159,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         // Through the episode's spend ledger (avg-91o). A clip is the most
         // expensive call the studio makes; it is reserved at the profile's
         // price before submission and settled at what fal reports.
+        let reserveId: string | undefined;
         const result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
             ...call, purpose: `clip ${params.shotId}`, binding: chosen.binding,
           },
           async (spend) => {
+            reserveId = spend.reserveId;
             spend.sending();
             try {
               const generated = await client.submitAndWait({
@@ -1199,6 +1204,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           binding: chosen.binding,
           schemaFingerprint: result.schemaFingerprint,
           providerRequestId: result.providerRequestId,
+          reserveId,
           idempotencyKey: result.idempotencyKey,
           prompt: params.prompt,
           firstFramePath: params.firstFramePath,
@@ -2295,6 +2301,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const dir = where(params).dir;
         ({ provider, binding } = alignerFor(LIBRARY_ROOT, unit, provider));
         const apiKey = process.env[ELEVENLABS_KEY_NAME];
+        let alignedOn: string | undefined;
         const result = await alignTake(dir, {
           take: params.take,
           provider: provider as AlignProvider,
@@ -2304,6 +2311,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           ...(provider === "elevenlabs" && apiKey ? {
             elevenlabs: {
               apiKey,
+              reserveId: () => alignedOn,
               // Through the episode's spend ledger (avg-91o), at the profile's price per minute.
               pay: <T>(minutes: number, call: () => Promise<T>) => paidCall(
                 { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "alignment with ElevenLabs") },
@@ -2316,6 +2324,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
                   },
                 },
                 async (spend) => {
+                  alignedOn = spend.reserveId;
                   spend.sending();
                   try {
                     return { value: await call() };

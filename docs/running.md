@@ -129,7 +129,9 @@ How each asset was made, each time, by the operator and by the agent, is
   provider, by what they take, by what they make and by the kind of work they fit
   ([ADR-0091](adr/0091-a-model-is-a-profile.md),
   [ADR-0092](adr/0092-a-role-is-a-kind-of-work-a-model-is-asked-for.md)). Asked
-  with a unit and a kind of work, which one would do it there now and why. See
+  with a unit and a kind of work, which one would do it there now and why; with a
+  pipeline's stage, which are proven in it
+  ([ADR-0102](adr/0102-a-model-is-proven-in-a-stage-by-a-persons-approval.md)). See
   [Which model does a kind of work](#which-model-does-a-kind-of-work).
 - **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
   before it is made. See [Budget](#budget).
@@ -217,6 +219,13 @@ in the record beside it; the journal's line that closes a paid call has it too, 
 call that failed says which model it asked. A name in `models` that is no kind of
 work, and stops none, is said by every tool that asks a model for the unit and by its
 estimate, with the model the call uses.
+
+That a model fits a kind of work does not say that it does it well enough.
+`pva_list_models { role, pipeline, stage }` says of each whether it is **proven** in that
+stage: a person approved what it made there, in a real production. Any other is **on
+trial**. An approval says in its answer which models it proved, or which link of the
+evidence is missing; the library keeps them in `.pairings/`. Nothing is refused for being
+on trial.
 
 `pva_generate_image` and each picture of `pva_generate_images` take, besides
 the prompt, who draws and with what. All of it is optional, and without it the
@@ -1742,6 +1751,16 @@ node studio/runtime/dist/src/cli.js reference verify my-channel/my-series my-tem
 node studio/runtime/dist/src/cli.js reference list my-channel/my-series --library "$PWD/library" --json
 node studio/runtime/dist/src/cli.js reference withdraw my-channel/my-series my-template ep001-v1 \
   --reason "the recital was re-recorded" --library "$PWD/library"
+```
+
+**`vpr pairing`** is about the models a person's approvals have proven in a pipeline's
+stage (ADR-0102). `list` says those of this library. `ship` is a maintainer's: in a
+checkout of the code, it adds one to `studio/pipelines/model-pairings.json`, the list
+Sergio ships, when its pipeline, its stage and its model are Sergio's own.
+
+```bash
+node studio/runtime/dist/src/cli.js pairing list --library "$PWD/library"
+node studio/runtime/dist/src/cli.js pairing ship 0123456789abcdef --library "$PWD/library" --dry-run
 ```
 
 **`vpr sheet`** records the operator's review of an episode's layout sheet

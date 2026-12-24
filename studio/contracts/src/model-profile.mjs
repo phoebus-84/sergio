@@ -11,7 +11,9 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/model-profile.schema.json" with { type: "json" };
+import manifest from "../schemas/v1alpha1/pipeline-manifest.schema.json" with { type: "json" };
 import vocabulary from "../schemas/v1alpha1/vocabulary.schema.json" with { type: "json" };
+import { placeOf } from "./model-choice.mjs";
 import { modelRole } from "./model-roles.mjs";
 
 export const MODEL_PROVIDERS = Object.freeze([...schema.$defs.ModelProvider.enum]);
@@ -19,10 +21,10 @@ export const MEDIA_KINDS = Object.freeze([...schema.$defs.MediaKind.enum]);
 export const INPUT_ROLES = Object.freeze([...schema.$defs.InputRole.enum]);
 
 /** Every definition a document can be held to. */
-export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole", "ModelBinding", "ModelRefusal", "ModelChoice"]);
+export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole", "ModelBinding", "ModelRefusal", "ModelChoice", "ModelPairing", "ShippedPairing", "ModelPairings"]);
 
 /** Lets a validator of another contract refer to a model's: its binding, kept beside what was made. */
-export const addModelSchemas = (ajv) => ajv.addSchema(vocabulary).addSchema(schema);
+export const addModelSchemas = (ajv) => ajv.addSchema(vocabulary).addSchema(manifest).addSchema(schema);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
@@ -53,6 +55,10 @@ function disagreements(profile, at) {
   return problems;
 }
 
+/** What the schema cannot say of a pairing: that what it cost is what a run of that model costs. */
+const misspent = ({ model, evidence: { spend } }, at) => ((placeOf(model) === "cloud") === (spend.basis !== "own-machine") ? []
+  : [{ code: "spend", path: `${at}.evidence.spend.basis`, message: spend.basis === "own-machine" ? "says own-machine of a model whose provider charges for it" : "says a price of a model that runs on the operator's machine" }]);
+
 /**
  * Problems of a document, as `{code, path, message}`; none when it is the
  * `definition` named (one of MODEL_DEFINITIONS). `code` is the rule broken.
@@ -70,6 +76,8 @@ export function validateModelProfile(definition, doc) {
     return doc.role === undefined || modelRole(doc.role) ? [] : [{ code: "no-role", path: "$.role", message: `"${doc.role}" is not a kind of work a tool asks for` }];
   }
   if (definition === "ModelProfile") return disagreements(doc, "$");
+  if (definition === "ModelPairing" || definition === "ShippedPairing") return misspent(doc, "$");
+  if (definition === "ModelPairings") return doc.pairings.flatMap((pairing, i) => misspent(pairing, `$.pairings[${i}]`));
   if (definition !== "ModelList") return [];
   const ids = doc.models.map((model) => model.id);
   const roles = new Set(doc.roles.map((role) => role.id));

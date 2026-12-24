@@ -55,3 +55,8 @@ export declare function wouldDo(question: Omit<ModelQuestion, "choices" | "unusa
 
 /** The `models` of a unit's pipeline.yaml, or of a pipeline, as parsed: by role, with what in it is not a choice. */
 export declare function modelsIn(doc: unknown, lineOf?: (keys: string[]) => number | undefined): { models: Record<string, string>; problems: { role: string | null; message: string; /** Of a name that is no kind of work: those it may be misspelt; empty when it is like none. */ mayBe?: string[] }[] };
+
+/** Who runs a model, by its id. */
+export declare function providerOf(id: string): ModelBinding["provider"];
+/** Where a provider's models run, by a model's id: `cloud` is where they are charged for. */
+export declare function placeOf(id: string): "cloud" | "own-server" | "this-machine";
