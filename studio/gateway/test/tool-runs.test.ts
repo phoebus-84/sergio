@@ -97,11 +97,23 @@ function journal(...unit: string[]): JournalEvent[] {
 const EP = ["kitchen", "series", "basics", "episodes", "ep-one"];
 const lineOf = (id: string, ...unit: string[]) => journal(...unit).filter((line) => line.type === "tool-run" && line.data.correlationId === id);
 
-describe("a run that only asks for a cost to be approved", () => {
+describe("what a run's line says beside how it ended", () => {
   it("gives its answer to who ran it, and the history says that it did not go on, and why", async () => {
     const { body } = await run(EPISODE, "pva_edit_audio", { asks: true });
-    expect(await ended(EPISODE, body.id)).toMatchObject({ state: "completed", error: null, result: { details: { approval: "needed" } } });
-    expect(lineOf(body.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", error: "Nothing was reserved or started: tell the operator" });
+    expect(await ended(EPISODE, body.id)).toMatchObject({ state: "completed", error: null, waitsFor: "cost-approval", result: { details: { approval: "needed" } } });
+    expect(lineOf(body.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", waitsFor: "cost-approval", error: "Nothing was reserved or started: tell the operator" });
+    const other = await run(EPISODE, "pva_edit_audio", { answers: true });
+    expect(await ended(EPISODE, other.body.id)).not.toHaveProperty("waitsFor");
+    expect(lineOf(other.body.id, ...EP)[0]!.data).not.toHaveProperty("waitsFor");
+  });
+
+  it("keeps each text of its parameters that is too long for its line in a file the line points at, whatever the tool, and bulk that is no text too", async () => {
+    const long = "cut here. ".repeat(3_000);
+    const { body } = await run(EPISODE, "pva_edit_audio", { under: long, answers: true });
+    await ended(EPISODE, body.id);
+    const { params, left } = lineOf(body.id, ...EP)[0]!.data as { params: object; left: { at: string; path: string }[] };
+    expect([params, left]).toMatchObject([{ answers: true }, [{ at: "$.under", bytes: long.length, path: `prompts/runs/${body.id}.under.txt` }]]);
+    expect(readFileSync(join(library, ...EP, left[0]!.path), "utf-8")).toBe(long);
   });
 });
 

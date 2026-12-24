@@ -30,7 +30,7 @@
 
 import { join, posix } from "node:path";
 import { assetsAsked, generates, runName, type AssetAsked } from "@studio/agent/mcp/made-assets.mjs";
-import type { GeneratedAsset, Generation, GenerationReference, GenerationResult, Generations } from "@studio/contracts/bindings/ts/generations.ts";
+import type { GeneratedAsset, Generation, GenerationReference, GenerationResult, Generations, ParamLeftOut } from "@studio/contracts/bindings/ts/generations.ts";
 import type { AssetKind, RunAsset, ToolRunData, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { isNameHeld } from "@studio/contracts/src/file-locks.mjs";
@@ -66,8 +66,10 @@ const STARTED = "tool-run-started";
 const MET_BY = new Set([STARTED, "tool-run", "file-changed"]);
 /** How many lines are read at once, walking back: what is parsed with nothing else let through. */
 const CHUNK = 256;
-/** The most lines one request looks at. */
+/** The most lines one request looks at, and the most bytes: an older line may hold a whole mebibyte of parameters. */
 export const MAX_LINES = 3_000;
+const MAX_LOOKED = 16 * 1024 * 1024;
+const MAX_CHUNK = 1024 * 1024;
 /** How much a page's generations hold before it ends, and its assets' texts before they are left out. */
 const MAX_PAGE_BYTES = 512 * 1024;
 const MAX_ASSET_TEXTS = 256 * 1024;
@@ -88,11 +90,13 @@ const extensionOf = (path: string): string => posix.extname(path).slice(1);
 const numberedOf = (asset: string, from: string): boolean => asset.startsWith(`${from}-`) && /^\d+$/.test(asset.slice(from.length + 1));
 
 /** The lines a run can be met by, newest first, some at a time, from the place `from` (its line among them); and where the next would begin. */
-async function* backFrom(reader: JournalReader, index: JournalIndex, from: { id: string; offset: number } | null): AsyncGenerator<{ lines: Line[]; next: string | null }> {
+async function* backFrom(reader: JournalReader, index: JournalIndex, from: { id: string; offset: number } | null): AsyncGenerator<{ lines: Line[]; next: string | null; bytes: number }> {
   const at = (id: string, offset: number) => `${id}#${offset}+0`;
   if (!index.indexed) {
     // Its lines are not kept (the reader's bound): read from the file's end.
     let lines: Line[] = [];
+    let last = from?.offset ?? index.key.size;
+    let start = last;
     if (from) {
       const line = await reader.lineAt(index, from.offset);
       const event = line?.id === from.id ? line.event() : null;
@@ -102,13 +106,15 @@ async function* backFrom(reader: JournalReader, index: JournalIndex, from: { id:
     for await (const line of reader.backwards(index, from?.offset)) {
       const event = line.event();
       if (!event || !MET_BY.has(event.type)) continue;
-      if (lines.length >= CHUNK) {
-        yield { lines, next: at(line.id, line.offset) };
+      if (lines.length >= CHUNK || start - last > MAX_CHUNK) {
+        yield { lines, next: at(line.id, line.offset), bytes: start - last };
         lines = [];
+        start = last;
       }
       lines.push({ offset: line.offset, event });
+      last = line.offset;
     }
-    if (lines.length > 0) yield { lines, next: null };
+    if (lines.length > 0) yield { lines, next: null, bytes: start - last };
     return;
   }
   let place = index.count - 1;
@@ -118,11 +124,16 @@ async function* backFrom(reader: JournalReader, index: JournalIndex, from: { id:
   }
   while (place >= 0) {
     const places: number[] = [];
-    for (; place >= 0 && places.length < CHUNK; place -= 1) if (MET_BY.has(index.kindAt(place))) places.push(place);
+    let bytes = 0;
+    for (; place >= 0 && places.length < CHUNK && bytes < MAX_CHUNK; place -= 1) {
+      if (!MET_BY.has(index.kindAt(place))) continue;
+      places.push(place);
+      bytes += index.lengthAt(place);
+    }
     const next = place >= 0 ? at(index.idAt(place), index.offsetAt(place)) : null;
     const offsets = places.map((one) => index.offsetAt(one));
     const events = await reader.eventsNear(index, places);
-    yield { lines: events.map((event, i) => ({ offset: offsets[i]!, event })), next };
+    yield { lines: events.map((event, i) => ({ offset: offsets[i]!, event })), next, bytes };
   }
 }
 
@@ -276,10 +287,10 @@ class Run {
       if (same && assetOfFile(same.path) === asset) results.push({ ...(await files.state(same.path, same.revision)), record: recordState });
     }
     const state = this.state(shape);
-    const { params, left } = this.paramsOf(ask, record);
+    const { params, left } = await this.paramsOf(files, shape, record);
     const spent = this.moneyFor(asset, text(record?.reserveId), spends);
     return {
-      run: this.id, asset, kind: shape.kind,
+      run: this.id, asset, kind: shape.kind, ...(ended?.waitsFor ? { waitsFor: ended.waitsFor } : {}),
       tool: tool ?? (/^pva_[a-z0-9_]+$/.test(String(record?.tool)) ? String(record!.tool) : null),
       by: this.sent?.origin ?? (this.changed.some(({ origin }) => origin === "human") || this.lines.some((event) => event.actor === "human") ? "human" : "agent"),
       at: begunAt(this.id) ?? this.lines[0]!.at, endedAt: this.end?.at ?? null, state,
@@ -315,13 +326,20 @@ class Run {
     }
   }
 
-  /** The parameters of this asset, as short as a line keeps them, and what of them is not there. */
-  private paramsOf(ask: AssetAsked | null, record: Doc | null): { params: Doc | null; left: string[] } {
-    const own = ask?.params ?? (this.tool === null ? doc(record?.again) : null);
+  /** The parameters of this asset, as short as a line keeps them, and where what is not there is read. */
+  private async paramsOf(files: UnitFiles, { ask }: Shape, record: Doc | null): Promise<{ params: Doc | null; left: ParamLeftOut[] }> {
+    const own = ask?.params ?? (this.tool === null ? doc(record?.again) : doc(this.sent?.params));
     if (!own) return { params: null, left: [] };
     const { params, left } = boundedParams(Object.fromEntries(Object.entries(own).filter(([name]) => !UNIT_WORDS.has(name))));
-    // What its line left out already: of a run of several, the places are the whole call's.
-    return { params, left: [...(this.sent?.left ?? []), ...left].map(({ at }) => at) };
+    // What its line left out: this asset's own, and what the call says for all.
+    const elsewhere = (at: string) => /^\$\.\w+\[\d+\]/.exec(at)?.[0];
+    const mine = (this.sent?.left ?? []).filter(({ at }) => !ask || ask.at === "$" || elsewhere(at) === undefined || elsewhere(at) === ask.at);
+    const found = await Promise.all(mine.map(async ({ at, bytes, sha256, path }) => {
+      const { keptId, available } = path === undefined ? { keptId: null, available: false } : await files.state(path, sha256.slice(0, 16));
+      return { at, bytes, path: path ?? null, keptId, available };
+    }));
+    // An older line has them whole, and no file does.
+    return { params, left: [...found, ...left.map(({ at, bytes }) => ({ at, bytes, path: null, keptId: null, available: false }))] };
   }
 
   private async prompt(files: UnitFiles, ask: AssetAsked | null, record: Doc | null, prompt: Shape["prompt"]): Promise<Generation["prompt"]> {
@@ -334,6 +352,9 @@ class Run {
     const inputs = doc(record?.inputs);
     const sent = ask?.text ?? text(record?.prompt) ?? text(record?.text) ?? text(inputs?.prompt) ?? text(inputs?.text);
     if (prompt) return fromFile(prompt.path, prompt.revision, prompt.written, ask?.code === undefined && sent !== null ? said(sent) : undefined);
+    // Too long for its line, which says the file that has it.
+    const left = (this.sent?.left ?? []).find(({ at }) => ask !== null && (at === `${ask.at}.prompt` || at === `${ask.at}.text` || at === `${ask.at}.inputs.prompt` || at === `${ask.at}.inputs.text`));
+    if (left?.path) return fromFile(left.path, left.sha256.slice(0, 16), false);
     // A piece's record says its code by its hash, whoever ran it.
     const source = doc(record?.source);
     const hash = /^sha256:([0-9a-f]{16})/.exec(String(source?.hash))?.[1];
@@ -394,6 +415,7 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
   const seen = new Set<string>();
   let bytes = 0;
   let looked = 0;
+  let weighed = 0;
 
   /** A run's lines as its journal is now. */
   const linesNow = async (name: string): Promise<Line[] | null> => {
@@ -431,7 +453,7 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
     return false;
   };
 
-  walk: for await (const { lines, next } of index ? backFrom(reader, index, from) : []) {
+  walk: for await (const { lines, next, bytes: read } of index ? backFrom(reader, index, from) : []) {
     const met: Met[] = [];
     for (const line of lines) {
       const run = stepOfEvent(line.event);
@@ -456,7 +478,8 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
       if (await page(some)) break walk;
     }
     looked += lines.length;
-    if (next !== null && looked >= MAX_LINES) {
+    weighed += read;
+    if (next !== null && (looked >= MAX_LINES || weighed >= MAX_LOOKED)) {
       answer.earlier = next;
       break;
     }

@@ -1611,9 +1611,12 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   the actor `human`. The agent's call of a tool that makes files leaves the same
   line, `origin` `agent` (ADR-0105). A run that generates an asset has a line when it
   starts too, `tool-run-started`, before the `202`. A text over 16 KiB, or what is
-  over 64 KiB together, is not in `params`: `left` says its place, length and hash. A run that
-  answered only that a rented machine's cost is to be approved is `completed` here, with that answer
-  in `result`, and `failed` in the journal, where it says that nothing was made.
+  over 64 KiB together, is not in `params`: `left` says its place, length and hash, and the
+  file of the unit that has it (`path`), written as the run starts. A read-only tool's line has all of them.
+- **Waiting for a person.** `waitsFor` is `cost-approval` on a run that made nothing because
+  what a rented machine may cost is to be approved first: here, on its line and in the
+  listing of generations alike. Read it, not the state (`completed` here, `failed` in the
+  journal) nor the words. Absent from any other run.
 - **In memory.** The gateway holds the runs, the latest 200 that ended and,
   apart, the latest 20 of read-only tools; a restart forgets them.
 - **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
@@ -1661,7 +1664,7 @@ journal, the records and the kept versions, so it is the same after a restart.
   looked at 3,000 lines of the journal, or holds half a mebibyte.
 - **A long text** (over 16 KiB) is not in the answer: `textLeftOut` and `textBytes` say it,
   and it is read at `path`, in the file or as `GET {unit}/revisions?path=&id=<keptId>`.
-  `paramsLeftOut` names what of `params` is not there.
+  `paramsLeftOut` says the same of any other parameter: `at` (`$.instruct`), `bytes`, `path`, `keptId`.
 - **A result** is a file: `path`, `revision`, `inPlace` when the file holds those
   bytes now, else `keptId`, which `GET {unit}/revisions?path=&id=` answers them by;
   `available: false` when neither has them (a person freed the space); and the

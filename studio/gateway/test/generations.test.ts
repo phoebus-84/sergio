@@ -568,11 +568,31 @@ describe("a text too long to be said", () => {
     expect(Math.max(...readFileSync(at(EPISODE, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").map((line) => line.length))).toBeLessThan(100_000);
     const page = await list(EPISODE);
     expect(JSON.stringify(page).length).toBeLessThan(200_000);
-    expect(page.generations[0]).toMatchObject({ prompt: { text: null, textLeftOut: true, textBytes: long.length, textRevision: revisionOf(long), keptId: null, available: true }, paramsLeftOut: ["$.prompt"] });
+    expect(page.generations[0]).toMatchObject({ prompt: { text: null, textLeftOut: true, textBytes: long.length, textRevision: revisionOf(long), keptId: null, available: true }, paramsLeftOut: [{ at: "$.prompt", bytes: long.length, path: "prompts/assets/images/s1.txt", keptId: null, available: true }] });
     await person(EPISODE, { sceneId: "s1", prompt: "short" });
     const { keptId, path } = (await list(EPISODE)).generations[1]!.prompt!;
     const kept = await gateway.app.inject({ method: "GET", url: `${unit(EPISODE)}/revisions?path=${encodeURIComponent(path!)}&id=${encodeURIComponent(keptId!)}`, headers: operator });
     expect(kept.body).toBe(long);
+  });
+
+  it("of any parameter is given back as the prompt is, though the run failed and another came after", async () => {
+    const instruct = (word: string) => `${word} `.repeat(5_000);
+    const speak = (word: string) => person(EPISODE, { sceneId: "s1", text: "hello", provider: "elevenlabs", instruct: instruct(word) }, "pva_synthesize_speech");
+    expect((await speak("slowly")).state).toBe("failed");
+    await speak("quickly");
+    const { generations } = await list(EPISODE);
+    expect(generations.map(({ paramsLeftOut: [one] }) => [one!.at, one!.path, one!.keptId === null, one!.available])).toEqual([
+      ["$.instruct", "prompts/artifacts/narration/s1.instruct.txt", true, true], ["$.instruct", "prompts/artifacts/narration/s1.instruct.txt", false, true],
+    ]);
+    const { path, keptId } = generations[1]!.paramsLeftOut[0]!;
+    const kept = await gateway.app.inject({ method: "GET", url: `${unit(EPISODE)}/revisions?path=${encodeURIComponent(path!)}&id=${encodeURIComponent(keptId!)}`, headers: operator });
+    expect(kept.body).toBe(instruct("slowly"));
+  });
+
+  it("a run that waits for a cost to be approved says so by the field, not by its words", async () => {
+    const run = `run_${ulid()}`;
+    await older(EPISODE, [{ type: "tool-run", actor: "human", correlationId: run, data: { tool: "pva_synthesize_speech", origin: "human", outcome: "failed", error: "any words", waitsFor: "cost-approval", correlationId: run, params: { sceneId: "s1", text: "hello" } } }]);
+    expect((await list(EPISODE)).generations).toMatchObject([{ state: "failed", waitsFor: "cost-approval" }]);
   });
 
   it("many long ones make shorter pages, and none is lost", async () => {

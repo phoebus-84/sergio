@@ -309,6 +309,11 @@ export class JournalIndex {
     return this.lines().starts[place]!;
   }
 
+  /** How many bytes the line of the event at a place takes. */
+  lengthAt(place: number): number {
+    return this.lines().lengths[place]!;
+  }
+
   kindAt(place: number): string {
     return KINDS[this.lines().kinds[place]!]!;
   }

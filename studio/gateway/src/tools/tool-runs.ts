@@ -16,13 +16,13 @@
 
 import type { FastifyBaseLogger } from "fastify";
 import { assetsAsked, noted, waitsForApproval } from "@studio/agent/mcp/made-assets.mjs";
+import { keepTexts } from "@studio/agent/mcp/run-texts.mjs";
 import { MAX_SIZE, asJson, boundedAnswer, boundedUpdate, partsOf, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
-import { boundedParams } from "@studio/contracts/src/generation-assets.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import type { LostFile, RunAsset, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
-import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { withoutLibraryPlace } from "../errors/index.js";
 import { createEvent, type EventBus } from "../events/bus.js";
 import { journalEdit } from "../journal/edits.js";
@@ -56,6 +56,8 @@ interface Held {
   run: ToolRun;
   /** The assets it is asked to make, by their place, each with its prompt once it is kept (ADR-0105). */
   assets: Map<string, RunAsset>;
+  /** What its lines say was sent. */
+  sent: Pick<ToolRunStartedData, "params" | "left">;
   controller: AbortController;
   /** The size of each update kept, in the order of `run.updates`, and their sum. */
   sizes: number[];
@@ -129,8 +131,9 @@ export class ToolRuns {
   /**
    * Start `tool` on the unit. `sent` is what the person sent, kept and
    * journaled; `params` what the tool is called with. The caller has asked
-   * `running` in the same turn of the event loop. `begun` resolves once the
-   * journal says that it started, when it generates an asset.
+   * `running` in the same turn of the event loop. `begun` resolves once what
+   * was sent is kept and, when it generates an asset, the journal says that
+   * it started.
    */
   start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; begun: Promise<void>; ended: Promise<void> } {
     const run: ToolRun = {
@@ -155,10 +158,10 @@ export class ToolRuns {
     };
     const asked = assetsAsked(tool.name, sent);
     const assets = new Map<string, RunAsset>(asked.flatMap(({ asset, kind }) => (asset === null ? [] : [[asset, { asset, kind }] as const])));
-    const held: Held = { ref, run, assets, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
+    const held: Held = { ref, run, assets, sent: { params: sent }, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
     this.runs.set(run.id, held);
     this.say("tool-run.started", run, { kind: run.kind, readOnly: run.readOnly, origin, startedAt: run.startedAt });
-    const begun = asked.length > 0 ? this.sayStarted(held) : Promise.resolve(false);
+    const begun = this.keepSent(held).then(() => (asked.length > 0 ? this.sayStarted(held) : false));
     held.ended = begun.then((said) => this.perform(tools, held, params, said));
     return { run, begun: begun.then(() => undefined), ended: held.ended };
   }
@@ -193,16 +196,20 @@ export class ToolRuns {
     await tools?.close();
   }
 
-  /** What a line keeps of what was sent. */
-  private sent({ params }: ToolRun): Pick<ToolRunStartedData, "params" | "left"> {
-    const { params: kept, left } = boundedParams(params);
-    return { params: kept, ...(left.length > 0 ? { left } : {}) };
+  /** Keep what was sent and is too long for a line (ADR-0105). Not of a read-only tool, which writes no file: its line has all of it, as it was. */
+  private async keepSent(held: Held): Promise<void> {
+    const { ref, run } = held;
+    const dir = run.readOnly ? null : unitFolder(this.options.root, ref);
+    if (!dir) return;
+    held.sent = await keepTexts(dir, { tool: run.tool, params: run.params, run: run.id }, {
+      origin: run.origin, writer: "gateway", correlationId: run.id, warn: (message) => this.options.log.warn(message),
+    });
   }
 
   /** The first line of a run that generates an asset: its place among the unit's generations (ADR-0105). Whether it was written. */
-  private sayStarted({ ref, run, assets }: Held): Promise<boolean> {
+  private sayStarted({ ref, run, assets, sent }: Held): Promise<boolean> {
     return journalEdit(this.options.root, ref, {
-      type: "tool-run-started", data: { tool: run.tool, origin: run.origin, ...this.sent(run), ...(assets.size > 0 ? { assets: [...assets.values()] } : {}) },
+      type: "tool-run-started", data: { tool: run.tool, origin: run.origin, ...sent, ...(assets.size > 0 ? { assets: [...assets.values()] } : {}) },
     }, this.options.log, run.id);
   }
 
@@ -279,7 +286,7 @@ export class ToolRuns {
     const endedAt = new Date().toISOString();
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome: waits === null ? outcome : "failed", correlationId: run.id, ...this.sent(run), ...(started ? { startedAt: run.startedAt } : {}), ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : waits !== null ? { error: waits } : {}),
+      data: { tool: run.tool, origin: run.origin, outcome: waits === null ? outcome : "failed", correlationId: run.id, ...held.sent, ...(waits ? { waitsFor: waits.waitsFor } : {}), ...(started ? { startedAt: run.startedAt } : {}), ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : waits !== null ? { error: waits.words } : {}),
         files: changed.size, ...(held.assets.size > 0 ? { assets: [...held.assets.values()] } : {}), ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
         ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}), ...(lost.length > 0 ? { lost: lost.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
@@ -287,6 +294,7 @@ export class ToolRuns {
     Object.assign(run, await this.moneyOf(ref, run));
     run.result = boundedResult(run, result, cut);
     run.error = error;
+    if (waits) run.waitsFor = waits.waitsFor;
     run.endedAt = endedAt;
     run.state = outcome;
     this.forgetOldest();
