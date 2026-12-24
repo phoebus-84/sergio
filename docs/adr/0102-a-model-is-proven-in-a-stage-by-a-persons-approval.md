@@ -28,12 +28,17 @@ the evidence of one real run (`ModelPairing`, in `model-profile.schema.json`): w
 ran and was approved, that a person approved it, the provider's request id where there
 is one, what it cost, and the digests of what went in and came out.
 
-**It cannot name a production.** The shape is closed and has no field for a library, a
-unit, a file or a person. Each text in it is a constant, a date, a hash, or held to a
-pattern no path or sentence fits, and a test walks the schema to hold that. A slug could
-still be somebody's in two places, a library's own pipeline and its own workflow: the
-list that ships is held to the pipelines and models Sergio has, before it is written and
-by `check:pipelines`.
+**What Sergio ships names no production.** The shape is closed and has no field for a
+library, a unit, a file or a person. The shipped one (`ShippedPairing`) holds five texts that
+are no constant, date or digest: the pipeline, the stage, the kind of work, the model and its
+revision. Each must be equal to one Sergio has, or `vpr pairing ship` does not write it and
+`check:pipelines` fails. The provider's id of the request is a sixth in a library's own
+pairing, and is somebody else's text, which may be any word: it ships as its SHA-256 alone.
+A test walks the schema and names the five.
+
+A library's own pairing stays in the library. Its pipeline and its stage are called as a
+manifest calls them, by the manifest's own definitions (`PipelineId`, `StageId`), whatever
+name that is.
 
 **It is made by a person's approval, and by nothing else.** The one function that
 records a decision (`ExecutionService.review`), whichever door asked, reads the whole
@@ -45,7 +50,14 @@ chain once its line is written:
 
 Every link holds, or there is no pairing. The approval stands either way, and its answer
 says which models it proved and, of any other, the link that is missing (`pairings`). An
-agent's approval proves nothing, where a stage lets it approve too.
+agent's approval proves nothing, where a stage lets it approve too. Of several models, each
+stands or falls alone.
+
+**It proves what the records say, and not that the records are honest.** Whoever can edit a
+unit's files can make a proof: a picture put in place of another by hand, with its hash written
+in the record and the old `reserveId` left there, is proven; a record invented for a model of
+the person's own machine needs no line of the ledger at all. The records are the library's, and
+the person who approves is the one they are kept for. What is checked is that they agree.
 
 **So three things are recorded that were not**, from here on: the `revision` in every
 binding; the `reserveId` in the record of a picture, a clip, a line by ElevenLabs and a
@@ -54,14 +66,16 @@ declaration says, a workflow's file by its hash, or, where a declaration says ne
 the hash of what it declares. A record made before has none and proves nothing.
 
 **A run on the person's own machine or server** settles no line. Its evidence says
-`own-machine`, with the seconds where its record has them. The cost is asked for only
-where the provider charges, the ChatGPT plan's zero included.
+`own-machine`, with the seconds where its record has them. The cost is asked for wherever the
+provider charges, the ChatGPT plan's zero included. Which of the two it is comes from the
+model, by who runs it, and never from what a record says of its provider: where they disagree
+there is no pairing, and the shape refuses `own-machine` of a model that is charged for.
 
 **Two places hold pairings, and a read takes both.** The library's own are in
 `.pairings/`, a file each, named by what it proves: a second approval of the same adds
 none, and the first evidence stays. A link there is not followed, to read or to write.
 The ones Sergio ships are in `studio/pipelines/model-pairings.json`: a maintainer adds
-one with `vpr pairing ship <id>`, which copies the library's. **That list is empty.**
+one with `vpr pairing ship <id>`. **That list is empty.**
 
 **A pairing is of the stage as it was.** It names the pipeline that declares the stage
 and the hash an approval is signed with. A pipeline that inherits the stage unchanged
@@ -79,6 +93,10 @@ each model and the unit's choice have a `standing`: `proven`, with the approval'
 | A series' or a channel's file, or a pipeline | `unknown`: they have no journal |
 | The default | nobody: it is the studio's |
 
+A version a person puts back, by undo or from the history, is `person`, though the agent wrote
+it first. That is meant: it is there because the person put it there. What they took it for is
+not known, no more than of a file they saved (Left open).
+
 **What may be used is one function, and nothing applies it yet.** `heldBack` says: a
 proven model, by anyone; one on trial, only when a person named it; the role's default,
 though on trial, by one line that a later step can remove. `modelFor` asks it only when
@@ -90,7 +108,12 @@ approved it; a rejection after that is of the film, and most often for something
 changed. To take a proof back, the person removes its file.
 
 **It is in the history**: a line `pairing-made` in the unit's journal, the person's, after
-the approval's; and so on the event stream, as every line is (`journal.appended`).
+the approval's; and so on the event stream, as every line is (`journal.appended`). It is written
+once and not lost: a pairing whose line cannot be written is taken back, and the answer says so;
+one whose maker died between the two has its line at the unit's next approval.
+
+**A library may hold any number.** A read opens the files that would prove the models it is asked
+about, by their names, and no other. `vpr pairing list` alone reads them all.
 
 ### What it says of a stage
 
@@ -159,6 +182,8 @@ manifests and not built on:
   and a timing `reserveId`, a model `revision` and `standing`, a choice `standing` and
   `chosenBy`, a decision's outcome `pairings`; a refusal's code may be `on-trial`; and a file
   the routes refuse may be of the record `pairings`.
+- A file in `.pairings/` that is no pairing is said by `GET /api/models` only when it has the name
+  of one that was asked for; `vpr pairing list` says every one.
 - The spend an integration is handed has the `reserveId` its record is to name.
 - A change to a declaration that says no version (the plan's, ElevenLabs', Atlas', the
   speech workflows'), or to a workflow's file in any byte, is a new revision, on trial again.
@@ -172,9 +197,18 @@ manifests and not built on:
 ## Left open
 
 - **When the rule is turned on is the owner's decision**, and it cannot be before there are
-  pairings for what productions use. With the list empty it would refuse an agent every model
-  for the five kinds of work a stage asks that have no default: `still-from-references`,
-  `clip-from-prompt`, `clip-from-first-frame`, `clip-between-frames` and `music-from-words`.
+  pairings for what productions use. Turned on today it would refuse an agent, and each of these
+  is to be decided first (the same list is where the switch is, `PAIRINGS_DECIDE`):
+  - every model of the five kinds of work a stage asks that have no default: `still-from-references`,
+    `clip-from-prompt`, `clip-from-first-frame`, `clip-between-frames` and `music-from-words`;
+  - the role's default, when the call names it: it is then a call's choice, and not the default;
+  - the model a channel's or a series' file says, or a pipeline, as nobody knows whose it is;
+  - what a call names and no pairing can ever prove: a model no profile declares, the voice worker,
+    a run on a rented machine;
+  - what such a call would cost, as `pva_estimate_cost` chooses as the tool does.
+
+  With it on, 153 of the 1720 tests of the agent's suite fail (4 with it off, for what this machine
+  lacks), leaving out this record's own: each is a call an agent makes today.
 - **Whether a default must be proven first too** is the owner's as well. It is one line of
   `heldBack`.
 - **A call does not say for which stage it is.** The rule holds it to the stages of the
