@@ -17,7 +17,11 @@
             "text": "a lamp in the fog",
             "path": "prompts/assets/images/s1.txt",
             "revision": "0123456789abcdef",
-            "textRevision": "0123456789abcdef"
+            "textRevision": "0123456789abcdef",
+            "textLeftOut": false,
+            "textBytes": 17,
+            "keptId": null,
+            "available": true
           },
           "params": {
             "sceneId": "s1",
@@ -42,7 +46,8 @@
           },
           "settled": null,
           "spendOf": "asset",
-          "results": []
+          "results": [],
+          "paramsLeftOut": []
         },
         {
           "run": "run_01K0000000000000000000000A",
@@ -58,7 +63,11 @@
             "text": "a lamp in the fog",
             "path": "prompts/assets/images/s1.txt",
             "revision": "0123456789abcdef",
-            "textRevision": "0123456789abcdef"
+            "textRevision": "0123456789abcdef",
+            "textLeftOut": false,
+            "textBytes": 17,
+            "keptId": null,
+            "available": true
           },
           "params": {
             "sceneId": "s1",
@@ -101,7 +110,8 @@
                 "inPlace": true
               }
             }
-          ]
+          ],
+          "paramsLeftOut": []
         },
         {
           "run": "step_00000000-0000-4000-8000-000000000001",
@@ -117,7 +127,11 @@
             "text": "a lamp",
             "path": null,
             "revision": null,
-            "textRevision": null
+            "textRevision": null,
+            "textLeftOut": false,
+            "textBytes": 6,
+            "keptId": null,
+            "available": false
           },
           "params": null,
           "seed": null,
@@ -135,7 +149,8 @@
               "inPlace": false,
               "record": null
             }
-          ]
+          ],
+          "paramsLeftOut": []
         }
       ],
       "assets": [

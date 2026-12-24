@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GENERATIONS_DEFINITIONS, GENERATIONS_PAGE_LIMIT, validateGenerations } from "../src/generations.mjs";
-import { assetOfFile, assetOfPrompt, assetOfRecord, isAsset, kindOfAsset, moneyOfSpends, promptPathOf } from "../src/generation-assets.mjs";
+import { MAX_LINE_PARAMS, MAX_LINE_TEXT, assetOfFile, assetOfPrompt, assetOfRecord, boundedParams, isAsset, isGivenName, kindOfAsset, moneyOfSpends, promptPathOf } from "../src/generation-assets.mjs";
 import { isNameHeld, withNameHeld } from "../src/file-locks.mjs";
 import { keptIdsOf, recordRevision } from "../src/file-revisions.mjs";
 import { buildJournalEvent } from "../src/journal.mjs";
@@ -45,6 +45,7 @@ test("an asset's kind is its file's, and its folder's when it has none", () => {
   assert.equal(kindOfAsset("assets/video/s1", ["JPG"]), "image");
   assert.deepEqual(["assets/images/a", "assets/video/a", "artifacts/narration/a", "music/a", "assets/sounds/a"].map((asset) => kindOfAsset(asset)), ["image", "video", "voice", "music", "sound"]);
   assert.equal(kindOfAsset("artifacts/narration/a", ["wav"]), "voice");
+  assert.deepEqual(["assets/motion/a", "assets/models/a", "", "output/a"].map((asset) => kindOfAsset(asset)), ["model3d", "model3d", "unknown", "unknown"]);
 });
 
 test("what a run spent is added up, and is not known while something is open", () => {
@@ -83,4 +84,34 @@ test("a name is held while its work goes on, and a kept content is found by its 
   await writeFile(join(root, "a.txt"), "two");
   const two = await recordRevision(places, join(root, "a.txt"));
   assert.deepEqual(new Map(await keptIdsOf(places)), new Map([[one.revision, one.id], [two.revision, two.id]]));
+});
+
+test("a name a tool takes is letters, digits, _ and -, up to its length", () => {
+  assert.deepEqual(["s1", "a_b-C9", "x".repeat(64)].map((name) => isGivenName(name)), [true, true, true]);
+  for (const bad of ["", "a/b", "a b", "a.b", "-a", "_a", "x".repeat(65), undefined, 3]) assert.equal(isGivenName(bad), false, String(bad));
+  assert.equal(isGivenName("x".repeat(49), 48), false);
+});
+
+test("a line keeps parameters whole, but for the texts that are too long, which it says by place, length and hash", () => {
+  const small = { sceneId: "s1", prompt: "a lamp" };
+  assert.deepEqual(boundedParams(small), { params: small, left: [] });
+  const long = "x".repeat(MAX_LINE_TEXT + 1);
+  const { params, left } = boundedParams({ images: [{ sceneId: "s1", prompt: long }, { sceneId: "s2", prompt: "a" }], list: [long, "b"] });
+  assert.deepEqual(params, { images: [{ sceneId: "s1" }, { sceneId: "s2", prompt: "a" }], list: [null, "b"] });
+  assert.deepEqual(left.map(({ at, bytes }) => [at, bytes]), [["$.images[0].prompt", long.length], ["$.list[0]", long.length]]);
+  assert.match(left[0].sha256, /^[0-9a-f]{64}$/);
+  // Many that each fit, and together do not: the longest go until the rest fits.
+  const many = boundedParams({ images: Array.from({ length: 20 }, (_, i) => ({ prompt: "y".repeat(10_000 + i) })) });
+  assert.ok(Buffer.byteLength(JSON.stringify(many.params)) <= MAX_LINE_PARAMS);
+  assert.ok(many.left.some(({ at }) => at === "$.images[19].prompt") && !many.left.some(({ at }) => at === "$.images[0].prompt"));
+  // Bulk that is no text is left out whole.
+  assert.deepEqual(boundedParams({ n: Array.from({ length: 60_000 }, (_, i) => i) }).left.map(({ at }) => at), ["$"]);
+});
+
+test("a run that starts has a line of its own, which must say its run", () => {
+  const data = { tool: "pva_x", origin: "agent", params: {}, assets: [{ asset: "assets/images/s1", kind: "image" }] };
+  const line = buildJournalEvent({ type: "tool-run-started", actor: "pi", episode: { channel: "a", series: "b", episode: "c" }, correlationId: "run_1", data });
+  assert.equal(isJournalEvent(line), true);
+  const { correlationId: _, ...without } = line;
+  assert.equal(isJournalEvent(without), false);
 });

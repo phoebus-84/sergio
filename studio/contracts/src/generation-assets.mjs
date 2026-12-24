@@ -9,8 +9,11 @@
 // Its prompt is a text of the unit, `prompts/<asset>.txt`: the text last sent,
 // or prepared, for it. Its versions are the history's, as any file's.
 //
-// And what a run's lines on the ledger add up to. Reads no file.
+// What a run's lines on the ledger add up to; and what a line keeps of
+// parameters too long for it. Reads no file.
 // ---------------------------------------------------------------------------
+
+import { createHash } from "node:crypto";
 
 export const PROMPTS_DIR = "prompts";
 const PROMPT_EXTENSION = ".txt";
@@ -18,7 +21,11 @@ const PROMPT_EXTENSION = ".txt";
 /** Each name of an asset's path: a file's, never hidden, never a way out. */
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9_. -]{0,199}$/;
 
-/** Whether a text names an asset of a unit. */
+/** How a tool takes the name of an asset it makes, a scene's, a shot's, a sound's: one rule, every generating tool's. */
+const GIVEN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export const isGivenName = (name, most = 64) => typeof name === "string" && name.length <= most && GIVEN.test(name);
+
+/** Whether a text names an asset of a unit: a place, which a file may have that no tool named. */
 export const isAsset = (asset) => typeof asset === "string" && asset.length <= 1024 && asset.split("/").length > 1 && asset.split("/").every((name) => NAME.test(name));
 
 /** The asset a file is of: its path without its extension. */
@@ -45,7 +52,11 @@ export function assetOfRecord(path) {
   return null;
 }
 
-/** What an asset is, by where it is and what its files are called. */
+/**
+ * What an asset is, by where it is and what its files are called: for one no
+ * run says (a run's line says what its tool makes). `unknown` when neither
+ * tells.
+ */
 export function kindOfAsset(asset, extensions = []) {
   const found = extensions.map((extension) => extension.toLowerCase());
   if (found.some((extension) => ["png", "jpg", "jpeg", "webp", "gif"].includes(extension))) return "image";
@@ -55,8 +66,49 @@ export function kindOfAsset(asset, extensions = []) {
   if (asset.startsWith("assets/video/")) return "video";
   if (asset.startsWith("artifacts/narration/")) return "voice";
   if (asset.startsWith("music/")) return "music";
-  if (asset.startsWith("assets/models/")) return "model3d";
-  return "sound";
+  if (/^assets\/(?:models|motion)\//.test(asset)) return "model3d";
+  if (/^assets\/(?:sounds|audio)\//.test(asset) || found.some((extension) => ["wav", "mp3", "m4a", "flac", "ogg"].includes(extension))) return "sound";
+  return "unknown";
+}
+
+/** The longest text a line of the journal keeps of a run's parameters, and the most they take in it together, as JSON. */
+export const MAX_LINE_TEXT = 16 * 1024;
+export const MAX_LINE_PARAMS = 64 * 1024;
+
+const sizeOf = (value) => Buffer.byteLength(JSON.stringify(value) ?? "");
+
+/**
+ * A run's parameters as a line keeps them: whole, but for the texts that are
+ * too long, or that together are, the longest first. Each of those is taken
+ * out, and said in `left` by its place, its bytes and their SHA-256. When
+ * what is left is still too much, it is left out whole (`$`).
+ */
+export function boundedParams(params) {
+  let size = sizeOf(params);
+  const texts = [];
+  const walk = (value, at) => {
+    if (typeof value === "string") texts.push({ at, bytes: Buffer.byteLength(value), value });
+    else if (value && typeof value === "object") for (const [key, item] of Object.entries(value)) walk(item, Array.isArray(value) ? `${at}[${key}]` : `${at}.${key}`);
+  };
+  walk(params, "$");
+  texts.sort((a, b) => b.bytes - a.bytes);
+  const out = new Map();
+  for (const one of texts) {
+    if (one.bytes <= MAX_LINE_TEXT && size <= MAX_LINE_PARAMS) break;
+    out.set(one.at, one);
+    size -= sizeOf(one.value);
+  }
+  if (out.size === 0 && size <= MAX_LINE_PARAMS) return { params, left: [] };
+  const said = (at, text) => ({ at, bytes: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex") });
+  const without = (value, at) => {
+    if (Array.isArray(value)) return value.map((item, i) => (out.has(`${at}[${i}]`) ? null : without(item, `${at}[${i}]`)));
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (out.has(`${at}.${key}`) ? [] : [[key, without(item, `${at}.${key}`)]])));
+  };
+  const kept = without(params, "$");
+  const left = [...out.values()].map(({ at, value }) => said(at, value)).sort((a, b) => (a.at < b.at ? -1 : 1));
+  if (left.length <= 100 && sizeOf(kept) + sizeOf(left) <= 2 * MAX_LINE_PARAMS) return { params: kept, left };
+  return { params: {}, left: [said("$", JSON.stringify(params))] };
 }
 
 /**

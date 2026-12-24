@@ -4,20 +4,18 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { Origin, AssetKind } from "./journal-event.js";
 import type { ToolName } from "./tool-runs.js";
-import type { Origin } from "./journal-event.js";
 import type { Money } from "./identity.js";
 import type { UnitKey } from "./agent-session.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type AssetName = string;
 
-export type AssetKind = "image" | "video" | "voice" | "music" | "sound" | "model3d";
-
 export type GenerationState = "running" | "completed" | "failed" | "cancelled" | "unknown";
 
 export interface GenerationPrompt {
-  /** The words, the text or the code, as sent. Null when neither the run's parameters nor its record say it, or, for a code, when that version is no longer kept. */
+  /** The words, the text or the code, as sent. Null when it is too long to be here (`textLeftOut`), when nothing says it, and, for one read from its file, when that version is no longer kept. */
   text: string | null;
   /** The file of the unit that has it: `prompts/<asset>.txt`, or a piece's code. Null when the run used none (one made before there were any). */
   path: string | null;
@@ -25,6 +23,14 @@ export interface GenerationPrompt {
   revision: string | null;
   /** The version of that file that is the text sent, whoever wrote it: its bytes' revision, as the file's `GET …/revisions` names each. Null when the run used no file. */
   textRevision: string | null;
+  /** It is over 16 KiB and is not here: read it at `path`, in the file when `keptId` is null, else as `GET {unit}/revisions?path=&id=<keptId>`. */
+  textLeftOut: boolean;
+  /** How long it is; null when nothing says it. */
+  textBytes: number | null;
+  /** Where that version of the file is when the file holds another: null when it holds this one, and when it is not to be had (`available`). */
+  keptId: string | null;
+  /** Whether that version can be read, from the file or from what is kept. False when the run used no file. */
+  available: boolean;
 }
 
 export interface GenerationReference {
@@ -77,7 +83,7 @@ export interface Generation {
   /** Null while it runs, and when nothing says it. */
   endedAt: string | null;
   state: GenerationState;
-  /** Why it did not complete, in the tool's words. */
+  /** Why it did not complete: this asset's own reason when it has one, else the run's. Of a rented run that was not started, what is to be approved. */
   error: string | null;
   /** Null for what is made from no text. */
   prompt: GenerationPrompt | null;
@@ -85,9 +91,9 @@ export interface Generation {
   params: Record<string, unknown> | null;
   /** The seed it was made with, chosen or picked; null when it has none, or nothing says it. */
   seed: number | null;
-  /** What it was made after; empty when it was made from the text alone, or nothing says it. */
+  /** What it was made after; empty when it was made from the text alone, or nothing says it. The first 100. */
   references: GenerationReference[];
-  /** Which model did it and why, as its record or its line on the ledger says it (`ModelBinding` in model-profile.schema.json, open here: an older record's is shown as it is). */
+  /** Which model did it and why, as its record or its line on the ledger says it (`ModelBinding` in model-profile.schema.json, open here: an older record's is shown as it is). Null too when it is over 8 KiB. */
   binding: Record<string, unknown> | null;
   /** What was put aside for it; null when nothing was, and when the price was not known. */
   reserved: Money | null;
@@ -97,19 +103,22 @@ export interface Generation {
   spendOf: "asset" | "run" | null;
   /** What it made for the asset, in the order it was put there. Empty for one that made nothing. */
   results: GenerationResult[];
+  /** What of `params` was too long to keep and is not there, by its place (`$.prompt`); empty when they are whole. */
+  paramsLeftOut: string[];
 }
 
 export interface PromptFile {
   path: string;
   revision: string;
-  /** Null when it is too long to be here: read the file. */
+  /** Null when it is too long to be here (over 16 KiB, or this page has many): read the file. */
   text: string | null;
 }
 
 export interface PlanText {
   /** The plan's file, in the unit. */
   path: string;
-  text: string;
+  /** Null when it is too long to be here, as a prompt's. */
+  text: string | null;
   /** Whether the asset's prompt file holds another text. Null when it has none. */
   differs: boolean | null;
 }
@@ -132,7 +141,7 @@ export interface GenerationsQuery {
   asset?: AssetName;
   /** Only those of assets of this kind. */
   kind?: AssetKind;
-  /** How many generations at most; 20 when it is not said. Those a person is running now come besides, on the first page. */
+  /** How many generations at most; 20 when it is not said. A page may hold fewer, or none, and name more in `earlier`. */
   limit?: number;
   /** The page after this place, older: what `earlier` named. */
   before?: GenerationCursor;
@@ -142,11 +151,11 @@ export type GenerationCursor = string;
 
 export interface Generations {
   unit: UnitKey;
-  /** Newest first; those a person is running now are at the head of the first page. */
+  /** Newest first, by when each began: one keeps its place when it ends. */
   generations: Generation[];
   /** The assets of this page's generations as they stand, by name; with `asset`, that one, whether or not it was ever generated: so a prompt prepared for it is here. */
   assets: GeneratedAsset[];
-  /** Ask `before` with it for older ones; null when there are none. */
+  /** Ask `before` with it for older ones; null when there are none. Not null means that the journal goes on, not that this page is full: a page ends too once it has looked at so many lines of the journal, or holds half a mebibyte, so one asked by `asset` or `kind` can be empty and have more after it. */
   earlier: GenerationCursor | null;
   /** How many lines of the unit's journal are no event this version reads. */
   malformed: number;

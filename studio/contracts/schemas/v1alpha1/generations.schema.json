@@ -9,18 +9,6 @@
       "minLength": 1,
       "description": "An asset of the unit: where its file is from the unit's folder, without the extension (`assets/images/s1`, `artifacts/narration/s1`, `assets/video/wan/dawn`). A scene's picture, a panel's, a shot's clip and a line of narration are all named so."
     },
-    "AssetKind": {
-      "type": "string",
-      "enum": [
-        "image",
-        "video",
-        "voice",
-        "music",
-        "sound",
-        "model3d"
-      ],
-      "description": "What an asset is: told by its files, and with none by the folder it is in."
-    },
     "GenerationState": {
       "type": "string",
       "enum": [
@@ -30,16 +18,20 @@
         "cancelled",
         "unknown"
       ],
-      "description": "`running`: a tool is at work on it now, whoever asked. `completed`, `failed`, `cancelled`: as its line in the journal says it ended. `unknown`: it began, nothing says that it ended, and nothing is at work on it any more: whoever ran it stopped without a word (what it put aside may still be open)."
+      "description": "`running`: a tool is at work on it now, whoever asked. `completed`, `failed`, `cancelled`: what became of this asset; in a run of several, each has its own. `unknown`: it began, nothing says how it ended, and nothing is known to be at work on it: whoever ran it stopped without a word (what it put aside may still be open), or, in an older run of several, no line says what became of this one."
     },
     "GenerationPrompt": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "text",
+        "textLeftOut",
+        "textBytes",
         "path",
         "revision",
-        "textRevision"
+        "textRevision",
+        "keptId",
+        "available"
       ],
       "description": "What it was made from.",
       "properties": {
@@ -52,7 +44,7 @@
               "type": "null"
             }
           ],
-          "description": "The words, the text or the code, as sent. Null when neither the run's parameters nor its record say it, or, for a code, when that version is no longer kept."
+          "description": "The words, the text or the code, as sent. Null when it is too long to be here (`textLeftOut`), when nothing says it, and, for one read from its file, when that version is no longer kept."
         },
         "path": {
           "oneOf": [
@@ -89,6 +81,38 @@
             }
           ],
           "description": "The version of that file that is the text sent, whoever wrote it: its bytes' revision, as the file's `GET …/revisions` names each. Null when the run used no file."
+        },
+        "textLeftOut": {
+          "type": "boolean",
+          "description": "It is over 16 KiB and is not here: read it at `path`, in the file when `keptId` is null, else as `GET {unit}/revisions?path=&id=<keptId>`."
+        },
+        "textBytes": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How long it is; null when nothing says it."
+        },
+        "keptId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where that version of the file is when the file holds another: null when it holds this one, and when it is not to be had (`available`)."
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether that version can be read, from the file or from what is kept. False when the run used no file."
         }
       }
     },
@@ -249,6 +273,7 @@
         "error",
         "prompt",
         "params",
+        "paramsLeftOut",
         "seed",
         "references",
         "binding",
@@ -276,7 +301,7 @@
           "description": "Null when a run ended before it could say which: only a failed one of a workflow, whose folder it had not told."
         },
         "kind": {
-          "$ref": "#/$defs/AssetKind"
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind"
         },
         "tool": {
           "oneOf": [
@@ -323,7 +348,7 @@
               "type": "null"
             }
           ],
-          "description": "Why it did not complete, in the tool's words."
+          "description": "Why it did not complete: this asset's own reason when it has one, else the run's. Of a rented run that was not started, what is to be approved."
         },
         "prompt": {
           "oneOf": [
@@ -363,7 +388,7 @@
           "items": {
             "$ref": "#/$defs/GenerationReference"
           },
-          "description": "What it was made after; empty when it was made from the text alone, or nothing says it."
+          "description": "What it was made after; empty when it was made from the text alone, or nothing says it. The first 100."
         },
         "binding": {
           "oneOf": [
@@ -374,7 +399,7 @@
               "type": "null"
             }
           ],
-          "description": "Which model did it and why, as its record or its line on the ledger says it (`ModelBinding` in model-profile.schema.json, open here: an older record's is shown as it is)."
+          "description": "Which model did it and why, as its record or its line on the ledger says it (`ModelBinding` in model-profile.schema.json, open here: an older record's is shown as it is). Null too when it is over 8 KiB."
         },
         "reserved": {
           "oneOf": [
@@ -419,6 +444,14 @@
             "$ref": "#/$defs/GenerationResult"
           },
           "description": "What it made for the asset, in the order it was put there. Empty for one that made nothing."
+        },
+        "paramsLeftOut": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What of `params` was too long to keep and is not there, by its place (`$.prompt`); empty when they are whole."
         }
       }
     },
@@ -449,7 +482,7 @@
               "type": "null"
             }
           ],
-          "description": "Null when it is too long to be here: read the file."
+          "description": "Null when it is too long to be here (over 16 KiB, or this page has many): read the file."
         }
       }
     },
@@ -469,7 +502,15 @@
           "description": "The plan's file, in the unit."
         },
         "text": {
-          "type": "string"
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it is too long to be here, as a prompt's."
         },
         "differs": {
           "oneOf": [
@@ -501,7 +542,7 @@
           "$ref": "#/$defs/AssetName"
         },
         "kind": {
-          "$ref": "#/$defs/AssetKind"
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind"
         },
         "files": {
           "type": "array",
@@ -549,14 +590,14 @@
           "description": "Only this asset's."
         },
         "kind": {
-          "$ref": "#/$defs/AssetKind",
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/AssetKind",
           "description": "Only those of assets of this kind."
         },
         "limit": {
           "type": "integer",
           "minimum": 1,
           "maximum": 100,
-          "description": "How many generations at most; 20 when it is not said. Those a person is running now come besides, on the first page."
+          "description": "How many generations at most; 20 when it is not said. A page may hold fewer, or none, and name more in `earlier`."
         },
         "before": {
           "$ref": "#/$defs/GenerationCursor",
@@ -590,7 +631,7 @@
           "items": {
             "$ref": "#/$defs/Generation"
           },
-          "description": "Newest first; those a person is running now are at the head of the first page."
+          "description": "Newest first, by when each began: one keeps its place when it ends."
         },
         "assets": {
           "type": "array",
@@ -608,7 +649,7 @@
               "type": "null"
             }
           ],
-          "description": "Ask `before` with it for older ones; null when there are none."
+          "description": "Ask `before` with it for older ones; null when there are none. Not null means that the journal goes on, not that this page is full: a page ends too once it has looked at so many lines of the journal, or holds half a mebibyte, so one asked by `asset` or `kind` can be empty and have more after it."
         },
         "malformed": {
           "type": "integer",
