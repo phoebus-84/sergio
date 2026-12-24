@@ -39,8 +39,13 @@ async function spokenBy(episodeDir: string, hash: string): Promise<{ binding?: M
 /** Where a take's audio is kept: named by its content too, so no other take's file is ever overwritten. */
 export const takeAudioPathFor = (takeId: string, hash: string, ext: string) => `assets/takes/${takeId}.${hash.replace(/^sha256:/, "").slice(0, 8)}${ext}`;
 const AUDIO = new Set([".wav", ".mp3", ".m4a"]);
-/** The longest audio a take is made of: a gibibyte, over an hour as a studio records it. */
-const MOST_BYTES = 1024 ** 3;
+/**
+ * The longest audio a take is made of, read whole into memory: 256 MiB. A line
+ * the engine speaks is 16 bits, mono, at 24 or 44.1 kHz: an hour and a half, or
+ * fifty minutes. An audio edit writes 24 bits at 48 kHz: half an hour in mono, a
+ * quarter of one in stereo.
+ */
+const MOST_BYTES = 256 * 1024 * 1024;
 
 export class RegisterTakeError extends Error {
   /** Whether the same may pass asked again. */

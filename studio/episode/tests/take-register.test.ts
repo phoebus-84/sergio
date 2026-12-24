@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -228,6 +228,13 @@ describe("registerTake", () => {
     });
   });
 
+  it("is refused when its file is longer than a sound of a line can be", async () => {
+    mkdirSync(at("artifacts/narration"), { recursive: true });
+    writeFileSync(at("artifacts/narration/long.wav"), "RIFF");
+    // A hole: it takes no room on the disk, and none in memory, since it is not read.
+    truncateSync(at("artifacts/narration/long.wav"), 256 * 1024 * 1024 + 1);
+    await expect(registerTake(root, { take: "t1", audio: "artifacts/narration/long.wav", text: "a", voice: QWEN })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("over the 268435456") });
+  });
 
   it("is registered when only the document moved meanwhile, and the other take with it", async () => {
     tone("artifacts/narration/n1.wav", 0.2, 300);
