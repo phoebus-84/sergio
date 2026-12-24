@@ -24,6 +24,7 @@ import type { StageAttempt, StageInstance } from "@studio/contracts/src/executio
 import { buildGateReview, deriveGateState, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt, planHashOf, verifyReceipt } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
+import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import type { ArtifactHash, GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
@@ -853,6 +854,9 @@ export class ExecutionService {
       const rel = path.relative(episodeDir, absolute);
       if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
         return `declared output "${file}" resolves outside the episode directory`;
+      }
+      if (rel !== "" && !(await realPlaceWithin(episodeDir, absolute)).inside) {
+        return `declared output "${file}" leads outside the episode directory through a symbolic link`;
       }
       let info;
       try {

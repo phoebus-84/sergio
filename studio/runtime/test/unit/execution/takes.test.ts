@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -12,7 +12,8 @@ import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js
 import { ok } from "../../../src/result.js";
 import { reviewChainPipeline } from "./helpers/review-chain.js";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { buildTakeSelection } from "@studio/contracts/src/takes.mjs";
+import { buildTakeSelection, candidatePath } from "@studio/contracts/src/takes.mjs";
+import { materialize, removeDisplaced } from "../../../src/execution/takes.js";
 import { verifyReceipt } from "@studio/contracts/src/receipt.mjs";
 
 const REF = { channel: "childrens", series: "fairy-tales", episode: "ep" };
@@ -360,5 +361,24 @@ describe("an operator's selection is a lock", () => {
     const status = await svc.status(REF, "review-chain");
     expect(status.ok && status.value.stages.find((s) => s.stageId === "gated")!.state).toBe("completed");
     expect(await read(dir, "artifacts/gated.md")).toBe("take 1");
+  });
+});
+
+describe("a take put in place", () => {
+  it("is written, and the one it displaces removed, inside the episode wherever a link leads (ADR-0104)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "takes-place-"));
+    const outside = await mkdtemp(join(tmpdir(), "takes-elsewhere-"));
+    try {
+      await writeFile(join(outside, "old.md"), "theirs");
+      await symlink(outside, join(dir, "away"), "dir");
+      const kept = join(dir, candidatePath("brief", 1, "away/new.md"));
+      await mkdir(join(kept, ".."), { recursive: true });
+      await writeFile(kept, "mine");
+      await expect(materialize(dir, "brief", 1, [{ path: "away/new.md", sha256: "x" }])).rejects.toThrow(/symbolic link/);
+      await expect(removeDisplaced(dir, [], ["away/old.md"])).rejects.toThrow(/symbolic link/);
+      expect(await readdir(outside)).toEqual(["old.md"]);
+    } finally {
+      for (const each of [dir, outside]) await rm(each, { recursive: true, force: true });
+    }
   });
 });
