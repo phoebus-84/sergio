@@ -155,13 +155,19 @@ where the takes' document or a line's synthesis record should be held the proces
 - **A revision is that of a regular file.** `revisionOfFile` opens without waiting and looks at what it opened (`createReadStream` of
   `disk.mjs`): a pipe, a socket or a device is refused, `NotRegularFile`. Under the locks of a step or of a write it is the refusal a folder
   there has, `not-a-file`: nothing is changed, and the locks are given back.
+- **A change made against a revision is refused when what is there is no file**, whatever is there after. The guard took any error but a missing
+  file for nothing to compare, and the change went on: a folder or a pipe seen at that look let a write pass over what it was to be held to.
 - **At the source of a take**, it is `line-changed`, as when the file was taken away: to be asked again.
 - **At `takes.json`**, a pipe, a folder or whatever else cannot be read is `bad-take`, and the sentence says that the document is not read. A line
   spoken or chosen is put in place all the same, and the answer says that its takes did not follow, and why.
-- **At a `.synthesis.json`**, it is no record, as one that is not JSON is: the take is registered with nothing of it.
+- **At a `.synthesis.json`**, it is no record, as one that is not JSON is: the take is registered with nothing of it, and the answer says that the
+  record beside its line was not read, and why.
+- **The gateway's readings of a series' episode** (the layout sheet and its review, the takes, the audio edits) read no such thing, and answer
+  others meanwhile. It is as a missing file: no sheet, no takes, no words, no peaks; an edit's record is named among those that cannot be read
+  (`invalid`); a grid or a still is not the one described, a review is `invalid`, and a timeline is not the one pictured.
 - **A take's sound is 256 MiB at most**, read whole into memory, where it was a gibibyte. What the engine speaks is 16 bits in mono, an
   hour and a half at 24 kHz and fifty minutes at 44.1; an audio edit writes 24 bits at 48 kHz, half an hour in mono, a quarter of one in stereo.
 
 The codes are those a client knew. **Left**: the history's copies (`copyFile`: a content kept, or made ready) follow a look at the file, and
 wait if it became a pipe in between; and the other readers of a unit's files open them by their path, the takes' document in an audio edit, a take's
-verification, a face's timeline and a series' build among them. They are listed in issue 378.
+verification, a face's timeline and a series' build among them; a reader that cannot wait has `readRegularFileSync` for it. They are listed in issue 378.
