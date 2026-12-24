@@ -46,21 +46,19 @@ interface Checkpoint {
 
 type Places = ModelProfile["where"]["places"];
 
-/** The folder the worker keeps a checkpoint in, by what its catalogue says of it: ModelSpec.directory_name, in packages/voice. */
-const folderOf = ({ size, profile }: Checkpoint, backend: string) => `qwen3-tts-${size.toLowerCase()}-${profile.replaceAll("_", "")}-${backend === "mlx" ? "8bit" : "torch"}`;
-
 /** Which checkpoint of the catalogues is in a folder the worker names: its id in the list, or undefined. */
 export function voiceIn(folder: string): string | undefined {
   const { backends } = voiceData<VoiceProfiles>("model-profiles.json");
-  for (const [backend, { catalog }] of Object.entries(backends)) {
-    const found = voiceData<Checkpoint[]>(catalog).find((one) => folderOf(one, backend) === folder.toLowerCase());
+  for (const { catalog, folder: named } of Object.values(backends)) {
+    // As the worker fills it in (ModelSpec.directory_name, in packages/voice).
+    const found = voiceData<Checkpoint[]>(catalog).find(({ size, profile }) => named.replace("{size}", size.toLowerCase()).replace("{kind}", profile.replaceAll("_", "")) === folder.toLowerCase());
     if (found) return `local:${found.repository}`;
   }
   return undefined;
 }
 
 interface VoiceProfiles {
-  backends: Record<string, { catalog: string; description: string; places: Places }>;
+  backends: Record<string, { catalog: string; /** How the worker calls the folder of one of them. */ folder: string; description: string; places: Places }>;
   outputs: ModelProfile["outputs"];
   profiles: Record<string, { description: string; places: Places; inputs: ModelProfile["inputs"]; parameters: Record<string, Record<string, unknown>>; required?: string[]; moreParameters?: true }>;
 }

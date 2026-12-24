@@ -31,8 +31,8 @@ class ModelSpec:
 
     @property
     def directory_name(self) -> str:
-        profile_slug = {"custom_voice": "customvoice", "voice_design": "voicedesign", "base": "base"}[self.profile]
-        return f"qwen3-tts-{self.size.casefold()}-{profile_slug}-{'8bit' if self.backend == 'mlx' else 'torch'}"
+        pattern = model_profiles()["backends"][self.backend]["folder"]
+        return pattern.format(size=self.size.casefold(), kind=self.profile.replace("_", ""))
 
     def path_under(self, root: Path) -> Path:
         return root / self.directory_name
