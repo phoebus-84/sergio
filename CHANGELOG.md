@@ -5,6 +5,35 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.10.0](https://github.com/phoebus-84/sergio/compare/v0.9.0...v0.10.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** a spec sent back holds the building of its episode ([#382](https://github.com/phoebus-84/sergio/issues/382))
+* **gateway:** a client that validates with the contracts takes 0.32.0 (three new kinds of journal line, `unfinished`, `choosable`, `address`, `several`, `registeredFrom`, the refusals STEP_UNFINISHED and line-changed).
+* **gateway:** a request that starts paid work is made once ([#375](https://github.com/phoebus-84/sergio/issues/375))
+* **tools:** a tool writes and reads only inside its unit, and a file it is given is opened alone ([#371](https://github.com/phoebus-84/sergio/issues/371))
+* **generations:** an asset's generations are listed from its history, and its prompt is a file with versions ([#367](https://github.com/phoebus-84/sergio/issues/367))
+* **models:** adding a model is a written page that a test follows, and a local voice is known by its files ([#368](https://github.com/phoebus-84/sergio/issues/368))
+* **models:** a model is proven in a stage when a person approves what it made ([#361](https://github.com/phoebus-84/sergio/issues/361))
+
+### Added
+
+* **gateway:** a request that starts paid work is made once ([#375](https://github.com/phoebus-84/sergio/issues/375)) ([a127744](https://github.com/phoebus-84/sergio/commit/a127744ca6a85ae514f4a54d8fc4b9c9be23161d))
+* **gateway:** a result is chosen, and a run is undone, as one step of the history ([#377](https://github.com/phoebus-84/sergio/issues/377)) ([957be4b](https://github.com/phoebus-84/sergio/commit/957be4b39524f80a64c5fb7c592606f03e2ba627))
+* **gateway:** what a search of the archives found can be seen, and the archives are listed ([#384](https://github.com/phoebus-84/sergio/issues/384)) ([ce80acd](https://github.com/phoebus-84/sergio/commit/ce80acdf5576031b2a41818f6751d84dc80df4bb))
+* **generations:** an asset's generations are listed from its history, and its prompt is a file with versions ([#367](https://github.com/phoebus-84/sergio/issues/367)) ([5926cc8](https://github.com/phoebus-84/sergio/commit/5926cc86be3f7c0e6bd41161c75afc57b3f49d7b))
+* **models:** a model is proven in a stage when a person approves what it made ([#361](https://github.com/phoebus-84/sergio/issues/361)) ([f019900](https://github.com/phoebus-84/sergio/commit/f0199006875acd0db63db548b420ba01d6135ebd))
+* **models:** adding a model is a written page that a test follows, and a local voice is known by its files ([#368](https://github.com/phoebus-84/sergio/issues/368)) ([d75309b](https://github.com/phoebus-84/sergio/commit/d75309ba713d598bce5c52bb183f7a7d2f7da069))
+
+
+### Fixed
+
+* **contracts:** what is no regular file is not read ([#380](https://github.com/phoebus-84/sergio/issues/380)) ([6c5fd71](https://github.com/phoebus-84/sergio/commit/6c5fd712bf0e44b02a761c8c9d703be8ed3e2965))
+* **runtime:** a spec sent back holds the building of its episode ([#382](https://github.com/phoebus-84/sergio/issues/382)) ([313141f](https://github.com/phoebus-84/sergio/commit/313141fb9479c018954ab7feead8a3cb1c5b7c63))
+* **tools:** a tool writes and reads only inside its unit, and a file it is given is opened alone ([#371](https://github.com/phoebus-84/sergio/issues/371)) ([cb444d7](https://github.com/phoebus-84/sergio/commit/cb444d7e3ea193080e10411419b45facb57fc1df))
+
 ## [0.9.0](https://github.com/phoebus-84/sergio/compare/v0.8.0...v0.9.0) (2026-12-23)
 
 
