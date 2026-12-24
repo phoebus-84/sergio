@@ -49,6 +49,7 @@
         "tool-run-started",
         "result-chosen",
         "step-undone",
+        "step-dropped",
         "turn-unrecorded",
         "space-freed",
         "pairing-made",
@@ -299,6 +300,16 @@
         "step": { "type": "string", "minLength": 1, "description": "The `correlationId` of the step undone." }
       }
     },
+    "StepDroppedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "step"],
+      "description": "`step-dropped` (ADR-0106): a step a process was stopped in, and that could be finished no more, was given up; no file was changed for it. What it had made is said before, under its own `correlationId`. This line's is that of the request to drop it, or of the step that made it go.",
+      "properties": {
+        "origin": { "$ref": "#/$defs/Origin", "description": "Who dropped it, or asked for the step that made it go." },
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` of the step dropped; the name of its record when that could not be read." }
+      }
+    },
     "ToolRunStartedData": {
       "type": "object",
       "additionalProperties": false,
@@ -386,6 +397,7 @@
         { "if": { "properties": { "type": { "const": "tool-run-started" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunStartedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "result-chosen" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ResultChosenData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "step-undone" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepUndoneData" }, "correlationId": true }, "required": ["correlationId"] } },
+        { "if": { "properties": { "type": { "const": "step-dropped" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepDroppedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
         { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }

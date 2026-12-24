@@ -42,6 +42,7 @@ const validFixtures = [
   // A result put in place, and a step undone (ADR-0106).
   "fixtures/event/valid/result-chosen.json",
   "fixtures/event/valid/step-undone.json",
+  "fixtures/event/valid/step-dropped.json",
   // What a person freed of what the engine kept (ADR-0094).
   "fixtures/event/valid/space-freed.json",
   // A model a person's approval has proven in a stage (ADR-0102).
@@ -70,6 +71,7 @@ const invalidFixtures = [
   "fixtures/event/invalid/manifest-changed-no-keys.json",
   "fixtures/event/invalid/tool-run-failed-without-why.json",
   "fixtures/event/invalid/step-undone-in-no-step.json",
+  "fixtures/event/invalid/step-dropped-in-no-step.json",
 ];
 
 for (const fixturePath of invalidFixtures) {

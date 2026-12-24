@@ -424,7 +424,8 @@ for (const [what, unit] of UNITS) {
     assert.deepEqual([await unfinishedSteps(root, dir), (await dropStep(history, stuck.step)).outcome], [[], "no-step"]);
     // Nothing was changed, and what the step had made is said.
     assert.deepEqual([(await all())[PICTURE], (await all())[RECORD]], ["picture 1", '{"n":2}']);
-    assert.deepEqual((await lines()).slice(count).map(({ correlationId, data }) => [correlationId, data.path]), [[stuck.step, PICTURE]]);
+    const [made, gone, ...more] = (await lines()).slice(count);
+    assert.deepEqual([[made.correlationId, made.data.path], [gone.type, gone.data], more], [[stuck.step, PICTURE], ["step-dropped", { origin: "human", step: stuck.step }], []]);
     assert.equal((await chooseResult(history, { asset: ASSET, run: second, makes: none })).outcome, "chosen");
   });
 
@@ -564,7 +565,7 @@ for (const [what, unit] of UNITS) {
     assert.equal((await chooseResult(history, { asset: ASSET, run: first, makes: none })).outcome, "chosen");
   });
 
-  test(`a step given up is said under the locks of its files, and never while one is being written: ${what}`, async (t) => {
+  test(`a step given up is said under the locks of its files, and that it was dropped, by whom: ${what}`, async (t) => {
     const { root, dir, history, run, lines } = await unitOf(t, unit);
     const first = await run(picture(1));
     const askChoice = (by) => chooseResult(by, { asset: ASSET, run: first, makes: none });
@@ -582,7 +583,10 @@ for (const [what, unit] of UNITS) {
       assert.deepEqual([(await lines()).length, (await unfinishedSteps(root, dir)).length], [count, 1]);
       assert.equal((await giveUp(history, left.step)).outcome, outcome);
       const said = (await lines()).slice(count);
-      assert.deepEqual(said.filter(({ correlationId }) => correlationId === left.step).map(({ data }) => data.path), [PROMPT]);
+      const line = said.findIndex(({ type }) => type === "step-dropped");
+      assert.deepEqual([said[line].data, said[line].actor, isJournalEvent(said[line])], [{ origin: "human", step: left.step }, "human", true]);
+      assert.deepEqual(said.slice(0, line).map(({ correlationId, data }) => [correlationId, data.path]), [[left.step, PROMPT]]);
+      assert.notEqual(said[line].correlationId, left.step);
     }
   });
 

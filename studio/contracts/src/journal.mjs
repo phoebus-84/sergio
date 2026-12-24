@@ -119,6 +119,7 @@ export const JOURNAL_EVENTS = Object.freeze([
   // A result put in place, and a step undone, each one step (ADR-0106).
   "result-chosen",
   "step-undone",
+  "step-dropped",
   // What an agent wrote by itself in a turn that could not be recorded (ADR-0090).
   "turn-unrecorded",
   // What a person freed of what the engine kept (ADR-0094).
@@ -178,6 +179,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "tool-run-started": ["tool", "origin", "params"],
   "result-chosen": ["origin", "asset", "run", "result", "path", "revision"],
   "step-undone": ["origin", "step"],
+  "step-dropped": ["origin", "step"],
   "turn-unrecorded": ["scope", "reason", "origin"],
   "space-freed": ["origin", "run", "bytes", "note"],
   "pairing-made": ["origin", "stageId", "pairing", "pipeline", "role", "model", "revision"],

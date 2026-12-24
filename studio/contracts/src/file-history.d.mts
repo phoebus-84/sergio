@@ -1,7 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
-import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
+import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { LibraryLockOptions } from "./file-locks.mjs";
@@ -203,7 +203,7 @@ export declare function finishStep(history: FileHistory & { unit: EpisodeRef }, 
 /** Wait for the steps being made in the unit to end, each made whole or not at all. */
 export declare function stepsEnded(history: FileHistory & { unit: EpisodeRef }): Promise<{ outcome: "ended" } | FileRefusal>;
 
-/** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed. */
+/** Drop a step left undone that can be finished no more, or a record that cannot be read, by its name: no file is changed, and the journal says it (`step-dropped`). */
 export declare function giveUpStep(history: FileHistory & { unit: EpisodeRef }, step: string): Promise<
   | { outcome: "dropped"; step: string; files: { path: string; state: "done" | "owed" | "lost" | "changed" }[] }
   | { outcome: "no-step" }
@@ -262,7 +262,9 @@ export declare function journalChange(
     | { type: "tool-run-started"; data: ToolRunStartedData }
     /** What a step that puts files in place, or back, is (ADR-0106). */
     | { type: "result-chosen"; data: ResultChosenData }
-    | { type: "step-undone"; data: StepUndoneData },
+    | { type: "step-undone"; data: StepUndoneData }
+    /** A step left undone was given up. */
+    | { type: "step-dropped"; data: StepDroppedData },
   options?: Pick<FileHistory, "writer" | "warn" | "correlationId">,
 ): Promise<boolean>;
 
