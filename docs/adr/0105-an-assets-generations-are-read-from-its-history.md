@@ -76,17 +76,24 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
 - **Running is known, not guessed.** A person's run is in the gateway's memory; the agent's
   holds a name in `.locks/` (`withNameHeld`) from before its first line to after its last. A run
   that began, has no end and nobody at work on it is `unknown`.
-- **A run that only asks for a cost to be approved did not go on** (a rented machine's,
-  ADR-0060): its line is `failed`, with what is to be approved as the reason. The answer to
-  who ran it is as it was, and the gateway's `ToolRun` of it is still `completed`: the tool gave
-  its answer, and a client reads it there.
-- **A long text is in its file.** A line keeps texts of up to 16 KiB, and 64 KiB of parameters;
-  of what is longer it keeps the place, the length and the hash (`left`). The listing leaves the same
-  out, and says it, with where to read it (`path`, `keptId`).
-- **One asset has one run at a time, whatever the tool.** A person's call for an asset that a
-  run of theirs is making is refused, `409 TOOL_RUNNING` with that run's id, whichever tool either
-  is; a workflow's that has not told its folder is taken for any asset of its name. The agent's
-  runs are in other processes, and are not looked at, as ADR-0085 left it.
+- **A run that only asks for a cost to be approved did not go on**, and says so in one field:
+  `waitsFor`, `cost-approval` (a rented machine's, ADR-0060), the same on the gateway's `ToolRun`, on the
+  run's line and on its entry in the listing. The states stay what they were, `completed` for the
+  `ToolRun`, whose tool gave its answer, and `failed` for the run's line and the listing, where it made
+  nothing: a client that wants to know reads the field, never the words.
+- **A long text is in a file, and none is lost.** A line keeps texts of up to 16 KiB, and 64 KiB of
+  parameters. What is longer is kept as the prompt is, by the run as it starts, with its versions:
+  the prompt in its own file, another parameter beside it (`prompts/<asset>.instruct.txt`), and
+  that of a run that makes no asset by name under `prompts/runs/`. Parameters whose bulk is no text are
+  kept whole, in one `.params.json`. The line says each by its place, length, hash and file (`left`),
+  and the listing where it is read now (`paramsLeftOut`). A read-only tool writes no file: its line has
+  all that was sent, as before.
+- **One asset has one run at a time among a person's runs, whatever the tool.** A call for an asset
+  that a run of theirs is making is refused, `409 TOOL_RUNNING` with that run's id, whichever tool either
+  is; a workflow's that has not told its folder is taken for any asset of its name. The agent's runs are
+  in other processes, and are not looked at, as ADR-0085 left it: a person and the agent on one asset both
+  run, and both pay. The one that ends last has its picture and its record in place, and the other's picture
+  stays kept, in the history and in the listing.
 - **Runs work beside each other on different assets**, up to four of one tool on a unit
   (`409 TOO_MANY_RUNS`). Each reservation is made under the budget's lock and counts those
   still open, so together they never pass it. Two of a tool run apart still have a process
@@ -115,10 +122,9 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
   picture; when somebody has written it since, that one undo is refused as stale, and the
   others are made.
 - A tool that asks for several assets writes their prompts together, before it works.
-- **The step is a breaking minor of the contracts.** The journal's schemas are closed: a reader at
-  0.27.0 counts as malformed, and leaves out of a history, each `tool-run` line that says its
-  `assets`, `startedAt` or `left`, and each `tool-run-started` line. A client moves to the engine's
-  contracts together with the engine.
+- **The step is a breaking minor of the contracts, 0.29.0.** The journal's schemas are closed: a
+  validator at 0.27.0 or 0.28.0 counts both lines of these runs as malformed, and a history read with it
+  leaves those runs out. An application reads with the contracts of the engine it ships.
 - **A process held by its own work for longer than a name's lease (30 s) reads as `unknown`**
   until it goes on: nothing renews the lease meanwhile. Its end is then listed as any. One that
   died reads as `running` for as long as its lease lasts.
@@ -131,6 +137,9 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
   50, and less when it is asked for what there is none of. The process is not held by one for longer
   than it takes to parse 256 lines, or to pass over the marks of 200,000: some 2 ms at 70,000 lines.
   Whoever asks for a rare asset of a long journal asks several pages.
+- **Of runs older than their first line, a filter costs more**: whether one of the agent's is asked for is
+  told by its lines, so each it walks past is read. A request filtered over a journal of those takes 6 to 7
+  times a page of 50 runs, and no more however long the journal: it looks at 3,000 lines, or 16 MiB, at most.
 - The results that are not in place are the history's: a person who frees space may drop
   them, and the listing then says `available: false`.
 
