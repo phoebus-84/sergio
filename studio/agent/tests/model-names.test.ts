@@ -16,7 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { listModels } from "../src/model-profiles.js";
+import { gatherModels } from "../src/model-list.js";
 import known from "@studio/pipelines/lint/model-names.json" with { type: "json" };
 import debt from "./fixtures/model-names-debt.json" with { type: "json" };
 
@@ -106,7 +106,7 @@ function inventory(): Debt {
 describe("a model is named where it is declared", () => {
   it("and every model there is can be recognised by name", () => {
     const named = new RegExp(NAMES.join("|"), "i");
-    const unknown = listModels("/nowhere").models.filter((m) => !named.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
+    const unknown = gatherModels("/nowhere").models.filter((m) => !named.test(`${m.id} ${m.runs.name} ${m.description ?? ""}`));
     expect(unknown.map((m) => m.id), "add how these are called to NAMES").toEqual([]);
   });
 
