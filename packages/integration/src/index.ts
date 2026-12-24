@@ -57,6 +57,8 @@ export type PriceRequest = Omit<PaidRequest, "purpose" | "binding">;
 
 /** How far a paid call got: said by the integration while it performs it. */
 export interface Spend {
+  /** The spend's id on the ledger: what the call makes names it in its record. */
+  readonly reserveId: string;
   /** The request is about to leave: from here a failure may have been billed, and is settled at the estimate. */
   sending(): void;
   /** The provider answered with a refusal and did no work: the reservation is released. */

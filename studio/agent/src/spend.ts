@@ -176,7 +176,8 @@ async function answered<T, R extends { value: T; providerRequestId?: string; mad
 export async function includedCall<T>(
   target: PaidCallTarget,
   call: Omit<PaidCall, "estimate">,
-  perform: () => Promise<T>,
+  /** `reserveId`: the line it is recorded on; none when the ledger could not be written. */
+  perform: (reserveId?: string) => Promise<T>,
 ): Promise<T> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { envelope, ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
@@ -184,7 +185,7 @@ export async function includedCall<T>(
   const warn = (e: Error): void => console.warn(`spend ledger: ${e.message}`);
   let reached = false;
   const unit = episodePath(target.libraryRoot, target.channel, target.series, target.episode);
-  const drawn = () => madeFor(unit, call.purpose, perform);
+  const drawn = (reserveId?: string) => madeFor(unit, call.purpose, () => perform(reserveId));
   return withStagingTaken([unit], async () => {
     try {
       return await withSpend(ledgerDir, {
@@ -192,11 +193,11 @@ export async function includedCall<T>(
         capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose, binding: call.binding,
         // No envelope: there is no price to hold against a limit.
         estimate: nothing, priced: true, envelope: null,
-      }, async () => {
+      }, async (spend) => {
         reached = true;
         // `sending()` is never marked: a failure here charged nothing, so the
         // reservation is released, not settled.
-        return { value: await drawn(), cost: nothing };
+        return { value: await drawn(spend.reserveId), cost: nothing };
       }, { onLedgerError: warn });
     } catch (error) {
       if (!(error instanceof SpendRefused) || reached) throw error;

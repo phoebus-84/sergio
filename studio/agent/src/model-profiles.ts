@@ -16,6 +16,7 @@ import type { ModelList, ModelQuery } from "@studio/contracts/src/model-profile.
 import { MODEL_ROLES, modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { gatherModels } from "./model-list.js";
 import { modelChoice } from "./model-window.js";
+import { standingsIn } from "./model-pairings.js";
 import { rolesAsked } from "./tool-roles.js";
 
 /** Every model there is, by the question asked. Throws only on a channel or film, or a kind of work, that is not there. */
@@ -36,16 +37,26 @@ export function listModels(libraryRoot: string, question: ModelQuery = {}): Mode
   };
 }
 
-/** The same, and for a unit and a kind of work the model that would be chosen there now, with what else would do. */
+/** The same, and for a unit and a kind of work the model that would be chosen there now, with what else would do; of a pipeline's stage, which are proven in it (ADR-0102). Throws NoSuchStage on one that is not there, or does not ask the work. */
 export async function readModels(libraryRoot: string, question: ModelQuery = {}): Promise<ModelList> {
   const list = listModels(libraryRoot, question);
   const { channel, series, episode, role } = question;
-  if (channel === undefined || role === undefined) return list;
+  if (channel === undefined || role === undefined) return inStage(libraryRoot, question, list);
   // A name misspelt would be answered with what is chosen above it.
   for (const [name, at] of [[series, () => seriesPath(libraryRoot, channel, series!)], [episode, () => episodePath(libraryRoot, channel, series!, episode!)]] as const) {
     if (name === undefined || name === SELF) continue;
     if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || name.includes("..")) throw new Error(`"${name}" is not a slug`);
     if (!existsSync(at())) throw new Error(`there is no ${[channel, series, ...(name === series ? [] : [episode])].join("/")} in the library`);
   }
-  return { ...list, choice: await modelChoice(libraryRoot, { channel, ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}) }, role) };
+  return inStage(libraryRoot, question, { ...list, choice: await modelChoice(libraryRoot, { channel, ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}) }, role) });
+}
+
+/** The list, and its choice, with where each model stands in the stage asked about. */
+function inStage(libraryRoot: string, { pipeline, stage, role, channel, series, episode }: ModelQuery, { choice, ...list }: ModelList): ModelList {
+  if (pipeline === undefined || stage === undefined || role === undefined) return { ...list, ...(choice ? { choice } : {}) };
+  const unit = channel === undefined ? undefined : { channel, ...(series !== undefined ? { series } : {}), ...(episode !== undefined ? { episode } : {}) };
+  const { standing, unusable } = standingsIn(libraryRoot, { pipeline, stage, role, unit });
+  const models = list.models.map((model) => ({ ...model, standing: standing(model.id, model.revision) }));
+  const chosen = choice?.binding && { ...choice, standing: choice.binding.model === undefined ? { standing: "on-trial" as const } : standing(choice.binding.model, choice.binding.revision) };
+  return { ...list, models, unusable: [...list.unusable, ...unusable()], ...(choice ? { choice: chosen ?? choice } : {}) };
 }

@@ -182,6 +182,23 @@
         "attemptNumber": 1,
         "durationMs": 40
       }
+    },
+    {
+      "ok": true,
+      "outcome": {
+        "stageId": "illustrations",
+        "status": "approved",
+        "outputs": [
+          "artifacts/frames/s1.png"
+        ],
+        "durationMs": 14,
+        "pairings": {
+          "made": [
+            "fal:owner/pictures@v1 is now proven for still-from-prompt in narrated-illustrated-video's illustrations"
+          ],
+          "missing": []
+        }
+      }
     }
   ],
   "TakesAnswer": [

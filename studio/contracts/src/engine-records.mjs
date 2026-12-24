@@ -43,6 +43,9 @@
 //   staging         `<unit>/.making/…`: what a tool at work has made so far,
 //                   and who is at work there (unit-outputs.mjs, withStaging):
 //                   removed by its own run, or by the next once it is dead.
+//   pairings        `<library>/.pairings/…`: the models a person's approval has
+//                   proven in a stage (model-pairings.mjs, ADR-0102), written
+//                   by the review alone.
 //   requests        `<level>/.requests/…`: the keys clients sent with the requests
 //                   that started paid or long work, each with its answer (the
 //                   gateway's requests/keys.ts, ADR-0103): one removed lets the
@@ -82,6 +85,8 @@ export const TURNS_DIR = ".cache/turns";
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export const STAGING_DIR = ".making";
 
+/** The folder of the library's proven pairings (model-pairings.mjs). */
+export const PAIRINGS_DIR = ".pairings";
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export const REQUESTS_DIR = ".requests";
 
@@ -139,6 +144,8 @@ export function engineRecordIn(parts, folds = false) {
   }
   const staging = at.indexOf(STAGING_DIR);
   if (staging >= 0) return { record: "staging", owner: staging };
+  const pairings = at.indexOf(PAIRINGS_DIR);
+  if (pairings >= 0) return { record: "pairings", owner: pairings };
   const requests = at.indexOf(REQUESTS_DIR);
   if (requests >= 0) return { record: "requests", owner: requests };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {

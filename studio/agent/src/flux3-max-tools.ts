@@ -189,6 +189,7 @@ export async function generateFlux3MaxVideo(
     heartbeat.unref?.();
 
     let result;
+    let reserveId: string | undefined;
     try {
       result = await paidCall(
         { libraryRoot, channel: params.channel, series: params.series, episode: params.episode },
@@ -205,6 +206,7 @@ export async function generateFlux3MaxVideo(
           },
         },
         async (spend) => {
+          reserveId = spend.reserveId;
           spend.sending();
           try {
             const generated = await client.submitAndWait({
@@ -241,6 +243,7 @@ export async function generateFlux3MaxVideo(
       binding: chosen.binding,
       schemaFingerprint: result.schemaFingerprint,
       providerRequestId: result.providerRequestId,
+      reserveId,
       idempotencyKey: result.idempotencyKey,
       prompt: params.prompt,
       mode: imageMode ? "image-to-video" : "text-to-video",

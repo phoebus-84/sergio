@@ -119,6 +119,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "turn-unrecorded",
   // What a person freed of what the engine kept (ADR-0094).
   "space-freed",
+  // A model proven in a stage by a person's approval of what it made (ADR-0102).
+  "pairing-made",
 ]);
 
 /**
@@ -171,6 +173,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "tool-run": ["tool", "origin", "outcome", "correlationId", "params"],
   "turn-unrecorded": ["scope", "reason", "origin"],
   "space-freed": ["origin", "run", "bytes", "note"],
+  "pairing-made": ["origin", "stageId", "pairing", "pipeline", "role", "model", "revision"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */

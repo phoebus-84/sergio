@@ -4,6 +4,8 @@
   "title": "Sergio pipeline manifest schema",
   "description": "Canonical schema for pipeline manifests. Owned by video-workspace-contracts per ADR-0024. Stages are typed editorial (executed by Pi via skills) or capability (require a recorded binding per ADR-0025/0026).",
   "$defs": {
+    "PipelineId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "What a pipeline is called. Whatever names a pipeline is held to this." },
+    "StageId": { "type": "string", "minLength": 1, "description": "What a stage is called in its pipeline. Whatever names a stage is held to this." },
     "SemVer": {
       "type": "string",
       "description": "Semantic version per semver.org",
@@ -41,7 +43,7 @@
       "additionalProperties": true,
       "required": ["id", "name", "type"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
+        "id": { "$ref": "#/$defs/StageId" },
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string" },
         "type": { "type": "string", "enum": ["editorial", "capability"] },
@@ -98,7 +100,7 @@
           "additionalProperties": true,
           "required": ["id", "version", "stages"],
           "properties": {
-            "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+            "id": { "$ref": "#/$defs/PipelineId" },
             "version": { "$ref": "#/$defs/SemVer" },
             "description": { "type": "string" },
             "extends": { "$ref": "#/$defs/PipelineExtends" },

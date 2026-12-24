@@ -852,6 +852,10 @@
         "runs": {
           "$ref": "#/$defs/ModelRun"
         },
+        "revision": {
+          "$ref": "#/$defs/ModelRevision",
+          "description": "Which revision of it this is, as a run's record and a proven pairing name it. Absent in a package's own declaration: the studio adds it."
+        },
         "description": {
           "type": "string",
           "minLength": 1
@@ -912,6 +916,10 @@
             "$ref": "#/$defs/RoleId"
           },
           "description": "Only in the list, and computed there: the kinds of work its types satisfy. No package declares it, and it is no leave to use the model for them."
+        },
+        "standing": {
+          "$ref": "#/$defs/ModelStanding",
+          "description": "Only when a stage is asked for: whether it is proven there."
         }
       }
     },
@@ -1017,6 +1025,14 @@
           "type": "string",
           "pattern": "^(_|(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]*)$",
           "description": "With series: the episode, or the film's shot. _ for the scene, or the film, itself."
+        },
+        "pipeline": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/PipelineId",
+          "description": "With stage and role: the pipeline whose stage is asked about. Read as the unit named reads it; with none, the studio's and the library's."
+        },
+        "stage": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/StageId",
+          "description": "With pipeline and role: the stage in which each model is proven, or on trial."
         }
       },
       "dependentRequired": {
@@ -1026,6 +1042,14 @@
         ],
         "episode": [
           "series"
+        ],
+        "pipeline": [
+          "stage",
+          "role"
+        ],
+        "stage": [
+          "pipeline",
+          "role"
         ]
       }
     },
@@ -1210,6 +1234,10 @@
           "minLength": 1,
           "description": "The profile's id. Of a model no profile declares, its provider and the name it was asked by. Absent when it is not known."
         },
+        "revision": {
+          "$ref": "#/$defs/ModelRevision",
+          "description": "The revision of the profile that was chosen. Absent when no profile declares the model, and in a record made before there were revisions."
+        },
         "declared": {
           "type": "boolean",
           "description": "Whether model is a profile of the list."
@@ -1269,9 +1297,10 @@
             "not-found",
             "does-not-fit",
             "not-this-tool",
-            "not-here"
+            "not-here",
+            "on-trial"
           ],
-          "description": "none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing."
+          "description": "none: nobody chose one. unreadable: the file that would say cannot be read as it is. not-found: no such model. does-not-fit: it does other work. not-this-tool: the tool asked cannot use it. not-here: a key or a server is missing. on-trial: it was not proven in the stage, and no person named it (ADR-0102; nothing is refused for it yet)."
         },
         "reason": {
           "type": "string",
@@ -1401,6 +1430,14 @@
             "$ref": "#/$defs/ChoiceTool"
           },
           "description": "The tools that ask for this work, and what each makes of the choice."
+        },
+        "standing": {
+          "$ref": "#/$defs/ModelStanding",
+          "description": "Only when a stage is asked for and a model is chosen: whether it is proven there."
+        },
+        "chosenBy": {
+          "$ref": "#/$defs/ModelChooser",
+          "description": "Whose choice it is; absent of a default, which is the studio's, and when none is chosen."
         }
       }
     },
@@ -1433,6 +1470,346 @@
           "type": "string",
           "minLength": 1,
           "description": "What it does with the choice, in a sentence."
+        }
+      }
+    },
+    "ModelRevision": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
+      "description": "What of a model a run is a run of (ADR-0102): the version of the request, the repository's revision, the SHA-256 of a workflow's file; of a model whose declaration says none, the SHA-256 of what it declares."
+    },
+    "ModelChooser": {
+      "enum": [
+        "person",
+        "agent",
+        "unknown"
+      ],
+      "description": "Who named a model (ADR-0102). person: a run of the application, or a unit's file as a person last wrote it through the gateway. agent: a call of the agent's, or a file it wrote. unknown: nothing recorded says whose it is, as of a channel's or a series' file, which has no journal, and of a file changed outside the gateway."
+    },
+    "ModelStanding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "standing"
+      ],
+      "description": "Whether a model was tried in a pipeline's stage, for a kind of work, in a real production whose result a person approved (ADR-0102).",
+      "properties": {
+        "standing": {
+          "enum": [
+            "proven",
+            "on-trial"
+          ]
+        },
+        "from": {
+          "enum": [
+            "shipped",
+            "library"
+          ],
+          "description": "Whose evidence: the list Sergio ships, or this library's own productions."
+        },
+        "on": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the person approved it."
+        }
+      },
+      "if": {
+        "properties": {
+          "standing": {
+            "const": "proven"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "from": true,
+          "on": true
+        },
+        "required": [
+          "from",
+          "on"
+        ]
+      },
+      "else": {
+        "properties": {
+          "from": false,
+          "on": false
+        }
+      }
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "A SHA-256."
+    },
+    "PairingSpend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis"
+      ],
+      "description": "What the run cost.",
+      "properties": {
+        "basis": {
+          "enum": [
+            "provider",
+            "estimate",
+            "own-machine"
+          ],
+          "description": "provider, estimate: as the journal's line settled it (ADR-0089). own-machine: it ran on the person's machine or server, which charges nothing and settles no line."
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Of an own machine, how long it worked, where its record says it."
+        }
+      },
+      "if": {
+        "properties": {
+          "basis": {
+            "const": "own-machine"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "currency": false,
+          "micros": false
+        }
+      },
+      "else": {
+        "properties": {
+          "currency": true,
+          "micros": true,
+          "seconds": false
+        },
+        "required": [
+          "currency",
+          "micros"
+        ]
+      }
+    },
+    "PairingEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ranAt",
+        "approvedAt",
+        "approvedBy",
+        "spend",
+        "inputs",
+        "outputs"
+      ],
+      "description": "One real run, whose result a person approved. It names nothing of the production: digests, times and what was spent.",
+      "properties": {
+        "ranAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvedBy": {
+          "const": "human",
+          "description": "The kind of actor. An agent's approval proves nothing."
+        },
+        "requestId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$",
+          "description": "The provider's id of the request; absent when it gives none."
+        },
+        "spend": {
+          "$ref": "#/$defs/PairingSpend"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Digest"
+          },
+          "description": "The files it was given, as its record has them."
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Digest"
+          },
+          "description": "What it made and the person approved."
+        }
+      }
+    },
+    "ModelPairing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "pipeline",
+        "stage",
+        "stagePlan",
+        "role",
+        "model",
+        "revision",
+        "evidence"
+      ],
+      "description": "A proven pairing (ADR-0102): this model did this kind of work in this stage of this pipeline, in a real production, and a person approved the result. This is a library's own, in its `.pairings/`; what Sergio ships is a ShippedPairing. No field is for the name of a library, a unit or a person.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "ModelPairing"
+        },
+        "pipeline": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/PipelineId",
+          "description": "The pipeline the stage is declared in: one that inherits the stage unchanged shares it."
+        },
+        "stage": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/StageId",
+          "description": "As its pipeline calls it."
+        },
+        "stagePlan": {
+          "$ref": "#/$defs/Digest",
+          "description": "The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again."
+        },
+        "role": {
+          "$ref": "#/$defs/RoleId"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^(fal|comfyui|codex|local|elevenlabs|atlas):[A-Za-z0-9][A-Za-z0-9._/@-]*$",
+          "description": "The profile's id."
+        },
+        "revision": {
+          "$ref": "#/$defs/ModelRevision"
+        },
+        "evidence": {
+          "$ref": "#/$defs/PairingEvidence",
+          "description": "The run."
+        }
+      }
+    },
+    "ModelPairings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pairings"
+      ],
+      "description": "The pairings Sergio ships.",
+      "properties": {
+        "pairings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShippedPairing"
+          }
+        }
+      }
+    },
+    "ShippedPairing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "kind",
+        "pipeline",
+        "stage",
+        "stagePlan",
+        "role",
+        "model",
+        "revision",
+        "evidence"
+      ],
+      "description": "A pairing as Sergio ships it: tracked, and public. Its pipeline, stage, model and revision are held to those Sergio has (`check:pipelines`), and the provider's id of the request is there by its digest alone, as it is a text somebody else chose.",
+      "properties": {
+        "apiVersion": {
+          "const": "studio.video/v1alpha1"
+        },
+        "kind": {
+          "const": "ModelPairing"
+        },
+        "pipeline": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/PipelineId",
+          "description": "The pipeline the stage is declared in: one that inherits the stage unchanged shares it."
+        },
+        "stage": {
+          "$ref": "https://video.studio/schemas/v1alpha1/pipeline-manifest.schema.json#/$defs/StageId",
+          "description": "As its pipeline calls it."
+        },
+        "stagePlan": {
+          "$ref": "#/$defs/Digest",
+          "description": "The hash of what the stage was, as an approval is signed with it. A stage that has changed since is another, and is proven again."
+        },
+        "role": {
+          "$ref": "#/$defs/RoleId"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^(fal|comfyui|codex|local|elevenlabs|atlas):[A-Za-z0-9][A-Za-z0-9._/@-]*$",
+          "description": "The profile's id."
+        },
+        "revision": {
+          "$ref": "#/$defs/ModelRevision"
+        },
+        "evidence": {
+          "$ref": "#/$defs/ShippedEvidence"
+        }
+      }
+    },
+    "ShippedEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ranAt",
+        "approvedAt",
+        "approvedBy",
+        "spend",
+        "inputs",
+        "outputs"
+      ],
+      "description": "The evidence of a shipped pairing: as a library's, with no text in it but constants, dates and digests.",
+      "properties": {
+        "ranAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "approvedBy": {
+          "const": "human",
+          "description": "The kind of actor. An agent's approval proves nothing."
+        },
+        "requestDigest": {
+          "$ref": "#/$defs/Digest",
+          "description": "The SHA-256 of the provider's id of the request; absent when it gave none."
+        },
+        "spend": {
+          "$ref": "#/$defs/PairingSpend"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Digest"
+          },
+          "description": "The files it was given, as its record has them."
+        },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Digest"
+          },
+          "description": "What it made and the person approved."
         }
       }
     }

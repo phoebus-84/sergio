@@ -27,7 +27,8 @@ export type JournalEventType =
   | "manifest-changed"
   | "unit-created"
   | "tool-run"
-  | "turn-unrecorded";
+  | "turn-unrecorded"
+  | "pairing-made";
 
 export interface EpisodeRef {
   channel: string;

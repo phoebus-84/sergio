@@ -22,6 +22,7 @@ import {
 import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
 import type { ProviderBinding } from "./pipeline/snapshot.js";
 import { modelRole } from "@studio/contracts/src/model-roles.mjs";
+import { asShipped, pairingId, readLibraryPairings, type ShippedPairing } from "@studio/contracts/src/model-pairings.mjs";
 import { doctor } from "./workspace/doctor.js";
 import { NodeFileSystem } from "./ports/filesystem.js";
 import { SystemClock } from "./ports/clock.js";
@@ -40,7 +41,7 @@ import { checkMedia, initChannelRepo, MEDIA_LOCK, writeMediaLock } from "./chann
 import { verifySeriesReference } from "@studio/contracts/src/series-references.mjs";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pipelineOf, PipelineDeclarationError } from "./pipeline/declared.js";
 import type { RerunMode } from "./rerun/index.js";
@@ -830,6 +831,8 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
     message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status,
     // A refusal's code (#210: an agent's rejection of a human gate is `operator`).
     ...(o.reasonCode ? { reasonCode: o.reasonCode } : {}),
+    // What the approval proves of the models that made the files (ADR-0102).
+    ...(o.pairings ? { pairings: o.pairings } : {}),
     // #215: what is there now, when the stage changed since it was shown.
     ...(o.reasonCode === "changed" ? { reviewOf: o.reviewOf ?? null, attemptNumber: o.attemptNumber ?? null } : {}),
   });
@@ -842,6 +845,62 @@ async function cmdApprove(ctx: CliContext, args: string[]): Promise<number> {
 
 async function cmdReject(ctx: CliContext, args: string[]): Promise<number> {
   return cmdReview(ctx, args, "rejected");
+}
+
+// ── pairing (ADR-0102) ──────────────────────────────────────────────────────
+
+/**
+ * `vpr pairing list | ship`: the models a person's approvals have proven in
+ * this library, and one of them put in the list Sergio ships. `ship` is a
+ * maintainer's, in a checkout of the code: it writes a tracked file, and only
+ * what the check of that file holds, so a library's own pipeline or workflow,
+ * whose name may be a production's, is never written there; and the provider's
+ * id of the request goes as its digest.
+ */
+async function cmdPairing(ctx: CliContext, args: string[]): Promise<number> {
+  const libraryRoot = libraryFrom(args);
+  const [sub, id] = positionalArgs(args);
+  if (!libraryRoot) {
+    emit(ctx, { error: "--library <path> is required (or set AVG_LIBRARY_ROOT)" });
+    return EX_USAGE;
+  }
+  const { pairings, problems } = readLibraryPairings(libraryRoot);
+  if (sub === "list") {
+    const said = pairings.map((one) => ({ id: pairingId(one), pipeline: one.pipeline, stage: one.stage, role: one.role, model: one.model, revision: one.revision, approvedAt: one.evidence.approvedAt }));
+    emit(ctx, { message: `${said.length} pairing${said.length === 1 ? "" : "s"} proven in this library`, pairings: said, ...(problems.length > 0 ? { problems } : {}) });
+    return EX_OK;
+  }
+  if (sub !== "ship" || !id) {
+    emit(ctx, { error: "Usage: vpr pairing list | vpr pairing ship <id> [--library <path>] [--json] [--dry-run]" });
+    return EX_USAGE;
+  }
+  const pairing = pairings.find((one) => pairingId(one) === id);
+  if (!pairing) {
+    emit(ctx, { error: `there is no pairing ${id} in this library: vpr pairing list says which there are` });
+    return EX_RUNTIME;
+  }
+  const pipelines = builtinPipelines();
+  if (!pipelines) {
+    emit(ctx, { error: "Sergio's own pipelines are not there, beside which its list is" });
+    return EX_RUNTIME;
+  }
+  const file = join(pipelines, "..", "model-pairings.json");
+  try {
+    const list = JSON.parse(readFileSync(file, "utf-8")) as { pairings: ShippedPairing[] };
+    const added = asShipped(pairing);
+    const next = { pairings: [...list.pairings, added].sort((a, b) => (pairingId(a) < pairingId(b) ? -1 : 1)) };
+    const bad = (await modelDoor()).badPairings(next.pairings);
+    if (bad.length > 0) {
+      emit(ctx, { error: `nothing was written: ${bad.join("; ")}` });
+      return EX_RUNTIME;
+    }
+    if (!ctx.dryRun) writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+    emit(ctx, { message: `${ctx.dryRun ? "[DRY RUN] Would add" : "Added"} ${pairing.model} for ${pairing.role} in ${pairing.pipeline}'s ${pairing.stage} to the pairings Sergio ships`, pairing: added, dryRun: ctx.dryRun });
+    return EX_OK;
+  } catch (e) {
+    emit(ctx, { error: `the pairings Sergio ships could not be changed: ${e instanceof Error ? e.message : String(e)}` });
+    return EX_RUNTIME;
+  }
 }
 
 // ── reference (avg-jao.6) ───────────────────────────────────────────────────
@@ -1516,7 +1575,15 @@ async function loadStageEvidence(): Promise<string | null> {
 
 /** What the agent's workspace answers of the models (@studio/agent/mcp/models.mjs), as far as a run's record needs it. */
 interface ModelDoor {
+  badPairings(pairings: readonly ShippedPairing[]): string[];
   chooseModels(libraryRoot: string, unit: { channel: string; series: string; episode: string }, roles: string[], pipeline: string): (Pick<ProviderBinding, "binding" | "refused"> & { role: string })[];
+}
+
+/** The agent's workspace's door to the models, loaded by name, through tsx from the first: an import that failed for its TypeScript is remembered as failed. */
+async function modelDoor(): Promise<ModelDoor> {
+  const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/model-choice.mjs"];
+  ((await import(loader)) as { register(): unknown }).register();
+  return (await import(door)) as ModelDoor;
 }
 
 /**
@@ -1533,11 +1600,7 @@ async function modelsOfRun(libraryRoot: string, unit: { channel: string; series:
   const capabilityOf = (role: string) => modelRole(role)?.capability ?? role;
   let chosen: ReturnType<ModelDoor["chooseModels"]>;
   try {
-    // Through tsx from the first: an import that failed for its TypeScript is remembered as failed.
-    const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/model-choice.mjs"];
-    ((await import(loader)) as { register(): unknown }).register();
-    const models = (await import(door)) as ModelDoor;
-    chosen = models.chooseModels(libraryRoot, unit, roles, pipeline.name);
+    chosen = (await modelDoor()).chooseModels(libraryRoot, unit, roles, pipeline.name);
   } catch (e) {
     // The record is read elsewhere, and what was thrown may name places on this machine: it goes to who ran the command.
     process.stderr.write(`warning: the studio's models could not be read: ${e instanceof Error ? e.message : String(e)}\n`);
@@ -2133,6 +2196,7 @@ const COMMANDS: Record<string, CliCommand> = {
   retry: { name: "retry", description: "Operator: grant one additional attempt after the retry cap, preserving history and gates", usage: "vpr retry <channel>/<series>/<episode> <stage-id> --after-attempt <n> --note <reason> [--json] [--dry-run]", examples: ["vpr retry my-channel/my-series/ep001 animatic --after-attempt 5 --note 'generation repaired; resume the approved pose'"], run: cmdRetry },
   approve: { name: "approve", description: "Approve a manual gate for a stage", usage: "vpr approve <channel>/<series>/<episode> <stage-id> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr approve my-channel/my-series/ep001 render-outro --dry-run"], run: cmdApprove },
   reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
+  pairing: { name: "pairing", description: "The models a person's approvals have proven in a pipeline's stage: list this library's, or (a maintainer) add one to those Sergio ships", usage: "vpr pairing list | vpr pairing ship <id> [--library <path>] [--json] [--dry-run]", examples: ["vpr pairing list --library ./library --json", "vpr pairing ship 0123456789abcdef --library ./library --dry-run"], run: cmdPairing },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },

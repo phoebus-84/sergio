@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "staging" | "turns" | "requests";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "staging" | "turns" | "pairings" | "requests";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -11,6 +11,8 @@ export declare const LOCKS_DIR = ".locks";
 export declare const TURNS_DIR: ".cache/turns";
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export declare const STAGING_DIR = ".making";
+/** The folder of the library's proven pairings (model-pairings.mjs, ADR-0102). */
+export declare const PAIRINGS_DIR: ".pairings";
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export declare const REQUESTS_DIR = ".requests";
 /** The case a name is compared in: folded where the file system folds it. */
