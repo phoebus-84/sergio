@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { ArchiveError } from "./errors.js";
 import { createHttp, type ArchiveHttp, type HttpOptions } from "./http.js";
+import { drawSvg } from "./drawn.js";
 import { imageSize } from "./image-size.js";
 import { sniffMedia } from "./media-sniff.js";
 import { sanitizeLottie } from "./lottie.js";
@@ -232,9 +233,8 @@ export function createArchive(options: ArchiveOptions) {
       // SVG is active XML in browsers. Never persist provider SVG: resvg parses it without scripts/network and emits inert PNG.
       if (item.mediaType === "image" && (got.mime === "image/svg+xml" || /\.svg(?:$|[?#])/i.test(item.fileUrl))) {
         try {
-          const { Resvg } = await import("@resvg/resvg-js");
           // Rasterize large enough that the resulting PNG still meets the quality floor; the vector is not persisted.
-          const png = new Resvg(readFileSync(staging), { fitTo: { mode: "width", value: Math.max(2048, quality.minImageLongSide) }, font: { loadSystemFonts: false } }).render().asPng();
+          const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) });
           writeFileSync(staging, png);
           got = { ...hashFile(staging), mime: "image/png" };
         } catch {

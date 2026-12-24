@@ -94,7 +94,8 @@ downloadable assets.
 ### Vector, emoji and animation
 
 SVG is active XML in a browser. `fetch` never writes provider SVG: it is parsed
-with `@resvg/resvg-js` (scripts and remote references are not executed) and
+with `@resvg/resvg-js` (scripts and remote references are not executed; one that
+names a file, or has entities, is refused) and
 emitted as an inert PNG at least as large as the quality floor. A vector that
 cannot be rasterized is refused, never saved raw. Icons carry their icon set's
 software licence (`provider:mit`, `provider:ofl-1.1`, CC BY…); brand/logo sets
