@@ -29,7 +29,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  * written. One more is looked at here before it is there.
  */
 const APART = {
-  "disk.mjs": ["the wrapper", "close createReadStream×2 open read readdir"],
+  "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat open read readdir"],
   "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.

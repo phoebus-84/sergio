@@ -48,6 +48,7 @@ import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
+import { NotRegularFile } from "./disk.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
@@ -672,7 +673,12 @@ export async function changeTogether(history, changes, { lines = [], what = "res
       await clear(history, levelDir, held, leftOf(place), look);
       const there = await fs.lstat(place.real).catch(() => null);
       if (there && !there.isFile()) return { outcome: "not-a-file", path: named };
-      const now = there ? await revisionOfFile(place.real) : null;
+      // Looked at again as it is opened: one that became a pipe since is refused, and never waited on under these locks.
+      const now = there ? await revisionOfFile(place.real).catch((error) => {
+        if (error instanceof NotRegularFile) return undefined;
+        throw error;
+      }) : null;
+      if (now === undefined) return { outcome: "not-a-file", path: named };
       if (put?.as !== undefined && now !== put.as) return { outcome: "stale", path: named, stale: { message: `File changed since it was read (expected ${put.as}, found ${now ?? "none"})`, currentRevision: now } };
       one.revision = revisionToBe(put);
       if (now === one.revision) continue;

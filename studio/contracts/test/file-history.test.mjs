@@ -4,10 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fsp, { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { fileURLToPath } from "node:url";
+import { changeTogether, deleteFile, makeFolder, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { revisionOfFile } from "../src/file-revisions.mjs";
 import { parseJournal } from "../src/journal.mjs";
 import { isWriteTemporary } from "../src/write-temporary.mjs";
 
@@ -219,4 +223,54 @@ test("a file is moved inside its unit, wherever a link leads, and a link is move
   await symlink("kept", path.join(dir, "assets", "same"), "dir");
   assert.equal((await moveFile(history, { from: "mine.md", to: "assets/same/mine.md" })).outcome, "moved");
   assert.equal(await text("assets/kept/mine.md"), "mine");
+});
+
+/** A pipe at `file`, with a process that gives `content` to whoever reads it: who waits on it is let go, and has read an ordinary file's content. */
+async function fedPipe(t, file, content) {
+  fs.rmSync(file, { force: true });
+  execFileSync("mkfifo", [file]);
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/lib/fed-pipe.mjs", import.meta.url)), file, Buffer.from(content).toString("base64")], { stdio: "ignore" });
+  const over = new Promise((resolve) => { child.on("close", resolve); });
+  const stop = () => { child.kill("SIGKILL"); return over; };
+  t.after(stop);
+  return stop;
+}
+
+test("what is no regular file has no revision, and is not waited on", { skip: process.platform === "win32" }, async (t) => {
+  const { dir } = await library(t);
+  const pipe = path.join(dir, "pipe");
+  await fedPipe(t, pipe, "one");
+  for (const at of [pipe, "/dev/zero"]) await assert.rejects(revisionOfFile(at), { code: "NOT_A_REGULAR_FILE" });
+  await assert.rejects(revisionOfFile(dir), { code: "EISDIR" });
+  await assert.rejects(revisionOfFile(path.join(dir, "none")), { code: "ENOENT" });
+});
+
+test("a file that becomes a pipe as it is looked at under the locks is refused, nothing is changed, and the locks are given back", { skip: process.platform === "win32" }, async (t) => {
+  const { dir, history, text, lines } = await library(t);
+  await writeFiles(history, [{ path: "a.md", content: Buffer.from("one") }, { path: "b.md", content: Buffer.from("one") }]);
+  const changes = {
+    "one a step counts on": () => changeTogether(history, [{ path: "a.md", put: { as: revisionOf("one") } }, { path: "b.md", put: { content: Buffer.from("two") } }]),
+    "one a step changes": () => changeTogether(history, [{ path: "a.md", put: { content: Buffer.from("two") }, expected: revisionOf("one") }, { path: "b.md", put: { content: Buffer.from("two") } }]),
+    "one written over": () => writeFiles(history, [{ path: "a.md", content: Buffer.from("two"), expected: revisionOf("one") }]),
+  };
+  const open = fs.open;
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  for (const [what, change] of Object.entries(changes)) {
+    const count = (await lines()).length;
+    let stop;
+    fs.open = (file, ...rest) => {
+      if (path.basename(String(file)) === "a.md") stop ??= fedPipe(t, path.join(dir, "a.md"), "one");
+      return open(file, ...rest);
+    };
+    const refused = await change();
+    fs.open = open;
+    assert.deepEqual([refused.outcome, refused.path], ["not-a-file", "a.md"], what);
+    await (await stop)();
+    await rm(path.join(dir, "a.md"));
+    await writeFile(path.join(dir, "a.md"), "one");
+    assert.deepEqual([await text("b.md"), (await lines()).length], ["one", count], what);
+    // Waiting for no lock: they are free.
+    assert.equal((await writeFiles({ ...history, waitMs: 0 }, [{ path: "a.md", content: Buffer.from("one"), expected: revisionOf("one") }])).outcome, "written");
+    assert.equal((await changeTogether({ ...history, waitMs: 0 }, [{ path: "b.md", put: { as: revisionOf("one") } }])).outcome, "same");
+  }
 });
