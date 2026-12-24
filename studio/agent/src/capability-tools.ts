@@ -902,14 +902,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       binding,
       prompt: params.prompt,
       ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
-      ...(plan.provider === "fal" ? { aspectRatio: plan.aspectRatio } : {}),
+      ...(plan.provider === "fal" && plan.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
       ...(result.seed !== undefined ? { seed: result.seed } : {}),
       references,
       request: plan.request,
       // What happened is above, whole; here is only what this tool takes back for this provider and model.
       again: {
         provider, model, prompt: params.prompt,
-        ...(plan.provider === "fal" && plan.takes.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
+        ...(plan.provider === "fal" && plan.takes.aspectRatio && plan.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
         ...(plan.takes.seed && result.seed !== undefined ? { seed: result.seed } : {}),
         ...(params.referenceImagePaths?.length ? { referenceImagePaths: references.filter((r) => !r.reference?.byId).map((r) => r.path) } : {}),
         ...(params.referenceIds?.length ? { referenceIds: params.referenceIds } : {}),

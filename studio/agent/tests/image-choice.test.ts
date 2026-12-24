@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fluxDevV1, type ParameterField } from "@av/fal-media";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,6 +39,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   } };
 });
 
+/** What fal's registry has besides its own, by the test that puts it there. */
+const more = vi.hoisted(() => [] as unknown[]);
+vi.mock("@av/fal-media", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@av/fal-media")>();
+  return { ...actual, listProfiles: () => [...actual.listProfiles(), ...more], modelProfiles: () => [...actual.modelProfiles(), ...more.map((one) => actual.modelProfileOf(one as never))] };
+});
+/** A made-up model that draws from words, declared with these parameters besides the prompt. */
+const declare = (endpointId: string, ...fields: Partial<ParameterField>[]) => more.push({
+  ...fluxDevV1, profileId: `${endpointId}@v1`, endpointId, inputs: { prompt: { kind: "text" } }, outputs: [{ kind: "image" }], pricing: { ...fluxDevV1.pricing, rule: { per: "request", amount: 0.05 }, unverified: undefined },
+  parameterSchema: [fluxDevV1.parameterSchema[0], ...fields.map((field) => ({ required: false, description: "", ...field }))],
+});
+
 interface Tool { name: string; parameters: { properties: Record<string, { description?: string }> }; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details: Record<string, any>; isError?: boolean }> }
 
 let root: string;
@@ -55,6 +68,7 @@ beforeEach(() => {
   process.env.AVG_LIBRARY_ROOT = root;
   process.env.FAL_KEY = "a-key-for-tests";
   sent = [];
+  more.length = 0;
   noRename = false;
   falAnswer = { images: [{ url: "https://cdn.example/out.jpg" }], seed: 7 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
@@ -124,6 +138,28 @@ describe("with no new input, a picture is asked for as it always was", () => {
     await draw();
     expect(sent[0]!.body.model).toBe("gpt-6.1-sol");
     expect(sent[0]!.body.tools).toEqual([{ type: "image_generation", output_format: "png" }]);
+  });
+});
+
+describe("a model is asked for by the names in its profile", () => {
+  const asked = () => sent.map(({ body: { prompt: _prompt, ...body } }) => body);
+
+  it("a shape, a seed and steps only where it says it takes them", async () => {
+    declare("someone/plain");
+    declare("someone/ratios", { name: "aspect_ratio", type: "enum", enumValues: ["1:1", "16:9"], defaultValue: "1:1" }, { name: "seed", type: "integer" });
+    declare("someone/sizes", { name: "image_size", type: "enum", enumValues: ["square_hd", "landscape_16_9"] }, { name: "num_inference_steps", type: "integer", defaultValue: 12 });
+    await draw({ provider: "fal", model: "someone/plain" });
+    await draw({ provider: "fal", model: "someone/ratios", aspectRatio: "16:9", seed: 3 });
+    await draw({ provider: "fal", model: "someone/sizes", aspectRatio: "1:1" });
+    expect(asked()).toEqual([{}, { aspect_ratio: "16:9", seed: 3 }, { image_size: "square_hd", num_inference_steps: 12 }]);
+  });
+
+  it("a shape it does not have is refused when asked for, and left to the model when not", async () => {
+    declare("someone/squares", { name: "aspect_ratio", type: "enum", enumValues: ["1:1", "4:3"], defaultValue: "1:1" });
+    await expect(draw({ provider: "fal", model: "someone/squares", aspectRatio: "16:9" })).rejects.toThrow(/someone\/squares draws no 16:9: it is one of 1:1, 4:3/);
+    expect(sent).toEqual([]);
+    await draw({ provider: "fal", model: "someone/squares" });
+    expect(asked()).toEqual([{}]);
   });
 });
 
