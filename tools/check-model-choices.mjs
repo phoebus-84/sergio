@@ -2,7 +2,9 @@
 // Holds what is chosen by default to the models there are (ADR-0096): each
 // model in studio/pipelines/model-defaults.json, and in a built-in pipeline's
 // `models`, is in the list and does the kind of work it is said for. The
-// files' own shape is validate-pipeline.js's to hold.
+// files' own shape is validate-pipeline.js's to hold. Each pairing Sergio ships
+// (model-pairings.json, ADR-0102) is whole, of a model there is that fits the
+// work, in a stage that asks it and is as it was when it was proven.
 //
 //   node --import tsx tools/check-model-choices.mjs
 
@@ -11,6 +13,7 @@ import { join, resolve } from "node:path";
 import { load } from "js-yaml";
 import { chooseModel } from "@studio/contracts/src/model-choice.mjs";
 import { gatherModels } from "../studio/agent/src/model-list.ts";
+import { badPairings, shippedPairings } from "../studio/agent/src/model-pairings.ts";
 
 const PIPELINES = resolve(import.meta.dirname, "..", "studio", "pipelines");
 
@@ -26,8 +29,10 @@ export function badChoices(folder = PIPELINES) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const bad = badChoices();
+  const shipped = shippedPairings();
+  const bad = [...badChoices(), ...badPairings(shipped)];
   for (const reason of bad) console.error(`ERROR ${reason}`);
   if (bad.length > 0) process.exit(1);
   console.log("\u2713 Every default model is there and does its kind of work.");
+  console.log(`\u2713 ${shipped.length} pairing${shipped.length === 1 ? "" : "s"} shipped, each of a model and a stage there are.`);
 }
