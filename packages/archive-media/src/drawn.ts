@@ -172,12 +172,12 @@ export function drawnApart(svg: Buffer, fit: { width: number } | { side: number 
 }
 
 /** Holds a saved file to being a picture a page draws, an SVG made into one in its place. */
-export async function asDrawn(file: string, signal?: AbortSignal): Promise<DrawnPicture> {
+export async function asDrawn(file: string, how: { withinMs?: number; signal?: AbortSignal } = {}): Promise<DrawnPicture> {
   let bytes: Buffer = readFileSync(file);
   if (isSvg(bytes.toString("utf-8", 0, 4096))) {
     if (statSync(file).size > MAX_SVG_BYTES) throw new ArchiveError("too-large", `its SVG is over ${MAX_SVG_BYTES / 1024 / 1024} MiB`);
     try {
-      ({ png: bytes } = await drawSvg(bytes, { side: PREVIEW_SIDE }, signal ? { signal } : {}));
+      ({ png: bytes } = await drawSvg(bytes, { side: PREVIEW_SIDE }, how));
     } catch (error) {
       if (!(error instanceof NotDrawn)) throw error;
       throw new ArchiveError("wrong-type", `its SVG was not drawn: ${error.message}`, { cause: error });

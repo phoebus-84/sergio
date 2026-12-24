@@ -32,7 +32,7 @@ function shown(answer: (url: string) => Response, over: Partial<Provider> = {}) 
   const asked: { url: string; headers: Record<string, string> }[] = [];
   const fetch = (async (url: string, init: RequestInit) => { asked.push({ url, headers: init.headers as Record<string, string> }); return answer(url); }) as typeof globalThis.fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider(over)], env: {}, minIntervalMs: 0, sleep: async () => undefined, fetch });
-  return { asked, ask: (url = SMALL, more: { maxBytes?: number } = {}) => archive.preview("museum", url, { file: join(dir, "p"), ...more }) };
+  return { asked, ask: (url = SMALL, more: { maxBytes?: number } = {}) => archive.preview("museum", url, { file: join(dir, "p"), drawWithinMs: 60_000, ...more }) };
 }
 const picture = (body: Buffer | string, type = "image/png") => () => new Response(body, { headers: { "content-type": type } });
 const to = (location: string) => new Response(null, { status: 302, headers: { location } });

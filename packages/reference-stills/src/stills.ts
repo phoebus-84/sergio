@@ -168,12 +168,12 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
      * and the saves that wait, only from the
      * hosts its pictures are on, and a picture by its bytes. The time it is waited for begins when its turn has come.
      */
-    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = STILL_PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
+    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = STILL_PREVIEW_WITHIN_MS, drawWithinMs, signal }: PreviewOptions): Promise<DrawnPicture> {
       const provider = providerOf(providerId);
       if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
       await reaches.get(provider)!.download(url, file, maxBytes, { withinMs, retries: 0, behind: true, ...(signal ? { signal } : {}) });
       try {
-        return await asDrawn(file, signal);
+        return await asDrawn(file, { ...(drawWithinMs ? { withinMs: drawWithinMs } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         rmSync(file, { force: true });
         throw !signal?.aborted && error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`, { cause: error.cause }) : error;

@@ -74,6 +74,8 @@ export interface PreviewOptions {
   file: string;
   maxBytes?: number;
   withinMs?: number;
+  /** How long one that is an SVG may take to be drawn, once it is here. Default 5 seconds. */
+  drawWithinMs?: number;
   signal?: AbortSignal;
 }
 
@@ -180,13 +182,13 @@ export function createArchive(options: ArchiveOptions) {
      * only where the provider says its previews are, and a picture by its bytes.
      * Whether the provider's key is set does not matter: none is sent.
      */
-    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
+    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, drawWithinMs, signal }: PreviewOptions): Promise<DrawnPicture> {
       const s = known(providerId);
       if (!s.provider.previewHosts?.length) throw new ArchiveError("no-file", `${s.provider.label} gives no picture to choose by`);
       const headers = s.provider.previewHeaders?.(http.userAgent);
       await http.download(url, file, { ...(headers ? { headers } : {}), maxBytes, withinMs, retries: 0, behind: true, allowedHosts: s.provider.previewHosts, ...(signal ? { signal } : {}), ...(s.key ? { key: s.key } : {}) });
       try {
-        return await asDrawn(file, signal);
+        return await asDrawn(file, { ...(drawWithinMs ? { withinMs: drawWithinMs } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         rmSync(file, { force: true });
         throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label}: ${error.message}`, { cause: error.cause }) : error;

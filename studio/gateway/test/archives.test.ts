@@ -105,6 +105,13 @@ async function search(tool: string, params: Record<string, unknown>, unit: strin
   expect([res.statusCode, res.json().state], res.body.slice(0, 600)).toEqual([200, "completed"]);
   return res.json().result.details;
 }
+/** A preview that is an SVG, asked again as a client does while it is told that it may be: a machine that is busy may not draw it in time. */
+const drawn = async (url: string) => {
+  for (;;) {
+    const res = await get(url);
+    if (res.statusCode === 200 || res.json().retryable !== true) return res;
+  }
+};
 const media = (provider: string, more: Record<string, unknown> = {}, unit?: string) => search("pva_search_media", { query: "wood", providers: [provider], ...more }, unit);
 const stills = (unit?: string) => search("pva_search_reference_pictures", { cinematographer: "Roger Deakins", limit: 1 }, unit);
 /** Every file of the library, with what is in it. */
@@ -215,14 +222,14 @@ describe("a result's preview", () => {
     answers = () => new Response(SVG, { headers: { "content-type": "image/svg+xml" } });
     const [{ preview, previewUrl }] = (await media("iconify")).candidates;
     expect(previewUrl).toContain(".svg");
-    const res = await get(preview);
+    const res = await drawn(preview);
     expect([res.statusCode, res.headers["content-type"], res.rawPayload.subarray(1, 4).toString()]).toEqual([200, "image/png", "PNG"]);
     for (const name of readdirSync(kept())) expect(readFileSync(join(kept(), name)).toString("latin1")).not.toContain("<svg");
   });
 
   it("that is an SVG and is not drawn says why, by a code and nothing of the picture", async () => {
     answers = () => new Response('<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/x.png"/></svg>', { headers: { "content-type": "image/svg+xml" } });
-    const res = await get((await media("iconify")).candidates[0].preview);
+    const res = await drawn((await media("iconify")).candidates[0].preview);
     expect([res.statusCode, res.json().error, res.json().details, res.json().retryable]).toEqual([502, "PREVIEW_NOT_A_PICTURE", { reason: "names-a-file" }, undefined]);
     expect(validateArchives("PreviewRefusal", res.json())).toEqual([]);
     expect(res.body).not.toMatch(/etc|iconify\.design/);
@@ -266,19 +273,17 @@ describe("a result's preview", () => {
   it("that is being fetched when the gateway stops is told to stop, and refused", async () => {
     let begin!: () => void;
     const begun = new Promise<void>((resolve) => { begin = resolve; });
-    let told = false;
+    let told = "";
     answers = (_url, init) => new Promise((_resolve, reject) => {
       begin();
-      init!.signal!.addEventListener("abort", () => { told = true; reject(init!.signal!.reason as Error); });
+      init!.signal!.addEventListener("abort", () => { told = (init!.signal!.reason as Error).message; reject(init!.signal!.reason as Error); });
     });
     const [{ preview }] = (await media("ambientcg")).candidates;
     const asked = get(preview);
     await begun;
-    const before = performance.now();
     await gateway.stop();
-    // Not by the request's own time, 15 seconds, being over.
-    expect(performance.now() - before).toBeLessThan(14_000);
-    expect(told).toBe(true);
+    // Because it stopped, and not because the time of the request was over.
+    expect(told).toBe("the gateway is stopping");
     expect((await asked).json().error).toBe("PREVIEW_UNAVAILABLE");
     gateway = await start();
   }, 60_000);
