@@ -46,6 +46,19 @@ interface Checkpoint {
 
 type Places = ModelProfile["where"]["places"];
 
+/** The folder the worker keeps a checkpoint in, by what its catalogue says of it: ModelSpec.directory_name, in packages/voice. */
+const folderOf = ({ size, profile }: Checkpoint, backend: string) => `qwen3-tts-${size.toLowerCase()}-${profile.replaceAll("_", "")}-${backend === "mlx" ? "8bit" : "torch"}`;
+
+/** Which checkpoint of the catalogues is in a folder the worker names: its id in the list, or undefined. */
+export function voiceIn(folder: string): string | undefined {
+  const { backends } = voiceData<VoiceProfiles>("model-profiles.json");
+  for (const [backend, { catalog }] of Object.entries(backends)) {
+    const found = voiceData<Checkpoint[]>(catalog).find((one) => folderOf(one, backend) === folder.toLowerCase());
+    if (found) return `local:${found.repository}`;
+  }
+  return undefined;
+}
+
 interface VoiceProfiles {
   backends: Record<string, { catalog: string; description: string; places: Places }>;
   outputs: ModelProfile["outputs"];

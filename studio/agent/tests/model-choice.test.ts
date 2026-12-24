@@ -20,6 +20,7 @@ import { checkPicture } from "../src/image-request.js";
 import { describeModels } from "../src/model-profile-tools.js";
 import { readModels } from "../src/model-profiles.js";
 import { heldBy } from "../src/speech-model.js";
+import { VOICE_MODELS } from "../src/voice-package.js";
 import { TOOL_ROLES } from "../src/tool-roles.js";
 import { ASKS, bindingsIn, canAsk, closeStudio, make, openStudio, withFailing, type Ask } from "./fixtures/every-ask.js";
 
@@ -383,8 +384,12 @@ describe("what a voice worker's answer says of its model", () => {
       expect(held({ path: `/cache/models/snapshots/${runs.version}` })).toEqual([id, true, undefined]);
       expect(held({ path: `/models/${runs.name.split("/")[1]}` })).toEqual([id, true, undefined]);
       // The folder the worker makes for it (ModelSpec.directory_name, in packages/voice).
-      const [, size, kind] = /-12Hz-([\d.]+B)-(CustomVoice|Base|VoiceDesign)/.exec(runs.name)!;
-      expect(held({ path: `/models/qwen3-tts-${size!.toLowerCase()}-${kind!.toLowerCase()}-${id.endsWith("-8bit") ? "8bit" : "torch"}` })).toEqual([id, true, undefined]);
+    }
+    // By what the catalogue says it is, and not by how its repository is called: another's may be called anything.
+    for (const [backend, ends] of [["mlx", "8bit"], ["torch", "torch"]]) {
+      for (const { size, profile, repository } of JSON.parse(readFileSync(join(VOICE_MODELS, `${backend}-catalog.json`), "utf-8")) as { size: string; profile: string; repository: string }[]) {
+        expect(held({ path: `/models/qwen3-tts-${size.toLowerCase()}-${{ custom_voice: "customvoice", voice_design: "voicedesign", base: "base" }[profile]}-${ends}` })).toEqual([`local:${repository}`, true, undefined]);
+      }
     }
     // What is not known of the unit's pipeline is no less so once the worker has said its model.
     expect(heldBy("/nowhere", { ...binding, note: `${WORKERS[0]!.note}; there is no pipeline "gone"` } as never, { path: "/models/qwen3-tts-1.7b-customvoice-8bit" }).note).toBe('there is no pipeline "gone"');
