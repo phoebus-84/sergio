@@ -42,5 +42,12 @@
   {"name": "a declared model that is not named", "definition": "ModelBinding", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/model"}]},
   {"name": "a model not known, and nothing said of it", "definition": "ModelBinding", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/note"}]},
   {"name": "a refusal with no reason", "definition": "ModelRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/reason"}]},
-  {"name": "a choice that says neither", "definition": "ModelChoice", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/refused"}]}
+  {"name": "a choice that says neither", "definition": "ModelChoice", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/refused"}]},
+  {"name": "a pairing that names its production", "definition": "ModelPairing", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/evidence/episode", "value": "a-channel/a-series/ep001"}]},
+  {"name": "a pairing with a file's path among its outputs", "definition": "ModelPairing", "base": 0, "code": "pattern", "patch": [{"op": "add", "path": "/evidence/outputs/0", "value": "assets/images/s1.png"}]},
+  {"name": "a pairing an agent approved", "definition": "ModelPairing", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/evidence/approvedBy", "value": "agent"}]},
+  {"name": "a pairing with no revision", "definition": "ModelPairing", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/revision"}]},
+  {"name": "a pairing with a price nobody settled", "definition": "ModelPairing", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/evidence/spend/micros"}]},
+  {"name": "an own machine that charges", "definition": "ModelPairing", "base": 1, "code": "false schema", "patch": [{"op": "add", "path": "/evidence/spend/micros", "value": 1}]},
+  {"name": "a request id with a place in it", "definition": "ModelPairing", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/evidence/requestId", "value": "/home/someone/req"}]}
 ]

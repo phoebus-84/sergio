@@ -19,7 +19,7 @@ export const MEDIA_KINDS = Object.freeze([...schema.$defs.MediaKind.enum]);
 export const INPUT_ROLES = Object.freeze([...schema.$defs.InputRole.enum]);
 
 /** Every definition a document can be held to. */
-export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole", "ModelBinding", "ModelRefusal", "ModelChoice"]);
+export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole", "ModelBinding", "ModelRefusal", "ModelChoice", "ModelPairing", "ModelPairings"]);
 
 /** Lets a validator of another contract refer to a model's: its binding, kept beside what was made. */
 export const addModelSchemas = (ajv) => ajv.addSchema(vocabulary).addSchema(schema);

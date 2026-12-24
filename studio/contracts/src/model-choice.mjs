@@ -113,7 +113,7 @@ export function chooseModel({ role, choices, models, unusable = [], note, runs =
   if (runs(profile)) return refuse("not-this-tool", `${says}, and ${runs(profile)}`);
   if (here(profile)) return refuse("not-here", `${says}, and it cannot be used here: ${here(profile)}`);
   return {
-    binding: bind({ model: id, declared: true, ...(satisfied ? {} : { note: `its types do not fit ${role}: ${reasons.join("; ")}` }), where: [...profile.where.places] }),
+    binding: bind({ model: id, ...(profile.revision ? { revision: profile.revision } : {}), declared: true, ...(satisfied ? {} : { note: `its types do not fit ${role}: ${reasons.join("; ")}` }), where: [...profile.where.places] }),
     profile,
   };
 }

@@ -247,6 +247,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   locks: "in the folder of the locks its writers hold",
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
+  pairings: "among the library's proven pairings, which a person's approval alone makes",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

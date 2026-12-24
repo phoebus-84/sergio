@@ -957,5 +957,89 @@
       "wouldDo": [],
       "tools": []
     }
+  ],
+  "ModelPairing": [
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ModelPairing",
+      "pipeline": "narrated-illustrated-video",
+      "stage": "illustrations",
+      "stagePlan": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "role": "still-from-prompt",
+      "model": "fal:owner/pictures@v1",
+      "revision": "v1",
+      "evidence": {
+        "ranAt": "2026-12-20T10:00:00.000Z",
+        "approvedAt": "2026-12-20T11:00:00.000Z",
+        "approvedBy": "human",
+        "requestId": "req-1",
+        "spend": {
+          "basis": "provider",
+          "currency": "USD",
+          "micros": 25000
+        },
+        "inputs": [],
+        "outputs": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    },
+    {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "ModelPairing",
+      "pipeline": "narrated-illustrated-video",
+      "stage": "illustrations",
+      "stagePlan": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "role": "still-from-prompt",
+      "model": "comfyui:z-image-turbo",
+      "revision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "evidence": {
+        "ranAt": "2026-12-20T10:00:00.000Z",
+        "approvedAt": "2026-12-20T11:00:00.000Z",
+        "approvedBy": "human",
+        "spend": {
+          "basis": "own-machine",
+          "seconds": 12.5
+        },
+        "inputs": [],
+        "outputs": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    }
+  ],
+  "ModelPairings": [
+    {
+      "pairings": []
+    },
+    {
+      "pairings": [
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "ModelPairing",
+          "pipeline": "narrated-illustrated-video",
+          "stage": "illustrations",
+          "stagePlan": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "role": "still-from-prompt",
+          "model": "fal:owner/pictures@v1",
+          "revision": "v1",
+          "evidence": {
+            "ranAt": "2026-12-20T10:00:00.000Z",
+            "approvedAt": "2026-12-20T11:00:00.000Z",
+            "approvedBy": "human",
+            "requestId": "req-1",
+            "spend": {
+              "basis": "provider",
+              "currency": "USD",
+              "micros": 25000
+            },
+            "inputs": [],
+            "outputs": [
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ]
+          }
+        }
+      ]
+    }
   ]
 }

@@ -89,6 +89,8 @@ export interface ImageProvenance {
   /** Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back. */
   again: PictureAsk;
   providerRequestId?: string;
+  /** The spend it was paid on: the reservation the journal closes with what it cost (ADR-0102). Absent when nothing was reserved, and in a record made before it was kept. */
+  reserveId?: string;
   cost: PictureCost;
   /** The picture this record is of. */
   output: PictureFile;

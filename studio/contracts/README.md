@@ -271,6 +271,17 @@ pins (`source-answers.schema.json`), and an episode's footage (`footage-answers.
 - `…/approve` and `…/reject` with the operator's key need `reviewOf`;
 - what is said of a film's clip is held to its fields: another is `400`.
 
+**0.28.0** (ADR-0102) has the proven pairing (`ModelPairing` in `model-profile.schema.json`)
+and what reads, keeps and judges it (`src/model-pairings.mjs`). **What breaks for a client**,
+the schemas being closed:
+
+- a journal has a new kind of line, `pairing-made`, which an earlier reader counts as malformed;
+- a model's binding may have `revision`; a picture's record and a timing's alignment, `reserveId`;
+- a model in the list has `revision`, and `standing` when a stage is asked for with `pipeline`
+  and `stage`; a choice may have `standing` and `chosenBy`;
+- the outcome of a person's approval may have `pairings`: what it proved, and what it did not;
+- a refusal's code may be `on-trial`, and a file that is refused of the record `pairings`.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

@@ -53,6 +53,7 @@
         "model": { "type": "string", "minLength": 1 },
         "method": { "type": "string", "enum": ["forced", "asr", "derived"], "description": "forced: aligned against known text; asr: transcribed and snapped to the text; derived: carried through an audio edit from the timings of the takes it was cut from (avg-8hs.5)." },
         "binding": { "$ref": "https://schemas.studio.video/v1alpha1/model-profile.schema.json#/$defs/ModelBinding", "description": "The model that was asked to align and why it (ADR-0096). Absent when none was asked, and in a timing made before there were bindings." },
+        "reserveId": { "type": "string", "pattern": "^rsv_[0-9A-HJKMNP-TV-Z]{26}$", "description": "The spend it was paid on: the reservation the journal closes with what it cost (ADR-0102). Absent when nothing was reserved, and in a record made before it was kept." },
         "createdAt": { "type": "string", "format": "date-time" }
       }
     },
