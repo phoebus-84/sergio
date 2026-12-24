@@ -162,7 +162,7 @@ describe("the built-in workflows", () => {
     const entries = listWorkflows([]);
     expect(entries.map((e) => `${e.name}.json`)).toEqual(readdirSync(BUILT_IN_WORKFLOWS_DIR).sort());
     for (const e of entries) {
-      expect(e.problems, e.name).toEqual([]);
+      expect(e.problems.map((one) => one.message), e.name).toEqual([]);
       expect(e.origin).toBe(BUILT_IN);
       expect(e.workflow!.requires?.models?.length, `${e.name}: requires.models says where its files come from`).toBeGreaterThan(0);
       // every model file is a model input with a default, so a server that names it otherwise needs no copy
