@@ -34,7 +34,7 @@ import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
 /** What the name of a snapshot's record adds to its id. */
 const META = ".meta.json";
 
-/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. Throws NotRegularFile (disk.mjs) at a pipe, a socket or a device, which it does not wait on. */
 export async function revisionOfFile(file) {
   const hash = createHash("sha256");
   await pipeline(fs.createReadStream(file), hash);

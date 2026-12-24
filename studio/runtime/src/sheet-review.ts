@@ -10,10 +10,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import type { GateReview } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import {
@@ -46,11 +47,27 @@ interface SheetOnDisk {
   sheet: { path: string; hash: string };
 }
 
+/** Whether a file is the one of a hash; what is no regular file is none, and is not waited on. */
+function isOf(file: string, hash: string): boolean {
+  try {
+    return bare(sha256(readRegularFileSync(file))) === bare(hash);
+  } catch (error) {
+    if ((error as { code?: string }).code === "NOT_A_REGULAR_FILE") return false;
+    throw error;
+  }
+}
+
 /** The sheet on disk, its image checked against its report; or why it cannot be reviewed. */
 function sheetOnDisk(episodeDir: string): SheetOutcome<SheetOnDisk> {
   const reportFile = join(episodeDir, LAYOUT_SHEET_REPORT);
   if (!existsSync(reportFile)) return refuse("no-sheet", `${LAYOUT_SHEET_REPORT} does not exist: make the layout sheet first`);
-  const bytes = readFileSync(reportFile);
+  let bytes: Buffer;
+  try {
+    bytes = readRegularFileSync(reportFile);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "NOT_A_REGULAR_FILE") throw error;
+    return refuse("bad-sheet", `${LAYOUT_SHEET_REPORT} is not a file: make the layout sheet again`);
+  }
   let report: { inputsHash?: unknown; sheet?: { path?: unknown; hash?: unknown }; frames?: unknown };
   try {
     report = JSON.parse(bytes.toString("utf-8"));
@@ -67,7 +84,7 @@ function sheetOnDisk(episodeDir: string): SheetOutcome<SheetOnDisk> {
   }
   for (const file of [report.sheet as { path: string; hash: string }, ...(frames as { path: string; hash: string }[])]) {
     const on = join(episodeDir, LAYOUT_SHEET_DIR, file.path);
-    if (!existsSync(on) || bare(sha256(readFileSync(on))) !== bare(file.hash)) {
+    if (!existsSync(on) || !isOf(on, file.hash)) {
       return refuse("sheet-changed", `${LAYOUT_SHEET_DIR}/${file.path} is not the one ${LAYOUT_SHEET_REPORT} describes: make the sheet again`);
     }
   }
@@ -131,7 +148,7 @@ export function sheetReviewStatus(input: { libraryRoot: string; ref: EpisodeRef;
   if (!existsSync(file)) return { state: "unreviewed", message: "nobody has reviewed this sheet" };
   let review: unknown;
   try {
-    review = JSON.parse(readFileSync(file, "utf-8"));
+    review = JSON.parse(readRegularFileSync(file).toString("utf-8"));
   } catch {
     review = null;
   }

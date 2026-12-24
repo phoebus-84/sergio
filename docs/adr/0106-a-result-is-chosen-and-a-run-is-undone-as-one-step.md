@@ -82,8 +82,8 @@ place is told by the file's bytes, as before.
   kept. It is now, in one step that is undone as any other, so it is on the list. What a person reaches through it:
   - **It reads** one sound (`.wav`, `.mp3`, `.m4a`) of the unit the request names, wherever in the unit it is, a record only the engine
     writes among them, as the file routes read those. The place is asked with its links followed: a file really outside the unit is
-    refused, and so is one in `.requests/`, which only the engine reads. The bytes are those of the file that was opened, up to a
-    gibibyte, held to the unit once it is open (`readCheckedFile`), and compared with what is at its place as the take is written.
+    refused, and so is one in `.requests/`, which only the engine reads. The bytes are those of the file that was opened, up to
+    256 MiB, held to the unit once it is open (`readCheckedFile`), and compared with what is at its place as the take is written.
     What is left: on macOS and Windows, which do not say where an open file is, a program of the same machine that swaps a folder
     for a link and back, at the read and again at that last look, could have a file outside read. A hard link in the unit is a file of the unit.
   - **It writes** the take's own audio, `assets/takes/<take>.<hash>.<ext>`, and `artifacts/narration/takes.json`, and takes away the
@@ -144,8 +144,31 @@ place is told by the file's bytes, as before.
   gone; the record of a step does, by its process. The same could be asked of a run's name.
 - **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step, and none is
   lost. It is the next step, before anything more writes that document.
-- **A read that waits on a pipe**, as [ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md) leaves it for every read but
-  `readCheckedFile`'s. The sound a take is registered from is never read from a pipe or a device, but the last look at its place, under the
-  locks, opens what is there by its path: one put there at that instant is waited on, and that registration does not end and keeps its locks
-  until the gateway restarts. A pipe standing where `takes.json` or a line's `.synthesis.json` should be holds the process that reads it.
+- **A read that waits on a pipe**: mended for a take's registration on 2026-12-24, below; what is left of it is there.
 - **Saying an unfinished step on the event stream.** No process is there to say it when it happens: it is found by whoever reads next.
+
+## Amendment: what is no regular file is not read (2026-12-24)
+
+The last look at a take's source, under the locks, opened what was at its path and waited on it when it was a pipe; and a pipe standing
+where the takes' document or a line's synthesis record should be held the process that read it. What holds now:
+
+- **A revision is that of a regular file.** `revisionOfFile` opens without waiting and looks at what it opened (`createReadStream` of
+  `disk.mjs`): a pipe, a socket or a device is refused, `NotRegularFile`. Under the locks of a step or of a write it is the refusal a folder
+  there has, `not-a-file`: nothing is changed, and the locks are given back.
+- **A change made against a revision is refused when what is there is no file**, whatever is there after. The guard took any error but a missing
+  file for nothing to compare, and the change went on: a folder or a pipe seen at that look let a write pass over what it was to be held to.
+- **At the source of a take**, it is `line-changed`, as when the file was taken away: to be asked again.
+- **At `takes.json`**, a pipe, a folder or whatever else cannot be read is `bad-take`, and the sentence says that the document is not read. A line
+  spoken or chosen is put in place all the same, and the answer says that its takes did not follow, and why.
+- **At a `.synthesis.json`**, it is no record, as one that is not JSON is: the take is registered with nothing of it, and the answer says that the
+  record beside its line was not read, and why.
+- **The gateway's readings of a series' episode** (the layout sheet and its review, the takes, the audio edits) read no such thing, and answer
+  others meanwhile. It is as a missing file: no takes, no words, no peaks. The sheet's report and a review are `invalid`, an edit's record is
+  named among those that cannot be read, a grid or a still is not the one described, and a timeline is not the one pictured. Settings that
+  cannot be read let only a person's reading of the sheet count.
+- **A take's sound is 256 MiB at most**, read whole into memory, where it was a gibibyte. What the engine speaks is 16 bits in mono, an
+  hour and a half at 24 kHz and fifty minutes at 44.1; an audio edit writes 24 bits at 48 kHz, half an hour in mono, a quarter of one in stereo.
+
+The codes are those a client knew. **Left**: the history's copies (`copyFile`: a content kept, or made ready) follow a look at the file, and
+wait if it became a pipe in between; and the other readers of a unit's files open them by their path, the takes' document in an audio edit, a take's
+verification, a face's timeline and a series' build among them; a reader that cannot wait has `readRegularFileSync` for it. They are listed in issue 378.
