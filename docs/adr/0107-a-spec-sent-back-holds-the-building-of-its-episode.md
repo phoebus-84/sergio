@@ -37,7 +37,12 @@ decision of the library's owner.
 - **It is a person's rejection.** The agent's own, on a stage whose review it may give, holds nothing
   by this: the gate makes of it what it did.
 - **Told by when each was signed.** `at` is among what is signed, so the place of a line says
-  nothing. A decision made on a clock put back since is dated just after the rejection it answers. An
+  nothing. Every decision of a person on the spec, a rejection or an approval, is dated after all
+  those before it (`decisionTime`): now, or, on a clock put back since, a millisecond after the latest.
+  The last one made is the one that stands. A date from the year 9000 on, or that cannot be read, is no
+  clock's: such a decision is after every dated one, and those are told among themselves by their
+  lines. One so dated holds, and a person's next approval ends it. Nothing is compared with the time of
+  reading, so that what is held does not change by itself as days pass. An
   approval is of the attempt that stands when it is given: the route refuses one that names another
   (`409`, ADR-0069).
 - **An approval is for the episode it names, a rejection for the journal it is in.** An episode
@@ -134,10 +139,12 @@ sheet but those functions, and another that each of them refuses.
   update on. Approving its spec frees it.
 - The agent cannot free itself through the studio. It mends the spec, asks for the review and waits.
 - A series that replaces the `timeline` stage by one of another id has no stage refused at its claim
-  by this rule. One that builds fails as it starts, by the same code, in its attempt.
+  by this rule. One that builds is refused as it starts: its outcome is `failed` with the same `reasonCode`, and it
+  costs the stage an attempt.
 - After the operator's key is replaced, an episode approved with the old one after it was sent back
   reads as held in the status and the claims, as its approval reads as invalid: a person approves it
-  again.
+  again. The hold's sentence says so, as it says of an episode renamed that its approval was given
+  under another name.
 
 ## Left open
 

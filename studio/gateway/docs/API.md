@@ -1201,7 +1201,8 @@ sentence to show. A client offers no build then, and says why.
   cannot be read. With the gateway's token it is recorded as a request.
 
 - A claim or a run of a held stage (`timeline` and what depends on it) is `blocked`, `reasonCode:
-  "spec-sent-back"`, whoever asks.
+  "spec-sent-back"`, whoever asks. A stage of another name that builds is refused as it starts:
+  `failed`, by the same `reasonCode`, and an attempt of it is spent.
 - A person's run of `pva_layout_sheet` or `pva_compose_video` (`…/tool-runs`) is taken and ends `failed`,
   its `result.details` the same `SpecHold`. The agent's call is answered with the same.
 - A run under way when the spec is sent back ends. What was built before stays, and a later stage
