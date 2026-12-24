@@ -261,29 +261,62 @@ describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("what a file is,
   });
 });
 
-describe.skipIf(process.platform === "win32" || spawnSync("ffmpeg", ["-version"]).status !== 0)("a pipe named where a file is asked for", () => {
+/**
+ * Whether anybody opens a pipe to read it, whenever that is: a process of its
+ * own tries to open it to write without waiting, which the system refuses
+ * (ENXIO) while nobody reads. Who does read waits for a writer, so none is
+ * missed, and is let go by this one: a gateway that waited goes on, and the
+ * test says so. No time is measured.
+ */
+function readersOf(pipe: string): { met(): Promise<boolean>; stop(): void } {
+  const child = spawn(process.execPath, ["-e", `
+    const fs = require("node:fs");
+    const look = () => {
+      let fd;
+      try { fd = fs.openSync(process.argv[1], fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch (error) { if (error.code === "ENXIO") return; throw error; }
+      fs.writeSync(1, "read");
+      fs.closeSync(fd);
+    };
+    setInterval(look, 5);
+    process.stdin.on("end", () => { look(); process.exit(0); }).resume();
+  `, pipe], { stdio: ["pipe", "pipe", "inherit"] });
+  let said = "";
+  child.stdout.on("data", (data) => { said += String(data); });
+  const over = new Promise<number | null>((resolve) => { child.on("close", resolve); });
+  return {
+    async met() {
+      child.stdin.end();
+      expect(await over, "who looks for readers ended well").toBe(0);
+      return said !== "";
+    },
+    stop: () => { child.kill("SIGKILL"); },
+  };
+}
+
+describe.skipIf(process.platform === "win32")("a pipe named where a file is asked for", () => {
   it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is refused, and the gateway goes on answering: %s", async (_what, unit, folder) => {
-    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "quiet.wav")]);
-    const from = performance.now();
-    expect(await finished(unit, "pva_analyze_audio", { path: "quiet.wav" })).toMatchObject({ state: "completed" });
-    const quiet = performance.now() - from;
     const pipe = join(folder(), "pipe.wav");
     execFileSync("mkfifo", [pipe]);
-    // Whoever waits on the pipe is let go after twenty times what a sound takes: by then the gateway is to have answered.
-    const late = join(dir, `late-${unit === FILM ? "film" : "episode"}`);
-    const rescue = spawn("sh", ["-c", 'sleep "$1"; : > "$2"; : > "$3"', "sh", String((quiet * 20) / 1000), late, pipe], { stdio: "ignore", detached: true });
+    const readers = readersOf(pipe);
     try {
       const asked = finished(unit, "pva_analyze_audio", { path: "pipe.wav" });
       expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
-      const ended = await asked;
-      expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
-      expect(existsSync(late), "the gateway waited on the pipe").toBe(false);
-      expect(ended).toMatchObject({ state: "failed", error: expect.stringMatching(/pipe\.wav is not a file/) });
+      expect(await asked).toMatchObject({ state: "failed", error: expect.stringMatching(/pipe\.wav is not a file/) });
+      expect(await readers.met(), "the pipe was opened").toBe(false);
     } finally {
-      try { process.kill(-rescue.pid!, "SIGKILL"); } catch { /* it ended */ }
+      readers.stop();
       rmSync(pipe);
-      rmSync(join(folder(), "quiet.wav"));
     }
+  }, 60_000);
+
+  it("is said to be opened when it is", async () => {
+    const pipe = join(dir, "read.wav");
+    execFileSync("mkfifo", [pipe]);
+    const readers = readersOf(pipe);
+    try {
+      expect(await readFile(pipe, "utf-8")).toBe("");
+      expect(await readers.met()).toBe(true);
+    } finally { readers.stop(); }
   }, 60_000);
 });
 
