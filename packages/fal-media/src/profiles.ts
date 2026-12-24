@@ -343,6 +343,19 @@ export function defineProfile(opts: {
 
 // ─── Predefined profiles ──────────────────────────────────────────────
 
+/** In the order they are written in below, which is the order they are listed and offered in: a new one goes last. */
+const PROFILES: EndpointProfile[] = [];
+const PROFILE_MAP = new Map<string, EndpointProfile>();
+
+/** Defines a profile and puts it in the registry, in one step: a profile written below is one a call may use, and none is left out by forgetting it. */
+function registered(opts: Parameters<typeof defineProfile>[0]): EndpointProfile {
+  const profile = defineProfile(opts);
+  if (PROFILE_MAP.has(profile.profileId)) throw new FalValidationError(`${profile.profileId} is defined twice`, { profileId: profile.profileId });
+  PROFILES.push(profile);
+  PROFILE_MAP.set(profile.profileId, profile);
+  return profile;
+}
+
 /**
  * Width and height behind fal's names for a size. NOT verified: fal's page and
  * its OpenAPI schema list the names without their pixels (2026-12-22), and a
@@ -358,7 +371,7 @@ const FLUX_IMAGE_SIZES: Readonly<Record<string, readonly [number, number]>> = {
 };
 
 /** FLUX.1 [dev] – text-to-image generation. */
-export const fluxDevV1: EndpointProfile = defineProfile({
+export const fluxDevV1: EndpointProfile = registered({
   profileId: "fal-ai/flux/dev@v1",
   endpointId: "fal-ai/flux/dev",
   operation: "text-to-image",
@@ -459,7 +472,7 @@ export const fluxDevV1: EndpointProfile = defineProfile({
 });
 
 /** FLUX.1 [fill] – inpainting / image editing. */
-export const fluxFillV1: EndpointProfile = defineProfile({
+export const fluxFillV1: EndpointProfile = registered({
   profileId: "fal-ai/flux/fill@v1",
   endpointId: "fal-ai/flux/fill",
   operation: "image-edit",
@@ -579,58 +592,9 @@ export const fluxFillV1: EndpointProfile = defineProfile({
   notFound: { on: "2026-12-22", message: "fal answered that this endpoint does not exist (404 for its page and its schema)" },
 });
 
-/**
- * Example deprecated profile for testing deprecation diagnostics.
- * This profile is known-deprecated and should trigger clear diagnostics.
- */
-export const deprecationExample: EndpointProfile = defineProfile({
-  profileId: "fal-ai/legacy/model@v1",
-  endpointId: "fal-ai/legacy/model",
-  operation: "text-to-image",
-  contractVersion: "v1",
-  parameterSchema: [
-    {
-      name: "prompt",
-      type: "string",
-      required: true,
-      description: "Text prompt.",
-    },
-    {
-      name: "image_size",
-      type: "enum",
-      required: false,
-      defaultValue: "square",
-      enumValues: ["square", "landscape", "portrait"],
-      description: "Output size.",
-    },
-  ],
-  inputs: { prompt: { kind: "text" } },
-  outputs: [{ kind: "image", aspects: { parameter: "image_size" } }],
-  capabilities: {
-    supportedAspectRatios: ["square", "landscape", "portrait"],
-    supportsSeed: false,
-    supportsReferenceImages: false,
-    maxReferenceImages: 0,
-    supportsNegativePrompt: false,
-    defaultImageSize: "square",
-  },
-  pricing: {
-    rule: { per: "request", amount: 0.01 },
-    currency: "USD",
-    source: { readOn: null, from: "made up for the example" },
-    unverified: "This is an example's price, not fal's",
-  },
-  deprecation: {
-    message:
-      "This model is no longer maintained and produces sub-par results.",
-    migrationTarget: "fal-ai/flux/dev@v1",
-    sunsetDate: "2025-01-15T00:00:00Z",
-  },
-});
-
 // ─── Nano Banana Pro ─────────────────────────────────────────────────
 
-const nanoBananaPro: EndpointProfile = defineProfile({
+export const nanoBananaPro: EndpointProfile = registered({
   profileId: "fal-ai/nano-banana-pro@v1",
   endpointId: "fal-ai/nano-banana-pro",
   operation: "text-to-image",
@@ -744,7 +708,7 @@ const flux3MaxPricing = (endpointId: string) => readAtFal(endpointId, {
 });
 
 /** FLUX 3 Max — text to video with optional native audio. */
-export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
+export const flux3MaxTextToVideo: EndpointProfile = registered({
   profileId: "blackforestlabs/flux-3-max/text-to-video@v1",
   endpointId: "blackforestlabs/flux-3-max/text-to-video",
   operation: "text-to-video",
@@ -757,7 +721,7 @@ export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
 });
 
 /** FLUX 3 Max — image to video, optionally constrained by a closing frame. */
-export const flux3MaxImageToVideo: EndpointProfile = defineProfile({
+export const flux3MaxImageToVideo: EndpointProfile = registered({
   profileId: "blackforestlabs/flux-3-max/image-to-video@v1",
   endpointId: "blackforestlabs/flux-3-max/image-to-video",
   operation: "image-to-video",
@@ -860,7 +824,7 @@ const H3_RULE = {
 };
 
 /** MiniMax H3 — text to video. */
-export const minimaxH3TextToVideo: EndpointProfile = defineProfile({
+export const minimaxH3TextToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/text-to-video@v1",
   endpointId: "minimax/h3/text-to-video",
   operation: "text-to-video",
@@ -932,7 +896,7 @@ const H3_I2V_INPUTS: Readonly<Record<string, InputDeclaration>> = {
 };
 
 /** MiniMax H3 — image to video, including first/last frame. */
-export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
+export const minimaxH3ImageToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/image-to-video@v1",
   endpointId: "minimax/h3/image-to-video",
   operation: "image-to-video",
@@ -945,7 +909,7 @@ export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
 });
 
 /** MiniMax H3 Max Turbo — image to video, first/last frame, cheaper and faster, up to 1080P. */
-export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
+export const minimaxH3MaxTurboImageToVideo: EndpointProfile = registered({
   profileId: "minimax/h3-max-turbo/image-to-video@v1",
   endpointId: "minimax/h3-max-turbo/image-to-video",
   operation: "image-to-video",
@@ -972,7 +936,7 @@ export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
 const H3_REFERENCE_SECONDS = { min: 2, max: 15 };
 
 /** MiniMax H3 — reference to video, driven by multimodal references. */
-export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
+export const minimaxH3ReferenceToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/reference-to-video@v1",
   endpointId: "minimax/h3/reference-to-video",
   operation: "reference-to-video",
@@ -1051,7 +1015,7 @@ export const H3_MAX_LIP_SYNC: Readonly<{
 });
 
 /** MiniMax H3 Max — lip-sync: one image and one audio to a talking video. */
-export const minimaxH3MaxLipSync: EndpointProfile = defineProfile({
+export const minimaxH3MaxLipSync: EndpointProfile = registered({
   profileId: "minimax/h3-max/lip-sync/image-to-video@v1",
   endpointId: "minimax/h3-max/lip-sync/image-to-video",
   operation: "image-to-video",
@@ -1123,7 +1087,7 @@ export const WAN_22_TURBO_PRICES_USD: Readonly<Record<"480p" | "580p" | "720p", 
 });
 
 /** Wan 2.2 A14B turbo — image to video, with an optional end frame. */
-export const wan22TurboImageToVideo: EndpointProfile = defineProfile({
+export const wan22TurboImageToVideo: EndpointProfile = registered({
   profileId: "wan/v2.2-a14b/image-to-video/turbo@v1",
   endpointId: "fal-ai/wan/v2.2-a14b/image-to-video/turbo",
   operation: "image-to-video",
@@ -1230,7 +1194,7 @@ export const TRIPO_H31: Readonly<{
 });
 
 /** Tripo H3.1 — one picture to a textured 3D model. */
-export const tripoH31ImageTo3d: EndpointProfile = defineProfile({
+export const tripoH31ImageTo3d: EndpointProfile = registered({
   profileId: "tripo3d/h3.1/image-to-3d@v1",
   endpointId: "tripo3d/h3.1/image-to-3d",
   operation: "image-to-3d",
@@ -1330,7 +1294,7 @@ export const HYPER3D_RIG: Readonly<{
  * described in words; stock clips come at no further price. It wants the
  * model +y up and facing +z.
  */
-export const hyper3dRigging: EndpointProfile = defineProfile({
+export const hyper3dRigging: EndpointProfile = registered({
   profileId: "hyper3d/rigging@v1",
   endpointId: "hyper3d/rigging",
   operation: "model-to-rig",
@@ -1419,57 +1383,6 @@ export function readStockClips(answer: Record<string, unknown>): StockClip[] {
   return clips;
 }
 
-/** What the Hunyuan Motion profile knows in numbers. */
-export const HUNYUAN_MOTION: Readonly<{
-  priceUsd: number;
-  seconds: Readonly<{ min: number; max: number; default: number }>;
-  guidance: Readonly<{ min: number; max: number; default: number }>;
-}> = Object.freeze({
-  priceUsd: 0.08,
-  seconds: Object.freeze({ min: 0.5, max: 12, default: 5 }),
-  guidance: Object.freeze({ min: 1, max: 10, default: 5 }),
-});
-
-/**
- * Hunyuan Motion on fal: a human motion from a sentence, as an FBX.
- *
- * What comes back is a skeleton that moves, on a body of its own — the SMPL
- * family's, whose bones are named for the joint they start at (`L_Shoulder`
- * is the upper arm, `L_Knee` the shin) and rest in a T-pose with the pelvis
- * at the origin. It is of no use until it is carried to the rig that will
- * play it. A person's body only: no animal, no object.
- */
-export const hunyuanMotion: EndpointProfile = defineProfile({
-  profileId: "fal-ai/hunyuan-motion@v1",
-  endpointId: "fal-ai/hunyuan-motion",
-  operation: "text-to-motion",
-  contractVersion: "v1",
-  parameterSchema: [
-    { name: "prompt", type: "string", required: true, description: "The motion in a sentence: who does what, in which order." },
-    { name: "seed", type: "integer", required: false, min: 0, description: "The same seed and sentence give the same motion." },
-    {
-      name: "duration", type: "number", required: false, defaultValue: HUNYUAN_MOTION.seconds.default,
-      min: HUNYUAN_MOTION.seconds.min, max: HUNYUAN_MOTION.seconds.max, description: "Seconds of motion.",
-    },
-    {
-      name: "guidance_scale", type: "number", required: false, defaultValue: HUNYUAN_MOTION.guidance.default,
-      min: HUNYUAN_MOTION.guidance.min, max: HUNYUAN_MOTION.guidance.max, description: "How closely the sentence is followed.",
-    },
-    { name: "output_format", type: "enum", required: false, defaultValue: "fbx", enumValues: ["fbx", "dict"], description: "fbx: an animation file. dict: raw numbers." },
-  ],
-  inputs: { prompt: { kind: "text" } },
-  outputs: [{ kind: "motion", seconds: { parameter: "duration" }, formats: ["fbx"] }],
-  capabilities: {
-    supportedAspectRatios: [],
-    supportsSeed: true,
-    supportsReferenceImages: false,
-    maxReferenceImages: 0,
-    supportsNegativePrompt: false,
-    defaultImageSize: "",
-  },
-  pricing: readAtFal("fal-ai/hunyuan-motion", { per: "request", amount: HUNYUAN_MOTION.priceUsd }),
-});
-
 export type MeshyRigTemplate =
   | "meshyrig" | "mixamo" | "ue5_mannequin" | "unity_humanoid" | "maya_human_ik"
   | "blender_rigify_basic_human" | "max_biped" | "cc5_hd_neutral_base" | "daz_genesis9";
@@ -1497,7 +1410,7 @@ export const MESHY_RIG: Readonly<{
  * templates, with a walk and a run added. Humanoids with clear limbs only,
  * and GLB only.
  */
-export const meshyRigging: EndpointProfile = defineProfile({
+export const meshyRigging: EndpointProfile = registered({
   profileId: "meshy/rigging@v1",
   endpointId: "meshy/rigging",
   operation: "model-to-rig",
@@ -1539,28 +1452,104 @@ export function meshyRigPriceUsd(options: { animation?: boolean } = {}): number 
   return requirePrice(meshyRigging, { enable_animation: options.animation ?? false });
 }
 
-// ─── Registry ─────────────────────────────────────────────────────────
+/** What the Hunyuan Motion profile knows in numbers. */
+export const HUNYUAN_MOTION: Readonly<{
+  priceUsd: number;
+  seconds: Readonly<{ min: number; max: number; default: number }>;
+  guidance: Readonly<{ min: number; max: number; default: number }>;
+}> = Object.freeze({
+  priceUsd: 0.08,
+  seconds: Object.freeze({ min: 0.5, max: 12, default: 5 }),
+  guidance: Object.freeze({ min: 1, max: 10, default: 5 }),
+});
 
-const PROFILES: readonly EndpointProfile[] = Object.freeze([
-  fluxDevV1,
-  fluxFillV1,
-  nanoBananaPro,
-  flux3MaxTextToVideo,
-  flux3MaxImageToVideo,
-  minimaxH3TextToVideo,
-  minimaxH3ImageToVideo,
-  minimaxH3MaxTurboImageToVideo,
-  minimaxH3ReferenceToVideo,
-  minimaxH3MaxLipSync,
-  wan22TurboImageToVideo,
-  tripoH31ImageTo3d,
-  hyper3dRigging,
-  meshyRigging,
-  hunyuanMotion,
-  deprecationExample,
-]);
+/**
+ * Hunyuan Motion on fal: a human motion from a sentence, as an FBX.
+ *
+ * What comes back is a skeleton that moves, on a body of its own — the SMPL
+ * family's, whose bones are named for the joint they start at (`L_Shoulder`
+ * is the upper arm, `L_Knee` the shin) and rest in a T-pose with the pelvis
+ * at the origin. It is of no use until it is carried to the rig that will
+ * play it. A person's body only: no animal, no object.
+ */
+export const hunyuanMotion: EndpointProfile = registered({
+  profileId: "fal-ai/hunyuan-motion@v1",
+  endpointId: "fal-ai/hunyuan-motion",
+  operation: "text-to-motion",
+  contractVersion: "v1",
+  parameterSchema: [
+    { name: "prompt", type: "string", required: true, description: "The motion in a sentence: who does what, in which order." },
+    { name: "seed", type: "integer", required: false, min: 0, description: "The same seed and sentence give the same motion." },
+    {
+      name: "duration", type: "number", required: false, defaultValue: HUNYUAN_MOTION.seconds.default,
+      min: HUNYUAN_MOTION.seconds.min, max: HUNYUAN_MOTION.seconds.max, description: "Seconds of motion.",
+    },
+    {
+      name: "guidance_scale", type: "number", required: false, defaultValue: HUNYUAN_MOTION.guidance.default,
+      min: HUNYUAN_MOTION.guidance.min, max: HUNYUAN_MOTION.guidance.max, description: "How closely the sentence is followed.",
+    },
+    { name: "output_format", type: "enum", required: false, defaultValue: "fbx", enumValues: ["fbx", "dict"], description: "fbx: an animation file. dict: raw numbers." },
+  ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "motion", seconds: { parameter: "duration" }, formats: ["fbx"] }],
+  capabilities: {
+    supportedAspectRatios: [],
+    supportsSeed: true,
+    supportsReferenceImages: false,
+    maxReferenceImages: 0,
+    supportsNegativePrompt: false,
+    defaultImageSize: "",
+  },
+  pricing: readAtFal("fal-ai/hunyuan-motion", { per: "request", amount: HUNYUAN_MOTION.priceUsd }),
+});
 
-const PROFILE_MAP = new Map<string, EndpointProfile>();
-for (const p of PROFILES) {
-  PROFILE_MAP.set(p.profileId, p);
-}
+/**
+ * Example deprecated profile for testing deprecation diagnostics.
+ * This profile is known-deprecated and should trigger clear diagnostics.
+ */
+export const deprecationExample: EndpointProfile = registered({
+  profileId: "fal-ai/legacy/model@v1",
+  endpointId: "fal-ai/legacy/model",
+  operation: "text-to-image",
+  contractVersion: "v1",
+  parameterSchema: [
+    {
+      name: "prompt",
+      type: "string",
+      required: true,
+      description: "Text prompt.",
+    },
+    {
+      name: "image_size",
+      type: "enum",
+      required: false,
+      defaultValue: "square",
+      enumValues: ["square", "landscape", "portrait"],
+      description: "Output size.",
+    },
+  ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "image", aspects: { parameter: "image_size" } }],
+  capabilities: {
+    supportedAspectRatios: ["square", "landscape", "portrait"],
+    supportsSeed: false,
+    supportsReferenceImages: false,
+    maxReferenceImages: 0,
+    supportsNegativePrompt: false,
+    defaultImageSize: "square",
+  },
+  pricing: {
+    rule: { per: "request", amount: 0.01 },
+    currency: "USD",
+    source: { readOn: null, from: "made up for the example" },
+    unverified: "This is an example's price, not fal's",
+  },
+  deprecation: {
+    message:
+      "This model is no longer maintained and produces sub-par results.",
+    migrationTarget: "fal-ai/flux/dev@v1",
+    sunsetDate: "2025-01-15T00:00:00Z",
+  },
+});
+
+Object.freeze(PROFILES);

@@ -73,7 +73,7 @@ export type ImagePlan = {
   takes: { aspectRatio: boolean; seed: boolean };
 } & (
   // `call` is the picture as the unit's ledger is told of it.
-  | { provider: "fal"; aspectRatio: ImageAspect; seed?: number; call: PaidPrice }
+  | { provider: "fal"; /** Absent when the model is asked for none. */ aspectRatio?: ImageAspect; seed?: number; call: PaidPrice }
   | { provider: typeof CODEX_PROVIDER; call: PricedCall }
 );
 
@@ -116,18 +116,44 @@ function drawsPictures(model: string): void {
   }
 }
 
-/** What the studio knows of how a fal model is asked for a shape and a seed; undefined: it does not know. */
-function falTakes(model: string): { shape?: "image_size" | "aspect_ratio"; seed?: boolean } {
+interface FalTakes {
+  /** The parameter it is asked a shape by, and what it calls each of the shapes a picture is asked in. */
+  shape?: { name: "image_size" | "aspect_ratio"; as: Readonly<Partial<Record<ImageAspect, string>>> };
+  /** Whether it takes a seed; undefined: nobody knows. */
+  seed?: boolean;
+  /** What is sent with every picture besides, under its own names. */
+  always: Readonly<Record<string, unknown>>;
+}
+
+/** The studio's own choice, and not a model's default: a larger picture, with no loss, and one of it. */
+const LARGE = { resolution: "2K", output_format: "png", num_images: 1 } as const;
+
+const RATIOS = Object.fromEntries(IMAGE_ASPECTS.map((ratio) => [ratio, ratio])) as Record<ImageAspect, string>;
+
+/**
+ * How a fal model is asked for a picture. By its profile, whatever it is
+ * called: a shape, a seed, steps and a larger size are sent under the names,
+ * and with the values, declared there. One the studio has no profile of is
+ * sent what it always was.
+ */
+function falTakes(model: string): FalTakes {
   const profile = listProfiles().find((p) => p.endpointId === model && p.operation === "text-to-image");
-  if (profile) {
-    const names = profile.parameterSchema.map((field) => field.name);
-    const shape = (["image_size", "aspect_ratio"] as const).find((name) => names.includes(name));
-    return { ...(shape ? { shape } : {}), seed: names.includes("seed") };
+  if (!profile) {
+    if (isNanoBanana(model)) return { shape: { name: "aspect_ratio", as: RATIOS }, always: LARGE };
+    // FLUX schnell is dev distilled: the same inputs, fewer steps.
+    return model === "fal-ai/flux/schnell" ? { shape: { name: "image_size", as: FAL_IMAGE_SIZES }, seed: true, always: { num_inference_steps: 4 } } : { always: { num_inference_steps: model.includes("schnell") ? 4 : 28 } };
   }
-  // FLUX schnell is dev distilled: the same inputs, fewer steps.
-  if (model === "fal-ai/flux/schnell") return { shape: "image_size", seed: true };
-  if (isNanoBanana(model)) return { shape: "aspect_ratio" };
-  return {};
+  const field = (name: string) => profile.parameterSchema.find((one) => one.name === name);
+  const name = (["image_size", "aspect_ratio"] as const).find((one) => field(one));
+  const steps = field("num_inference_steps")?.defaultValue;
+  const takes = (parameter: string, value: unknown) => { const one = field(parameter); return one !== undefined && (one.enumValues?.includes(value as string) ?? true); };
+  const offered = ([, value]: [string, string]) => takes(name!, value);
+  // Where a larger picture can be asked for, it is: of these, what the profile says it takes.
+  const large = takes("resolution", LARGE.resolution) ? Object.fromEntries(Object.entries(LARGE).filter(([parameter, value]) => takes(parameter, value))) : {};
+  return {
+    ...(name ? { shape: { name, as: Object.fromEntries(Object.entries(name === "image_size" ? FAL_IMAGE_SIZES : RATIOS).filter(offered)) } } : {}),
+    seed: field("seed") !== undefined, always: { ...large, ...(steps !== undefined ? { num_inference_steps: steps } : {}) },
+  };
 }
 
 const isNanoBanana = (model: string) => model.includes("nano-banana");
@@ -136,22 +162,22 @@ function planFal(model: string, binding: ModelBinding, choice: ImageChoice): Ima
   const takes = falTakes(model);
   if (choice.aspectRatio !== undefined) {
     if (!(IMAGE_ASPECTS as string[]).includes(choice.aspectRatio)) throw new Error(`aspectRatio "${choice.aspectRatio}" is not offered: it is one of ${IMAGE_ASPECTS.join(", ")}`);
+    if (!takes.shape && takes.seed !== undefined) throw new Error(`${model} takes no shape: leave aspectRatio out, or give outputWidth and outputHeight to have the picture scaled and cropped`);
     if (!takes.shape) throw new Error(`aspectRatio cannot be promised for ${model}: the studio has no profile of it, so it does not know how that model is asked for a shape. Leave it out, or use a FLUX dev, FLUX schnell or Nano Banana model`);
+    if (takes.shape.as[choice.aspectRatio as ImageAspect] === undefined) throw new Error(`${model} draws no ${choice.aspectRatio}: it is one of ${Object.keys(takes.shape.as).join(", ")}`);
   }
   if (choice.seed !== undefined) {
     if (!Number.isInteger(choice.seed) || choice.seed < 0) throw new Error(`seed must be a whole number from 0, not ${choice.seed}`);
     if (takes.seed === false) throw new Error(`${model} takes no seed: leave it out`);
     if (!takes.seed) throw new Error(`seed cannot be promised for ${model}: the studio has no profile that says it takes one. Leave it out`);
   }
-  const aspectRatio = (choice.aspectRatio as ImageAspect | undefined) ?? DEFAULT_IMAGE_ASPECT;
-  const request = {
-    ...(isNanoBanana(model)
-      ? { aspect_ratio: aspectRatio, resolution: "2K", output_format: "png", num_images: 1 }
-      : { image_size: FAL_IMAGE_SIZES[aspectRatio], num_inference_steps: model.includes("schnell") ? 4 : 28 }),
-    ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
-  };
+  const asked = (choice.aspectRatio as ImageAspect | undefined) ?? DEFAULT_IMAGE_ASPECT;
+  // One that is not known is asked for a shape all the same, by FLUX's names, as it always was.
+  const { name, as } = takes.shape ?? (takes.seed === undefined ? { name: "image_size" as const, as: FAL_IMAGE_SIZES } : { name: undefined, as: {} as FalTakes["always"] });
+  const shape = (as as Record<string, unknown>)[asked];
+  const request = { ...(name && shape !== undefined ? { [name]: shape } : {}), ...takes.always, ...(choice.seed !== undefined ? { seed: choice.seed } : {}) };
   return {
-    provider: "fal", model, binding, request, aspectRatio, takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
+    provider: "fal", model, binding, request, ...(shape !== undefined ? { aspectRatio: asked } : {}), takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
     call: { capability: "image.generate", provider: "fal", model, estimate: falEstimate(model, request) },
   };

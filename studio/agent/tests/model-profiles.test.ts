@@ -3,7 +3,7 @@
 // workflows among them. No provider is asked: any request out fails the test.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listWorkflows } from "@av/comfyui";
@@ -14,6 +14,7 @@ import { listModels } from "../src/model-profiles.js";
 import { listModels as throughTheDoor } from "../mcp/models.mjs";
 import { describeModels, registerModelProfileTools } from "../src/model-profile-tools.js";
 import { qwenPins, QWEN_SIZES } from "../src/qwen-rented.js";
+import { VOICE_MODELS } from "../src/voice-package.js";
 
 let root: string;
 const asked = vi.fn(async () => { throw new Error("no test asks a provider"); });
@@ -63,7 +64,8 @@ describe("every declaration is a profile", () => {
     const fal = listProfiles().filter((p) => !p.deprecation).map((p) => `fal:${p.profileId}`);
     expect(ids.filter((id) => id.startsWith("fal:"))).toEqual(fal);
     expect(ids).toEqual(expect.arrayContaining(listWorkflows([]).map((w) => `comfyui:${w.name}`)));
-    expect(ids.filter((id) => id.startsWith("local:"))).toHaveLength(10);
+    const catalogued = ["mlx", "torch"].flatMap((backend) => (JSON.parse(readFileSync(join(VOICE_MODELS, `${backend}-catalog.json`), "utf-8")) as { repository: string }[]).map((one) => `local:${one.repository}`));
+    expect(ids.filter((id) => id.startsWith("local:"))).toEqual(catalogued);
   });
 
   it("with the price a call is reserved at, where the default request has one", () => {

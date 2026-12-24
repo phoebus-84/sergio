@@ -27,6 +27,13 @@ const VOICE = "fakeVoiceId0001";
 const KEY = "sk_test_never_print_me";
 const TEXT = "Good morning, and welcome back to the studio.";
 const SPEECH = ELEVENLABS_PROFILES.speechSynthesis;
+
+/** A second model of ElevenLabs, as one more entry of its list would make it: made up, and this test's alone. */
+const OTHER = vi.hoisted(() => ({ eleven_made_up: { usdPerThousandCharacters: 0.1, description: "Made up." } }));
+vi.mock("@av/elevenlabs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@av/elevenlabs")>();
+  return { ...actual, modelProfiles: () => actual.modelProfiles(OTHER), speechSynthesisUsd: (characters: number, model?: string) => actual.speechSynthesisUsd(characters, model, OTHER) };
+});
 const SAMPLE_RATE = Number(SPEECH.outputFormat.replace("pcm_", ""));
 const SECONDS = 3;
 
@@ -160,6 +167,27 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
   it("sends the caller's model and voice settings over the defaults", async () => {
     await speak({ model: "another-model", voiceSettings: { stability: 0.2, style: 0.6 } });
     expect(requests[0]!.body).toMatchObject({ model_id: "another-model", voice_settings: { ...SPEECH.defaultVoiceSettings, stability: 0.2, style: 0.6 } });
+  });
+
+  it("speaks with the model chosen for the unit, at its price, and its record says that one", async () => {
+    writeFileSync(join(root, REF.channel, "pipeline.yaml"), "models:\n  speech-from-text: elevenlabs:eleven_made_up\n");
+    for (const params of [{}, { provider: undefined }]) {
+      const result = await speak({ sceneId: `line-${requests.length + 1}`, ...params });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      expect(requests.at(-1)!.body).toMatchObject({ model_id: "eleven_made_up" });
+      const record = JSON.parse(readFileSync(narration(`line-${requests.length}.synthesis.json`), "utf-8"));
+      expect(record).toMatchObject({ model: "eleven_made_up", binding: { rule: "unit", model: "elevenlabs:eleven_made_up", declared: true }, estimatedCost: { amount: speechSynthesisUsd(TEXT.length, "eleven_made_up") } });
+    }
+    expect(journal().filter((e) => e.type === "spend-reserved").at(-1)!.data).toMatchObject({ estimate: { micros: toMicros(speechSynthesisUsd(TEXT.length, "eleven_made_up")) } });
+  });
+
+  it("a call that names a model speaks with that one, declared or the default, whatever the unit chose", async () => {
+    await speak({ model: "eleven_made_up" });
+    writeFileSync(join(root, REF.channel, "pipeline.yaml"), "models:\n  speech-from-text: elevenlabs:eleven_made_up\n");
+    await speak({ sceneId: "line-2", model: SPEECH.defaultModel });
+    const [first, second] = ["line-1", "line-2"].map((line) => JSON.parse(readFileSync(narration(`${line}.synthesis.json`), "utf-8")));
+    expect(first).toMatchObject({ model: "eleven_made_up", binding: { rule: "call", from: "model", model: "elevenlabs:eleven_made_up", declared: true } });
+    expect(second).toMatchObject({ model: SPEECH.defaultModel, binding: { rule: "call", model: "elevenlabs:text-to-speech", declared: true } });
   });
 
   it("writes the WAV and a synthesis record with the words' timings", async () => {
