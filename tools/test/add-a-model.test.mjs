@@ -10,7 +10,7 @@
 // No provider is asked and nothing of this checkout is written.
 
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -69,16 +69,37 @@ const mistakes = all(page, "\\*\\*(.+?)\\*\\* In `([^`]+)`, write `(.+?)` for `(
 
 // ── A copy of the code ─────────────────────────────────────────────────────
 
-const copies = mkdtempSync(join(tmpdir(), "add-a-model-"));
-after(() => rmSync(copies, { recursive: true, force: true }));
+/** This test's folders in the temporary one: by the process that makes them, so that one killed outright is known by the next run, and one that is running is left alone. */
+const NAME = /^sergio-add-a-model-(\d+)-\w+$/;
+const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+for (const left of readdirSync(tmpdir())) {
+  const pid = Number(NAME.exec(left)?.[1]);
+  if (pid && !running(pid)) rmSync(join(tmpdir(), left), { recursive: true, force: true });
+}
+const copies = mkdtempSync(join(tmpdir(), `sergio-add-a-model-${process.pid}-`));
+/** What the commands themselves put in the temporary folder is in ours. */
+const scratch = join(copies, "tmp");
+mkdirSync(scratch);
+const children = new Set();
+/** Every command is a group of its own: what it started ends with it, and writes nothing in a folder that is gone. */
+const end = (child) => { try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* it has ended */ } };
+const clear = () => {
+  for (const child of children) end(child);
+  rmSync(copies, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+};
+after(clear);
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.once(signal, () => { clear(); process.exit(code); });
 const link = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : undefined);
+
+/** What no step and no check of the page reads: pages, pictures, and the tests of the other workspaces. */
+const UNREAD = /^(?:packages|studio|integrations)\/[^/]+\/(?:docs|previews)\/|^(?:packages\/(?:voice|remotion-composer|face|blender|machines)|studio\/(?!agent\/)[^/]+|integrations\/[^/]+)\/tests?\/|^tools\/test\//;
 
 /** The checkout as it is, built, with a node_modules whose own packages are the copy's and the rest this one's. */
 let made = 0;
 function copy() {
   const to = join(copies, String(made++));
-  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "docs/how-to", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
-  const built = ["packages", "studio"].flatMap((top) => readdirSync(join(ROOT, top)).map((one) => join(top, one, "dist"))).filter((dir) => existsSync(join(ROOT, dir)));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "package.json", "docs/how-to", "packages", "studio", "integrations", "tools", "bin"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 1 << 28 }).split("\0").filter((path) => path && !UNREAD.test(path));
+  const built = ["packages", "studio"].flatMap((top) => readdirSync(join(ROOT, top)).map((one) => join(top, one, "dist"))).filter((dir) => dir !== join("studio", "web", "dist") && existsSync(join(ROOT, dir)));
   for (const path of [...files, ...built]) if (existsSync(join(ROOT, path))) cpSync(join(ROOT, path), join(to, path), { recursive: true, verbatimSymlinks: true });
   const linked = (dir) => {
     const [from, into] = [join(ROOT, dir), join(to, dir)];
@@ -98,9 +119,14 @@ function copy() {
 
 /** A command as a person runs it from the copy's root: what it said, without colours, and whether it failed. */
 const run = (dir, command) => new Promise((done) => {
-  const env = { ...process.env, CI: "1", NO_COLOR: "1" };
+  const env = { ...process.env, CI: "1", NO_COLOR: "1", TMPDIR: scratch, TMP: scratch, TEMP: scratch };
   for (const name of ["NODE_TEST_CONTEXT", "AVG_LIBRARY_ROOT", "AVG_BUILTIN_PIPELINES", "FORCE_COLOR"]) delete env[name];
-  execFile("bash", ["-c", command], { cwd: dir, env, maxBuffer: 1 << 26, timeout: 120_000 }, (error, stdout, stderr) => done({ failed: error !== null, said: stripVTControlCharacters(`${stdout}\n${stderr}`) }));
+  const child = spawn("bash", ["-c", command], { cwd: dir, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  children.add(child);
+  let said = "";
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf-8").on("data", (text) => { said += text; });
+  const late = setTimeout(end, 120_000, child);
+  child.on("close", (code) => { clearTimeout(late); children.delete(child); done({ failed: code !== 0, said: stripVTControlCharacters(said) }); });
 });
 
 /** Each quoted line is in what was said. */
@@ -110,9 +136,18 @@ function quotes({ failed, said }, quoted, of) {
   for (const line of quoted.split("\n").filter((one) => one.trim())) assert.ok(flat.includes(line.trim().replace(/\s+/g, " ")), `${of} says, as the page quotes it:\n  ${line}\nand it said:\n${said.slice(0, 6000)}`);
 }
 
-/** Follow a way's steps in a fresh copy, but for one left out, or for a part of one. */
-async function follow(way, { but, without } = {}) {
+/** Follow a way's steps in a fresh copy, but for one left out, or for a part of one; the copy is gone when `use` is done with it. */
+async function follow(way, { but, without } = {}, use) {
   const dir = copy();
+  try {
+    await steps(dir, way, { but, without });
+    await use(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}
+
+async function steps(dir, way, { but, without }) {
   const catalogue = way.steps.find((step) => step.replaces);
   const context = { replaced: catalogue && JSON.parse(readFileSync(join(dir, catalogue.file), "utf-8")).find((one) => one.size === "0.6B" && one.profile === "custom_voice").repository };
   for (const [i, step] of way.steps.entries()) {
@@ -140,7 +175,6 @@ async function follow(way, { but, without } = {}) {
     if (step.made) mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
-  return dir;
 }
 
 /** The tests that would hold a list of the models by hand: those of the packages the steps write in, and the agent's of what it lists. */
@@ -169,37 +203,39 @@ describe(PAGE, { concurrency: Math.max(1, Math.min(4, availableParallelism() - 1
 
   for (const way of ways) {
     it(`${way.title}: done as it says, the model is offered, priced, chosen and proven, and every check of the page passes`, async () => {
-      const dir = await follow(way);
-      cpSync(join(import.meta.dirname, "fixtures", "a-model-added.mjs"), join(dir, "studio", "agent", "tests", "a-model-added.test.ts"));
-      const made = await run(dir, `cd studio/agent && WAY_IN='${way.title}' npx vitest run tests/a-model-added.test.ts`);
-      assert.ok(!made.failed, made.said);
-      for (const command of new Set([...way.steps.flatMap((step) => [step.leftOut?.[0], step.without?.[1]]), "npm run check:pipelines", ...own(way)].filter(Boolean))) {
-        const { failed, said } = await run(dir, command);
-        assert.ok(!failed, `${command}:\n${said.slice(-4000)}`);
-      }
+      await follow(way, {}, async (dir) => {
+        cpSync(join(import.meta.dirname, "fixtures", "a-model-added.mjs"), join(dir, "studio", "agent", "tests", "a-model-added.test.ts"));
+        const made = await run(dir, `cd studio/agent && WAY_IN='${way.title}' npx vitest run tests/a-model-added.test.ts`);
+        assert.ok(!made.failed, made.said);
+        for (const command of new Set([...way.steps.flatMap((step) => [step.leftOut?.[0], step.without?.[1]]), "npm run check:pipelines", ...own(way)].filter(Boolean))) {
+          const { failed, said } = await run(dir, command);
+          assert.ok(!failed, `${command}:\n${said.slice(-4000)}`);
+        }
+      });
     });
     for (const [i, step] of way.steps.entries()) {
       it(`${way.title}: without ${step.title} the check says so`, async () => {
         const [command, quoted] = step.leftOut;
-        quotes(await run(await follow(way, { but: i }), command), quoted, command);
+        await follow(way, { but: i }, async (dir) => quotes(await run(dir, command), quoted, command));
       });
       if (!step.without) continue;
       const [part, command, quoted] = step.without;
       it(`${way.title}: without its ${part} the check says so`, async () => {
-        quotes(await run(await follow(way, { without: part }), command), quoted, command);
+        await follow(way, { without: part }, async (dir) => quotes(await run(dir, command), quoted, command));
       });
     }
   }
 
   for (const [title, file, write, instead, command, quoted] of mistakes) {
     it(`${title} The check says so`, async () => {
-      const dir = await follow(ways[0]);
-      const path = join(dir, file);
-      const text = readFileSync(path, "utf-8");
-      const changed = file.endsWith(".json") ? JSON.stringify({ ...JSON.parse(text), [instead]: write }) : text.replace(instead, write);
-      assert.notEqual(changed, text);
-      writeFileSync(path, changed);
-      quotes(await run(dir, command), quoted, command);
+      await follow(ways[0], {}, async (dir) => {
+        const path = join(dir, file);
+        const text = readFileSync(path, "utf-8");
+        const changed = file.endsWith(".json") ? JSON.stringify({ ...JSON.parse(text), [instead]: write }) : text.replace(instead, write);
+        assert.notEqual(changed, text);
+        writeFileSync(path, changed);
+        quotes(await run(dir, command), quoted, command);
+      });
     });
   }
 });
