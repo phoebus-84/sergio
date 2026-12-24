@@ -343,6 +343,7 @@ export function defineProfile(opts: {
 
 // ─── Predefined profiles ──────────────────────────────────────────────
 
+/** In the order they are written in below, which is the order they are listed and offered in: a new one goes last. */
 const PROFILES: EndpointProfile[] = [];
 const PROFILE_MAP = new Map<string, EndpointProfile>();
 
@@ -589,55 +590,6 @@ export const fluxFillV1: EndpointProfile = registered({
     unverified: "This model was not found at fal on 2026-12-22, and nobody has read its price there: the endpoint looks retired",
   },
   notFound: { on: "2026-12-22", message: "fal answered that this endpoint does not exist (404 for its page and its schema)" },
-});
-
-/**
- * Example deprecated profile for testing deprecation diagnostics.
- * This profile is known-deprecated and should trigger clear diagnostics.
- */
-export const deprecationExample: EndpointProfile = registered({
-  profileId: "fal-ai/legacy/model@v1",
-  endpointId: "fal-ai/legacy/model",
-  operation: "text-to-image",
-  contractVersion: "v1",
-  parameterSchema: [
-    {
-      name: "prompt",
-      type: "string",
-      required: true,
-      description: "Text prompt.",
-    },
-    {
-      name: "image_size",
-      type: "enum",
-      required: false,
-      defaultValue: "square",
-      enumValues: ["square", "landscape", "portrait"],
-      description: "Output size.",
-    },
-  ],
-  inputs: { prompt: { kind: "text" } },
-  outputs: [{ kind: "image", aspects: { parameter: "image_size" } }],
-  capabilities: {
-    supportedAspectRatios: ["square", "landscape", "portrait"],
-    supportsSeed: false,
-    supportsReferenceImages: false,
-    maxReferenceImages: 0,
-    supportsNegativePrompt: false,
-    defaultImageSize: "square",
-  },
-  pricing: {
-    rule: { per: "request", amount: 0.01 },
-    currency: "USD",
-    source: { readOn: null, from: "made up for the example" },
-    unverified: "This is an example's price, not fal's",
-  },
-  deprecation: {
-    message:
-      "This model is no longer maintained and produces sub-par results.",
-    migrationTarget: "fal-ai/flux/dev@v1",
-    sunsetDate: "2025-01-15T00:00:00Z",
-  },
 });
 
 // ─── Nano Banana Pro ─────────────────────────────────────────────────
@@ -1431,57 +1383,6 @@ export function readStockClips(answer: Record<string, unknown>): StockClip[] {
   return clips;
 }
 
-/** What the Hunyuan Motion profile knows in numbers. */
-export const HUNYUAN_MOTION: Readonly<{
-  priceUsd: number;
-  seconds: Readonly<{ min: number; max: number; default: number }>;
-  guidance: Readonly<{ min: number; max: number; default: number }>;
-}> = Object.freeze({
-  priceUsd: 0.08,
-  seconds: Object.freeze({ min: 0.5, max: 12, default: 5 }),
-  guidance: Object.freeze({ min: 1, max: 10, default: 5 }),
-});
-
-/**
- * Hunyuan Motion on fal: a human motion from a sentence, as an FBX.
- *
- * What comes back is a skeleton that moves, on a body of its own — the SMPL
- * family's, whose bones are named for the joint they start at (`L_Shoulder`
- * is the upper arm, `L_Knee` the shin) and rest in a T-pose with the pelvis
- * at the origin. It is of no use until it is carried to the rig that will
- * play it. A person's body only: no animal, no object.
- */
-export const hunyuanMotion: EndpointProfile = registered({
-  profileId: "fal-ai/hunyuan-motion@v1",
-  endpointId: "fal-ai/hunyuan-motion",
-  operation: "text-to-motion",
-  contractVersion: "v1",
-  parameterSchema: [
-    { name: "prompt", type: "string", required: true, description: "The motion in a sentence: who does what, in which order." },
-    { name: "seed", type: "integer", required: false, min: 0, description: "The same seed and sentence give the same motion." },
-    {
-      name: "duration", type: "number", required: false, defaultValue: HUNYUAN_MOTION.seconds.default,
-      min: HUNYUAN_MOTION.seconds.min, max: HUNYUAN_MOTION.seconds.max, description: "Seconds of motion.",
-    },
-    {
-      name: "guidance_scale", type: "number", required: false, defaultValue: HUNYUAN_MOTION.guidance.default,
-      min: HUNYUAN_MOTION.guidance.min, max: HUNYUAN_MOTION.guidance.max, description: "How closely the sentence is followed.",
-    },
-    { name: "output_format", type: "enum", required: false, defaultValue: "fbx", enumValues: ["fbx", "dict"], description: "fbx: an animation file. dict: raw numbers." },
-  ],
-  inputs: { prompt: { kind: "text" } },
-  outputs: [{ kind: "motion", seconds: { parameter: "duration" }, formats: ["fbx"] }],
-  capabilities: {
-    supportedAspectRatios: [],
-    supportsSeed: true,
-    supportsReferenceImages: false,
-    maxReferenceImages: 0,
-    supportsNegativePrompt: false,
-    defaultImageSize: "",
-  },
-  pricing: readAtFal("fal-ai/hunyuan-motion", { per: "request", amount: HUNYUAN_MOTION.priceUsd }),
-});
-
 export type MeshyRigTemplate =
   | "meshyrig" | "mixamo" | "ue5_mannequin" | "unity_humanoid" | "maya_human_ik"
   | "blender_rigify_basic_human" | "max_biped" | "cc5_hd_neutral_base" | "daz_genesis9";
@@ -1550,5 +1451,105 @@ export const meshyRigging: EndpointProfile = registered({
 export function meshyRigPriceUsd(options: { animation?: boolean } = {}): number {
   return requirePrice(meshyRigging, { enable_animation: options.animation ?? false });
 }
+
+/** What the Hunyuan Motion profile knows in numbers. */
+export const HUNYUAN_MOTION: Readonly<{
+  priceUsd: number;
+  seconds: Readonly<{ min: number; max: number; default: number }>;
+  guidance: Readonly<{ min: number; max: number; default: number }>;
+}> = Object.freeze({
+  priceUsd: 0.08,
+  seconds: Object.freeze({ min: 0.5, max: 12, default: 5 }),
+  guidance: Object.freeze({ min: 1, max: 10, default: 5 }),
+});
+
+/**
+ * Hunyuan Motion on fal: a human motion from a sentence, as an FBX.
+ *
+ * What comes back is a skeleton that moves, on a body of its own — the SMPL
+ * family's, whose bones are named for the joint they start at (`L_Shoulder`
+ * is the upper arm, `L_Knee` the shin) and rest in a T-pose with the pelvis
+ * at the origin. It is of no use until it is carried to the rig that will
+ * play it. A person's body only: no animal, no object.
+ */
+export const hunyuanMotion: EndpointProfile = registered({
+  profileId: "fal-ai/hunyuan-motion@v1",
+  endpointId: "fal-ai/hunyuan-motion",
+  operation: "text-to-motion",
+  contractVersion: "v1",
+  parameterSchema: [
+    { name: "prompt", type: "string", required: true, description: "The motion in a sentence: who does what, in which order." },
+    { name: "seed", type: "integer", required: false, min: 0, description: "The same seed and sentence give the same motion." },
+    {
+      name: "duration", type: "number", required: false, defaultValue: HUNYUAN_MOTION.seconds.default,
+      min: HUNYUAN_MOTION.seconds.min, max: HUNYUAN_MOTION.seconds.max, description: "Seconds of motion.",
+    },
+    {
+      name: "guidance_scale", type: "number", required: false, defaultValue: HUNYUAN_MOTION.guidance.default,
+      min: HUNYUAN_MOTION.guidance.min, max: HUNYUAN_MOTION.guidance.max, description: "How closely the sentence is followed.",
+    },
+    { name: "output_format", type: "enum", required: false, defaultValue: "fbx", enumValues: ["fbx", "dict"], description: "fbx: an animation file. dict: raw numbers." },
+  ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "motion", seconds: { parameter: "duration" }, formats: ["fbx"] }],
+  capabilities: {
+    supportedAspectRatios: [],
+    supportsSeed: true,
+    supportsReferenceImages: false,
+    maxReferenceImages: 0,
+    supportsNegativePrompt: false,
+    defaultImageSize: "",
+  },
+  pricing: readAtFal("fal-ai/hunyuan-motion", { per: "request", amount: HUNYUAN_MOTION.priceUsd }),
+});
+
+/**
+ * Example deprecated profile for testing deprecation diagnostics.
+ * This profile is known-deprecated and should trigger clear diagnostics.
+ */
+export const deprecationExample: EndpointProfile = registered({
+  profileId: "fal-ai/legacy/model@v1",
+  endpointId: "fal-ai/legacy/model",
+  operation: "text-to-image",
+  contractVersion: "v1",
+  parameterSchema: [
+    {
+      name: "prompt",
+      type: "string",
+      required: true,
+      description: "Text prompt.",
+    },
+    {
+      name: "image_size",
+      type: "enum",
+      required: false,
+      defaultValue: "square",
+      enumValues: ["square", "landscape", "portrait"],
+      description: "Output size.",
+    },
+  ],
+  inputs: { prompt: { kind: "text" } },
+  outputs: [{ kind: "image", aspects: { parameter: "image_size" } }],
+  capabilities: {
+    supportedAspectRatios: ["square", "landscape", "portrait"],
+    supportsSeed: false,
+    supportsReferenceImages: false,
+    maxReferenceImages: 0,
+    supportsNegativePrompt: false,
+    defaultImageSize: "square",
+  },
+  pricing: {
+    rule: { per: "request", amount: 0.01 },
+    currency: "USD",
+    source: { readOn: null, from: "made up for the example" },
+    unverified: "This is an example's price, not fal's",
+  },
+  deprecation: {
+    message:
+      "This model is no longer maintained and produces sub-par results.",
+    migrationTarget: "fal-ai/flux/dev@v1",
+    sunsetDate: "2025-01-15T00:00:00Z",
+  },
+});
 
 Object.freeze(PROFILES);
