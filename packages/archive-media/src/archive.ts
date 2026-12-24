@@ -189,7 +189,7 @@ export function createArchive(options: ArchiveOptions) {
         return await asDrawn(file, signal);
       } catch (error) {
         rmSync(file, { force: true });
-        throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label}: ${error.message}`) : error;
+        throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label}: ${error.message}`, { cause: error.cause }) : error;
       }
     },
 
@@ -305,7 +305,7 @@ export function createArchive(options: ArchiveOptions) {
         leftOut = [...(web ? [`${pictures(web)} on the web, which is not asked`] : []), ...(unknown ? [`${pictures(unknown)} of a kind that is not recognised`] : [])];
       } catch (error) {
         rmSync(staging, { force: true });
-        if (error instanceof NotDrawn) throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG was not drawn: ${error.message}`);
+        if (error instanceof NotDrawn) throw new ArchiveError("wrong-type", `${s.provider.label} ${id}: its SVG was not drawn: ${error.message}`, { cause: error });
         throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label} ${id}: ${error.message}`) : error;
       }
     }

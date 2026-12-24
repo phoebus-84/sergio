@@ -4,7 +4,7 @@ export * from "./licence.js";
 export * from "./text.js";
 export * from "./image-size.js";
 export * from "./media-sniff.js";
-export { asDrawn, PREVIEW_SIDE, type DrawnPicture } from "./drawn.js";
+export { asDrawn, NOT_DRAWN, NotDrawn, PREVIEW_SIDE, type DrawnPicture, type NotDrawnWhy } from "./drawn.js";
 export * from "./lottie.js";
 export { createHttp, MAX_ANSWER_BYTES, retryAfter, type ArchiveHttp, type Asking, type DownloadResult, type HttpOptions } from "./http.js";
 export { Line } from "./line.js";

@@ -9,6 +9,7 @@ import { Refused } from "./svg-reading.mjs";
 
 /** @type {Promise<void> | undefined} */
 let ready;
+export const load = () => (ready ??= initWasm(readFileSync(createRequire(import.meta.url).resolve("@resvg/resvg-wasm/index_bg.wasm"))));
 
 /**
  * A PNG of an SVG, `width` px wide or, with `side`, that long on its long side, of `most` pixels at most.
@@ -17,7 +18,7 @@ let ready;
  * @param {number} most
  */
 export async function render(svg, fit, most) {
-  await (ready ??= initWasm(readFileSync(createRequire(import.meta.url).resolve("@resvg/resvg-wasm/index_bg.wasm"))));
+  await load();
   const value = "side" in fit ? fit.side : fit.width;
   /** @param {"width" | "height"} mode */
   const opened = (mode) => {

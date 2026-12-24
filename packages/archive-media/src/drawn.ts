@@ -51,13 +51,18 @@ const WHY = {
   entities: "it has entities that are not plain text, or that come to too much",
   "not-xml": "it is not well-formed XML",
   "too-much-memory": `reading it takes more than ${HEAP_MB} MiB`,
-  "too-slow": "it takes too long to read and to draw",
-  "no-bound": `this Node (${process.version}) cannot bound the memory a drawing takes, so none is drawn`,
+  "too-slow": "it takes too long to read and to draw, here and now: it may not the next time",
+  "too-busy": "others were being drawn for too long: ask again",
+  "not-started": "the process that draws did not start: this installation is not whole, or its Node could not be run",
+  "no-bound": `the process that draws did not start: this Node (${process.version}) cannot bound the memory a drawing takes`,
   "not-drawn": "the renderer could not draw it, or not in the 1 GiB it may take",
 } as const;
 
+export type NotDrawnWhy = keyof typeof WHY;
+export const NOT_DRAWN = Object.keys(WHY) as readonly NotDrawnWhy[];
+
 export class NotDrawn extends Error {
-  constructor(readonly why: keyof typeof WHY) {
+  constructor(readonly why: NotDrawnWhy) {
     super(WHY[why]);
     this.name = "NotDrawn";
   }
@@ -75,16 +80,19 @@ let unbounded = false;
 let drawing = 0;
 const waiting: (() => void)[] = [];
 
-/** A place among the drawings at work, waited for unless `signal` says to stop. */
-async function takePlace(signal?: AbortSignal): Promise<void> {
+/** A place among the drawings at work, waited for no longer than `withinMs`, unless `signal` says to stop. */
+async function takePlace(withinMs: number, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted();
   if (drawing < AT_ONCE) {
     drawing++;
     return;
   }
   await new Promise<void>((resolve, reject) => {
-    const stop = () => { waiting.splice(waiting.indexOf(given), 1); reject(signal!.reason as Error); };
-    const given = () => { signal?.removeEventListener("abort", stop); resolve(); };
+    const over = () => { clearTimeout(late); signal?.removeEventListener("abort", stop); };
+    const leave = (reason: unknown) => { over(); waiting.splice(waiting.indexOf(given), 1); reject(reason as Error); };
+    const stop = () => leave(signal!.reason);
+    const given = () => { over(); resolve(); };
+    const late = setTimeout(() => leave(new NotDrawn("too-busy")), withinMs);
     waiting.push(given);
     signal?.addEventListener("abort", stop, { once: true });
   });
@@ -98,10 +106,10 @@ async function takePlace(signal?: AbortSignal): Promise<void> {
  * or to the network, no font and no script (svg-drawing.mjs). It is given no
  * setting of this one and a bound on its memory, and it is ended, or ends
  * itself, when it takes longer than `withinMs`, when `signal` says so and when
- * this process is gone. Rejects with a NotDrawn, or the signal's reason.
+ * this process is gone. A place among those at work is waited for as long. Rejects with a NotDrawn, or the signal's reason.
  */
 export async function drawSvg(svg: Buffer, fit: { width: number } | { side: number }, { withinMs = DRAW_WITHIN_MS, signal }: { withinMs?: number; signal?: AbortSignal } = {}): Promise<Drawing> {
-  await takePlace(signal);
+  await takePlace(withinMs, signal);
   try {
     return await drawnApart(svg, fit, withinMs, signal);
   } finally {
@@ -122,32 +130,41 @@ export function drawnApart(svg: Buffer, fit: { width: number } | { side: number 
     // Windows starts no program without its own folder.
     const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
     const child = spawn(process.execPath, [...CHILD_FLAGS, fileURLToPath(new URL("./draw-child.mjs", import.meta.url)), JSON.stringify(told)], { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-    let why: unknown = new NotDrawn("not-drawn");
-    const end = (reason: unknown) => { why = reason; child.kill("SIGKILL"); };
+    /** Why this process ended it, when it did. */
+    let ended: { reason: unknown } | null = null;
+    const end = (reason: unknown) => { ended ??= { reason }; child.kill("SIGKILL"); };
     const late = setTimeout(() => end(new NotDrawn("too-slow")), withinMs);
     const stop = () => end(signal!.reason);
     if (signal?.aborted) stop();
     signal?.addEventListener("abort", stop, { once: true });
+    const over = () => { clearTimeout(late); signal?.removeEventListener("abort", stop); };
     const parts: Buffer[] = [];
     child.stdout.on("data", (part: Buffer) => parts.push(part));
     child.stdin.on("error", () => undefined); // It ended before it had read all: its end says so.
-    child.on("error", () => undefined);
+    child.on("error", () => {
+      if (child.pid !== undefined) return; // It runs: its end says the rest.
+      over();
+      reject(new NotDrawn("not-started"));
+    });
     // Answered once the process is gone, never before.
     child.on("close", (code, killed) => {
-      clearTimeout(late);
-      signal?.removeEventListener("abort", stop);
+      over();
+      if (ended) return reject(ended.reason);
       if (code === UNKNOWN_OPTION) {
         unbounded = true;
         return reject(new NotDrawn("no-bound"));
       }
-      // As Node ends when its heap is full, by itself or by its thread.
-      if (killed === "SIGABRT" || code === ABORTED) return reject(new NotDrawn("too-much-memory"));
+      // A line once all that draws is loaded, then what came of it.
       const said = Buffer.concat(parts);
-      const line = code === 0 ? said.indexOf("\n") : -1;
-      if (line < 0) return reject(why);
-      const { why: refused, leftOut } = JSON.parse(said.toString("utf-8", 0, line)) as { why?: keyof typeof WHY; leftOut?: Drawing["leftOut"] };
+      const began = said.indexOf("\n");
+      if (began < 0) return reject(new NotDrawn("not-started"));
+      // As Node ends when its heap is full.
+      if (killed === "SIGABRT" || code === ABORTED) return reject(new NotDrawn("too-much-memory"));
+      const line = code === 0 ? said.indexOf("\n", began + 1) : -1;
+      if (line < 0) return reject(new NotDrawn("not-drawn"));
+      const { why, leftOut } = JSON.parse(said.toString("utf-8", began + 1, line)) as { why?: NotDrawnWhy; leftOut?: Drawing["leftOut"] };
       if (leftOut) resolve({ png: said.subarray(line + 1), leftOut });
-      else reject(new NotDrawn(refused ?? "not-drawn"));
+      else reject(new NotDrawn(why ?? "not-drawn"));
     });
     // Left open: that it closes is how the child knows that this process is gone.
     child.stdin.write(svg);
@@ -163,7 +180,7 @@ export async function asDrawn(file: string, signal?: AbortSignal): Promise<Drawn
       ({ png: bytes } = await drawSvg(bytes, { side: PREVIEW_SIDE }, signal ? { signal } : {}));
     } catch (error) {
       if (!(error instanceof NotDrawn)) throw error;
-      throw new ArchiveError("wrong-type", `its SVG was not drawn: ${error.message}`);
+      throw new ArchiveError("wrong-type", `its SVG was not drawn: ${error.message}`, { cause: error });
     }
     writeFileSync(file, bytes);
   }

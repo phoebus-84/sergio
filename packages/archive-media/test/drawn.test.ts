@@ -2,9 +2,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { asDrawn, CHILD_FLAGS, drawnApart, drawSvg } from "../src/drawn.js";
 import { LIMITS } from "../src/svg-reading.mjs";
 import { fakePng } from "./support/pictures.js";
@@ -15,10 +16,11 @@ const started: { child: ChildProcess; options: SpawnOptions; args: readonly stri
 let held = false;
 /** What a test makes of what a process is started with. */
 let altered = (arg: string): string => arg;
+let program = process.execPath;
 vi.mock("node:child_process", async (original) => {
   const real = await original<typeof import("node:child_process")>();
   return { ...real, spawn: (command: string, args: string[], options: SpawnOptions) => {
-    const child = real.spawn(command, args.map(altered), options);
+    const child = real.spawn(command === process.execPath ? program : command, args.map(altered), options);
     started.push({ child, options, args });
     if (held) child.kill = () => true;
     return child;
@@ -30,7 +32,7 @@ vi.setConfig({ testTimeout: 60_000 });
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "drawn-")); started.length = 0; });
-afterEach(() => { held = false; altered = (arg) => arg; rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { held = false; altered = (arg) => arg; program = process.execPath; rmSync(dir, { recursive: true, force: true }); });
 
 const svg = (inside: string, more = "") => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"${more}>${inside}</svg>`;
 const draw = async (text: string | Buffer, how?: Parameters<typeof drawSvg>[2]) => (await drawSvg(Buffer.from(text), { width: 20 }, how)).png;
@@ -230,6 +232,52 @@ describe("the process that draws", () => {
     altered = (arg) => arg.replace("--wasm-max-mem-pages", "--no-such-bound");
     for (let i = 0; i < 2; i++) await expect(fresh.drawSvg(Buffer.from(svg("")), { width: 20 })).rejects.toMatchObject({ why: "no-bound", message: expect.stringContaining(process.version) });
     expect(started).toHaveLength(1);
+  });
+});
+
+describe("a place among the drawings", () => {
+  it("is waited for as long as the drawing may take, and then given up, with nothing started", async () => {
+    const stop = new AbortController();
+    const busy = [1, 2].map(() => expect(endless({ withinMs: 600_000, signal: stop.signal })).rejects.toBeTruthy());
+    await vi.waitFor(() => expect(started).toHaveLength(2), { timeout: 30_000, interval: 5 });
+    await expect(draw(svg(""), { withinMs: 200 })).rejects.toMatchObject({ why: "too-busy" });
+    expect(started).toHaveLength(2);
+    stop.abort();
+    await Promise.all(busy);
+    // Who gave up holds no place.
+    await expect(Promise.all([draw(svg("")), draw(svg("")), draw(svg(""))])).resolves.toHaveLength(3);
+  });
+});
+
+describe("an installation that is not whole", () => {
+  /** The files of the process that draws, in a folder of their own with the packages named, `left` out. */
+  const copied = (left: string): string => {
+    const own = join(dir, "own");
+    mkdirSync(join(own, "node_modules", "@resvg"), { recursive: true });
+    for (const name of ["draw-child.mjs", "svg-reading.mjs", "svg-drawing.mjs", "picture-size.mjs"]) cpSync(new URL(`../src/${name}`, import.meta.url), join(own, name));
+    const packages = createRequire(import.meta.url);
+    for (const name of ["saxes", "@resvg/resvg-wasm"]) cpSync(dirname(packages.resolve(name)), join(own, "node_modules", name), { recursive: true });
+    cpSync(dirname(createRequire(packages.resolve("saxes")).resolve("xmlchars")), join(own, "node_modules", "xmlchars"), { recursive: true });
+    if (left) rmSync(join(own, left), { recursive: true });
+    return own;
+  };
+  it.each(["draw-child.mjs", "svg-reading.mjs", "svg-drawing.mjs", "node_modules/saxes", "node_modules/@resvg/resvg-wasm/index_bg.wasm"])("without %s says that the drawing did not start, whatever the SVG", async (left) => {
+    const own = copied(left);
+    altered = (arg) => (arg.endsWith("draw-child.mjs") ? join(own, "draw-child.mjs") : arg);
+    for (const text of [svg(""), svg("<g>")]) await expect(draw(text), text).rejects.toMatchObject({ why: "not-started", message: expect.not.stringContaining(dir) });
+  });
+
+  it("whole, draws from there", async () => {
+    const own = copied("");
+    altered = (arg) => (arg.endsWith("draw-child.mjs") ? join(own, "draw-child.mjs") : arg);
+    await expect(draw(svg(""))).resolves.toBeTruthy();
+  });
+
+  it("with a Node that cannot be run says the same, and holds no place", async () => {
+    program = join(dir, "no-node");
+    for (let i = 0; i < 3; i++) await expect(draw(svg(""))).rejects.toMatchObject({ why: "not-started" });
+    program = process.execPath;
+    await expect(draw(svg(""))).resolves.toBeTruthy();
   });
 });
 

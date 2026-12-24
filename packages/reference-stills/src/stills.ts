@@ -22,8 +22,8 @@ export const STILL_PREVIEW_WITHIN_MS = 5_000;
 export const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 export class StillsError extends Error {
-  constructor(readonly code: "empty-query" | "provider-unknown" | "not-ready" | "no-provider" | "no-file" | "bad-answer" | "wrong-type", message: string) {
-    super(message);
+  constructor(readonly code: "empty-query" | "provider-unknown" | "not-ready" | "no-provider" | "no-file" | "bad-answer" | "wrong-type", message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "StillsError";
   }
 }
@@ -176,7 +176,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
         return await asDrawn(file, signal);
       } catch (error) {
         rmSync(file, { force: true });
-        throw !signal?.aborted && error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`) : error;
+        throw !signal?.aborted && error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`, { cause: error.cause }) : error;
       }
     },
 
