@@ -93,7 +93,7 @@ export function moneyService(libraryRoot: string, workspace: () => Workspace, to
     async paid(request, perform) {
       const target = { libraryRoot, ...episodeOf(workspace(), toolName) };
       return paidCall(target, { ...integrationPrice(request), purpose: request.purpose, binding: request.binding }, async (spend) => {
-        const out = await perform({ sending: () => spend.sending(), refused: () => spend.refused() });
+        const out = await perform({ reserveId: spend.reserveId, sending: () => spend.sending(), refused: () => spend.refused() });
         return { value: out.value, cost: providerCost(out.cost), ...(out.providerRequestId ? { providerRequestId: out.providerRequestId } : {}) };
       });
     },

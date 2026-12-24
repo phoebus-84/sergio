@@ -197,7 +197,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
       const wav = readFileSync(narration(`${l.sceneId}.wav`));
       const receipt = JSON.parse(readFileSync(narration(`${l.sceneId}.synthesis.json`), "utf-8"));
       expect(receipt.binding).toEqual({
-        role: "speech-from-text", rule: "call", from: "provider", provider: "local", model: `local:${receipt.model.repository}`, declared: true, where: ["rented"],
+        role: "speech-from-text", rule: "call", from: "provider", provider: "local", model: `local:${receipt.model.repository}`, revision: receipt.model.revision, declared: true, where: ["rented"],
       });
       expect(receipt).toMatchObject({
         provider: "qwen", method: "custom-voice", text: l.text, wav: `artifacts/narration/${l.sceneId}.wav`, wavSha256: sha(wav), durationSeconds: 2.5,

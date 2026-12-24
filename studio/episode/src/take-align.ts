@@ -94,6 +94,8 @@ export interface AlignTakeOptions {
     baseUrl?: string;
     /** Reserve and settle the call's estimated cost; may refuse (AlignError "budget"). */
     pay?: <T>(minutes: number, call: () => Promise<T>) => Promise<T>;
+    /** The spend `pay` paid it on, once it has: the timing names it (ADR-0102). */
+    reserveId?: () => string | undefined;
   };
 }
 
@@ -238,6 +240,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const timed = snapToSilences(words, measured.silences, measured.durationSeconds);
   const energy = await measureEnergy(audioPath, take.audio.durationSeconds);
 
+  const reserveId = provider === "elevenlabs" ? options.elevenlabs?.reserveId?.() : undefined;
   const timing = {
     apiVersion: "studio.video/v1alpha1",
     kind: "WordTiming",
@@ -247,7 +250,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     ...(take.spokenText ? { spokenText: take.spokenText } : {}),
     language,
     // A synthesis is named by what spoke: its timestamps are that model's, placed against the text it was given.
-    alignment: { provider: fromSynthesis ? fromSynthesis.provider : provider === "derived" ? "audio-edit" : provider, model: aligned.model, method: provider === "derived" ? "derived" : "forced", ...(options.binding && !fromSynthesis && provider !== "derived" ? { binding: options.binding(aligned.model) } : {}), createdAt: new Date().toISOString() },
+    alignment: { provider: fromSynthesis ? fromSynthesis.provider : provider === "derived" ? "audio-edit" : provider, model: aligned.model, method: provider === "derived" ? "derived" : "forced", ...(options.binding && !fromSynthesis && provider !== "derived" ? { binding: options.binding(aligned.model) } : {}), ...(reserveId ? { reserveId } : {}), createdAt: new Date().toISOString() },
     words: timed,
     speech: measured.speech,
     energy,
