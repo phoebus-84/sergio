@@ -295,7 +295,11 @@ async function takesInTheWay(dir, files, refused) {
 /** Finish a step a process was stopped in (`unfinishedSteps`), as it was to be made, under its own id. */
 export async function finishStep(history, step) {
   const { root, unit } = history;
-  return told(episodePath(root, unit.channel, unit.series, unit.episode), await finish(history, step));
+  const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  const finished = await told(dir, await finish(history, step));
+  if (finished.outcome !== "stale") return finished;
+  const left = (await unfinishedSteps(dir)).find((one) => one.step === step);
+  return left ? { ...finished, message: left.message } : finished;
 }
 
 /** What a file held before a change, by its line: the id it is kept under, null for no file, undefined when nothing says it. */
@@ -314,7 +318,8 @@ export function whyNot(refused) {
     case "nothing": return "There is nothing to undo: the step changed no file, or each is already as it was before it.";
     case "not-undoable": return `It cannot be undone as one step: ${refused.why}.`;
     case "making": return `The run ${refused.run} is at work on it: wait for it to end, or stop it.`;
-    case "stale": if (refused.takes) return `The take${refused.takes.length > 1 ? "s" : ""} ${refused.takes.join(", ")} (${at}) ${refused.takes.length > 1 ? "were" : "was"} ${refused.aligned ? "aligned" : "changed"} since: nothing was undone. To go back to the line before, choose its earlier result: the take follows it, and is aligned again.`;
+    case "stale": if (refused.message) return refused.message;
+      if (refused.takes) return `The take${refused.takes.length > 1 ? "s" : ""} ${refused.takes.join(", ")} (${at}) ${refused.takes.length > 1 ? "were" : "was"} ${refused.aligned ? "aligned" : "changed"} since: nothing was undone. To go back to the line before, choose its earlier result: the take follows it, and is aligned again.`;
       return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
     case "unfinished": return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
     case "not-kept": case "unknown": return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;

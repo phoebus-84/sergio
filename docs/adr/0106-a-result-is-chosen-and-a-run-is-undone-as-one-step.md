@@ -33,7 +33,8 @@ place is told by the file's bytes, as before.
   held, what it is to hold and where those bytes are. The record goes once the journal has said the step. No file system
   renames several files at once, so a process killed between two leaves some made: the record then says so. The listing
   and the journal answer such a step in `unfinished`, each file `done`, `owed` or `changed`, with the
-  request that finishes it (`finish`). A client guesses nothing. It is finished under its own id, as whoever asked for it, and
+  request that finishes it (`finish`) and what to tell a person (`message`); so do a film's journal and a series',
+  for each of their units. A client guesses nothing. It is finished under its own id, as whoever asked for it, and
   can then be undone. Until then no other step is made over its files: it is refused, `STEP_UNFINISHED`, naming it.
 - **What makes way for a result**: another format of the asset's name, so that no twin is left,
   and a record that is not this result's. Both are kept. The prompt's file stays: it holds the words being
@@ -78,8 +79,9 @@ place is told by the file's bytes, as before.
 
 ## Consequences
 
-- A step left undone, one of whose files something else changed since, can be finished no more: `finish` is null. It is
-  forgotten when the next step is made over one of its files, once the journal has said what it had made.
+- A step left undone, one of whose files something else changed since, can be finished no more: `finish` is null, and
+  `message` says how each file stands, that nothing is put back by itself, and that the step is dropped by the next result chosen, or
+  step undone, over one of its files. The journal then says first what it had made.
 - Until a step left undone is finished, a picture can be in place beside the record of another. It is said, and not prevented: a
   tool, or a person's hand, writes those files as before.
 - One stopped less than a lock's lease ago (30 s) on another machine, or whose process id was given again, is taken for one at work until then.
@@ -106,4 +108,4 @@ place is told by the file's bytes, as before.
 - **Telling a run whose gateway was killed from one at work, at once.** Its name's lease says neither who holds it nor that they are
   gone; the record of a step does, by its process. The same could be asked of a run's name.
 - **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step.
-- **Saying an unfinished step in a film's merged journal**, and on the event stream: each unit's own journal says it.
+- **Saying an unfinished step on the event stream.** No process is there to say it when it happens: it is found by whoever reads next.

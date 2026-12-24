@@ -266,9 +266,11 @@ for (const [what, unit] of UNITS) {
     const [left] = await unfinishedSteps(dir);
     assert.deepEqual([left.what, left.files], ["choice", [{ path: PICTURE, state: "done" }, { path: RECORD, state: "owed" }]]);
     await writeFiles({ ...history, origin: "agent", correlationId: "edit_1" }, [{ path: RECORD, content: Buffer.from('{"n":"mine"}') }]);
-    assert.equal((await unfinishedSteps(dir))[0].finishable, false);
+    const [stuck] = await unfinishedSteps(dir);
+    assert.equal(stuck.finishable, false);
+    assert.match(stuck.message, /as it was to leave them: assets\/images\/s1\.jpg; changed by something else since: assets\/images\/s1\.provenance\.json\. It can be finished no more.*dropped by the next result chosen/);
     const refused = await finishStep(history, left.step);
-    assert.deepEqual([refused.outcome, refused.path, refused.by.step, refused.by.origin], ["stale", RECORD, "edit_1", "agent"]);
+    assert.deepEqual([refused.outcome, refused.path, refused.by.step, refused.by.origin, whyNot(refused)], ["stale", RECORD, "edit_1", "agent", stuck.message]);
     assert.equal((await all())[RECORD], '{"n":"mine"}');
     // The next step over them goes on, and what the one before had made is said first.
     const chosen = await chooseResult(history, { asset: ASSET, run: second, makes: none });

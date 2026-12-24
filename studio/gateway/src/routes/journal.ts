@@ -41,7 +41,7 @@ import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit,
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
-import { unfinishedOf } from "../generations/unfinished.js";
+import { unfinishedAmong, unfinishedOf } from "../generations/unfinished.js";
 
 export interface JournalRouteOptions {
   /** The library the gateway serves. */
@@ -400,7 +400,7 @@ async function unitsBeside(root: string, ref: UnitRef): Promise<UnitRef[]> {
 }
 
 /** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a series' episodes' (ADR-0098). */
-export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed">;
+export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed" | "unfinished">;
 
 /**
  * A page of the units' journals as one list, newest first by event id, each
@@ -412,7 +412,7 @@ export async function mergedJournal(
   { limit, before, step, type }: { limit: number; before?: string | undefined; step?: string | undefined; type?: string | undefined },
 ): Promise<MergedJournal> {
   const cursor = cursorOf(before);
-  const answer: MergedJournal = { entries: [], earlier: null, unread: [], malformed: [] };
+  const answer: MergedJournal = { entries: [], earlier: null, unread: [], malformed: [], unfinished: await unfinishedAmong(root, units) };
   // Each unit's events below `before`: by rank from its table, or, when the
   // reader's bound left it its summary only, the `limit` highest read from
   // the end of its file.

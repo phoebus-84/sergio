@@ -74,7 +74,7 @@ export type StepUndone =
 export declare function undoStep(history: Unit, step: string): Promise<StepUndone>;
 
 /** Finish a step a process was stopped in, under its own id; `no-step` when none of that id was left. */
-export declare function finishStep(history: Unit, step: string): Promise<{ outcome: "finished"; step: string; files: ChangedFile[] } | { outcome: "no-step" } | Refused>;
+export declare function finishStep(history: Unit, step: string): Promise<{ outcome: "finished"; step: string; files: ChangedFile[] } | { outcome: "no-step" } | (Extract<Refused, { outcome: "stale" }> & { message?: string }) | Refused>;
 
 /** Why a result was not put in place, or a step not undone, in words a person can be shown. */
 export declare function whyNot(refused: Exclude<ResultChosen<unknown>, { outcome: "chosen" | "in-place" }> | Exclude<StepUndone, { outcome: "undone" }>): string;

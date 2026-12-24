@@ -22,6 +22,7 @@ import { isJournalEvent, validateJournalAnswer } from "@studio/contracts/src/jou
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
+import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import { validateToolRuns } from "@studio/contracts/src/tool-runs.mjs";
 import type { ToolRun } from "../src/contracts/types.js";
 import { loadConfig } from "../src/config/index.js";
@@ -338,6 +339,11 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     const journal = await gateway.app.inject({ method: "GET", url: `${unit(ref)}/journal`, headers: token });
     expect(validateJournalAnswer("UnitJournal", journal.json()), journal.body).toEqual([]);
     expect((journal.json() as UnitJournal).unfinished).toEqual([left]);
+    // And the list of the film's journals, or of the series', names the unit it is in.
+    const film = ref === SHOT;
+    const merged = await gateway.app.inject({ method: "GET", url: film ? "/api/films/tide/journal" : "/api/channels/kitchen/series/basics/journal", headers: token });
+    expect(film ? validateJournalAnswer("FilmJournal", merged.json()) : validateSeriesAnswer("SeriesJournal", merged.json()), merged.body).toEqual([]);
+    expect(merged.json()).toMatchObject({ unfinished: [{ unit: `${ref.channel}/${ref.series}/${ref.episode}`, steps: [left] }] });
     // Asked again, what is refused names the step to finish.
     const again = await undo(ref, second.id);
     expect(again).toMatchObject({ status: 409, body: { error: "STEP_UNFINISHED", details: { step: left!.step } } });

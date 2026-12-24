@@ -71,7 +71,7 @@
     "UnfinishedStep": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["step", "what", "by", "at", "files", "finish"],
+      "required": ["step", "what", "by", "at", "files", "message", "finish"],
       "description": "A step that changes several files together, and that a process was stopped in (ADR-0106): some of its files may be made and others not. It wrote down what it was to do before it began, and is finished from that.",
       "properties": {
         "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have." },
@@ -91,6 +91,7 @@
             }
           }
         },
+        "message": { "type": "string", "minLength": 1, "description": "What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since, and that the step is dropped by the next result chosen, or step undone, over one of its files." },
         "finish": {
           "oneOf": [
             {
@@ -118,6 +119,15 @@
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
         "events": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "How many; null when that journal cannot be read, and may hold some." }
+      }
+    },
+    "UnitUnfinished": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "steps"],
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/UnfinishedStep" } }
       }
     },
     "UnitLines": {
@@ -210,14 +220,15 @@
     "FilmJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["film", "entries", "earlier", "unread", "malformed"],
+      "required": ["film", "entries", "earlier", "unread", "malformed", "unfinished"],
       "description": "GET /api/films/:film/journal: the journals of the film, its scenes and its shots as one list, newest first by event id. A film that is not in the library is answered 404 UNIT_NOT_FOUND.",
       "properties": {
         "film": { "type": "string", "minLength": 1 },
         "entries": { "type": "array", "items": { "$ref": "#/$defs/FilmJournalEntry" } },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest entry when there are older ones, as `<id>@<unit>#<offset>`: ask `before` with it. Null when the page holds the oldest." },
         "unread": { "type": "array", "items": { "$ref": "#/$defs/UnreadJournal" }, "description": "The units whose journal could not be read, and why: their events are in no page." },
-        "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." }
+        "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." },
+        "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnitUnfinished" }, "description": "The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none." }
       }
     },
     "JournalErrorCode": {

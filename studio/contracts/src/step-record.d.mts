@@ -11,6 +11,8 @@ export interface UnfinishedStep {
   at: string;
   /** Each file: made, still to be, or changed by something else since. */
   files: { path: string; state: "done" | "owed" | "changed" }[];
+  /** What a person is told of it: how each file stands, and what comes next. */
+  message: string;
   /** No file was changed by something else: it can be finished. */
   finishable: boolean;
 }

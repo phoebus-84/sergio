@@ -8,7 +8,7 @@ import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecor
 import type { GatewayError } from "./gateway-error.js";
 import type { UnitKey } from "./agent-session.js";
 import type { StageStatusReport } from "./production-answers.js";
-import type { Cursor, Limit, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
+import type { Cursor, Limit, UnitUnfinished, UnitLines, UnreadJournal, FilmJournalEntry } from "./journal-answers.js";
 
 export interface EpisodeCreation {
   /** What the episode is called, trimmed; not blank. */
@@ -154,6 +154,8 @@ export interface SeriesJournal {
   unread: UnreadJournal[];
   /** The episodes whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The episodes with steps a process was stopped in before they were made whole (ADR-0106), as a film's journal says its units'. */
+  unfinished: UnitUnfinished[];
 }
 
 export type SeriesRefusal = GatewayError & {

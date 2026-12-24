@@ -393,6 +393,7 @@
               "state": "owed"
             }
           ],
+          "message": "The undo of a step was stopped before it was made whole. Its files stand so: as it was to leave them: assets/images/s1.jpg; as they were before it: assets/images/s1.provenance.json. It can be finished; until then no other result is chosen, and no step undone, over these files.",
           "finish": {
             "method": "POST",
             "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",

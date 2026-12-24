@@ -95,9 +95,23 @@ function isAtWork({ owner, at }) {
   }
 }
 
+const WHAT = { choice: "The choice of a result", undo: "The undo of a step", result: "Putting the first of several results in place" };
+
+/** What a person is told of a step left undone: each file as it stands, and what comes next. */
+function wordsOf(what, files) {
+  const named = (state) => files.filter((file) => file.state === state).map((file) => file.path).join(", ");
+  const [done, owed, changed] = [named("done"), named("owed"), named("changed")];
+  const stands = [
+    ...(done ? [`as it was to leave them: ${done}`] : []), ...(owed ? [`as they were before it: ${owed}`] : []), ...(changed ? [`changed by something else since: ${changed}`] : []),
+  ].join("; ");
+  return `${WHAT[what] ?? "A step"} was stopped before it was made whole. Its files stand so: ${stands}. ${changed
+    ? "It can be finished no more, and nothing is put back by itself: the step is dropped by the next result chosen, or step undone, over one of these files."
+    : "It can be finished; until then no other result is chosen, and no step undone, over these files."}`;
+}
+
 /**
  * The steps of a unit a process was stopped in, oldest first: what each was,
- * who asked, and each file's state. `finishable` while none was changed by
+ * who asked, each file's state, and what a person is told (`message`). `finishable` while none was changed by
  * something else.
  */
 export async function unfinishedSteps(dir) {
@@ -105,7 +119,7 @@ export async function unfinishedSteps(dir) {
   for (const step of await readRecorded(dir)) {
     if (isAtWork(step)) continue;
     const files = (await statesOf(dir, step)).map(({ path: at, state }) => ({ path: at, state }));
-    found.push({ step: step.step, what: step.what, by: step.origin, at: step.at, files, finishable: files.every(({ state }) => state !== "changed") });
+    found.push({ step: step.step, what: step.what, by: step.origin, at: step.at, files, message: wordsOf(step.what, files), finishable: files.every(({ state }) => state !== "changed") });
   }
   return found.sort((a, b) => (a.at < b.at ? -1 : 1));
 }

@@ -71,6 +71,8 @@ export interface UnfinishedStep {
     /** `done`: it is as the step was to leave it; `owed`: it is as it was before the step; `changed`: it is neither, something else changed it since. */
     state: "done" | "owed" | "changed";
   })[];
+  /** What a person is told of it: that it was stopped, which files are as it was to leave them and which are not, and what comes next. When it can be finished no more: that every file stands as it is, which one was changed since, and that the step is dropped by the next result chosen, or step undone, over one of its files. */
+  message: string;
   /** What a person's client asks to finish it, whole. Null when a file of it was changed by something else since: it can be finished no more, and goes with the next result chosen, or step undone, over one of its files. */
   finish: {
     method: "POST";
@@ -86,6 +88,11 @@ export interface StepElsewhere {
   level: UnitLevel;
   /** How many; null when that journal cannot be read, and may hold some. */
   events: number | null;
+}
+
+export interface UnitUnfinished {
+  unit: UnitKey;
+  steps: UnfinishedStep[];
 }
 
 export interface UnitLines {
@@ -148,6 +155,8 @@ export interface FilmJournal {
   unread: UnreadJournal[];
   /** The units whose journal holds lines that are not an event this version reads, and how many. */
   malformed: UnitLines[];
+  /** The units with steps a process was stopped in before they were made whole (ADR-0106), as each unit's own journal says them, whatever the page. Empty when there is none. */
+  unfinished: UnitUnfinished[];
 }
 
 export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE";
