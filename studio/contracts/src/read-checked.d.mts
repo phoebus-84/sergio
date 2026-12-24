@@ -11,3 +11,6 @@ export interface ReadCheckedOptions {
 
 /** The bytes of the file at `resolved`, a place a guard allowed in `root`: of the file that was opened, held to `root` then. Throws PathRefused when it is outside, and an Error when it is no regular file; neither waits on a pipe. */
 export declare function readCheckedFile(root: string, resolved: string, options?: ReadCheckedOptions): Promise<Buffer>;
+
+/** `readFileSync` of a regular file alone, for code that cannot wait: a pipe, a socket, a device or a folder throws (`code`: NOT_A_REGULAR_FILE), and is not waited on. The path is trusted. */
+export declare function readRegularFileSync(file: string): Buffer;

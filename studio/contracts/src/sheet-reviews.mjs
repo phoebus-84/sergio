@@ -14,9 +14,9 @@
 // the settings that say whose reading counts.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildGateReview } from "./gate-review.mjs";
+import { readRegularFileSync } from "./regular-file.mjs";
 import { verifyReceipt } from "./receipt.mjs";
 
 /** The stage id every sheet review carries. */
@@ -47,7 +47,7 @@ export function sheetApprovalPolicy(episodeDir, parse) {
     const review = { approval: "review", from: file };
     let text;
     try {
-      text = readFileSync(file, "utf-8");
+      text = readRegularFileSync(file).toString("utf-8"); // a pipe there holds nobody: it is an unreadable file
     } catch (error) {
       if (error?.code === "ENOENT") continue;
       return review;

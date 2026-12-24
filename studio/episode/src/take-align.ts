@@ -16,11 +16,12 @@
 
 import { editRecordFor } from "./audio-edit.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, forcedAlignment } from "@av/elevenlabs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
+import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences, type RawWord } from "./speech-align.js";
 import { notWritable } from "./inside.js";
@@ -54,27 +55,27 @@ export interface SynthesisRecord {
   binding?: unknown;
 }
 
-/** The synthesis record of this audio, by the audio's hash; null when no speech tool here made it. */
-export function synthesisRecordFor(dir: string, hash: string): { path: string; record: SynthesisRecord } | null {
+/** The synthesis record of this audio, by the audio's hash; null when no speech tool here made it. What is no regular file is no record, and is not waited on. */
+export async function synthesisRecordFor(dir: string, hash: string): Promise<{ path: string; record: SynthesisRecord } | null> {
   const hex = hash.replace(/^sha256:/, "");
-  const walk = (rel: string): { path: string; record: SynthesisRecord } | null => {
+  const walk = async (rel: string): Promise<{ path: string; record: SynthesisRecord } | null> => {
     const full = join(dir, rel);
     if (!existsSync(full)) return null;
     for (const entry of readdirSync(full, { withFileTypes: true })) {
       const child = `${rel}/${entry.name}`;
       if (entry.isDirectory()) {
-        const found = walk(child);
+        const found = await walk(child);
         if (found) return found;
       } else if (entry.name.endsWith(SYNTHESIS_SUFFIX)) {
         try {
-          const record = JSON.parse(readFileSync(join(dir, child), "utf-8")) as SynthesisRecord;
+          const record = JSON.parse((await readCheckedFile(dir, join(dir, child))).toString("utf-8")) as SynthesisRecord;
           if (record?.wavSha256 === hex && typeof record.provider === "string") return { path: child, record };
         } catch { /* not a record */ }
       }
     }
     return null;
   };
-  return walk("artifacts") ?? walk("assets");
+  return await walk("artifacts") ?? await walk("assets");
 }
 
 /** What aligning `minutes` of audio with ElevenLabs is estimated to cost, in US dollars (its profile). */
@@ -175,8 +176,8 @@ function derivedWords(episodeDir: string, hash: string, takeId: string): { words
 }
 
 /** The words the speech model returned with this audio; its record names the provider and model. */
-function synthesisWords(episodeDir: string, hash: string, takeId: string): { words: RawWord[]; model: string; provider: string } {
-  const found = synthesisRecordFor(episodeDir, hash);
+async function synthesisWords(episodeDir: string, hash: string, takeId: string): Promise<{ words: RawWord[]; model: string; provider: string }> {
+  const found = await synthesisRecordFor(episodeDir, hash);
   if (!found) throw new AlignError("no-synthesis", `take "${takeId}": no synthesis record in this workspace is about this audio (no <file>${SYNTHESIS_SUFFIX} names its hash): align it with qwen-local or elevenlabs`);
   const words = (found.record.words ?? []).filter((w) => typeof w?.text === "string" && Number.isFinite(w.start) && Number.isFinite(w.end));
   if (words.length === 0) throw new AlignError("no-synthesis", `take "${takeId}": ${found.path} has no word timings (the provider returned none): align it with qwen-local or elevenlabs`);
@@ -208,7 +209,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   if (refused) throw new AlignError("no-such-take", refused);
   let doc: any;
   try {
-    doc = JSON.parse(readFileSync(takesPath, "utf-8"));
+    doc = JSON.parse((await readCheckedFile(episodeDir, takesPath)).toString("utf-8"));
   } catch {
     throw new AlignError("no-such-take", `${TAKES_PATH} is missing or not JSON`);
   }
@@ -228,7 +229,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const audioPath = inEpisode(episodeDir, take.audio.path, "audio");
   let audioBytes: Buffer;
   try {
-    audioBytes = readFileSync(audioPath);
+    audioBytes = await readCheckedFile(episodeDir, audioPath);
   } catch {
     throw new AlignError("audio-changed", `${take.audio.path} is missing`);
   }
@@ -236,7 +237,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     throw new AlignError("audio-changed", `${take.audio.path} is not the audio ${TAKES_PATH} names: record the take again, or update it`);
   }
 
-  const fromSynthesis = provider === "synthesis" ? synthesisWords(episodeDir, take.audio.hash, take.id) : null;
+  const fromSynthesis = provider === "synthesis" ? await synthesisWords(episodeDir, take.audio.hash, take.id) : null;
   const aligned = fromSynthesis
     ?? (provider === "derived"
     ? derivedWords(episodeDir, take.audio.hash, take.id)
@@ -271,7 +272,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const text = `${JSON.stringify(timing, null, 2)}\n`;
   // takes.json as it is now — another take may have been aligned meanwhile —
   // with only this take's timing set; and only if this take is still the one aligned.
-  const current = JSON.parse(readFileSync(takesPath, "utf-8"));
+  const current = JSON.parse((await readCheckedFile(episodeDir, takesPath)).toString("utf-8"));
   const now = current?.takes?.find?.((t: { id: string }) => t.id === take.id);
   if (!now || now.audio?.hash !== take.audio.hash || now.text !== take.text) {
     throw new AlignError("audio-changed", `take "${take.id}" changed in ${TAKES_PATH} while it was being aligned: align it again`);

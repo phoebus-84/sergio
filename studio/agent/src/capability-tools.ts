@@ -2558,6 +2558,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           `✅ take ${params.take}: ${audio.durationSeconds.toFixed(2)}s → ${result.audioPath}`,
           ...(result.sequence ? [`unit ${params.unit}: ${result.sequence.map((e) => (e.pauseBefore !== undefined ? `+${e.pauseBefore}s ${e.take}` : e.take)).join(" → ")}`] : []),
           ...(result.timingDropped ? ["⚠️ its timing measured other audio or text and was dropped: run pva_align_take"] : []),
+          ...(result.recordNotRead ? [`⚠️ ${result.recordNotRead}: the take does not say how the model that spoke it was chosen`] : []),
         ];
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown> };
       } catch (err) {
