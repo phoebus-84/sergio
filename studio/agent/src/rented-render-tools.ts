@@ -21,6 +21,7 @@ import { episodePath, episodesContainerPath } from "@studio/contracts/src/layout
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { machineLines, planLines, RENDER_JOB, renderedLines, renderOnRented, type EpisodeJob } from "./rented-render.js";
+import { requireBuildable, sentBackAnswer } from "./spec-hold.js";
 import { approvalAnswer, APPROVED_USD_PARAM } from "./rented.js";
 
 export const COMPOSE_BATCH_TOOL = "pva_compose_videos";
@@ -64,7 +65,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
     label: "Compose Videos (rented)",
     description: "Render several episodes' edit timelines on a rented machine (an AWS CPU instance of the library's machines file): a series' episodes, or a list, " +
       "on ONE machine start, or split over several started together when maxMachines allows it (the planner decides how many). Each episode is checked first " +
-      "(series rules, layout sheet) and renders exactly as pva_compose_video renders it, to its own output/ with its audit and current.json; each pays its share " +
+      "(its spec not sent back, series rules, layout sheet) and renders exactly as pva_compose_video renders it, to its own output/ with its audit and current.json; each pays its share " +
       "of the machine's real cost in its own budget by its seconds of video. The machines are always deleted. Use only when the operator asks for a rented " +
       "machine (or the settings' executors.render names one); say the estimate and the cap first (estimateOnly), then run with approvedUsd, the cap the operator approved.",
     parameters: Type.Object({
@@ -97,7 +98,11 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
           ...(params.estimateOnly ? { estimateOnly: true } : {}), ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
           remote: { configFile: hostsFile, machines },
           speedsFile: process.env.AVG_RENDER_SPEEDS || join(libraryRoot, ".render", "render-speeds.json"),
-          turn: (jobs, task) => inTurn(jobs.map((job) => join(job.dir, "output", "current.json")), `the render of ${jobs.map(({ ref }) => `${ref.channel}/${ref.series}/${ref.episode}`).join(", ")} on ${machine}`, task, { signal }),
+          turn: (jobs, task) => inTurn(jobs.map((job) => join(job.dir, "output", "current.json")), `the render of ${jobs.map(({ ref }) => `${ref.channel}/${ref.series}/${ref.episode}`).join(", ")} on ${machine}`, async () => {
+            // One sent back while they waited for their turn: no machine has started, so nothing does, and the call is asked again.
+            for (const { ref } of jobs) await requireBuildable(libraryRoot, ref);
+            return task();
+          }, { signal }),
           ...(signal ? { signal } : {}), onLog: say,
           onProgress: (ref, p) => {
             const pct = Math.round(p * 100);
@@ -120,7 +125,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown>, ...(failedAll ? { isError: true as unknown as boolean } : {}) };
       } catch (err) {
         // no approved cap, or one under the estimate: the estimate and the cap to ask for, nothing started
-        const waiting = approvalAnswer(err);
+        const waiting = approvalAnswer(err) ?? sentBackAnswer(err);
         if (waiting) return waiting;
         const code = (err as { code?: string }).code;
         return {

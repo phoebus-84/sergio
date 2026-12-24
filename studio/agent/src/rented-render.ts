@@ -42,6 +42,8 @@ import {
   type PreparedEngine, type SharedRendererOptions, type SharedRenderResult,
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
+import type { SpecHold } from "@studio/runtime/spec-hold";
+import { heldBySpec } from "./spec-hold.js";
 import { machineDeps } from "./machines.js";
 import { runActor, runBy, runStep } from "./run-context.js";
 import {
@@ -94,7 +96,8 @@ const codeOf = (e: unknown) => (e as { code?: unknown })?.code;
 /**
  * Each episode checked as a render would check it, reading only: the series
  * rules on the timeline it would render, and the layout sheet's review. A
- * refused episode is said with its reason and never starts a machine.
+ * refused episode is said with its reason and never starts a machine. Its
+ * spec's decision is asked before, by renderOnRented.
  */
 export function preflightEpisodes(jobs: EpisodeJob[], options: { profile?: string } = {}): { ready: ReadyEpisode[]; refused: RefusedEpisode[] } {
   const ready: ReadyEpisode[] = [];
@@ -416,7 +419,7 @@ export type RentedSummary = Omit<RentedOutcome<unknown>, "result">;
 
 export type EpisodeOutcome =
   | { ref: RentedUnit; ok: true; render: EpisodeRender; machine: number }
-  | { ref: RentedUnit; ok: false; error: string; code?: string; machine?: number; refused?: true };
+  | { ref: RentedUnit; ok: false; error: string; code?: string; machine?: number; refused?: true; /** The spec was sent back (ADR-0107): what that holds, and what frees it. */ hold?: SpecHold };
 
 export interface RentedRenderResult {
   plan: RenderPlan;
@@ -505,9 +508,18 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   const log = request.onLog ?? (() => undefined);
   const machine = rentedRemotionMachine(machines, request.machine);
   const role = machine.roles.remotion ?? {};
-  const { ready, refused } = preflightEpisodes(request.episodes, request.profile ? { profile: request.profile } : {});
-  const refusedOutcomes: EpisodeOutcome[] = refused.map((r) => ({ ref: r.ref, ok: false, error: r.error, ...(r.code ? { code: r.code } : {}), refused: true }));
-  for (const r of refused) log(`${nameOf(r.ref)} is not rendered: ${r.error}`);
+  // An episode whose spec was sent back is refused before its timeline is even decided (ADR-0107). Asked here, before a
+  // machine is paid for, and not again on it: a render under way ends.
+  const buildable: EpisodeJob[] = [];
+  const refusedOutcomes: Extract<EpisodeOutcome, { ok: false }>[] = [];
+  for (const job of request.episodes) {
+    const hold = await heldBySpec(request.libraryRoot, job.ref);
+    if (hold) refusedOutcomes.push({ ref: job.ref, ok: false, error: hold.message, code: hold.code, refused: true, hold });
+    else buildable.push(job);
+  }
+  const { ready, refused } = preflightEpisodes(buildable, request.profile ? { profile: request.profile } : {});
+  refusedOutcomes.push(...refused.map((r) => ({ ref: r.ref, ok: false as const, error: r.error, ...(r.code ? { code: r.code } : {}), refused: true as const })));
+  for (const r of refusedOutcomes) log(`${nameOf(r.ref)} is not rendered: ${r.error}`);
   const plan = planRentedRender(request.libraryRoot, machines, request.machine, ready, request.maxMachines !== undefined ? { maxMachines: request.maxMachines } : {});
   if (ready.length === 0) return { plan, episodes: refusedOutcomes, machines: [], failed: [] };
   for (const line of planLines(plan)) log(line);

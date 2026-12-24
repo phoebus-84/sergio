@@ -6,7 +6,7 @@
 // spec the status said was complete, and no decision on it could be made.
 // ---------------------------------------------------------------------------
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,10 +27,11 @@ const BASE = `/api/channels/${REF.channel}/series/${REF.series}/episodes/${REF.e
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const clean of cleanups.splice(0).reverse()) await clean();
+  vi.unstubAllEnvs();
 });
 
 interface Review { state: string; reviewOf?: string; decision?: string; note?: string; origin?: string; reason?: string; files?: { path: string; revision: string }[] }
-interface Stage { stageId: string; state: string; stateReason?: string; stateReasonCode?: string; dependenciesMet: boolean; review?: Review }
+interface Stage { stageId: string; state: string; stateReason?: string; stateReasonCode?: string; dependenciesMet: boolean; review?: Review; hold?: Record<string, unknown> }
 
 async function studio() {
   const root = mkdtempSync(join(tmpdir(), "gw-spec-review-"));
@@ -217,14 +218,6 @@ describe("what a person's decision says", () => {
     expect(s.reviews()).toMatchObject([{ data: { note: "Shorter." } }]);
   });
 
-  it("does not hold what comes after, and the status says so in its words", async () => {
-    const s = await studio();
-    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: (await s.stages()).spec!.review!.reviewOf });
-    const { spec, pictures } = await s.stages();
-    expect([spec!.state, pictures!.state]).toEqual(["awaiting_review", "completed"]);
-    expect(spec!.stateReason).toContain("the later stages are not held for it");
-  });
-
   it("can be made while a picture its episode pins cannot be read: that pin is said, and the rest is read", async () => {
     const s = await studio();
     const source = join(s.root, "sample/sources/far");
@@ -242,6 +235,57 @@ describe("what a person's decision says", () => {
     expect(pictures).toMatchObject({ state: "failed", stateReason: expect.stringMatching(/pin "far".*big\.png cannot be read/) });
     expect(pictures!.stateReason).not.toContain(s.root);
     expect((await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: spec!.review!.reviewOf })).body.outcome.status).toBe("approved");
+  });
+});
+
+describe("a spec sent back holds the building of its episode (ADR-0107)", () => {
+  const refused = { code: "spec-sent-back", unit: "sample/poetry/morning", stage: "spec", note: "Shorter.", stages: ["timeline", "check", "sheet", "render"] };
+  /** A person's run of a tool, once it has ended: its answer comes before its end does. */
+  const runs = (s: Awaited<ReturnType<typeof studio>>) => async (tool: string) => {
+    const { status, body } = await s.ask("person", "POST", "/tool-runs", { tool });
+    expect(status, JSON.stringify(body)).toBe(202);
+    await vi.waitFor(() => expect(s.said.some(({ type, data }) => /^tool-run\.(completed|failed)$/.test(type) && data.run === body.id)).toBe(true), { timeout: 60_000, interval: 20 });
+    return (await s.ask("person", "GET", `/tool-runs/${body.id}`)).body as { state: string; error: string | null; result: { details: Record<string, unknown> } };
+  };
+
+  it("refuses a person's run of the tools that build, by the code and in the words of the status; approved again, they get past it", async () => {
+    vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+    const s = await studio();
+    const run = runs(s);
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() });
+    const { spec, pictures } = await s.stages();
+    expect(spec).toMatchObject({ state: "awaiting_review", hold: refused });
+    // What its files show of the later stages is not hidden.
+    expect(pictures).toMatchObject({ state: "completed", dependenciesMet: false });
+    for (const tool of ["pva_layout_sheet", "pva_compose_video"]) {
+      const ended = await run(tool);
+      expect(ended).toMatchObject({ state: "failed", error: expect.stringContaining("spec-sent-back") });
+      expect(ended.result.details).toEqual(spec!.hold);
+    }
+    // Rewritten and not decided on again: held still.
+    editSpec(s.episode, (doc) => { doc.revision = 7; });
+    expect((await run("pva_compose_video")).result.details).toMatchObject(refused);
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
+    expect((await s.stages()).spec).not.toHaveProperty("hold");
+    // The next gate it meets is the layout sheet's own.
+    expect((await run("pva_compose_video")).result.details).toMatchObject({ code: "sheet-review" });
+  });
+
+  it("refuses the stages' claims, runs and executions by the same code, to the agent and to a person", async () => {
+    const s = await studio();
+    await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() });
+    for (const who of ["person", "agent"] as const) {
+      for (const stage of refused.stages) {
+        for (const what of ["claim", "execute"]) {
+          const { body } = await s.ask(who, "POST", `/stages/${stage}/${what}`, {});
+          expect(body.outcome, `${who} ${stage} ${what}`).toMatchObject({ status: "blocked", reasonCode: "spec-sent-back" });
+          expect(validateProductionAnswer("OutcomeAnswer", body)).toEqual([]);
+        }
+      }
+    }
+    expect((await s.ask("agent", "POST", "/stages/pictures/claim", {})).body.outcome.reasonCode).not.toBe("spec-sent-back");
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
+    expect((await s.ask("person", "POST", "/stages/timeline/claim", {})).body.outcome.reasonCode).toBe("dependencies");
   });
 });
 
