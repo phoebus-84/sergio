@@ -15,7 +15,7 @@ import { extname, join, relative, sep } from "node:path";
 import { OutputRefused } from "@studio/contracts/src/unit-outputs.mjs";
 import { TAKES_PATH, saidOfLeft, takesFollowing, type FollowingTakes, type NewNarration } from "@studio/episode";
 import { putInUnit, type Output } from "./unit-writes.js";
-import { guardPath } from "./trust-guards.js";
+import { guardPath, readCheckedFile } from "./trust-guards.js";
 
 /** One line spoken: its files, where its sound goes, and what its record says. */
 export interface SpokenLine {
@@ -39,7 +39,7 @@ async function asSpoken(dir: string, lines: readonly SpokenLine[]): Promise<NewN
     if (!made || !(await guardPath(dir, audioPath)).allowed) continue;
     const there = existsSync(audioPath);
     const path = (there ? relative(realpathSync(dir), realpathSync(audioPath)) : relative(dir, audioPath)).split(sep).join("/");
-    spoken.push({ path, replaced: there ? readFileSync(audioPath) : null, audio: bytesOf(made), extension: extname(audioPath), record });
+    spoken.push({ path, replaced: there ? await readCheckedFile(dir, audioPath) : null, audio: bytesOf(made), extension: extname(audioPath), record });
   }
   return spoken;
 }

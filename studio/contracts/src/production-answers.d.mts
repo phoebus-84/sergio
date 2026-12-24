@@ -3,7 +3,7 @@
 
 export type ProductionDefinition =
   | "StatusAnswer" | "OutcomeAnswer" | "TakesAnswer" | "ProductionRefusal"
-  | "StageStatusReport" | "StageOutcome" | "StageTakesReport" | "ExecutionError";
+  | "StageStatusReport" | "StageOutcome" | "StageTakesReport" | "ExecutionError" | "SpecHold";
 
 /** Each route's answer, by the definition of production-answers.schema.json that describes it. */
 export declare const PRODUCTION_ROUTES: Readonly<{

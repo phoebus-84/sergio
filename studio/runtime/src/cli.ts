@@ -390,6 +390,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     episode: parsed,
     pipeline: status.value.pipeline,
     source: status.value.source ?? "journal",
+    ...(status.value.hold ? { hold: status.value.hold } : {}),
     stages: status.value.stages,
     budget,
   });

@@ -31,7 +31,7 @@ export const PRODUCTION_ROUTES = Object.freeze({
 export const PRODUCTION_ANSWERS = Object.freeze([...new Set(Object.values(PRODUCTION_ROUTES)), "ProductionRefusal"]);
 
 /** Every definition a document can be held to: the answers, and their parts a client keeps on their own. */
-export const PRODUCTION_DEFINITIONS = Object.freeze([...PRODUCTION_ANSWERS, "StageStatusReport", "StageOutcome", "StageTakesReport", "ExecutionError"]);
+export const PRODUCTION_DEFINITIONS = Object.freeze([...PRODUCTION_ANSWERS, "StageStatusReport", "StageOutcome", "StageTakesReport", "ExecutionError", "SpecHold"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

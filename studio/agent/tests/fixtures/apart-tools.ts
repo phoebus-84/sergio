@@ -4,7 +4,7 @@
 // call does; what a test waits for or looks at is written in `<library>/../said`.
 
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -35,6 +35,9 @@ export default function (api: never): void {
   const pi = sayingPassedOver(stepPerCall(api) as object, {
     roles: () => ({ pva_synthesize_sound: { asks: { "from the prompt": { role: "still-from-prompt" } }, picks: { how: "choice" } } }), passedOver: (params) => passedOver(library, params), estimate: "none",
   }) as { registerTool(tool: unknown): void };
+  // A slow machine: the process that finds `late` there starts so many ms late, before it has said anything.
+  const late = join(library, "..", "late");
+  if (existsSync(late)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(readFileSync(late, "utf8")));
   const said = join(library, "..", "said");
   mkdirSync(said, { recursive: true });
   const say = (file: string, line: string | number | undefined) => appendFileSync(join(said, file), `${line}\n`);

@@ -22,6 +22,10 @@
       "import": "./dist/src/pipeline/models.js",
       "types": "./dist/src/pipeline/models.d.ts"
     },
+    "./spec-hold": {
+      "import": "./dist/src/execution/spec-hold.js",
+      "types": "./dist/src/execution/spec-hold.d.ts"
+    },
     "./cli": "./dist/src/cli.js"
   },
   "bin": {

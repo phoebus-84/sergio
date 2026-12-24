@@ -147,6 +147,47 @@
         "source": "journal",
         "stages": []
       }
+    },
+    {
+      "ok": true,
+      "data": {
+        "pipeline": "series-episode",
+        "source": "files",
+        "stages": [
+          {
+            "stageId": "brief",
+            "name": "Brief",
+            "status": "completed",
+            "attempts": 0,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "stale",
+            "stateReason": "the brief changed after the script was written",
+            "dependsOn": [],
+            "produces": [
+              "brief"
+            ]
+          }
+        ],
+        "hold": {
+          "code": "spec-sent-back",
+          "unit": "sample/poetry/morning",
+          "stage": "spec",
+          "origin": "human",
+          "at": "2026-12-10T10:01:00.000Z",
+          "stages": [],
+          "tools": [
+            "pva_build_timeline",
+            "pva_layout_sheet",
+            "pva_compose_video",
+            "pva_compose_videos"
+          ],
+          "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
+        }
+      }
     }
   ],
   "OutcomeAnswer": [
@@ -511,6 +552,59 @@
       "produces": [
         "episode-spec.json"
       ]
+    },
+    {
+      "stageId": "spec",
+      "name": "Episode Spec",
+      "status": "completed",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "awaiting_review",
+      "stateReason": "\"spec\" was sent back: Shorter.",
+      "stateReasonCode": "review",
+      "review": {
+        "state": "rejected",
+        "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "files": [
+          {
+            "path": "episode-spec.json",
+            "revision": "cccccccccccccccc"
+          }
+        ],
+        "decision": "rejected",
+        "at": "2026-12-10T10:01:00.000Z",
+        "origin": "human",
+        "note": "Shorter."
+      },
+      "dependsOn": [],
+      "produces": [
+        "episode-spec.json"
+      ],
+      "hold": {
+        "code": "spec-sent-back",
+        "unit": "sample/poetry/morning",
+        "stage": "spec",
+        "origin": "human",
+        "at": "2026-12-10T10:01:00.000Z",
+        "note": "Shorter.",
+        "stages": [
+          "timeline",
+          "check",
+          "sheet",
+          "render"
+        ],
+        "tools": [
+          "pva_build_timeline",
+          "pva_layout_sheet",
+          "pva_compose_video",
+          "pva_compose_videos"
+        ],
+        "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
+      }
     }
   ],
   "StageOutcome": [
@@ -574,6 +668,14 @@
       "expiresAt": "2026-08-01T12:00:00.000Z",
       "reason": "dry run: the operator took \"art-direction\" for the agent until 2026-08-01T12:00:00.000Z; a claim would be answered with that claim",
       "durationMs": 1
+    },
+    {
+      "stageId": "render",
+      "status": "blocked",
+      "reason": "\"render\" cannot run: the spec was sent back",
+      "reasonCode": "spec-sent-back",
+      "outputs": [],
+      "durationMs": 3
     }
   ],
   "StageTakesReport": [
@@ -718,6 +820,45 @@
     {
       "code": "INPUT_INVALID",
       "message": "reviewOf \"garbage\" is not of the form <attempt>:<64 hex digits>"
+    }
+  ],
+  "SpecHold": [
+    {
+      "code": "spec-sent-back",
+      "unit": "sample/poetry/morning",
+      "stage": "spec",
+      "origin": "human",
+      "at": "2026-12-10T10:01:00.000Z",
+      "note": "Shorter.",
+      "stages": [
+        "timeline",
+        "check",
+        "sheet",
+        "render"
+      ],
+      "tools": [
+        "pva_build_timeline",
+        "pva_layout_sheet",
+        "pva_compose_video",
+        "pva_compose_videos"
+      ],
+      "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it",
+      "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "code": "spec-sent-back",
+      "unit": "sample/poetry/morning",
+      "stage": "spec",
+      "origin": "human",
+      "at": "2026-12-10T10:01:00.000Z",
+      "stages": [],
+      "tools": [
+        "pva_build_timeline",
+        "pva_layout_sheet",
+        "pva_compose_video",
+        "pva_compose_videos"
+      ],
+      "message": "the spec of sample/poetry/morning was sent back (\"Shorter.\"), so nothing is built from it"
     }
   ]
 }

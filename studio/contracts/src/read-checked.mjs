@@ -12,6 +12,8 @@ import { open, readlink, stat } from "node:fs/promises";
 import { PATH_LINK_ESCAPE, isWithin, realPlaceWithin } from "./path-guard.mjs";
 import { PathRefused } from "./write-place.mjs";
 
+export { readRegularFileSync } from "./regular-file.mjs";
+
 /**
  * Where the kernel says an open file is, by its descriptor: on Linux,
  * /proc/self/fd/<fd>. null where the platform has no such answer (macOS and
@@ -49,6 +51,7 @@ async function placeOfOpen(fd) {
  */
 export async function readCheckedFile(root, resolved, options = {}) {
   const refuse = (why) => new PathRefused(`Path "${resolved}" ${why}`, PATH_LINK_ESCAPE);
+  const notRegular = () => new Error(`Path "${resolved}" is not a regular file: a folder, a FIFO, a socket or a device is not read`);
   const before = await realPlaceWithin(root, resolved);
   if (!before.inside) throw refuse("escapes its unit through a symbolic link");
   await options.beforeOpen?.();
@@ -58,11 +61,12 @@ export async function readCheckedFile(root, resolved, options = {}) {
     handle = await open(before.real, flags);
   } catch (error) {
     if (error.code === "ELOOP") throw refuse("became a symbolic link after it was checked");
+    if (error.code === "ENXIO") throw notRegular(); // a socket, or a device with nothing behind it
     throw error;
   }
   try {
     const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile()) throw new Error(`Path "${resolved}" is not a regular file: a folder, a FIFO or a device is not read`);
+    if (!opened.isFile()) throw notRegular();
     const kernel = options.kernelPlace === false ? null : await placeOfOpen(handle.fd);
     if (kernel !== null) {
       if (!isWithin(before.realRoot, kernel)) throw refuse("was, when opened, a file outside its unit: a symbolic link on its way changed");
