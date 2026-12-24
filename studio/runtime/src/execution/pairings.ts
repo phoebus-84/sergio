@@ -209,7 +209,8 @@ async function prove({ libraryRoot, ref, episodeDir, stage, outputs, approvedAt 
     const { role, model, revision } = binding;
     if (!asks!.includes(role)) { lacks(`${model ?? "a model"} did ${role}, which this stage does not ask`); continue; }
     const named = `${model ?? "the voice worker"} for ${role}`;
-    if (!model || !binding.declared) { lacks(`${named} is not proven: no profile declares the model that did it`); continue; }
+    // Of the voice worker the record says why it is not known, and what mends it.
+    if (!model || !binding.declared) { lacks(`${named} is not proven: no profile declares the model that did it${binding.provider === "local" && binding.note ? `: ${binding.note}` : ""}`); continue; }
     if (!revision) { lacks(`${named} is not proven: its record does not say at which revision it ran`); continue; }
     if (made.has(`${role} ${model} ${revision}`)) continue;
     if (!record.at || Number.isNaN(Date.parse(record.at))) { lacks(`${named} is not proven: its record does not say when it ran`); continue; }

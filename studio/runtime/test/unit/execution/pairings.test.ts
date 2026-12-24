@@ -162,7 +162,7 @@ describe("no pairing, and why", () => {
     ["a metered model said to have run on the person's machine", { name: "one", binding: { ...FAL, where: ["own-server"] } }, /does not name the spend/],
     ["an own model whose record does not say it ran on the person's machine", { name: "one", binding: { ...OWN, where: ["cloud"] } }, /does not say that it ran on the person's own machine/],
     ["a price nobody knows", paid("one", { priced: false }), /nobody knows what it cost/],
-    ["the voice worker's own model", { name: "one", binding: { ...FAL, model: undefined, provider: "local", declared: false, note: "not known" } as unknown as ModelBinding }, /no profile declares the model/],
+    ["the voice worker's own model", { name: "one", binding: { ...FAL, model: undefined, provider: "local", declared: false, note: "the worker does not say which it loaded: update it" } as unknown as ModelBinding }, /the voice worker for .* is not proven: no profile declares the model that did it: the worker does not say which it loaded: update it/],
     ["a rented machine", { name: "one", binding: { ...OWN, where: ["rented"] } }, /rented machine/],
     ["work the stage does not ask", { name: "one", binding: { ...OWN, role: "picture-edited" } }, /did picture-edited, which this stage does not ask/],
     ["a record with no model", { name: "one" }, /does not say which model made it/],
