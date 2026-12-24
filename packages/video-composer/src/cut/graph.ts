@@ -40,6 +40,16 @@ const chain = (head: string, steps: readonly string[]): string =>
 
 const isWipe = (transition: CutTransition | undefined): boolean => !!transition && transition.type.startsWith("wipe-");
 
+/**
+ * The range of every picture of a cut: video's (16 to 235), whatever its
+ * source's. A JPEG, and a clip a camera or a screen recorder writes so, is full
+ * range, and `format=yuv420p` does not say which: FFmpeg 7 and later carry the
+ * source's to the end, and the render is then not what it says it is. Said
+ * where a clip is sized, so that clips are laid over each other in one, and
+ * again at the end, for an effect that brings its own.
+ */
+const RANGE = "out_range=tv";
+
 /** Seconds of margin read past what a clip needs: FFmpeg's seek lands on a frame, not on an instant. */
 const READ_MARGIN = 1;
 
@@ -127,9 +137,9 @@ export function pictureJob(cut: Cut, window: Window, media: ReadonlyMap<string, 
         head = `[${input}:v]`;
         input += 1;
         const fit = clip.fit ?? "cover";
-        if (fit === "cover") steps.push(`scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos`, `crop=${width}:${height}`);
-        else if (fit === "contain") steps.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`);
-        else steps.push(`scale=${width}:${height}:flags=lanczos`);
+        if (fit === "cover") steps.push(`scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos:${RANGE}`, `crop=${width}:${height}`);
+        else if (fit === "contain") steps.push(`scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:${RANGE}`);
+        else steps.push(`scale=${width}:${height}:flags=lanczos:${RANGE}`);
         steps.push("setsar=1");
       }
 
@@ -206,7 +216,7 @@ export function pictureJob(cut: Cut, window: Window, media: ReadonlyMap<string, 
   const master = effectFilters("video", cut.master?.video, {
     width, height, fps, clipFrames: Math.max(1, to), frameOffset: from, resolveFile: options.resolveFile,
   });
-  chains.push(`[${last}]${[...master, "format=yuv420p", "setsar=1"].join(",")}[vout]`);
+  chains.push(`[${last}]${[...master, `scale=${RANGE}`, "format=yuv420p", "setsar=1"].join(",")}[vout]`);
   files.push(...effectFiles("video", cut.master?.video, options.resolveFile));
 
   return {
@@ -324,7 +334,7 @@ export function mixJob(cut: Cut, stems: readonly { bus: Bus; file: string }[]): 
 
 /** How a picture chunk is encoded. Every chunk of a render is encoded alike, so they join without re-encoding. */
 export function pictureEncoding(quality: "preview" | "final", fps: number): string[] {
-  const common = ["-pix_fmt", "yuv420p", "-g", String(fps * 2), "-keyint_min", String(fps), "-sc_threshold", "0", "-bf", "0", "-video_track_timescale", "90000"];
+  const common = ["-pix_fmt", "yuv420p", "-color_range", "tv", "-g", String(fps * 2), "-keyint_min", String(fps), "-sc_threshold", "0", "-bf", "0", "-video_track_timescale", "90000"];
   return quality === "preview"
     ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "27", ...common]
     : ["-c:v", "libx264", "-preset", "medium", "-crf", "16", ...common];

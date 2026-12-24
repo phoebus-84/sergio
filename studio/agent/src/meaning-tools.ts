@@ -11,6 +11,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { fileInput } from "@av/media-input";
 import { MODEL_NAME, MediaIndexError, installedModel, siglipEmbedder, type Embedder, type SiglipEmbedder } from "@av/media-index";
 import { ArchiveError } from "@av/archive-media";
 import type { MediaFound, MediaPlace, MeaningRefusal } from "@studio/contracts/bindings/ts/media-meaning.js";
@@ -119,7 +120,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
   const embedder = options.embedder ?? (() => {
     if (!installed || installedModel()?.id !== installed.model) {
       void installed?.release();
-      installed = siglipEmbedder();
+      installed = siglipEmbedder({ input: fileInput });
     }
     return installed;
   });

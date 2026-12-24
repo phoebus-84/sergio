@@ -22,6 +22,9 @@ export declare const PATH_LINK_ESCAPE: "PATH_LINK_ESCAPE";
 /** A path with every symbolic link in it resolved, whether or not it is there yet. */
 export declare function realPathOf(target: string, depth?: number): Promise<string>;
 
+/** Whether one of a path's segments is `..`; a name with two dots in it is a name. */
+export declare function climbs(target: string): boolean;
+
 /** Whether `inner` is `outer` or below it; both absolute. */
 export declare function isWithin(outer: string, inner: string): boolean;
 

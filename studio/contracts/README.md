@@ -291,6 +291,11 @@ prompt's version and its own end, what of its parameters is in a file (`left`), 
 (`waitsFor`). A `ToolRun` may say `reserved`, `settled` and `waitsFor`, a tool its `units`, and a refusal
 be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malformed.
 
+**0.30.0** (ADR-0104) has where a tool writes: `src/write-place.mjs`, the place of a file of a unit
+with its links followed, or a refusal, for whoever waits and for whoever cannot. A clip brought in
+again may say `made`, what it lacked and has now (`footage-answers.schema.json`). **What breaks for a
+client**, the schemas being closed: a validator of an earlier version refuses an answer that says it.
+
 **Next** (ADR-0106; its number is given when it lands) has a result chosen and a step undone or finished as one:
 - `generations.schema.json`: `GenerationChoice`, `StepToUndo`, `StepToFinish` and `StepToDrop`, with their answers; a result says its
   number, seed, cost, `address` and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
@@ -578,6 +583,10 @@ given: `guardPath(root, path)` refuses it by its text and by where it really
 leads, links followed, and answers the place to read or write. The agent's
 tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
 `@studio/film` a film's.
+
+`src/write-place.mjs` (ADR-0104) is that guard as whoever writes asks it:
+`writePlace(library, unit, target)`, and `writePlaceSync` where nothing can
+wait, answer where to write, or throw `PathRefused`, before anything is made.
 
 ## The names that address a unit
 

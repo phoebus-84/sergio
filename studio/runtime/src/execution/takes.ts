@@ -18,6 +18,7 @@ import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 /** The absolute path of `relative`, or a throw if it is not inside the episode. */
 function inside(episodeDir: string, relative: string): string {
@@ -25,6 +26,14 @@ function inside(episodeDir: string, relative: string): string {
     throw new Error(`"${relative}" is not a path inside the episode`);
   }
   return path.join(episodeDir, relative);
+}
+
+/** The same, of a file about to be put there or taken away: refused when a link on its way leads out of the episode (ADR-0104). */
+function insideToWrite(episodeDir: string, relative: string): string {
+  const file = inside(episodeDir, relative);
+  // The folder: the file itself is replaced or removed, and a link there is not followed.
+  writePlaceSync(episodeDir, episodeDir, path.dirname(file));
+  return file;
 }
 
 /** sha256 of a file, streamed: a take can be a rendered video. */
@@ -76,7 +85,7 @@ export async function expandOutputs(episodeDir: string, outputs: string[]): Prom
 export async function preserveCandidate(
   episodeDir: string, stageId: string, attemptNumber: number, files: string[],
 ): Promise<ArtifactHash[]> {
-  const final = path.join(episodeDir, candidatePath(stageId, attemptNumber));
+  const final = insideToWrite(episodeDir, candidatePath(stageId, attemptNumber));
   const staging = path.join(path.dirname(final), `.${attemptNumber}.${randomUUID()}.tmp`);
   const digests: ArtifactHash[] = [];
   try {
@@ -135,7 +144,7 @@ export async function materialize(
   episodeDir: string, stageId: string, attemptNumber: number, outputs: ArtifactHash[], displaced: string[] = [],
 ): Promise<void> {
   for (const { path: relative } of outputs) {
-    const destination = inside(episodeDir, relative);
+    const destination = insideToWrite(episodeDir, relative);
     const source = inside(episodeDir, candidatePath(stageId, attemptNumber, relative));
     await mkdir(path.dirname(destination), { recursive: true });
     const temporary = `${destination}.${randomUUID()}.tmp`;
@@ -163,7 +172,7 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
   const keep = new Set(incoming.map((p) => path.normalize(p)));
   for (const relative of displaced) {
     if (keep.has(path.normalize(relative))) continue;
-    const file = inside(episodeDir, relative);
+    const file = insideToWrite(episodeDir, relative);
     reportWrite(file, () => rmSync(file, { force: true }));
   }
 }

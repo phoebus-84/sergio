@@ -28,6 +28,7 @@ import { timecode, type ShotManifest } from "@studio/contracts/src/film.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { readPointer } from "./cut-render.js";
 import { cutOrEmpty, readCut, revisionOf, writeCut } from "./cut-store.js";
+import { leadsOut } from "./footage.js";
 import { FilmError, childUnits, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
 
 const VIDEO = /\.(mp4|mov|mkv|webm|m4v|mxf|avi)$/i;
@@ -132,6 +133,10 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
     } else {
       source = { path: options.media };
       file = join(dir, options.media);
+    }
+    const inFilm = source.project !== undefined;
+    if (leadsOut(root, ref.channel, inFilm ? filmPath(root, ref.channel) : dir, inFilm ? source.project! : options.media)) {
+      throw new FilmError(`${options.media} is outside the ${inFilm ? "film" : "shot"}: a link, or its path, leads out of it`, "bad-input");
     }
     if (!existsSync(file)) throw new FilmError(`${options.media} is not there`, "missing-file");
     const kept = references.refusal(file, options.media);

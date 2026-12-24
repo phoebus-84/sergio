@@ -16,13 +16,14 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -120,8 +121,24 @@ export function readFootage(root: string, owner: FootageOwner): FootageClip[] {
   return catalog.clips;
 }
 
+/** Where a file of a unit's footage is written, by the studio's one guard (ADR-0104): wherever the unit itself is kept, a refusal when a link on the way leads out of the unit. Asked before anything is made there. */
+function footagePlace({ dir, name, kind }: ReturnType<typeof logOf>, relative: string): string {
+  try {
+    return writePlaceSync(dir, dir, join(dir, relative));
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    const whole = isLink(join(dir, FOOTAGE_DIR));
+    const link = whole ? FOOTAGE_DIR : relative.split("/").slice(0, 2).join("/");
+    // Only a film's cuts read the clips of a footage/ that is itself a link (leadsOut).
+    const stay = whole && kind === "film" ? "The clips already logged may stay where they are: the film's cuts read them on. " : "";
+    throw new FilmError(`${name}/${relative} is not in the ${kind}: ${link} is a symbolic link that leads out of it, and nothing is written through one. ${stay}` +
+      `To write there, replace the link ${link} with a folder of that name and copy into it all that the link leads to` +
+      `${whole ? " (catalog.json, media/, sheets/, proxies/)" : ""}. After that, "link" brings in an original too large to keep twice, and leaves it where it is`, "bad-input");
+  }
+}
+
 function writeFootage(root: string, owner: FootageOwner, clips: FootageClip[]): void {
-  writeAtomically(join(logOf(root, owner).dir, FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
+  writeAtomically(footagePlace(logOf(root, owner), FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
 }
 
 async function hashFile(file: string): Promise<string> {
@@ -157,16 +174,88 @@ export interface IngestResult {
   /** False when the same bytes were already in the catalog: nothing was copied. */
   added: boolean;
   warnings: string[];
+  /** What a clip already in the log lacked and has now ("its proxy"); absent when it lacked nothing, or nothing of it could be made. */
+  made?: string[];
   /** What was not made because `signal` said to stop ("its proxy"); absent when nothing was left out for that. */
   missing?: string[];
 }
 
+/** What a clip is measured into, as an answer says it. */
+interface Derived {
+  /** What of the log's entry was made: put on it, whatever else is said of the clip meanwhile. */
+  fields: Partial<Pick<FootageClip, "sheet" | "segments" | "proxy" | "loudness">>;
+  made: string[];
+  missing: string[];
+  warnings: string[];
+}
+
+/**
+ * Make what helps reading a clip and it does not have: its sheet, its cuts,
+ * its proxy, its loudness, each unless `options` says not to. A failure of one
+ * is said, and the clip is still in. One a stop ended, or kept from starting,
+ * did not fail: it is missing, and half a file of it is not kept.
+ */
+async function derive(place: (relative: string) => string, file: string, media: MediaInfo, clip: FootageClip, options: IngestOptions): Promise<Derived> {
+  const tools = options.signal ? { signal: options.signal } : {};
+  const got: Derived = { fields: {}, made: [], missing: [], warnings: [] };
+  const attempt = async (what: string, work: () => Promise<void>, output?: string): Promise<void> => {
+    if (options.signal?.aborted) {
+      got.missing.push(what);
+      return;
+    }
+    try {
+      await (output ? reportMaking(output, work) : work());
+      got.made.push(what);
+    } catch (error) {
+      if (options.signal?.aborted) {
+        got.missing.push(what);
+        if (output) rmSync(output, { force: true });
+        return;
+      }
+      got.warnings.push(`${what} could not be made: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const has = (relative: string | undefined): boolean => relative !== undefined && existsSync(place(relative));
+  if (media.kind === "video") {
+    if (options.sheet !== false && !has(clip.sheet)) {
+      const sheet = `${FOOTAGE_DIR}/sheets/${clip.id}.jpg`;
+      const output = place(sheet);
+      await attempt("its contact sheet", async () => {
+        await contactSheet(file, output, { ...tools, ...(media.duration ? { duration: media.duration } : {}) });
+        got.fields.sheet = sheet;
+      }, output);
+    }
+    if (options.segments !== false && !clip.segments) {
+      await attempt("its segments", async () => {
+        got.fields.segments = await detectSegments(file, tools);
+      });
+    }
+    if (options.proxy !== false && !has(clip.proxy)) {
+      const proxy = `${FOOTAGE_DIR}/proxies/${clip.id}.mp4`;
+      const output = place(proxy);
+      await attempt("its proxy", async () => {
+        await makeProxy(file, output, tools);
+        got.fields.proxy = proxy;
+      }, output);
+    }
+  }
+  if (media.hasAudio && !clip.loudness) {
+    await attempt("its loudness", async () => {
+      const level = await measureLoudness(file, tools);
+      got.fields.loudness = { integrated: level.integrated, truePeak: level.truePeak, range: level.range };
+    });
+  }
+  return got;
+}
+
 /**
  * Bring one file into a unit's footage. The file is identified by its bytes:
- * bringing the same one in twice finds the first.
+ * bringing the same one in twice finds the first, and makes what that one
+ * lacks (a stop, or a failure, left it without).
  */
 export async function ingestFootage(root: string, owner: FootageOwner, file: string, options: IngestOptions = {}): Promise<IngestResult> {
-  const { dir, kind } = logOf(root, owner);
+  const log = logOf(root, owner);
+  const { kind } = log;
   const source = resolve(file);
   if (!isAbsolute(file)) throw new FilmError(`name the file by its full path: "${file}" is relative`, "bad-input");
   let info;
@@ -179,6 +268,9 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
   // Never footage, whatever else is true of it: said before anything is read or copied.
   const kept = (options.references ?? referenceLook(root, projectOfLog(owner))).refusal(source);
   if (kept) throw new FilmError(kept, "reference-only");
+  // Every folder it may write in, before the file is read or anything is made; each file again as it is written.
+  const place = (relative: string): string => footagePlace(log, relative);
+  for (const relative of [FOOTAGE_CATALOG, ...["media", "sheets", "proxies"].map((folder) => `${FOOTAGE_DIR}/${folder}`)]) place(relative);
   const refuseIfStopped = (): void => {
     if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
   };
@@ -187,20 +279,28 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
     throw error;
   });
   const hash = await hashFile(source);
-  const clips = readFootage(root, owner);
-  const known = clips.find((clip) => clip.hash === `sha256:${hash}`);
-  if (known) return { clip: known, added: false, warnings: [`the same file is already in the ${kind}'s footage as ${known.id}`] };
+  const known = readFootage(root, owner).find((clip) => clip.hash === `sha256:${hash}`);
+  if (known) {
+    // Measured from the file brought in, which has the clip's bytes: the clip's own may be a link to where it was.
+    const { fields, made, missing, warnings } = await derive(place, source, media, known, options);
+    // On the log as it is now: it may have been written meanwhile, and only what was made is this call's to say.
+    const clips = made.length > 0 ? readFootage(root, owner).map((clip) => (clip.id === known.id ? { ...clip, ...fields } : clip)) : [];
+    if (made.length > 0) writeFootage(root, owner, clips);
+    return {
+      clip: clips.find((clip) => clip.id === known.id) ?? known, added: false,
+      warnings: [`the same file is already in the ${kind}'s footage as ${known.id}`, ...warnings],
+      ...(made.length > 0 ? { made } : {}), ...(missing.length > 0 ? { missing } : {}),
+    };
+  }
   refuseIfStopped();
 
   const extension = extname(source).toLowerCase();
   const id = `${slugOf(basename(source, extname(source)))}-${hash.slice(0, 8)}`;
   const relative = `${FOOTAGE_DIR}/media/${id}${extension}`;
-  const target = join(dir, relative);
-  mkdirSync(join(dir, FOOTAGE_DIR, "media"), { recursive: true });
+  const target = place(relative);
+  mkdirSync(dirname(target), { recursive: true });
   reportWrite(target, () => (options.link ? symlinkSync(source, target) : copyFileSync(source, target)));
 
-  const warnings: string[] = [];
-  const tools = options.signal ? { signal: options.signal } : {};
   const clip: FootageClip = {
     id,
     path: relative,
@@ -223,52 +323,8 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
     ...(options.shot ? { shot: options.shot } : {}),
     ingestedAt: new Date().toISOString(),
   };
-  // What follows helps reading the clip; a failure of it is said, and the clip is still in.
-  // One a stop ended, or kept from starting, did not fail: it is missing, and half a file of it is not kept.
-  const missing: string[] = [];
-  const attempt = async (what: string, work: () => Promise<void>, output?: string): Promise<void> => {
-    if (options.signal?.aborted) {
-      missing.push(what);
-      return;
-    }
-    try {
-      await (output ? reportMaking(join(dir, output), work) : work());
-    } catch (error) {
-      if (options.signal?.aborted) {
-        missing.push(what);
-        if (output) rmSync(join(dir, output), { force: true });
-        return;
-      }
-      warnings.push(`${what} could not be made: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-  if (media.kind === "video") {
-    if (options.sheet !== false) {
-      const sheet = `${FOOTAGE_DIR}/sheets/${id}.jpg`;
-      await attempt("its contact sheet", async () => {
-        await contactSheet(target, join(dir, sheet), { ...tools, ...(media.duration ? { duration: media.duration } : {}) });
-        clip.sheet = sheet;
-      }, sheet);
-    }
-    if (options.segments !== false) {
-      await attempt("its segments", async () => {
-        clip.segments = await detectSegments(target, tools);
-      });
-    }
-    if (options.proxy !== false) {
-      const proxy = `${FOOTAGE_DIR}/proxies/${id}.mp4`;
-      await attempt("its proxy", async () => {
-        await makeProxy(target, join(dir, proxy), tools);
-        clip.proxy = proxy;
-      }, proxy);
-    }
-  }
-  if (media.hasAudio) {
-    await attempt("its loudness", async () => {
-      const level = await measureLoudness(target, tools);
-      clip.loudness = { integrated: level.integrated, truePeak: level.truePeak, range: level.range };
-    });
-  }
+  const { fields, missing, warnings } = await derive(place, target, media, clip, options);
+  Object.assign(clip, fields);
   // Read again: the measurements take a while, and another ingest may have written meanwhile.
   writeFootage(root, owner, [...readFootage(root, owner).filter((other) => other.id !== id), clip]);
   return { clip, added: true, warnings, ...(missing.length > 0 ? { missing } : {}) };
@@ -356,6 +412,39 @@ async function loggedLink(root: string, film: string, relative: string): Promise
   const original = await realPathOf(join(filmDir(root, film), relative));
   if (!existsSync(original) || !statSync(original).isFile() || statSync(original).size !== clip.bytes) return null;
   return `sha256:${await hashFile(original)}` === clip.hash ? join(filmDir(root, film), relative) : null;
+}
+
+/** Whether `path` is a link in place: its last part, whatever is on the way to it. */
+const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+/** Whether `relative` leads out of `folder`, by its text or through a link. */
+function escapes(folder: string, relative: string): PathRefused | null {
+  try {
+    writePlaceSync(folder, folder, join(folder, relative));
+    return null;
+  } catch (error) {
+    if (error instanceof PathRefused) return error;
+    throw error;
+  }
+}
+
+/**
+ * Whether a file named in a unit or in its film (`base`), as a cut names one,
+ * is really elsewhere: by its text, or through a link (ADR-0104). Two are
+ * elsewhere because a person put them there, and are used: a clip the log says
+ * is a link, and a clip of the log when the film's whole `footage/` is a link
+ * to where it is kept. Each only as the log has it: at its path, and with the
+ * size it had. Its bytes are not read each time a cut is resolved, as they are
+ * when a tool is asked to look at it.
+ */
+export function leadsOut(root: string, film: string, base: string, relative: string): boolean {
+  const refused = escapes(base, relative);
+  if (!refused) return false;
+  if (refused.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(filmPath(root, film)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
+  const clip = readFootage(root, film).find((logged) => logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+  if (!clip || statSync(join(base, relative), { throwIfNoEntry: false })?.size !== clip.bytes) return true;
+  const kept = join(base, FOOTAGE_DIR);
+  return !(clip.linked || (isLink(kept) && escapes(kept, relative.slice(FOOTAGE_DIR.length + 1)) === null));
 }
 
 /**

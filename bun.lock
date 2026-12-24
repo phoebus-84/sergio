@@ -54,6 +54,9 @@
     "packages/audio-edit": {
       "name": "@av/audio-edit",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/media-input": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
@@ -212,9 +215,21 @@
         "vitest": "^1.2.0",
       },
     },
+    "packages/media-input": {
+      "name": "@av/media-input",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^20.11.0",
+        "typescript": "^5.3.3",
+        "vitest": "^1.2.0",
+      },
+    },
     "packages/media-measure": {
       "name": "@av/media-measure",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/media-input": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
@@ -254,6 +269,7 @@
         "layout-sheet": "./dist/sheet-cli.js",
       },
       "dependencies": {
+        "@av/media-input": "workspace:*",
         "@fontsource/anton": "5.3.0",
         "@fontsource/fraunces": "5.3.0",
         "@fontsource/inter": "5.3.0",
@@ -315,6 +331,9 @@
     "packages/video-composer": {
       "name": "@av/video-composer",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/media-input": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
@@ -338,6 +357,7 @@
       "name": "@studio/adapters",
       "version": "0.1.0",
       "dependencies": {
+        "@av/media-input": "workspace:*",
         "@av/video-composer": "workspace:*",
         "@studio/contracts": "workspace:*",
         "@studio/episode": "workspace:*",
@@ -368,6 +388,7 @@
         "@av/jobs": "workspace:*",
         "@av/machines": "workspace:*",
         "@av/media-index": "workspace:*",
+        "@av/media-input": "workspace:*",
         "@av/public-fetch": "workspace:*",
         "@av/reference-stills": "workspace:*",
         "@av/remotion-composer": "workspace:*",
@@ -440,6 +461,7 @@
         "@av/archive-media": "workspace:*",
         "@av/audio-edit": "workspace:*",
         "@av/elevenlabs": "workspace:*",
+        "@av/media-input": "workspace:*",
         "@av/media-measure": "workspace:*",
         "@av/remotion-composer": "workspace:*",
         "@av/strudel": "workspace:*",
@@ -683,6 +705,8 @@
     "@av/machines": ["@av/machines@workspace:packages/machines"],
 
     "@av/media-index": ["@av/media-index@workspace:packages/media-index"],
+
+    "@av/media-input": ["@av/media-input@workspace:packages/media-input"],
 
     "@av/media-measure": ["@av/media-measure@workspace:packages/media-measure"],
 

@@ -23,7 +23,7 @@ import { channelPath } from "@studio/contracts/src/layout.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { findStyle, folderFiles, folderHash, readStyleFolder, type StyleFolder, type StyleSummary } from "./catalog.js";
 import {
-  StyleError, assertSlug, hasStyle, inheritedTarget, nearestStyledTarget, normalTarget, parentTarget, styleDirOf, targetContext, targetDir,
+  StyleError, assertSlug, hasStyle, inheritedTarget, nearestStyledTarget, normalTarget, parentTarget, styleDirOf, styleWritePlace, targetContext, targetDir,
   targetLabel, targetLevel, unitContext, unitLevel, type StyleTarget, type UnitRef,
 } from "./levels.js";
 import { STYLE_READERS, dependentsOf, syncStylePin, syncStylePins, type PinOutcome } from "./pins.js";
@@ -112,6 +112,7 @@ export interface ApplyResult {
 function setAside(root: string, target: StyleTarget, now: Date): string {
   const from = styleDirOf(root, target);
   const to = join(targetDir(root, target), ".style-history", now.toISOString().replace(/[:.]/g, "-"));
+  styleWritePlace(root, targetDir(root, target), to);
   mkdirSync(dirname(to), { recursive: true });
   reportWrite(folderFiles(from).flatMap((path) => [join(from, path), join(to, path)]), () => renameSync(from, to));
   return to;
@@ -151,6 +152,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
     throw new StyleError(`"${source.template.title}" is made for ${levels.join(", ")}, not a ${level}`, "wrong-level");
   }
 
+  styleWritePlace(root, targetDir(root, t), dir);
   let replaced: string | null = null;
   if (existsSync(dir)) {
     if (!input.replace) {
@@ -224,7 +226,7 @@ export function writeStyleParams(root: string, target: StyleTarget, param: strin
   if (problems.length > 0) refuse(`${paramFile(param)} cannot be written that way`, problems, "bad-params");
   const was = style.folder.params[param];
   if (was && was.kind !== doc.kind) throw new StyleError(`${paramFile(param)} is a ${was.kind} file, not ${doc.kind}`, "bad-params");
-  const path = join(style.dir, paramFile(param));
+  const path = styleWritePlace(root, targetDir(root, style.target), join(style.dir, paramFile(param)));
   writeAtomically(path, jsonDocument(doc));
   return { target: style.target, path, dependents: dependentsOf(root, style.target) };
 }
@@ -234,7 +236,7 @@ export function writeStyleBrief(root: string, target: StyleTarget, text: string)
   const style = styleOrRefuse(root, target);
   const { problems } = renderBrief(text, style.folder.params, { level: style.level });
   if (problems.length > 0) refuse(`${STYLE_BRIEF} cannot say that`, problems, "bad-brief");
-  const path = join(style.dir, STYLE_BRIEF);
+  const path = styleWritePlace(root, targetDir(root, style.target), join(style.dir, STYLE_BRIEF));
   writeAtomically(path, text.endsWith("\n") ? text : `${text}\n`);
   return { target: style.target, path, dependents: dependentsOf(root, style.target) };
 }
@@ -260,6 +262,7 @@ export function saveStyleAsTemplate(root: string, from: StyleTarget, input: Save
   const scope = input.scope ?? "library";
   const base = scope === "project" ? join(channelPath(root, style.target.project), "styles") : join(root, LIBRARY_STYLES_DIR);
   const dir = join(base, input.id);
+  styleWritePlace(root, scope === "project" ? channelPath(root, style.target.project) : root, dir);
   if (existsSync(dir)) throw new StyleError(`there is already a template "${input.id}" at ${dir}: choose another id`, "template-exists");
   const template: StyleTemplate = {
     ...style.folder.template!,

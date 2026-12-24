@@ -390,7 +390,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "Bring files shot, recorded or bought for a film into its footage/: camera originals, location sound, stock clips, a composer's stems. " +
       "Each is copied (or linked, for originals too large to keep twice), named by its content, measured and logged in footage/catalog.json, " +
       "with a contact sheet (footage/sheets/, open it to see the clip), the instants its picture cuts, a proxy a browser plays and its loudness. " +
-      "The same file brought in twice is found, not copied. A cut uses a clip as { \"project\": \"footage/media/<file>\" }. $0, local.",
+      "The same file brought in twice is found, not copied, and what its clip lacks (a stop, a failure) is made. A cut uses a clip as { \"project\": \"footage/media/<file>\" }. $0, local.",
     parameters: Type.Object({
       film: Type.String(),
       files: Type.Array(Type.String({ description: "Full path of a file on this machine" }), { minItems: 1, maxItems: 50 }),
@@ -415,7 +415,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
             text: [
               `❌ cancelled: stopped with ${clips.length} of ${params.files.length} file${params.files.length === 1 ? "" : "s"} in ${params.film}'s footage`,
               ...lines,
-              ...(missing.length > 0 ? ["What was not made is not made by bringing the same file in again: the clip is found as it is."] : []),
+              ...(missing.length > 0 ? ["Bring the same file in again to make what was not made."] : []),
               ...notBrought.map((file) => `Not brought in: ${file}`),
             ].join("\n"),
           }],
@@ -443,6 +443,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
             : `${clip.width}×${clip.height}${clip.fps ? ` at ${clip.fps} fps` : ""}${clip.durationSeconds ? `, ${formatRuntime(clip.durationSeconds)}` : ""}${clip.audio ? ", with sound" : ", silent"}`;
           lines.push(`${result.added ? "✅" : "●"} ${clip.id} — ${what}${clip.segments && clip.segments.length > 1 ? `, ${clip.segments.length} segments` : ""}` +
             `\n   project: ${clip.path}${clip.sheet ? `\n   sheet: ${film}/${clip.sheet}` : ""}`);
+          if (result.made) lines.push(`   made what it lacked: ${result.made.join(", ")}`);
           for (const warning of result.warnings) lines.push(`   ⚠️ ${warning}`);
           if (result.missing) {
             missing.push({ clip: clip.id, what: result.missing });

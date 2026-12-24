@@ -3,9 +3,11 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { REFERENCE_AS_GUIDANCE, referenceGuide } from "../src/reference-guidance.js";
@@ -305,4 +307,28 @@ describe("every tool the studio registers", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+describe.skipIf(process.platform === "win32")("what is no ordinary file", () => {
+  /** The door asked in a process of its own, which is ended if it waits. */
+  const asked = async (tool: string, params: Record<string, unknown>, most?: number) => {
+    const door = new URL("../src/reference-door.ts", import.meta.url).href;
+    const code = `import { refuseReferencesGiven } from ${JSON.stringify(door)};
+      try { refuseReferencesGiven(process.argv[1], process.argv[2], JSON.parse(process.argv[3])); console.log("let through"); } catch (error) { console.log(error.message); }`;
+    const from = performance.now();
+    const said = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code, root, tool, JSON.stringify(params)], { ...(most ? { timeout: most } : {}), killSignal: "SIGKILL" })
+      .then(({ stdout }) => stdout, (error: Error & { killed?: boolean }) => (error.killed ? "it waited" : error.message));
+    return { said, ms: performance.now() - from };
+  };
+
+  it.each(["pva_analyze_audio", "pva_probe_media", "pva_run_job"])("is refused before it is opened: a pipe, a device, one a list names (%s)", async (tool) => {
+    const unit = join(root, "lessons/series/physics/episodes/tides");
+    execFileSync("mkfifo", [join(unit, "assets/pipe.wav")]);
+    put("lessons/series/physics/episodes/tides/assets/list.txt", "file pipe.wav\n");
+    const quiet = await asked(tool, { ...EPISODE, path: "assets/own.png" });
+    expect(quiet.said).toBe("let through\n");
+    for (const [path, named] of [["assets/pipe.wav", "assets/pipe.wav"], ["/dev/zero", "/dev/zero"], ["assets/list.txt", "pipe.wav, which assets/list.txt names,"]] as const) {
+      expect((await asked(tool, { ...EPISODE, path }, Math.ceil(quiet.ms * 10))).said, path).toBe(`path: ${named} is not a file: a pipe, a device or a socket is not opened\n`);
+    }
+  }, 60_000);
 });

@@ -29,6 +29,7 @@
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@av/media-input": "workspace:*",
     "@av/elevenlabs": "workspace:*",
     "@av/archive-media": "workspace:*",
     "@av/audio-edit": "workspace:*",

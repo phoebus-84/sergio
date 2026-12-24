@@ -30,6 +30,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { execFile } from "node:child_process";
+import { fileInput, refusedAsList, regularFile } from "@av/media-input";
 import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -181,14 +182,15 @@ export function likenessConsent(recordBytes: Buffer, recordPath: string, imageSh
 interface Measured { durationSeconds?: number; width?: number; height?: number }
 
 /** A file's length and frame size by ffprobe. */
-export function measure(file: string): Promise<Measured> {
+export function measure(file: string, signal?: AbortSignal): Promise<Measured> {
   return new Promise((resolve, reject) => {
     execFile(
       process.env.FFPROBE_PATH || "ffprobe",
-      ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", file],
-      { windowsHide: true, timeout: 30_000 },
-      (error, stdout) => {
-        if (error) return reject(new Error(`ffprobe could not read ${basename(file)}: ${error.message.split("\n")[0]}`));
+      ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(regularFile(file))],
+      { windowsHide: true, timeout: 30_000, ...(signal ? { signal } : {}) },
+      (error, stdout, stderr) => {
+        if (error && signal?.aborted) return reject(signal.reason);
+        if (error) return reject(new Error(`ffprobe could not read ${basename(file)}: ${refusedAsList(stderr) ?? (stderr.trim().split("\n").pop() || (error.killed ? "it did not answer in 30 s" : `it ended with ${error.code}`))}`));
         try {
           const data = JSON.parse(stdout) as { streams?: { width?: number; height?: number }[]; format?: { duration?: string } };
           const picture = data.streams?.find((s) => s.width && s.height);
@@ -301,11 +303,11 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       const resolution: H3MaxLipSyncResolution = params.resolution ?? defaultResolution;
 
       // Measured here, before any request: the audio's length is the video's, and the price's.
-      const audioSeconds = (await measure(audioFull)).durationSeconds;
+      const audioSeconds = (await measure(audioFull, signal)).durationSeconds;
       if (audioSeconds === undefined) throw new Error(`${params.audioPath} has no duration ffprobe can read`);
       const audioProblem = avatarAudioProblem(audioSeconds);
       if (audioProblem) throw new Error(`${params.audioPath}: ${audioProblem}`);
-      const picture = await measure(imageFull);
+      const picture = await measure(imageFull, signal);
       if (!picture.width || !picture.height) throw new Error(`${imageLabel} is not a picture ffprobe can read`);
       const imageProblem = avatarImageProblem(picture.width, picture.height);
       if (imageProblem) throw new Error(`${imageLabel}: ${imageProblem}`);

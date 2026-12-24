@@ -101,7 +101,7 @@ Still out, each with its reason in `LEFT_OUT`:
   no line says it, and a run that is stopped leaves half of one. Making it elsewhere and
   moving it, as `pva_blender_render` does with pictures, may break a scene that names files
   by where they were; that is to be tried with Blender at hand. It should run apart then.
-- `pva_probe_media`, `pva_register_take` and `pva_release_model`, as ADR-0085 says.
+- `pva_register_take` and `pva_release_model`, as ADR-0085 says.
 
 ### How it is held that the gateway answers
 

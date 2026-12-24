@@ -108,6 +108,7 @@ record describes code that has since changed.
 | [0100](./0100-what-the-archives-are-asked-goes-only-where-the-provider-says) | What the archives are asked goes only where the provider says | Proposed; accepted when the change that implements it is merged. |
 | [0101](./0101-what-a-providers-answer-names-is-fetched-only-as-public) | What a provider's answer names is fetched only as public, and a key stays with its host | Proposed; accepted when the change that implements it is merged. |
 | [0102](./0102-a-model-is-proven-in-a-stage-by-a-persons-approval) | A model is proven in a stage by a person's approval of what it made | Proposed; accepted when the change that implements it is merged. |
+| [0104](./0104-a-tool-writes-and-probes-only-inside-its-unit) | A tool writes and probes only inside its unit | Proposed; accepted when the change that implements it is merged. |
 | [0105](./0105-an-assets-generations-are-read-from-its-history) | An asset's generations are read from its history, and its prompt is a file with versions | Proposed; accepted when the change that implements it is merged. |
 | [0106](./0106-a-result-is-chosen-and-a-run-is-undone-as-one-step) | A result is chosen, and a run is undone, as one step of the history | Proposed; accepted when the change that implements it is merged. |
 

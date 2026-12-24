@@ -17,14 +17,17 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
+import { climbs } from "@studio/contracts/src/path-guard.mjs";
+import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
+import { notWritable } from "./inside.js";
 
 /** The model that spoke this audio and why it, from its synthesis record (ADR-0096); nothing when none says it. */
 function spokenBy(episodeDir: string, hash: string): { binding?: ModelBinding } {
@@ -119,6 +122,11 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, so
   const bytes = readFileSync(source);
   const hash = sha256(bytes);
   const audioPath = takeAudioPathFor(options.take, hash, ext);
+  // Asked before anything is made: its own file, and the document (ADR-0104).
+  for (const file of [audioPath, TAKES_PATH]) {
+    const refused = notWritable(episodeDir, join(episodeDir, file));
+    if (refused) throw new RegisterTakeError("bad-audio", refused);
+  }
   const { durationSeconds } = await withStaging(episodeDir, async (staging) => {
     const copy = join(staging, `take${ext}`);
     writeFileSync(copy, bytes);
@@ -183,20 +191,34 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, so
     throw new RegisterTakeError("bad-take", `${TAKES_PATH} would not be valid: ${problems.map((p: { code: string; path: string; message: string }) => `${p.code} at ${p.path}: ${p.message}`).join("; ")}`);
   }
   // The new file, the document that names it, and the old file gone when nothing names it any more: together, or not at all, each kept.
-  const removed = unnamed(doc, [previous?.audio?.path]);
+  const removed = unnamed(episodeDir, doc, [previous?.audio?.path]);
+  const links = removed.filter((old) => isLink(episodeDir, old));
   await changeOutputs(episodeDir, [
     // The file it is registered from is still the one read; one of the take's own, or hidden, is no line.
     ...(registeredFrom === audioPath || removed.includes(registeredFrom) || registeredFrom.split("/").some((name) => name.startsWith(".")) ? [] : [{ path: registeredFrom, put: { as: revisionOf(bytes) } }]),
-    { path: audioPath, put: { content: bytes } },
-    { path: TAKES_PATH, put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
-    ...removed.map((old) => ({ path: old, put: null })),
+    { path: reallyAt(episodeDir, audioPath), put: { content: bytes } },
+    { path: reallyAt(episodeDir, TAKES_PATH), put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
+    ...removed.filter((old) => !isLink(episodeDir, old)).map((old) => ({ path: reallyAt(episodeDir, old), put: null })),
   ], options.by, "take");
+  // A link is removed as it is, never what it leads to: it holds nothing to keep.
+  for (const old of links) rmSync(join(episodeDir, old), { force: true });
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };
 }
 
-/** Those of a take's own files that no take names any more. */
-const unnamed = (doc: { takes: { audio?: { path?: string } }[] }, paths: readonly unknown[]): string[] =>
-  paths.filter((path): path is string => typeof path === "string" && path.startsWith("assets/takes/") && !doc.takes.some((take) => take.audio?.path === path));
+/** A file of the episode by where it really is in it: files changed together are named so (`changeTogether`), and a folder may be a link that stays in the episode. */
+const reallyAt = (episodeDir: string, path: string) => relative(realPathOfSync(resolve(episodeDir)), realPathOfSync(resolve(episodeDir, path))).split(sep).join("/");
+
+/** Whether a file, or a link, is at a path. */
+const isThere = (path: string) => {
+  const there = lstatSync(path, { throwIfNoEntry: false });
+  return !!there && (there.isFile() || there.isSymbolicLink());
+};
+
+/** Those of a take's own files that no take names any more, and that are there, in a folder that is really the episode's (ADR-0104). */
+const unnamed = (episodeDir: string, doc: { takes: { audio?: { path?: string } }[] }, paths: readonly unknown[]): string[] =>
+  paths.filter((path): path is string => typeof path === "string" && path.startsWith("assets/takes/") && !climbs(path) && !doc.takes.some((take) => take.audio?.path === path)
+    && !notWritable(episodeDir, dirname(join(episodeDir, path))) && isThere(join(episodeDir, path)));
+const isLink = (episodeDir: string, path: string) => lstatSync(join(episodeDir, path)).isSymbolicLink();
 
 /** What a synthesis record says of the voice, as a take keeps it; `provider` alone when it says no more. */
 function voiceOf(record: Record<string, any> | null, before: Record<string, unknown>): Record<string, unknown> {
@@ -270,7 +292,10 @@ function othersWith(episodeDir: string, line: string, bytes: Buffer): string[] {
 export async function takesFollowing(episodeDir: string, lines: readonly NewNarration[]): Promise<FollowingTakes | null> {
   const takesFile = join(episodeDir, TAKES_PATH);
   const spoken = lines.filter((line) => !line.replaced?.equals(line.audio)).map((line) => ({ ...line, was: line.replaced && sha256(line.replaced) }));
-  if (spoken.length === 0 || !existsSync(takesFile)) return null;
+  if (spoken.length === 0) return null;
+  const refused = notWritable(episodeDir, takesFile);
+  if (refused) throw new RegisterTakeError("bad-take", refused);
+  if (!existsSync(takesFile)) return null;
   const read = readFileSync(takesFile);
   if (!spoken.some(({ was, path }) => (was && read.includes(was)) || read.includes(`${stemOf(path)}.`))) return null;
   let doc: any;
@@ -323,7 +348,7 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
   return {
     takes,
     files: [...[...files].map(([path, content]) => ({ path, content })), { path: TAKES_PATH, content: Buffer.from(jsonText(doc)), expected: revisionOf(read) }],
-    remove: unnamed(doc, olds).filter((old, i, all) => all.indexOf(old) === i && existsSync(join(episodeDir, old))),
+    remove: unnamed(episodeDir, doc, olds).filter((old, i, all) => all.indexOf(old) === i && !isLink(episodeDir, old)),
     left,
   };
 }
@@ -357,7 +382,10 @@ export async function takesAlongside({ dir, asset, file, record }: { dir: string
   if (!asset.startsWith("artifacts/narration/")) return null;
   try {
     const at = join(dir, TAKES_PATH);
-    const guard = existsSync(at) ? { path: TAKES_PATH, put: { as: revisionOf(readFileSync(at)) } } : { path: TAKES_PATH, put: null, expected: null };
+    const refused = notWritable(dir, at);
+    if (refused) throw new RegisterTakeError("bad-take", refused);
+    const path = reallyAt(dir, TAKES_PATH);
+    const guard = existsSync(at) ? { path, put: { as: revisionOf(readFileSync(at)) } } : { path, put: null, expected: null };
     const takes = await takesFollowing(dir, [{
       path: file.path, replaced: file.now === null ? null : readFileSync(file.now), audio: readFileSync(file.to), extension: extname(file.path),
       record: record === null ? null : JSON.parse(readFileSync(record, "utf-8")) as Record<string, any>,
@@ -366,8 +394,8 @@ export async function takesAlongside({ dir, asset, file, record }: { dir: string
     return {
       changes: [
         ...(takes.files.length > 0 ? [] : [guard]),
-        ...takes.files.map(({ path, content, expected }) => ({ path, put: { content }, ...(expected ? { expected } : {}) })),
-        ...takes.remove.map((path) => ({ path, put: null })),
+        ...takes.files.map(({ path, content, expected }) => ({ path: reallyAt(dir, path), put: { content }, ...(expected ? { expected } : {}) })),
+        ...takes.remove.map((path) => ({ path: reallyAt(dir, path), put: null })),
       ],
       said: { takes: takes.takes, left: takes.left.length > 0 ? saidOfLeft(takes.left) : null },
     };

@@ -14,6 +14,7 @@ import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
 import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contracts/src/series-references.mjs";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
 import { checkEpisode, isSpecDriven } from "./series-compile.js";
+import { notWritable } from "./inside.js";
 
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -104,6 +105,8 @@ export function proposeReference(
   }
 
   // Freeze. The directory is created exclusively: a concurrent proposal of the same id fails.
+  const refused = notWritable(episodeDir, join(episodeDir, snapshotDir));
+  if (refused) return fail("outside", snapshotDir, refused);
   mkdirSync(join(episodeDir, REFERENCE_SNAPSHOT_DIR), { recursive: true });
   try {
     mkdirSync(join(episodeDir, snapshotDir));

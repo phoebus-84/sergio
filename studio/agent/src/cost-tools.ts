@@ -62,7 +62,7 @@ type Unnamed<T> = T extends unknown ? Omit<T, "tool"> : never;
 type Found = Unnamed<CostEstimate>;
 
 type Params = Record<string, unknown>;
-type Pricer = (params: any, libraryRoot: string) => Found | Promise<Found>;
+type Pricer = (params: any, libraryRoot: string, signal?: AbortSignal) => Found | Promise<Found>;
 
 const nothing = (reason: string): Found => ({ answer: "nothing", reason, calls: [] });
 const notKnown = (reason: string, calls: EstimatedCall[] = []): Found => ({ answer: "not-known", reason, calls });
@@ -101,6 +101,8 @@ const unlessRented = (...jobs: string[]): Pricer => (p, root) => {
   const asked = p.machine ?? p.host ?? p.executor;
   const named = jobs.map((job) => chooseExecutor(root, job, asked, unitOf(p)).executor).find((name) => name !== undefined);
   const machine = named !== undefined && named !== LOCAL ? findMachine(studioMachines(root), named) : undefined;
+  // A render may name another host than a machine of the file (render-hosts.json, a tailnet peer): only there is an unknown name not a refusal.
+  if (named !== undefined && named !== LOCAL && !machine && !jobs.includes("render")) throw new Error(`there is no machine "${named}" in the library's machines file`);
   if (machine && isRented(machine)) return notKnown(rentedReason(machine.name));
   return nothing(named === undefined || named === LOCAL ? HERE : `it runs on ${named}, the operator's own machine, and calls no paid service`);
 };
@@ -130,14 +132,14 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     h3Model(root, p);
     return costOf([call]);
   },
-  [AVATAR_SPEECH_TOOL]: async (p: WorkspaceParams & { shotId?: string; audioPath?: string; likenessConsentPath?: string; resolution?: H3MaxLipSyncResolution }, root) => {
+  [AVATAR_SPEECH_TOOL]: async (p: WorkspaceParams & { shotId?: string; audioPath?: string; likenessConsentPath?: string; resolution?: H3MaxLipSyncResolution }, root, signal) => {
     checkAvatar(p);
     avatarModel(root, p);
     if (p.series === undefined || p.episode === undefined || p.audioPath === undefined) return notKnown("it is priced by the second of the audio the person says: name the episode and audioPath");
     const audio = await guardEpisodePath(root, p.channel, p.series, p.episode, p.audioPath);
     if (!audio.allowed) throw new Error(audio.reason ?? `Audio path rejected: ${p.audioPath}`);
     if (!existsSync(audio.resolved!)) return notKnown(`it is priced by the second of the audio the person says, and there is no ${p.audioPath} yet`);
-    const { durationSeconds } = await measure(audio.resolved!);
+    const { durationSeconds } = await measure(audio.resolved!, signal);
     if (durationSeconds === undefined) return notKnown(`it is priced by the second, and ${p.audioPath} has no duration ffprobe can read`);
     const problem = avatarAudioProblem(durationSeconds);
     if (problem) throw new Error(`${p.audioPath}: ${problem}`);
@@ -261,6 +263,8 @@ export interface EstimateDeps {
   definitions: ReadonlyMap<string, ToolDefinition>;
   integrations: readonly Integration[];
   libraryRoot: string;
+  /** Ends what an estimate waits for (a sound measured); the estimate is then thrown as stopped, and not answered. */
+  signal?: AbortSignal;
 }
 
 /** What calling `name` with `params` would reserve. Throws only on a tool, or an input, that is not there. */
@@ -274,6 +278,7 @@ export async function estimateCost(name: string, params: Params, deps: EstimateD
   try {
     found = await priceOf(name, checkedParams(definition, params), deps);
   } catch (e) {
+    deps.signal?.throwIfAborted();
     found = { answer: "would-be-refused", reason: sentence(e), calls: [] };
   }
   return { tool: name, ...found } as CostEstimate;
@@ -281,7 +286,7 @@ export async function estimateCost(name: string, params: Params, deps: EstimateD
 
 /** The price of a call; throws the tool's own sentence when it would refuse it. */
 async function priceOf(name: string, asked: Params, deps: EstimateDeps): Promise<Found> {
-  if (Object.hasOwn(PRICED_TOOLS, name)) return PRICED_TOOLS[name]!(asked, deps.libraryRoot);
+  if (Object.hasOwn(PRICED_TOOLS, name)) return PRICED_TOOLS[name]!(asked, deps.libraryRoot, deps.signal);
   // What it costs is not known here, and which model it uses is: said, or why the tool would refuse it.
   if (Object.hasOwn(LOCATION_ROLES, name) && typeof asked.film === "string") placeModelOf(deps.libraryRoot, name, asked as { film: string; quality?: string });
   if (name === FLUX3_MAX_TOOL) flux3Model(deps.libraryRoot, asked);
@@ -322,9 +327,9 @@ export function registerCostTools(pi: ExtensionAPI, definitions: ReadonlyMap<str
         description: "The parameters it would be called with, under that tool's own names. One it does not need for its price, such as the prompt of a picture, may be left out",
       })),
     }),
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, params, signal) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
-      const found = await estimateCost(params.tool, (params.params ?? {}) as Params, { definitions, integrations, libraryRoot });
+      const found = await estimateCost(params.tool, (params.params ?? {}) as Params, { definitions, integrations, libraryRoot, ...(signal ? { signal } : {}) });
       return { content: [{ type: "text" as const, text: describeEstimate(found) }], details: found };
     },
   });

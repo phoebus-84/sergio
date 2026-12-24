@@ -32,6 +32,7 @@ import { checkEpisode, compileEpisode, isSpecDriven, libraryKitsOf, sharedRootsO
 import { requireSheetReview } from "./sheet-review.js";
 import { provenanceBeforeRender } from "./render-provenance.js";
 import { referencesInTimeline } from "./reference-pictures.js";
+import { notWritable } from "./inside.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -111,6 +112,8 @@ function writeAtomically(path: string, text: string): void {
  */
 function replaceTimeline(episodeDir: string, text: string): string | null {
   const path = join(episodeDir, EDIT_TIMELINE_PATH);
+  const refused = notWritable(episodeDir, path);
+  if (refused) throw new TimelineBuildError([{ code: "outside", path: EDIT_TIMELINE_PATH, message: refused }]);
   let backup: string | null = null;
   if (existsSync(path)) {
     const previous = readFileSync(path);

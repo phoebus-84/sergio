@@ -29,7 +29,7 @@ import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
 import { applyStand, standFigure, type Stand } from "./stand.js";
-import { guardEpisodePath, writePlace } from "./trust-guards.js";
+import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const RELEASE_TOOL = "pva_release_model";
 
@@ -340,7 +340,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         ? readdirSync(home).filter((file) => file.startsWith(clipPrefix) && /\.glb$/i.test(file)).map((file) => file.slice(clipPrefix.length).replace(/\.glb$/i, "")).sort()
         : [];
       const played = new Map((sheet?.clips ?? []).filter((clip) => clip.from !== "rig").map((clip) => [clip.name, clip]));
-      const wasPlayed = (name: string) => played.has(name) && Boolean(played.get(name)!.sheet) && existsSync(join(home, played.get(name)!.sheet!));
+      // What the rig's own record names is beside it, or not copied into a release: links followed (ADR-0104).
+      const besideRig = (file: string): string => writePlaceSync(home, home, join(home, file));
+      const wasPlayed = (name: string) => played.has(name) && Boolean(played.get(name)!.sheet) && existsSync(besideRig(played.get(name)!.sheet!));
       // A clip whose sheet says which bytes it played is released only as those bytes: one carried
       // to the rig again since, or another file of that name played, was never seen as it is now.
       const changed = (name: string) => {
@@ -394,7 +396,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
           if (!stoodClip) throw new Error(`${shown(clipFull)} could not be read as a binary glTF`);
           keep(clipFull, `clips/${name}.glb`, stoodClip);
           const record = played.get(name)!;
-          keep(join(home, record.sheet!), `sheets/clip.${name}.png`);
+          keep(besideRig(record.sheet!), `sheets/clip.${name}.png`);
           const clipRecordPath = join(home, `${clipPrefix}${name}.provenance.json`);
           const clipRecord = readJson<{ tool?: string; source?: string; generation?: { provider?: string; model?: string; prompt?: string } }>(clipRecordPath);
           if (clipRecord) keep(clipRecordPath, `provenance/${basename(clipRecordPath)}`);
@@ -414,7 +416,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
 
         let pulledPoses: string[] = [];
         if (sheet) {
-          const posesFull = join(home, sheet.poses?.sheet ?? `${base}.poses.png`);
+          const posesFull = besideRig(sheet.poses?.sheet ?? `${base}.poses.png`);
           if (!existsSync(posesFull)) throw new Error(`the rig's pose sheet ${shown(posesFull)} is not there: run pva_rig_sheet again`);
           keep(posesFull, "sheets/poses.png");
           keep(sheetPath, "sheets/sheet.json");

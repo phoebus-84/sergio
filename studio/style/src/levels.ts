@@ -9,13 +9,14 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   EPISODES_CONTAINER, FILM_MANIFEST, SCENE_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOT_MANIFEST, SHOTS_CONTAINER,
   WORKSPACE_DIR, channelPath, episodePath, projectKind, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
 import { STYLE_DIR, STYLE_MANIFEST, type StyleLevel } from "@studio/contracts/src/style.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 export class StyleError extends Error {
   constructor(message: string, readonly code: string, readonly problems: { code: string; path: string; message: string }[] = []) {
@@ -76,6 +77,16 @@ export function targetDir(root: string, target: StyleTarget): string {
     throw new StyleError(`there is no ${t.series ? "series or scene" : "channel or film"} ${targetLabel(t)} in the library`, "no-target");
   }
   return dir;
+}
+
+/** Where a style's file or folder is written, `within` a level, a unit or the library, wherever that is kept: refused, with nothing made, when a link leads out of it (ADR-0104). */
+export function styleWritePlace(root: string, within: string, target: string): string {
+  try {
+    return writePlaceSync(within, within, target);
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    throw new StyleError(`${relative(root, target)} is not written: a symbolic link leads out of ${relative(root, within) || "the library"}`, "bad-input");
+  }
 }
 
 /** Where the target's style is, whether or not it has one. */

@@ -4,9 +4,9 @@
 // anything else asked of the network fails the test.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import type { ToolRun } from "../src/contracts/types.js";
+import type { EventSubscriber } from "../src/events/bus.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -56,6 +57,8 @@ beforeAll(async () => {
     }
     if (address.startsWith("https://cdn.example/")) return new Response(PNG);
     if (address.startsWith("https://film-grab.com/")) return filmGrab(address);
+    // The gateway's own question of the runtime on this machine, when its health is asked: none runs here.
+    if (/^http:\/\/127\.0\.0\.1:\d+\/health$/.test(address)) throw new Error("no runtime here");
     elsewhere.push(address);
     throw new Error(`unexpected fetch ${address}`);
   });
@@ -94,6 +97,23 @@ async function done(unit: string, tool: string, params: Record<string, unknown>)
     expect(now.state).not.toBe("running");
     return now;
   }, { timeout: 5_000, interval: 5 });
+}
+/** The run once its end was said, however long it works: the test's own bound is the only one. */
+async function finished(unit: string, tool: string, params: Record<string, unknown>): Promise<ToolRun> {
+  const over = new Set<unknown>();
+  let say = () => {};
+  const heard: EventSubscriber = {
+    send: ({ type, data }) => { if (type === "tool-run.completed" || type === "tool-run.failed") { over.add(data.run); say(); } }, close: () => {}, isAlive: () => true,
+  };
+  gateway.events.bus.subscribe(heard);
+  try {
+    const { status, body } = await run(unit, tool, params);
+    expect(status, JSON.stringify(body)).toBeLessThan(300);
+    while (!over.has(body.id)) await new Promise<void>((resolve) => { say = resolve; });
+    return (await gateway.app.inject({ method: "GET", url: `${unit}/tool-runs/${body.id}`, headers: operator })).json() as ToolRun;
+  } finally {
+    gateway.events.bus.unsubscribe(heard);
+  }
 }
 const journal = (): JournalEvent[] => {
   try {
@@ -205,7 +225,7 @@ describe("a sound a person makes", () => {
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; kind: string }[] };
     const kinds = Object.fromEntries(tools.map(({ name, kind }) => [name, kind]));
     expect(kinds).toMatchObject({ pva_synthesize_sound: "sound", pva_stitch_video_clips: "video", pva_render_graphics: "image" });
-    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_probe_media", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
+    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
   });
 
   it.each([["an episode", EPISODE], ["a film", FILM]])("is made in a process of its own, and is in the unit and its history: %s", async (_what, unit) => {
@@ -223,6 +243,102 @@ describe("a sound a person makes", () => {
     expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["tool-run-started", "human"], ["file-changed", "human"], ["file-changed", "human"], ["tool-run", "human"]]);
     expect(lines[3]!.data).toMatchObject({ tool: "pva_synthesize_sound", outcome: "completed", files: 2 });
   }, 90_000);
+});
+
+describe.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("what a file is, asked by a person", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is offered, answers of a file of %s, and refuses one elsewhere and a playlist", async (_what, unit, folder) => {
+    const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; readOnly: boolean }[] };
+    expect(tools.find(({ name }) => name === "pva_probe_media")).toMatchObject({ readOnly: true });
+    const sound = join(dir, "theirs $(date).wav");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", sound]);
+    writeFileSync(join(folder(), "mine $(date).wav"), readFileSync(sound));
+    writeFileSync(join(folder(), "list.m3u8"), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${sound}\n#EXT-X-ENDLIST\n`);
+    const answered = await run(unit, "pva_probe_media", { assetPath: "mine $(date).wav" });
+    expect(answered).toMatchObject({ status: 200, body: { state: "completed", result: { details: { probe: { format: "wav", streams: [{ type: "audio" }] } } } } });
+    for (const [assetPath, why] of [[sound, /escapes/], ["../../../../../../theirs $(date).wav", /escapes|suspicious/], ["list.m3u8", /a playlist/]] as const) {
+      expect((await run(unit, "pva_probe_media", { assetPath })).body, assetPath).toMatchObject({ state: "failed", error: expect.stringMatching(why) });
+    }
+  });
+});
+
+/**
+ * Whether anybody opens a pipe to read it, whenever that is: a process of its
+ * own tries to open it to write without waiting, which the system refuses
+ * (ENXIO) while nobody reads. Who does read waits for a writer, so none is
+ * missed, and is let go by this one: a gateway that waited goes on, and the
+ * test says so. No time is measured.
+ */
+function readersOf(pipe: string): { met(): Promise<boolean>; stop(): void } {
+  const child = spawn(process.execPath, ["-e", `
+    const fs = require("node:fs");
+    const look = () => {
+      let fd;
+      try { fd = fs.openSync(process.argv[1], fs.constants.O_WRONLY | fs.constants.O_NONBLOCK); } catch (error) { if (error.code === "ENXIO") return; throw error; }
+      fs.writeSync(1, "read");
+      fs.closeSync(fd);
+    };
+    setInterval(look, 5);
+    process.stdin.on("end", () => { look(); process.exit(0); }).resume();
+  `, pipe], { stdio: ["pipe", "pipe", "inherit"] });
+  let said = "";
+  child.stdout.on("data", (data) => { said += String(data); });
+  const over = new Promise<number | null>((resolve) => { child.on("close", resolve); });
+  return {
+    async met() {
+      child.stdin.end();
+      expect(await over, "who looks for readers ended well").toBe(0);
+      return said !== "";
+    },
+    stop: () => { child.kill("SIGKILL"); },
+  };
+}
+
+describe.skipIf(process.platform === "win32")("a pipe named where a file is asked for", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is refused, and the gateway goes on answering: %s", async (_what, unit, folder) => {
+    const pipe = join(folder(), "pipe.wav");
+    execFileSync("mkfifo", [pipe]);
+    const readers = readersOf(pipe);
+    try {
+      const asked = finished(unit, "pva_analyze_audio", { path: "pipe.wav" });
+      expect((await gateway.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+      expect(await asked).toMatchObject({ state: "failed", error: expect.stringMatching(/pipe\.wav is not a file/) });
+      expect(await readers.met(), "the pipe was opened").toBe(false);
+    } finally {
+      readers.stop();
+      rmSync(pipe);
+    }
+  }, 60_000);
+
+  it("is said to be opened when it is", async () => {
+    const pipe = join(dir, "read.wav");
+    execFileSync("mkfifo", [pipe]);
+    const readers = readersOf(pipe);
+    try {
+      expect(await readFile(pipe, "utf-8")).toBe("");
+      expect(await readers.met()).toBe(true);
+    } finally { readers.stop(); }
+  }, 60_000);
+});
+
+/** Whether this FFmpeg reads a graph from a file, as @av/audio-edit asks it to (`-/filter_complex`, FFmpeg 7). */
+const readsGraphs = (() => {
+  const at = mkdtempSync(join(tmpdir(), "gw-graph-"));
+  try {
+    writeFileSync(join(at, "g"), "anullsrc=d=0.1[a]");
+    return spawnSync(process.env.FFMPEG_PATH || "ffmpeg", ["-v", "error", "-/filter_complex", join(at, "g"), "-map", "[a]", "-f", "null", "-"]).status === 0;
+  } finally { rmSync(at, { recursive: true, force: true }); }
+})();
+
+describe.skipIf(!readsGraphs)("a sound a person edits", () => {
+  it.each([["an episode", EPISODE, () => episode], ["a film", FILM, () => join(library, "tide")]])("is made with its record and its peaks, in the unit and its history: %s", async (_what, unit, folder) => {
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", join(folder(), "tone..1.wav")]);
+    const recipe = { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "tone..1.wav" }, at: 0 }] }] };
+    const ended = await finished(unit, "pva_edit_audio", { recipe });
+    expect([ended.state, ended.error]).toEqual(["completed", null]);
+    expect(readdirSync(join(folder(), "assets/sounds")).filter((name) => name.startsWith("mix.")).sort()).toEqual(["mix.wav", "mix.wav.edit.json", "mix.wav.peaks.json"]);
+    const lines = parseJournal(readFileSync(join(folder(), JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === ended.id && line.type === "file-changed");
+    expect(lines).toHaveLength(3);
+  }, 60_000);
 });
 
 describe("what a call would cost, asked first", () => {

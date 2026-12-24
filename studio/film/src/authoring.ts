@@ -26,6 +26,7 @@ import {
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** What making a unit did; `level` is the level made, so a film's result says `film`. */
@@ -48,6 +49,17 @@ function writeNew(root: string, target: string, content: string, result: CreateR
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     result.existingFiles.push(name);
+  }
+}
+
+/** The folder a scene or a shot about to be made goes in, inside the unit above: refused, with nothing made, when a link leads out (ADR-0104). The unit's own folder may be a link its owner made (ADR-0097). */
+function refuseElsewhere(root: string, within: string, dir: string): void {
+  const holder = dirname(dir);
+  try {
+    writePlaceSync(within, within, holder);
+  } catch (error) {
+    if (!(error instanceof PathRefused)) throw error;
+    throw new FilmError(`${relative(root, holder)} is not in ${relative(root, within)}: a symbolic link leads out of it`, "bad-input");
   }
 }
 
@@ -252,6 +264,7 @@ export function createScene(root: string, input: CreateSceneInput): CreateResult
   const dir = scenePath(root, input.film, input.slug);
   const ref = sceneUnit(input.film, input.slug);
   const result: CreateResult<"scene"> = { level: "scene", ref, path: dir, createdFiles: [], existingFiles: [] };
+  refuseElsewhere(root, filmPath(root, input.film), dir);
   mkdirSync(dir, { recursive: true });
   writeNew(root, join(dir, manifestName("scene")), stringify(manifest), result);
   for (const folder of [...SCENE_KNOWLEDGE, SHOTS_CONTAINER]) mkdirSync(join(dir, folder), { recursive: true });
@@ -326,6 +339,7 @@ export function createShot(root: string, input: CreateShotInput): CreateResult<"
   const dir = shotPath(root, input.film, input.scene, input.slug);
   const ref = shotUnit(input.film, input.scene, input.slug);
   const result: CreateResult<"shot"> = { level: "shot", ref, path: dir, createdFiles: [], existingFiles: [] };
+  refuseElsewhere(root, sceneDir, dir);
   mkdirSync(dir, { recursive: true });
   writeNew(root, join(dir, manifestName("shot")), stringify(manifest), result);
   for (const folder of ["assets/video", "assets/images", "assets/audio"]) mkdirSync(join(dir, folder), { recursive: true });
