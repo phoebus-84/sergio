@@ -6,3 +6,6 @@ export declare function listModels(libraryRoot: string, question?: ModelQuery): 
 
 /** The same, and, with a unit and a role, the model that would be chosen there now (`choice`). It reads files and whether a key is set. */
 export declare function readModels(libraryRoot: string, question?: ModelQuery): Promise<ModelList>;
+
+/** What of a stage was asked that is not there: `none`, no such pipeline or stage; `not-asked`, the stage does not ask that work. */
+export declare class NoSuchStage extends Error { readonly code: "none" | "not-asked" }
