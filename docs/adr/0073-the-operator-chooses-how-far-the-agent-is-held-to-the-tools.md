@@ -79,6 +79,22 @@ Rules that follow:
   person's: the gateway refuses the agent's credential a write, a move, a delete or a
   restore of a cut's record, and of a `settings.yaml` that would change `agent.mode`
   (403 `operator`), as it refuses it keeping a held cut. A shell is still not held.
+  *Amended, 24 December 2026:* which file a change is of is told by where it is, not by
+  how it is named (`refusedToAgent`, `studio/gateway/src/journal/operator-files.ts`).
+  - Links are followed both ways. A person may keep one of these files, its folder or
+    its unit through a link: a write by its place, or by the name it has where the link
+    leads, is a write of it. The engine's own records are held so too
+    (`recordTouched`, `studio/contracts/src/file-place.mjs`), for the unit the file is in.
+    A link taken away is the link alone.
+  - Names are compared as the widest of the disks that do not tell names apart takes
+    them (`guardedName`): the case of every letter, one that folds to another's or to two,
+    a mark in one character or two, a character that shows nothing, a dot or a space at
+    the end, what follows a colon. A disk cannot be asked what it would do with the name
+    of a file that is not there without making it, so the agent is refused a spelling too
+    many. The engine's records, refused to a person too, are compared so only on a disk
+    that says it folds case; a folder only the engine reads, on any.
+  - A hard link is no name of the file: a route's write puts a new file in its place, and
+    the other name keeps what it had.
 
 ## Consequences
 

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import multipart from "@fastify/multipart";
 import { mkdtemp, rm } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -244,5 +244,120 @@ describe("a unit that travels or goes whole takes its cut and its record with it
     await refused(await app.inject({ method: "DELETE", url: `${SHOT_LEVEL}/files?path=artifacts&recursive=true` }), "artifacts deleted alone");
     const res = await app.inject({ method: "DELETE", url: `${SCENE_LEVEL}/files?path=shots/010-sky&recursive=true` });
     expect(res.statusCode, res.body).toBe(200);
+  });
+});
+
+describe("a person's file is known by what it is, whatever name reaches it", () => {
+  const free = "agent:\n  mode: free\n";
+  type App = Awaited<ReturnType<typeof held>>["app"];
+  const put = (app: App, level: string, path: string, content: string, headers: Record<string, string> = {}) =>
+    app.inject({ method: "PUT", url: `${level}/files`, headers, payload: { path, content } });
+
+  /** The film's settings.yaml, kept by a person as a link to shared/common.yaml. */
+  const linked = async (text: string | null) => {
+    const made = await held();
+    const film = join(made.root, "tide");
+    rmSync(join(film, "settings.yaml"));
+    mkdirSync(join(film, "shared"));
+    if (text !== null) writeFileSync(join(film, "shared", "common.yaml"), text);
+    symlinkSync(join("shared", "common.yaml"), join(film, "settings.yaml"));
+    return { ...made, film };
+  };
+
+  it("settings kept through a link: refused the mode by either name, by every route; another setting is the agent's by either", async () => {
+    const { app, film, refused } = await linked("budget:\n  limit: 5\n");
+    for (const path of ["settings.yaml", "shared/common.yaml"]) {
+      await refused(await put(app, CHANNEL_LEVEL, path, free), `PUT files ${path}`);
+      await refused(await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/file/${path}`, payload: { content: free } }), `PUT file/* ${path}`);
+    }
+    await refused(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/upload`, ...upload("common.yaml", free, "shared") }), "uploaded where the link leads");
+    for (const path of ["settings.yaml", "shared/common.yaml"]) {
+      const other = await put(app, CHANNEL_LEVEL, path, `budget:\n  limit: 6\n# ${path}\n`);
+      expect(other.statusCode, other.body).toBe(200);
+    }
+    expect(lstatSync(join(film, "settings.yaml")).isSymbolicLink()).toBe(true);
+    expect((await put(app, CHANNEL_LEVEL, "shared/common.yaml", free, OPERATOR)).statusCode).toBe(200);
+  });
+
+  it("settings whose link leads to nothing yet: refused what would be made there", async () => {
+    const { app, film, refused } = await linked(null);
+    const make = (path: string) => app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/files`, payload: { path, content: free } });
+    await refused(await make("settings.yaml"), "made through the link");
+    await refused(await make("shared/common.yaml"), "made where it leads");
+    expect((await make("notes/common.yaml")).statusCode).toBe(201);
+    const move = (from: string, to: string) => app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from, to } });
+    await refused(await move("notes/common.yaml", "shared/common.yaml"), "a file moved there");
+    rmSync(join(film, "shared"), { recursive: true });
+    await refused(await move("notes", "shared"), "a folder moved there");
+  });
+
+  it("settings that say free where a link leads: refused what takes them away", async () => {
+    const { app, film, view } = await linked(free);
+    const still = async (res: { statusCode: number; json: () => unknown; body: string }, what: string) => {
+      expect(res.statusCode, `${what}: ${res.body}`).toBe(403);
+      expect(validateLevelFiles("FileRefusal", res.json()), what).toEqual([]);
+      expect((await view()).outside, what).toMatchObject({ mode: "free" });
+    };
+    const gone = (path: string) => app.inject({ method: "DELETE", url: `${CHANNEL_LEVEL}/files?path=${path}&recursive=true` });
+    await still(await gone("shared/common.yaml"), "the file deleted");
+    await still(await gone("shared"), "its folder deleted");
+    await still(await gone("settings.yaml"), "the link deleted");
+    await still(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from: "shared", to: "elsewhere" } }), "its folder moved");
+    expect(readFileSync(join(film, "settings.yaml"), "utf-8")).toBe(free);
+  });
+
+  it("a series' settings that lead to its channel's folder, by the channel's route", async () => {
+    const { app, root } = await held();
+    mkdirSync(join(root, "harbour", "series", "boats", "episodes"), { recursive: true });
+    mkdirSync(join(root, "harbour", "shared"));
+    writeFileSync(join(root, "harbour", "shared", "common.yaml"), "# none\n");
+    symlinkSync("../../shared/common.yaml", join(root, "harbour", "series", "boats", "settings.yaml"));
+    const res = await put(app, "/api/channels/harbour", "shared/common.yaml", free);
+    expect(res.statusCode, res.body).toBe(403);
+    expect(readFileSync(join(root, "harbour", "shared", "common.yaml"), "utf-8")).toBe("# none\n");
+  });
+
+  it("a cut's record whose shot, or whose folder, is kept through a link: refused by the name of where it is kept", async () => {
+    for (const [what, inside, name] of [
+      ["the shot", "scenes/010-shore/shots/010-sky", "store/artifacts/cut-record.json"],
+      ["its artifacts", "scenes/010-shore/shots/010-sky/artifacts", "store/cut-record.json"],
+    ] as const) {
+      const { app, root, refused, record } = await held();
+      const film = join(root, "tide");
+      renameSync(join(film, inside), join(film, "store"));
+      symlinkSync(join(film, "store"), join(film, inside));
+      await refused(await put(app, CHANNEL_LEVEL, name, "{}"), `${what}: written`);
+      await refused(await app.inject({ method: "DELETE", url: `${CHANNEL_LEVEL}/files?path=${name}` }), `${what}: deleted`);
+      await refused(await put(app, SHOT_LEVEL, "artifacts/cut-record.json", "{}"), `${what}: by its own name`);
+      expect(readFileSync(join(film, name), "utf-8")).toBe(record);
+      // A file beside it is nobody's.
+      expect((await put(app, CHANNEL_LEVEL, "store/notes.md", "notes")).statusCode).toBe(200);
+    }
+  });
+
+  it("a unit renamed with what its own links lead to is the agent's to rename; its folder, a link, alone is not to take away", async () => {
+    const { app, root, refused, record } = await held();
+    const shot = join(root, "tide", "scenes", "010-shore", "shots", "010-sky");
+    renameSync(join(shot, "artifacts"), join(shot, "kept"));
+    symlinkSync("kept", join(shot, "artifacts"));
+    const SCENE_LEVEL = "/api/channels/tide/series/010-shore";
+    await refused(await app.inject({ method: "POST", url: `${SHOT_LEVEL}/move`, payload: { from: "artifacts", to: "old" } }), "the link moved");
+    await refused(await app.inject({ method: "DELETE", url: `${SHOT_LEVEL}/files?path=artifacts` }), "the link deleted");
+    await refused(await app.inject({ method: "POST", url: `${SHOT_LEVEL}/move`, payload: { from: "kept", to: "old" } }), "where it leads moved");
+    const res = await app.inject({ method: "POST", url: `${SCENE_LEVEL}/move`, payload: { from: "shots/010-sky", to: "shots/020-sky" } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(readFileSync(join(shot, "..", "020-sky", "artifacts", "cut-record.json"), "utf-8")).toBe(record);
+  });
+
+  it("a name some disk takes for it: another letter that folds to its own, a dot or a space after it; `..` too", async () => {
+    const { app, refused } = await held();
+    for (const path of ["\u017fettings.yaml", "settings.yaml.", "settings.yaml ", "settings.yaml. .", "settings.yaml::$DATA", "x/../settings.yaml"]) {
+      await refused(await put(app, CHANNEL_LEVEL, path, free), JSON.stringify(path));
+    }
+    for (const path of ["artifacts/cut-record.json.", "artifacts /cut-record.json", "artifact\u017f/cut-record.json"]) {
+      await refused(await put(app, SHOT_LEVEL, path, "{}"), JSON.stringify(path));
+    }
+    expect((await put(app, CHANNEL_LEVEL, "settings.yaml.md", free)).statusCode).toBe(200);
+    expect((await put(app, CHANNEL_LEVEL, "\u017fettings.yaml.", free, OPERATOR)).statusCode).toBe(200);
   });
 });
