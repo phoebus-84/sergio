@@ -7,6 +7,7 @@ export * from "./media-sniff.js";
 export { asDrawn, PREVIEW_SIDE, type DrawnPicture } from "./drawn.js";
 export * from "./lottie.js";
 export { createHttp, MAX_ANSWER_BYTES, retryAfter, type ArchiveHttp, type Asking, type DownloadResult, type HttpOptions } from "./http.js";
+export { Line } from "./line.js";
 export * from "./archive.js";
 export { PROVIDERS } from "./providers/index.js";
 export * from "./mapillary-api.js";

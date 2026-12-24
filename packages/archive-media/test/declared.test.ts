@@ -57,7 +57,7 @@ const SAMPLES: Record<string, Partial<Record<MediaType, Record<string, unknown>>
 };
 /** Those with no picture to choose by, each with why: a new one is written here on purpose. */
 const NONE: Record<string, string> = {
-  aic: "its picture server answers only who names itself", freesound: "its previews are sounds", ccmixter: "its answer has none", mapillary: "its answer has only the whole picture", fontsource: "a font has none",
+  freesound: "its previews are sounds", ccmixter: "its answer has none", mapillary: "its answer has only the whole picture", fontsource: "a font has none",
 };
 
 async function found(provider: Provider) {
@@ -86,10 +86,11 @@ describe.each(PROVIDERS.map((p) => [p.id, p] as const))("%s", (id, provider) => 
       const kind = licenceKind(item.licence);
       if (kind === "unknown") expect(provider.licencePerItem, "only an item that says its own can say none").toBe(true);
       else expect(provider.licences).toContain(kind);
-      if (item.previewUrl && !NONE[id]) expect(under(new URL(item.previewUrl).hostname, provider.previewHosts), item.previewUrl).toBe(true);
+      const preview = item.previewUrl ?? item.clientPreviewUrl;
+      if (preview && !NONE[id]) expect(under(new URL(preview).hostname, provider.previewHosts), preview).toBe(true);
     }
     // One that shows pictures shows one in its sample, and one that shows none declares no host.
-    expect([provider.previewHosts.length > 0, items.some((item) => item.previewUrl) && id !== "freesound"]).toEqual([!NONE[id], !NONE[id]]);
+    expect([provider.previewHosts.length > 0, items.some((item) => item.previewUrl ?? item.clientPreviewUrl) && id !== "freesound"]).toEqual([!NONE[id], !NONE[id]]);
   });
 
   it("names its site, and one licence when it gives always the same", () => {

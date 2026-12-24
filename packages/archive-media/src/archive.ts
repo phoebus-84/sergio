@@ -161,16 +161,17 @@ export function createArchive(options: ArchiveOptions) {
 
   return {
     /**
-     * Save the small picture a search gave as an item's `previewUrl`: asked once,
+     * Save the small picture a search gave as an item's `previewUrl`, or `clientPreviewUrl`: asked once, after whatever else waits for its host,
      * only where the provider says its previews are, and a picture by its bytes.
      * Whether the provider's key is set does not matter: none is sent.
      */
     async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
       const s = known(providerId);
       if (!s.provider.previewHosts?.length) throw new ArchiveError("no-file", `${s.provider.label} gives no picture to choose by`);
-      await http.download(url, file, { maxBytes, withinMs, retries: 0, allowedHosts: s.provider.previewHosts, ...(signal ? { signal } : {}), ...(s.key ? { key: s.key } : {}) });
+      const headers = s.provider.previewHeaders?.(http.userAgent);
+      await http.download(url, file, { ...(headers ? { headers } : {}), maxBytes, withinMs, retries: 0, behind: true, allowedHosts: s.provider.previewHosts, ...(signal ? { signal } : {}), ...(s.key ? { key: s.key } : {}) });
       try {
-        return await asDrawn(file);
+        return await asDrawn(file, signal);
       } catch (error) {
         rmSync(file, { force: true });
         throw error instanceof ArchiveError ? new ArchiveError(error.code, `${s.provider.label}: ${error.message}`) : error;
@@ -275,7 +276,7 @@ export function createArchive(options: ArchiveOptions) {
       if (item.mediaType === "image" && (got.mime === "image/svg+xml" || /\.svg(?:$|[?#])/i.test(item.fileUrl))) {
         try {
           // Rasterize large enough that the resulting PNG still meets the quality floor; the vector is not persisted.
-          const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) });
+          const png = await drawSvg(readFileSync(staging), { width: Math.max(2048, quality.minImageLongSide) }, { withinMs: 60_000 });
           writeFileSync(staging, png);
           got = { ...hashFile(staging), mime: "image/png" };
         } catch {

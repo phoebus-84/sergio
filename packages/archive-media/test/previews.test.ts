@@ -142,3 +142,23 @@ describe("an SVG that is fetched", () => {
     expect(readdirSync(dir)).toEqual(["own.png"]);
   });
 });
+
+describe("the order requests leave in", () => {
+  it("puts a search before the previews that wait for the same host", async () => {
+    const asked: string[] = [];
+    const one = provider({ hosts: ["one.example"], previewHosts: ["one.example"], search: async (_q, _o, http) => { await http.json("https://one.example/search"); return []; } });
+    const archive = createArchive({ userAgent: "test", registry: [one], env: { MUSEUM_KEY: "k" }, now: () => 0, sleep: () => new Promise((resolve) => setImmediate(resolve)),
+      fetch: (async (url: string) => { asked.push(url.split("/").at(-1)!); return url.endsWith("search") ? Response.json([]) : picture(RED)(); }) as typeof fetch });
+    const previews = Array.from({ length: 30 }, (_, i) => archive.preview("museum", `https://one.example/${i}`, { file: join(dir, String(i)) }));
+    await archive.search("storm");
+    expect(asked.indexOf("search")).toBeLessThanOrEqual(2);
+    await Promise.all(previews);
+    expect(asked).toHaveLength(31);
+  });
+});
+
+it("is asked with the headers its server documents, where a provider says them", async () => {
+  const { ask, asked } = shown(picture(RED), { previewHeaders: (userAgent) => ({ "AIC-User-Agent": userAgent }) });
+  await ask();
+  expect(asked[0]!.headers).toEqual({ "User-Agent": "test", "AIC-User-Agent": "test" });
+});

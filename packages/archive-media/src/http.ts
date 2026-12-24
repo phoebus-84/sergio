@@ -11,6 +11,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { checkAddress, fetchFrom, fetchPublic, guardedFetch, keyPattern, keysInHeaders, PublicFetchError } from "@av/public-fetch";
 import { ArchiveError } from "./errors.js";
+import { Line } from "./line.js";
 import type { Hosts, Http } from "./types.js";
 
 /** The address without what is asked in it, which may hold a key. */
@@ -89,6 +90,8 @@ export interface Asking {
   /** How many times it is asked again after it failed. Default 3. */
   retries?: number;
   signal?: AbortSignal;
+  /** Leave after the others that wait for the same host. */
+  behind?: boolean;
 }
 
 export interface ArchiveHttp extends Http {
@@ -103,19 +106,15 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
   const minInterval = options.minIntervalMs ?? 250;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const ttl = options.cacheTtlMs ?? DAY;
-  const lastByHost = new Map<string, Promise<number>>();
+  const hosts = new Map<string, { line: Line; last: number }>();
 
-  /** Wait this host's turn: requests to one host leave at least `minInterval` apart. */
-  async function turn(url: string): Promise<void> {
-    const host = new URL(url).host;
-    const previous = lastByHost.get(host) ?? Promise.resolve(Number.NEGATIVE_INFINITY);
-    const mine = previous.then(async (last) => {
-      const wait = last + minInterval - now();
-      if (wait > 0) await sleep(wait);
-      return now();
-    });
-    lastByHost.set(host, mine.catch(() => now()));
-    await mine;
+  /** Wait this host's turn: requests to one host leave at least `minInterval` apart, those `behind` after the others. */
+  async function turn(url: string, behind = false): Promise<void> {
+    const { host: name } = new URL(url);
+    const host = hosts.get(name) ?? { line: new Line(), last: Number.NEGATIVE_INFINITY };
+    hosts.set(name, host);
+    const ready = async () => { const wait = host.last + minInterval - now(); if (wait > 0) await sleep(wait); };
+    await host.line.take(async () => { host.last = now(); }, { ready, behind });
   }
 
   /**
@@ -124,14 +123,14 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
    * read; `abort` stops it (a download aborts when bytes stop coming). None of
    * `keys` is sent to a host that is not `url`'s, in an address or a header.
    */
-  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes, withinMs, retries = MAX_RETRIES, signal }: {
+  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes, withinMs, retries = MAX_RETRIES, signal, behind }: {
     headers?: Record<string, string>; allowedHosts?: Hosts; method?: "GET" | "POST"; body?: string; keys?: string[]; maxBytes: number;
   } & Asking): Promise<{ response: Response; abort: () => void }> {
     const stops = [options.signal, signal].filter((one) => one !== undefined);
     const throwIfStopped = () => { for (const one of stops) one.throwIfAborted(); };
     for (let attempt = 0; ; attempt++) {
       throwIfStopped();
-      await turn(url);
+      await turn(url, behind);
       throwIfStopped();
       let response: Response;
       const controller = new AbortController();

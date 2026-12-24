@@ -79,7 +79,9 @@ a sample there fails.
 whoever shows it by another way than its address: only from the hosts the provider
 declares for its previews (`previewHosts`; none for one that gives no picture), 8
 MiB and 15 seconds at most, asked once, and only a PNG, a JPEG, a GIF or a WebP by its
-bytes. An SVG is drawn as a PNG of 512 px and is never what is given.
+bytes. An SVG is drawn as a PNG of 512 px, in a process of its own that is ended after
+5 seconds, and is never what is given. Previews leave after whatever else waits for the
+same host. One whose server wants a header is the item's `clientPreviewUrl`.
 
 `search` additionally accepts `orientation` (portrait/landscape/square),
 `minWidth`, `maxDurationSeconds`, and `diverse` (interleaved providers).

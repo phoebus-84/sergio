@@ -52,6 +52,8 @@ export interface ArchiveItem {
   /** The original file: never a thumbnail. Empty in a search result that must be completed by `item`. */
   fileUrl: string;
   previewUrl?: string;
+  /** A small picture only this package's client can ask (`preview`), when a viewer cannot: its server wants a header. */
+  clientPreviewUrl?: string;
   /** When the file is not the uploaded original, which rendition it is (Freesound's "preview-hq-ogg" without OAuth). */
   rendition?: string;
   /** Alternative provider renditions. The default fileUrl remains the quality-first choice. */
@@ -111,6 +113,8 @@ export interface Provider {
   downloadHosts: Hosts;
   /** The only hosts its small pictures (`previewUrl`) are shown from, at every redirect. None: it gives no picture to choose by. */
   previewHosts: readonly string[];
+  /** The headers that server documents for its small pictures. No key. */
+  previewHeaders?(userAgent: string): Record<string, string>;
   /** Where a person looks at it. */
   site: string;
   /** What its one text is: words, or a place on the map (its name, or "lat,lng"). */

@@ -169,7 +169,11 @@ describe("review fixes: what is not an original", () => {
 
   it("AIC offers no preview URL a viewer cannot open", async () => {
     const http = recorded([[/artworks\/search/, "aic-search.json"]]);
-    expect((await aic.search("storm", opts(), http))[0]!.previewUrl).toBeUndefined();
+    const [found] = await aic.search("storm", opts(), http);
+    expect(found!.previewUrl).toBeUndefined();
+    // One this client can ask, naming itself as the museum's API asks.
+    expect(found!.clientPreviewUrl).toMatch(/^https:\/\/www\.artic\.edu\/iiif\/2\/[0-9a-f-]+\/full\/843,\/0\/default\.jpg$/);
+    expect(aic.previewHeaders!("me")).toEqual({ "AIC-User-Agent": "me" });
   });
 });
 
