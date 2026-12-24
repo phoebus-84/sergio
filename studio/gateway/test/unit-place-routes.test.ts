@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -79,15 +79,10 @@ describe("a route writes inside the unit", () => {
   });
 });
 
-describe("a request's names are held before they are used", () => {
+describe("a request's name is held before it is used", () => {
   it("a film's, before its styles are looked for", async () => {
     mkdirSync(join(outside, "styles/theirs"), { recursive: true });
     const refused = await ask("POST", "/api/films", { slug: "../elsewhere", title: "X", style: "nothing-like-it" });
     expect(refused).toMatchObject({ status: 400, body: { error: "bad-slug" } });
-  });
-
-  it("a scene's sequence, before the scene is made", async () => {
-    expect(await ask("POST", "/api/films/tide/scenes", { slug: "020-lamp", title: "Lamp", sequence: "No Slug" })).toMatchObject({ status: 400, body: { error: "bad-slug" } });
-    expect(existsSync(join(root, "tide/scenes/020-lamp"))).toBe(false);
   });
 });

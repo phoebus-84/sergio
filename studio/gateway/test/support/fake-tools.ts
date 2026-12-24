@@ -121,7 +121,7 @@ export default function (pi: Api): void {
   });
 
   // Registered, and left out of the list: see LEFT_OUT.
-  for (const name of ["pva_probe_media", "pva_render_terminal"]) {
+  for (const name of ["pva_register_take", "pva_render_terminal"]) {
     pi.registerTool({ name, label: name, description: "Left out.", parameters: unitTool({}), async execute() { throw new Error("a person's run reached a tool that is left out"); } });
   }
 
