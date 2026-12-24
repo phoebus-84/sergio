@@ -38,6 +38,8 @@ export interface FetchIntoWorkspace {
   rendition?: string;
   /** Replace a file of that name already fetched. */
   replace?: boolean;
+  /** Ends the fetch; nothing is put in the workspace. */
+  signal?: AbortSignal;
 }
 
 /** Files in the medium's folder whose name, without extension, is `name`. */
@@ -51,7 +53,7 @@ function namesakes(dir: string, name: string): string[] {
  * and write ATTRIBUTIONS.md again. Refuses a name already taken (unless
  * `replace`), a licence the policy does not allow, a file below the quality.
  */
-export async function fetchIntoWorkspace(workspaceDir: string, options: FetchIntoWorkspace): Promise<{ record: MediaProvenance; path: string; recordPath: string }> {
+export async function fetchIntoWorkspace(workspaceDir: string, options: FetchIntoWorkspace): Promise<{ record: MediaProvenance; path: string; recordPath: string; leftOut?: string[] }> {
   if (!NAME.test(options.name)) throw new ArchiveError("bad-response", `"${options.name}" is not an asset id (letters, digits, _ and -; at most 64)`);
   const item = await options.archive.item(options.provider, options.id);
   const selectedRendition = options.rendition ? item.renditions?.find((rendition) => rendition.id === options.rendition) : undefined;
@@ -83,6 +85,7 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
       dir: staging, name: options.name,
       ...(options.policy ? { policy: options.policy } : {}), ...(options.quality ? { quality: options.quality } : {}), ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
       ...(options.rendition ? { rendition: options.rendition } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       probe: async (file) => probeMedia(file),
     }));
     const fileName = got.file.slice(staging.length + 1);
@@ -124,7 +127,7 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
     reportWrite(join(workspaceDir, recordPath), () => renameSync(join(workspaceDir, `${recordPath}.tmp`), join(workspaceDir, recordPath)));
     for (const old of taken) if (old !== fileName) reportWrite(join(dir, old), () => rmSync(join(dir, old), { force: true }));
     writeAttributions(workspaceDir);
-    return { record, path: record.file.path, recordPath };
+    return { record, path: record.file.path, recordPath, ...(got.leftOut ? { leftOut: got.leftOut } : {}) };
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

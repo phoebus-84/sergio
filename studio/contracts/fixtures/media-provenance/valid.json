@@ -72,5 +72,79 @@
       "path": "artifacts/provenance/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json",
       "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
+  },
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "MediaProvenance",
+    "file": {
+      "path": "assets/images/storm.jpg",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 2513447,
+      "mime": "image/jpeg",
+      "width": 3000,
+      "height": 2056
+    },
+    "provider": {
+      "id": "aic",
+      "label": "Art Institute of Chicago"
+    },
+    "item": {
+      "id": "24645",
+      "title": "Under the Wave off Kanagawa",
+      "creator": "Katsushika Hokusai",
+      "date": "1830/33",
+      "institution": "Art Institute of Chicago",
+      "landingUrl": "https://www.artic.edu/artworks/24645",
+      "fileUrl": "https://www.artic.edu/iiif/2/b3974542-b9b4-7568-fc4b-966738f61d78/full/3000,/0/default.jpg"
+    },
+    "licence": {
+      "id": "provider:apache-2.0",
+      "url": "https://openfontlicense.org",
+      "attributionRequired": true,
+      "statement": "retain the notice"
+    },
+    "attribution": "«Under the Wave off Kanagawa» by Katsushika Hokusai (1830/33), Art Institute of Chicago. Public domain",
+    "retrievedAt": "2026-10-09T14:00:00.000Z",
+    "evidence": {
+      "path": "artifacts/provenance/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json",
+      "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "MediaProvenance",
+    "file": {
+      "path": "assets/images/storm.jpg",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 2513447,
+      "mime": "image/jpeg",
+      "width": 3000,
+      "height": 2056
+    },
+    "provider": {
+      "id": "aic",
+      "label": "Art Institute of Chicago"
+    },
+    "item": {
+      "id": "24645",
+      "title": "Under the Wave off Kanagawa",
+      "creator": "Katsushika Hokusai",
+      "date": "1830/33",
+      "institution": "Art Institute of Chicago",
+      "landingUrl": "https://www.artic.edu/artworks/24645",
+      "fileUrl": "https://www.artic.edu/iiif/2/b3974542-b9b4-7568-fc4b-966738f61d78/full/3000,/0/default.jpg"
+    },
+    "licence": {
+      "id": "provider:ofl-1.1",
+      "url": "https://openfontlicense.org",
+      "attributionRequired": true,
+      "statement": "retain the notice"
+    },
+    "attribution": "«Under the Wave off Kanagawa» by Katsushika Hokusai (1830/33), Art Institute of Chicago. Public domain",
+    "retrievedAt": "2026-10-09T14:00:00.000Z",
+    "evidence": {
+      "path": "artifacts/provenance/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json",
+      "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
   }
 ]

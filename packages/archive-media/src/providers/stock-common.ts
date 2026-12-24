@@ -24,6 +24,8 @@ const SOFTWARE: Record<string, { id: string; url: string }> = {
   "ofl-1.1": { id: "provider:ofl-1.1", url: "https://openfontlicense.org" },
   "ufl-1.0": { id: "provider:ufl-1.0", url: "https://ubuntu.com/legal/font-licence" },
 };
+/** The kinds `softwareLicence` can give. */
+export const SOFTWARE_KINDS: readonly string[] = Object.values(SOFTWARE).map(({ id }) => id);
 /** A software licence from its SPDX id, or null when it is not one we know. */
 export function softwareLicence(spdx: string | undefined): Licence | null {
   const known = spdx ? SOFTWARE[spdx.trim().toLowerCase()] : undefined;

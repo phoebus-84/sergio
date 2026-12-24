@@ -118,12 +118,12 @@ export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
  * Read environment overrides (never logs values): the environment first,
  * then the .env of the folder the studio runs in, or the file
  * SERGIO_ENV_FILE names (the gateway names its checkout's for the sessions
- * it starts in the library).
+ * it starts in the library), or `envFile`.
  */
-export async function readEnv(): Promise<EnvOverrides> {
+export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<EnvOverrides> {
   const fromFile: EnvOverrides = {};
   try {
-    const file = process.env.SERGIO_ENV_FILE ? path.resolve(process.env.SERGIO_ENV_FILE) : path.resolve(process.cwd(), ".env");
+    const file = envFile ? path.resolve(envFile) : path.resolve(process.cwd(), ".env");
     const raw = await fs.readFile(file, "utf-8");
     // The keys read from the file are the contracts' ENV_FILE_KEY_NAMES, which
     // the gateway's GET /api/keys reads the same file for (#238).

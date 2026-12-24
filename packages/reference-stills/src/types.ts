@@ -60,9 +60,11 @@ export interface StillsProvider {
   site: string;
   /** What it can be searched by. */
   searches: readonly QueryField[];
+  /** The genres it has, of one searched by genre that has a list of its own and takes no other. */
+  genres?: readonly string[];
   /** The only hosts it is asked at, over https, at every redirect. */
   hosts: readonly string[];
-  /** The only hosts a picture is downloaded from, at every redirect. */
+  /** The only hosts a picture is downloaded from, a preview too, at every redirect. */
   downloadHosts: readonly string[];
   /**
    * The least time from the answer of one request to it to the next, of any kind: what its robots

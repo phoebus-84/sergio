@@ -1,0 +1,243 @@
+{
+  "ArchiveList": [
+    {
+      "archives": [
+        {
+          "id": "commons",
+          "name": "Wikimedia Commons",
+          "site": "https://commons.wikimedia.org",
+          "use": "material",
+          "media": [
+            "image",
+            "audio",
+            "video"
+          ],
+          "key": null,
+          "ready": true,
+          "licences": [
+            "public-domain",
+            "CC0",
+            "CC-BY"
+          ],
+          "licencePerItem": true,
+          "previews": true,
+          "search": {
+            "tool": "pva_search_media",
+            "by": [
+              {
+                "by": "words",
+                "param": "query"
+              }
+            ]
+          }
+        },
+        {
+          "id": "pexels",
+          "name": "Pexels",
+          "site": "https://www.pexels.com",
+          "use": "material",
+          "media": [
+            "image",
+            "video"
+          ],
+          "key": {
+            "name": "PEXELS_API_KEY",
+            "set": false
+          },
+          "ready": false,
+          "licences": [
+            "provider:pexels"
+          ],
+          "licencePerItem": false,
+          "previews": true,
+          "search": {
+            "tool": "pva_search_media",
+            "by": [
+              {
+                "by": "words",
+                "param": "query"
+              }
+            ]
+          },
+          "why": "needs PEXELS_API_KEY"
+        },
+        {
+          "id": "film-grab",
+          "name": "FILMGRAB",
+          "site": "https://film-grab.com",
+          "use": "reference-only",
+          "media": [
+            "image"
+          ],
+          "key": null,
+          "ready": true,
+          "licences": [],
+          "licencePerItem": false,
+          "previews": true,
+          "search": {
+            "tool": "pva_search_reference_pictures",
+            "by": [
+              {
+                "by": "title",
+                "param": "title"
+              },
+              {
+                "by": "genre",
+                "param": "genre",
+                "values": [
+                  "Noir",
+                  "Western"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "archives": []
+    }
+  ],
+  "MediaSearch": [
+    {
+      "candidates": [
+        {
+          "provider": "commons",
+          "id": "File:Storm.jpg",
+          "mediaType": "image",
+          "title": "Storm",
+          "landingUrl": "https://commons.wikimedia.org/wiki/File:Storm.jpg",
+          "fileUrl": "https://upload.wikimedia.org/Storm.jpg",
+          "previewUrl": "https://upload.wikimedia.org/thumb/Storm.jpg",
+          "preview": "/library/.archive-previews/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "width": 3000,
+          "height": 2000,
+          "licence": {
+            "id": "CC-BY-4.0",
+            "url": "https://creativecommons.org/licenses/by/4.0/",
+            "attributionRequired": true,
+            "statement": "CC BY 4.0"
+          },
+          "attribution": "«Storm». CC-BY-4.0",
+          "allowed": true
+        },
+        {
+          "provider": "fontsource",
+          "id": "lora",
+          "mediaType": "font",
+          "title": "Lora (serif)",
+          "landingUrl": "https://fontsource.org/fonts/lora",
+          "fileUrl": "",
+          "preview": null,
+          "licence": {
+            "id": "unknown",
+            "attributionRequired": true,
+            "statement": "none"
+          },
+          "attribution": "Lora",
+          "allowed": false,
+          "refusal": "its licence could not be verified (none)"
+        }
+      ],
+      "leftOut": {
+        "licence": 2,
+        "size": 1
+      },
+      "errors": [
+        {
+          "provider": "met",
+          "message": "collectionapi.metmuseum.org: request failed"
+        }
+      ],
+      "policy": {
+        "allow": [
+          "public-domain",
+          "CC0"
+        ]
+      }
+    },
+    {
+      "candidates": [],
+      "leftOut": {
+        "licence": 0,
+        "size": 0
+      },
+      "errors": [],
+      "policy": {
+        "allow": [
+          "CC0"
+        ]
+      }
+    }
+  ],
+  "ReferenceSearch": [
+    {
+      "stills": [
+        {
+          "provider": "film-grab",
+          "id": "12-34",
+          "film": {
+            "title": "A made-up film",
+            "director": "Ada Rowe",
+            "year": 1975
+          },
+          "pageUrl": "https://film-grab.com/a-made-up-film/",
+          "previewUrl": "https://film-grab.com/thumb/1.jpg",
+          "preview": "/library/.archive-previews/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "caption": "still 4 of its page"
+        }
+      ],
+      "asked": [
+        {
+          "provider": "film-grab",
+          "ignored": [
+            "words"
+          ]
+        }
+      ],
+      "notAsked": [
+        {
+          "provider": "other",
+          "why": "it cannot be asked yet"
+        }
+      ],
+      "said": [
+        {
+          "provider": "film-grab",
+          "message": "one film could not be read"
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "PreviewRefusal": [
+    {
+      "error": "PREVIEW_NOT_KNOWN",
+      "message": "No search made since the gateway started named this preview: search again.",
+      "correlationId": "req-1"
+    },
+    {
+      "error": "PREVIEW_UNAVAILABLE",
+      "message": "The provider did not give this preview.",
+      "correlationId": "req-2",
+      "retryable": true
+    },
+    {
+      "error": "PREVIEW_UNAVAILABLE",
+      "message": "iconify's preview is an SVG that was not drawn: too-slow.",
+      "correlationId": "req-3",
+      "details": {
+        "reason": "too-slow"
+      },
+      "retryable": true
+    },
+    {
+      "error": "PREVIEW_DRAWING_UNAVAILABLE",
+      "message": "iconify's preview is an SVG that was not drawn: not-started.",
+      "correlationId": "req-4",
+      "details": {
+        "reason": "not-started"
+      }
+    }
+  ]
+}

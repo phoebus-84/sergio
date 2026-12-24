@@ -4,6 +4,7 @@
 // rasterizes it at the quality floor, so its nominal size never refuses it.
 
 import { ArchiveError } from "../errors.js";
+import { OPEN_KINDS } from "../licence.js";
 import type { ArchiveItem, Provider } from "../types.js";
 import { commons, commonsItem, commonsQuery } from "./commons.js";
 import { openverse, openverseItem } from "./openverse.js";
@@ -21,6 +22,8 @@ function asIllustration(item: ArchiveItem, from: "openverse" | "commons"): Archi
 export const illustrations: Provider = {
   id: "illustrations", label: "Illustrations (Openverse, Wikimedia Commons)", mediaTypes: ["image"],
   hosts: ["api.openverse.org", "commons.wikimedia.org"], downloadHosts: "any-public", // as Openverse, whose items it lists
+  previewHosts: ["api.openverse.org", "thumb.wikimedia.org", "upload.wikimedia.org"],
+  site: "https://openverse.org", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   async search(q, { limit }, http) {
     const [ov, wc]: any[] = await Promise.all([
       http.json(`${OPENVERSE}?${new URLSearchParams({ q, category: "illustration", page_size: String(limit) })}`),

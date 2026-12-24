@@ -18,7 +18,7 @@ const ws = (name: string) => { const d = join(channel, "series", name); mkdirSyn
 const PNG = (() => { const b = Buffer.alloc(64); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(0x0d0a1a0a, 4); b.writeUInt32BE(13, 8); b.write("IHDR", 12, "ascii"); b.writeUInt32BE(3000, 16); b.writeUInt32BE(2000, 20); return b; })();
 const ITEM: ArchiveItem = { provider: "museum", id: "1", mediaType: "image", title: "The Great Wave", creator: "Hokusai", institution: "A Museum", landingUrl: "https://museum.example/1", fileUrl: "https://files.example/wave.png", licence: licenceFromName("pdm")!, attribution: "The Great Wave, Hokusai. Public domain", raw: { id: 1, rights: "public domain" } };
 async function fetched(workspace: string, item = ITEM) {
-  const provider: Provider = { id: item.provider, label: "A Museum", mediaTypes: [item.mediaType], hosts: ["museum.example"], downloadHosts: ["files.example"], search: async () => [item], item: async () => item };
+  const provider: Provider = { id: item.provider, label: "A Museum", mediaTypes: [item.mediaType], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => [item], item: async () => item };
   const fetcher = (async () => new Response(PNG, { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
   return fetchIntoWorkspace(workspace, { archive: createArchive({ userAgent: "test", registry: [provider], fetch: fetcher, minIntervalMs: 0 }), provider: item.provider, id: item.id, name: "wave", policy: { allow: ["public-domain", "CC-BY-NC"] } });
 }

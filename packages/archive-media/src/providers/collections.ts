@@ -1,5 +1,5 @@
 import { ArchiveError } from "../errors.js";
-import { licenceFromName, licenceFromUrl, unknownLicence } from "../licence.js";
+import { licenceFromName, licenceFromUrl, OPEN_KINDS, unknownLicence } from "../licence.js";
 import type { ArchiveItem, Provider } from "../types.js";
 import { licensed, positive, requiredItem, requiredKey, safeUrl, simpleId, stockItem } from "./stock-common.js";
 
@@ -21,6 +21,8 @@ function smithsonianItem(row: any): ArchiveItem | null {
 }
 export const smithsonian: Provider = {
   id: "smithsonian", label: "Smithsonian Open Access", keyEnv: "SMITHSONIAN_KEY", mediaTypes: ["image"], hosts: ["api.si.edu"], downloadHosts: SI_HOSTS,
+  previewHosts: SI_HOSTS,
+  site: "https://www.si.edu/openaccess", searchedBy: "words", licences: ["CC0"], licencePerItem: false,
   async search(q, { limit }, http, key) {
     const d: any = await http.json(`${SI}search?${new URLSearchParams({ q: `(${q}) AND online_media_type:Images AND media_usage:CC0`, rows: String(limit), api_key: requiredKey(key, "smithsonian") })}`);
     return (d.response?.rows ?? []).map(smithsonianItem).filter(Boolean);
@@ -50,6 +52,8 @@ function wellcomeItem(x: any): ArchiveItem | null {
 }
 export const wellcome: Provider = {
   id: "wellcome", label: "Wellcome Collection", mediaTypes: ["image"], hosts: ["api.wellcomecollection.org"], downloadHosts: WC_HOSTS,
+  previewHosts: WC_HOSTS,
+  site: "https://wellcomecollection.org", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   async search(q, { limit }, http) {
     const d: any = await http.json(`${WC}?${new URLSearchParams({ query: q, pageSize: String(limit), include: "source.contributors" })}`);
     return (d.results ?? []).map(wellcomeItem).filter(Boolean);
@@ -62,6 +66,8 @@ export const wellcome: Provider = {
 const RIJKS_HOSTS = ["iiif.micr.io"];
 export const rijksmuseum: Provider = {
   id: "rijksmuseum", label: "Rijksmuseum", mediaTypes: ["image"], hosts: ["data.rijksmuseum.nl", "id.rijksmuseum.nl"], downloadHosts: RIJKS_HOSTS,
+  previewHosts: RIJKS_HOSTS,
+  site: "https://www.rijksmuseum.nl", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   async search(q, { limit }, http) {
     const d: any = await http.json(`https://data.rijksmuseum.nl/search/collection?${new URLSearchParams({ title: q, imageAvailable: "true" })}`);
     const out: ArchiveItem[] = [];

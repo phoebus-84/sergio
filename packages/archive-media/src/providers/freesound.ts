@@ -6,7 +6,7 @@
 // `rendition`, and the provenance keeps it.
 
 import { ArchiveError } from "../errors.js";
-import { licenceFromUrl, unknownLicence } from "../licence.js";
+import { licenceFromUrl, OPEN_KINDS, unknownLicence } from "../licence.js";
 import { creditLine } from "../text.js";
 import type { ArchiveItem, Http, Provider } from "../types.js";
 
@@ -49,6 +49,8 @@ export const freesound: Provider = {
   mediaTypes: ["audio"],
   hosts: ["freesound.org"],
   downloadHosts: ["cdn.freesound.org", "freesound.org"],
+  previewHosts: [], // its previews are sounds
+  site: "https://freesound.org", searchedBy: "words", licences: OPEN_KINDS, licencePerItem: true,
   keyEnv: "FREESOUND_API_KEY",
   async search(query, { limit }, http: Http, key) {
     if (!key) throw new ArchiveError("provider-disabled", "Freesound needs FREESOUND_API_KEY");

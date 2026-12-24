@@ -20,10 +20,9 @@ import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { sizeOf } from "@av/archive-media";
-import { createStills, stillExtension, type Still, type Stills } from "@av/reference-stills";
+import { stillExtension, type Still, type Stills } from "@av/reference-stills";
 import {
   REFERENCES_DIR, REFERENCE_USES, SOURCE_TYPES, citationsRead, describeReference, isResearchId, projectReferences, referenceRecordPath, researchIdFrom,
   researchLevel, researchReferences, researchSources, sourceRecordPath, stillsOfProviders, validateResearch,
@@ -31,10 +30,10 @@ import {
 } from "@studio/contracts/src/research.mjs";
 import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { runBy } from "./run-context.js";
+import { sharedStills } from "./archives.js";
 import { guardPath } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
-const USER_AGENT = "sergio-reference-stills/0.1 (https://github.com/phoebus-84/sergio)";
 /** A picture to look at: larger than this is something else. */
 const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -118,8 +117,7 @@ const describeSource = ({ type, title, author, date, url }: ResearchSource): str
 const andMore = (count: number): string[] => (count > SAID ? [`… and ${count - SAID} more: narrow the query`] : []);
 
 export function registerResearchTools(pi: ExtensionAPI, options: { stills?: Stills } = {}): void {
-  let shared = options.stills;
-  const stills = (): Stills => (shared ??= createStills({ userAgent: USER_AGENT, cacheDir: join(homedir(), ".cache", "sergio", "reference-stills") }));
+  const stills = (): Stills => options.stills ?? sharedStills();
 
   pi.registerTool({
     name: "pva_add_research_source",

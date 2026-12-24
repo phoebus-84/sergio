@@ -37,6 +37,10 @@ export function licenceFromName(name: string | undefined, statement = name ?? ""
   return null;
 }
 
+/** The Creative Commons kinds, and all that `licenceFromUrl` and `licenceFromName` can read. */
+export const CC_KINDS: readonly string[] = ["CC0", "CC-BY", "CC-BY-SA", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-ND", "CC-BY-NC-ND"];
+export const OPEN_KINDS: readonly string[] = ["public-domain", ...CC_KINDS];
+
 export function unknownLicence(statement: string): Licence {
   return { id: "unknown", attributionRequired: true, statement };
 }

@@ -35,7 +35,7 @@ const titles = (found: { stills: { film: { title: string } }[] }): string[] => [
 describe("searching film-grab", () => {
   it("is ready, and is the provider asked", () => {
     expect(PROVIDERS).toEqual([filmGrab]);
-    expect(clocked().stills.providers()).toEqual([{ id: "film-grab", label: "FILMGRAB", site: "https://film-grab.com", ready: true, searches: ["film", "director", "cinematographer", "year", "genre"] }]);
+    expect(clocked().stills.providers()).toEqual([{ id: "film-grab", label: "FILMGRAB", site: "https://film-grab.com", ready: true, searches: ["film", "director", "cinematographer", "year", "genre"], genres: filmGrab.genres }]);
   });
 
   it("asks one page, and gives stills of each film with its credits, its page, a preview and whose it is said to be", async () => {
@@ -85,6 +85,15 @@ describe("searching film-grab", () => {
     const none = await search({ genre: "slapstick" });
     expect(none.urls).toEqual([]);
     expect(none.errors).toEqual([{ provider: "film-grab", message: expect.stringMatching(/no genre "slapstick": it has .*Neo-Noir.*Western/) }]);
+  });
+
+  it("lists the genres it has, each of which it takes", async () => {
+    expect(filmGrab.genres).toContain("Noir");
+    for (const genre of filmGrab.genres!) {
+      const asked: string[] = [];
+      await filmGrab.search({ genre }, { limit: 1 }, { userAgent: "test", json: async (url) => { asked.push(url); return []; } });
+      expect(new URL(asked[0]!).searchParams.get("categories[terms]"), genre).toMatch(/^\d+$/);
+    }
   });
 
   it("says a search the site would read as words: no sign it takes for its own, nine at most, no letter alone", async () => {

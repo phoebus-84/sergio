@@ -62,14 +62,14 @@ export const waitingStills: StillsProvider = {
   item: async () => { throw new Error("it was asked"); },
 };
 
-/** Serves `/large/<id>.png` of the fake's stills; any other address is an error, said in `asked`. */
+/** Serves `/large/<id>.png` of the fake's stills, and `/small/<id>.png`, their previews; any other address is an error, said in `asked`. */
 export function fakeFetch(asked: string[] = []): typeof fetch {
   return (async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
     asked.push(url);
-    const id = new RegExp(`^https://${FAKE_HOST.replaceAll(".", "\\.")}/large/([a-z0-9-]+)\\.png$`).exec(url)?.[1];
-    if (!id) throw new Error(`a test asked the network for ${url}`);
-    return new Response(new Uint8Array(fakePicture(1920, 1080, id)), { headers: { "content-type": "image/png" } });
+    const found = new RegExp(`^https://${FAKE_HOST.replaceAll(".", "\\.")}/(large|small)/([a-z0-9-]+)\\.png$`).exec(url);
+    if (!found) throw new Error(`a test asked the network for ${url}`);
+    return new Response(new Uint8Array(found[1] === "large" ? fakePicture(1920, 1080, found[2]) : fakePicture(480, 270, found[2])), { headers: { "content-type": "image/png" } });
   }) as typeof fetch;
 }
 
