@@ -141,8 +141,9 @@ export async function specHold(input: SpecHoldInput): Promise<SpecHold | null> {
     tools: [...SPEC_HELD_TOOLS],
     message:
       `the spec of ${unit} was sent back${quoted ? ` ("${quoted}")` : ""}, so nothing is built from it: ` +
-      `its timeline, its layout sheet and its render are held until a person decides on the spec again. ` +
-      `Mend episode-spec.json, then ask for its review; approving it frees them. What was built before stays as it is`,
+      `its timeline, its layout sheet and its render are held until a person approves the spec. ` +
+      `Rewriting episode-spec.json does not free them, nor does Sergio asking for its review again: the person reads it as it is then, and approves it. ` +
+      `What was built before stays as it is`,
   };
 }
 

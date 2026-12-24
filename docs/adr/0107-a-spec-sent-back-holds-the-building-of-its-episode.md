@@ -27,8 +27,10 @@ decision is the library's owner's.
 - **What holds is the last decision, when it is that the spec goes back.** Two things change where
   the review stands and decide nothing, so neither ends it: an edit of the spec (the status says
   `changed`), and a request for its review (the status says `requested`). Otherwise the agent would
-  free the build by asking, and a person by beginning to mend the text. A new attempt of the stage is
-  no decision either. An approval frees at once.
+  free the build by asking, and a person by beginning to mend the text. The status shows both beside the
+  hold, as ADR-0099 has them. A new attempt of the stage is no decision either, and one on an attempt
+  before the one sent back is refused or passed over. Sent back twice, the newest note is the one
+  said. An approval frees at once; the hold's `message` says that it alone does.
 - **One function says it**, `specHold` (`studio/runtime/src/execution/spec-hold.ts`). The status
   puts its answer on the `spec` stage, the execution service refuses a claim or a run by it, and the
   tools ask it when their work starts. The gateway hosts those tools unchanged, so a person's run and
@@ -82,7 +84,7 @@ Not held:
 |---|---|---|
 | `pva_init_spec`, `pva_upgrade_spec`, and a write of the spec by either's hand | `studio/agent/src/capability-tools.ts:1883`, `:1917`; `studio/gateway/src/routes/workspace-files.ts:657` | they mend the spec |
 | Pictures, takes and their timing, pins, footage; the `pictures` and `takes` stages keep the refusal they had (`review`) | `capability-tools.ts:1083`, `:2400`, `:2518`; `studio/gateway/src/routes/sources.ts` | what a person mends with, and none is made of the spec's text by itself |
-| `pva_check_episode` | `capability-tools.ts:2223` | reads, and writes nothing: it says whether the mended spec will do |
+| `pva_check_episode` | `capability-tools.ts:2223` | reads, and writes nothing. It is how a spec is mended: it says whether the rewritten text loads, compiles and keeps the series' rules, before a person is asked to read it. The stage `check` does the same reading and is held, because it does more: it writes `series-check.json`, which a person reviews and which the sheet and the render stages go by, so it would put the refused text one step on |
 | `pva_record_sheet_reading`, and the sheet's review by a person | `capability-tools.ts:2316`; `studio/gateway/src/routes/series-episode.ts:217` | a decision on a sheet that is there; the render is held whatever it says |
 | `pva_propose_reference` | `capability-tools.ts:1948` | copies what was rendered for a person to sign, and makes nothing of the episode |
 | `pva_compare_versions`, `pva_extend_episode`, `pva_compose_multitrack_video` | `capability-tools.ts:2347`, `:1829`; `studio/agent/src/long-extend-tools.ts:205` | work on videos and sounds that are there, and read no spec |

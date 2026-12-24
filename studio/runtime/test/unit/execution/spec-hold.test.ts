@@ -7,9 +7,10 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -105,6 +106,32 @@ for (const [what, ref] of [["an episode", EPISODE], ["a film's shot whose pipeli
       expect((await s.stages()).spec!.hold).toBeUndefined();
       expect(await specHold({ libraryRoot: s.root, ref })).toBeNull();
       expect(await s.claim("timeline", "agent", true)).toMatchObject({ status: "would-run" });
+    });
+
+    it("is held by the newest note, and an approval of an attempt before the one sent back does not free it", async () => {
+      const s = await setup(ref);
+      const shown = async () => must(await s.svc.takes(ref, PIPELINE)).stages.find(({ stageId }) => stageId === "spec")!.reviewOf!;
+      await s.make("spec");
+      const first = await shown();
+      must(await s.svc.review(ref, PIPELINE, "spec", { decision: "approved", principal: "operator", reviewOf: first }));
+      const file = join(s.dir, JOURNAL_RELATIVE_PATH);
+      const approval = (await readFile(file, "utf-8")).trim().split("\n").at(-1)!;
+      expect(JSON.parse(approval)).toMatchObject({ type: "approval-granted", data: { reviewOf: first } });
+      await s.make("spec");
+      const second = await shown();
+      expect([first.split(":")[0], second.split(":")[0]]).toEqual(["1", "2"]);
+      for (const note of ["Shorter.", "Still too long."]) {
+        must(await s.svc.review(ref, PIPELINE, "spec", { decision: "rejected", principal: "operator", note, reviewOf: second }));
+        expect((await s.stages()).spec!.hold).toMatchObject({ note, message: expect.stringContaining(note) });
+      }
+      // Decided now on the first attempt, it is refused and records nothing; its old approval, put again, is no decision.
+      expect(must(await s.svc.review(ref, PIPELINE, "spec", { decision: "approved", principal: "operator", reviewOf: first }))).toMatchObject({ status: "blocked", reasonCode: "changed" });
+      expect((await s.stages()).spec!.hold).toMatchObject({ note: "Still too long." });
+      await appendFile(file, `${approval}\n`);
+      expect((await s.stages()).spec!.hold).toMatchObject({ note: "Still too long." });
+      expect(await s.claim("timeline")).toMatchObject({ reasonCode: "spec-sent-back" });
+      must(await s.svc.review(ref, PIPELINE, "spec", { decision: "approved", principal: "operator", reviewOf: second }));
+      expect((await s.stages()).spec!.hold).toBeUndefined();
     });
 
     it("lets a stage claimed before it end, and refuses the next claim", async () => {

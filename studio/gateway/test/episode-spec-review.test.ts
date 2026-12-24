@@ -262,8 +262,16 @@ describe("a spec sent back holds the building of its episode (ADR-0107)", () => 
       expect(ended).toMatchObject({ state: "failed", error: expect.stringContaining("spec-sent-back") });
       expect(ended.result.details).toEqual(spec!.hold);
     }
-    // Rewritten and not decided on again: held still.
+    expect(spec!.hold!.message).toMatch(/held until a person approves the spec\. Rewriting .* does not free them, nor does Sergio asking/);
+    // Rewritten, then asked about by the agent: held still, and the status shows both as it did, with what to decide on now.
     editSpec(s.episode, (doc) => { doc.revision = 7; });
+    const rewritten = (await s.stages()).spec!;
+    expect(rewritten).toMatchObject({ stateReason: expect.stringContaining("changed since it was sent back"), review: { state: "changed", decision: "rejected", note: "Shorter." }, hold: refused });
+    expect(rewritten.review!.reviewOf).not.toBe(spec!.review!.reviewOf);
+    expect(rewritten.review!.files).not.toEqual(spec!.review!.files);
+    expect((await s.ask("agent", "POST", "/stages/spec/approve", { note: "Mended: please read it." })).body.outcome.status).toBe("requested");
+    const asked = (await s.stages()).spec!;
+    expect(asked).toMatchObject({ review: { state: "requested", origin: "agent", note: "Mended: please read it.", reviewOf: rewritten.review!.reviewOf, files: rewritten.review!.files }, hold: refused });
     expect((await run("pva_compose_video")).result.details).toMatchObject(refused);
     await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
     expect((await s.stages()).spec).not.toHaveProperty("hold");
