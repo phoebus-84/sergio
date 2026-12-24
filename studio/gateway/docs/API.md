@@ -39,6 +39,60 @@ it is bound to when that is a name, or a name of the `allowedHosts` setting
 rebinding: a page whose own name was pointed at the gateway's address still
 sends its own name.
 
+### A request that starts work is made once: `Idempotency-Key`
+
+A request can be sent once and reach the gateway twice: a browser's network
+stack sends it again when its connection is cut before any of the answer came,
+and so may a proxy or a client's library. On the routes where a second is a
+second piece of paid or long work, a client makes a key for one piece of work
+and sends it with the request (ADR-0103):
+
+```
+Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
+```
+
+`{unit}` is `/api/channels/:channel/series/:series/episodes/:episode`, and
+`{level}` that, a series or a channel:
+
+| Route | What a key's one request starts |
+|---|---|
+| `POST {unit}/agent/messages` | a turn of the agent |
+| `POST {unit}/reviews`, `POST {unit}/reviews/:threadId/messages` | a thread or a message, and a turn of the agent when the unit's session is live |
+| `POST {unit}/stages/:stage/execute`, `POST {unit}/execute` | the stage's attempt, or each stage's until one stops |
+| `POST {unit}/tool-runs` | a run, unless the tool is `readOnly` |
+| `POST /api/films/:film/units/:scene/:shot/cut/render` | a render, preview or final |
+| `POST {level}/music/render` | a piece's render |
+| `POST /api/films/:film/footage`, `POST {unit}/footage` | files brought in: copied, probed, their proxies made |
+
+- **The key** is 16 to 128 letters, digits, `.`, `_`, `:` and `-`
+  (`RequestKey` of `gateway-error.schema.json`; `newRequestKey()` of
+  `@studio/contracts/src/request-key.mjs` makes one). It is one piece of
+  work's: a client that means to have the work done again makes another.
+- **A repeat**, the same key with the same route, unit and body, gets the
+  first request's answer, status and body to the letter, with the header
+  `Idempotency-Replayed: true`, and starts nothing. One that comes while the
+  first is at work waits for its answer. In a refusal given again the
+  `correlationId` is the first request's: the one the log has it under. The
+  order of the body's fields does not matter.
+- **It is kept with the unit's files**, for as long as they are, and across a
+  restart of the gateway: a run's `202` is given again though the run itself
+  is held no longer. A key is known for the unit (for music, the level) it was
+  sent to, and for the credential that sent it.
+- **What frees it.** A refusal that started nothing (a `4xx`, a `503`): the
+  same request may be sent again with the same key, as `retryable` says. Once
+  work began its key is kept, whatever came of it: a `500`, a `502`
+  `NotHandedOver`, a footage request refused after one of its files was in. An
+  answer `200` that says a stage is `blocked` is an answer, and is kept.
+- **Refused** (`RequestKeyRefusal`), with nothing started: `400
+  REQUEST_KEY_MALFORMED`; `422 REQUEST_KEY_REUSED` for a key sent before with
+  another request; `409 REQUEST_KEY_UNANSWERED` for one whose request began
+  and has no answer, because the gateway stopped first or could not keep it,
+  or because another gateway on the library is at work on it. A client then
+  looks at what the unit has, and sends a new key only to have the work done
+  again. No refusal and no log line says the key.
+- **Without the header** nothing is told from anything else, and nothing is
+  kept. Every other route ignores it.
+
 ### The library's files: `GET /library/<path>` (signed address or token)
 
 A file of the library, with `Range` (`206`, `Content-Range`; `416` past its
@@ -1639,7 +1693,7 @@ of `@studio/contracts` (`gateway-error.schema.json`, held with
 
 `error` is a code, `SCREAMING_SNAKE` for the gateway's own and `kebab-case`
 for a family's (`no-unit`, `render-in-progress`); `correlationId` is the
-request's `x-correlation-id` when it sent one (held to the shape of the
+request's `x-correlation-id` (an answer given again, `Idempotency-Replayed`, has the first request's) when it sent one (held to the shape of the
 engine's own ids: another is refused `400` and not said back), else one
 made for the request (the log says the same), whatever built the refusal (an
 empty one was echoed empty, and some refusals said an id of their own); `details` is absent when there is nothing to
@@ -1682,8 +1736,11 @@ Uploads are multipart and capped on their own.
 | `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
 | `REVISION_NOT_KEPT` | 410 | A restore, or a read, of a version that is no longer kept: a person freed its space, `details.droppedAt`, or removed it by hand (null), with `details.path` and `details.id`; nothing changed (ADR-0094) |
-| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
-| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`), with `details.path` and `details.record`; nothing changed |
+| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
+| `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
+| `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
+| `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose request began and whose answer is not known, with `details.takenAt`; nothing was started again |
+| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

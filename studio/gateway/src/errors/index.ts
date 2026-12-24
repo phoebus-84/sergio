@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withoutLibraryPlace } from "@studio/agent/mcp/answer-size.mjs";
+import { REPLAYED_HEADER } from "@studio/contracts/src/request-key.mjs";
 import { isStepId } from "@studio/contracts/src/step-id.mjs";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -164,6 +165,8 @@ export function correlationOf(reply: FastifyReply): string | undefined {
  */
 export function withRequestCorrelation(request: FastifyRequest, reply: FastifyReply, payload: unknown): unknown {
   if (reply.statusCode < 400 || typeof payload !== "string") return payload;
+  // An answer given again is the first request's, its correlation id with it (ADR-0103).
+  if (reply.getHeader(REPLAYED_HEADER) !== undefined) return payload;
   if (!String(reply.getHeader("content-type") ?? "").includes("json")) return payload;
   let body: unknown;
   try {

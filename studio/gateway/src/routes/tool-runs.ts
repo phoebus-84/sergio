@@ -27,6 +27,7 @@ import type { RunnableTools, ToolRunAnswer, ToolRunErrorCode, ToolRunRequest, To
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
+import { startsNoWork } from "../requests/keys.js";
 import type { ToolRuns } from "../tools/tool-runs.js";
 
 export interface ToolRunRouteOptions {
@@ -116,6 +117,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
     if (current) {
       return refuse(reply, 409, "TOOL_RUNNING", `${name} is running on ${unitKeyOf(ref)}: wait for it, or stop it.`, { run: current.id }, { retryable: true });
     }
+    if (tool.readOnly) startsNoWork(request);
     const { run, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params);
     const answer: ToolRunAnswer = run;
     if (!tool.readOnly) return reply.status(202).send(answer);
