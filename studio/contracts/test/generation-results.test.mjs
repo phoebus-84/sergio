@@ -20,6 +20,7 @@ import { isJournalEvent } from "../src/journal-answers.mjs";
 import { buildJournalEvent, parseJournal, ulid } from "../src/journal.mjs";
 import { placeIn } from "../src/file-place.mjs";
 import { episodePath } from "../src/layout.mjs";
+import { LOCK_TTL_MS } from "../src/lock-file.mjs";
 import { MOST_LEFT, stepsLock, unfinishedSteps } from "../src/step-record.mjs";
 import { freeSpace } from "../src/unit-space.mjs";
 import { reconcileTurn, takeBaseline } from "../src/turn-files.mjs";
@@ -614,8 +615,11 @@ for (const [what, unit] of UNITS) {
     const [left] = await unfinishedSteps(root, dir);
     // With no time to wait it is refused, and nothing is changed.
     assert.equal((await finishStep({ ...history, waitMs: 0 }, left.step)).outcome, "busy");
-    // A lock nobody renews is let go once a waiter has seen it unchanged for a lease: here, one of two seconds.
-    assert.equal((await finishStep({ ...history, lockClock: { ttlMs: 2_000 } }, left.step)).outcome, "finished");
+    // It is let go once its lease is over by the clock, which a waiter asks at each look: here, it passes the lease at the tenth.
+    let asked = 0;
+    const clock = () => Date.now() + ((asked += 1) < 10 ? 0 : LOCK_TTL_MS + 1_000);
+    assert.equal((await finishStep({ ...history, lockClock: { now: clock } }, left.step)).outcome, "finished");
+    assert.ok(asked >= 10);
     assert.deepEqual(await all(), now(1, 2));
     assert.ok(second);
   });
