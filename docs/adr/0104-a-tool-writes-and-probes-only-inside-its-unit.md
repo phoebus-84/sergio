@@ -138,7 +138,8 @@ program.
 | A GIF held in a cut as a still | refused by FFmpeg, whose GIF reader does not repeat a picture, under any name: as before |
 | A picture with no mark of its own in its first bytes (TGA, PCX…) under another format's extension | nothing says what it is: refused, by a sentence that names the file |
 | Taking a file by its full path (`pva_ingest_footage`, `pva_save_reference_picture`) | what they are for |
-| The race between the check and the write | the check is asked right before; closing it needs the system's own means, which `readCheckedFile` has for reading on Linux |
+| The race between the check and the write, and between the check and a read | the check is asked right before; closing it needs the system's own means, which `readCheckedFile` has for reading on Linux. A read by any other way trusts the check: a file changed for a pipe after it was found to be a file is still waited on, until it is opened without waiting and what was opened is checked |
+| What a run keeps of what it was asked (ADR-0105: a prompt, a text too long for its line), and what the listing of generations reads | held already: written by the history's writer, which refuses a link out of the unit, and read by the file routes' place, regular files alone |
 
 ### Programs, and the text they are given
 
