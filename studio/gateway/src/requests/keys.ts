@@ -43,7 +43,7 @@ import { REQUESTS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
-import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
+import { isWriteTemporary, temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import type { RequestKeyErrorCode, RequestKeyRefusal, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
 import { ErrorCode, refuse as refuseInOneShape } from "../errors/index.js";
 
@@ -97,6 +97,9 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
 
 /** The stage of a run of the whole pipeline: whichever it comes to. */
 export const EVERY_STAGE = "*";
+
+/** What a key's file is called. */
+const KEY_FILE = /^[0-9a-f]{64}\.json$/;
 
 /** How long a key is kept, whatever their number: a client does not send one again so late. */
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -302,10 +305,10 @@ async function isAlive(file: string, { host, pid, id }: Owner): Promise<boolean>
   return beat !== null && Date.now() - beat.mtimeMs < GONE_MS;
 }
 
-/** Each key's file at a level with its time and size, the latest first. */
-async function filesOf(level: string): Promise<{ file: string; at: number; size: number }[]> {
+/** Each key's file at a level with its time and size, the latest first; with `temporary`, the files keys are written through instead, which are none. */
+async function filesOf(level: string, temporary = false): Promise<{ file: string; at: number; size: number }[]> {
   const dir = await engineFolder(level, REQUESTS_DIR);
-  const names = dir ? await readdir(dir) : [];
+  const names = (dir ? await readdir(dir) : []).filter((name) => (temporary ? isWriteTemporary(name) : KEY_FILE.test(name)));
   const files = await Promise.all(names.map(async (name) => {
     const stat = await lstat(join(dir!, name)).catch(() => null);
     return stat?.isFile() ? [{ file: join(dir!, name), at: stat.mtimeMs, size: stat.size }] : [];
@@ -336,43 +339,58 @@ async function makeRoom(level: string): Promise<number> {
 
 /**
  * Let go the keys past both bounds: older than KEEP_MS, and not among the
- * level's KEEP_LATEST. A file that a gateway killed in a write left goes as an
- * old key does. One that goes meanwhile was another's to remove.
+ * level's KEEP_LATEST; and what a gateway killed in a write left, once as old.
+ * One that goes meanwhile was another's to remove.
  */
 async function letOldGo(level: string): Promise<void> {
   const before = Date.now() - KEEP_MS;
-  for (const { file, at } of (await filesOf(level)).slice(KEEP_LATEST)) if (at < before) await rm(file, { force: true });
+  for (const { file, at } of [...(await filesOf(level)).slice(KEEP_LATEST), ...await filesOf(level, true)]) if (at < before) await rm(file, { force: true });
+}
+
+/**
+ * The lines of a record of a unit, and whether they are all it says: only a
+ * record that is not there, or that is read whole, proves by what it does not
+ * say. One that cannot be read, or has a line cut short, proves nothing.
+ */
+async function recordOfUnit(file: string): Promise<{ lines: Record<string, unknown>[]; whole: boolean }> {
+  let text: string;
+  try {
+    text = await readFile(file, "utf-8");
+  } catch (error) {
+    return { lines: [], whole: (error as NodeJS.ErrnoException).code === "ENOENT" };
+  }
+  const lines = parseJournal(text) as unknown as Record<string, unknown>[];
+  return { lines, whole: lines.length === text.split(/\r?\n/).filter((line) => line.trim() !== "").length };
 }
 
 /** What the unit's records say became of what a request had started. */
 async function whatBecameOf(level: string, { started, takenAt }: Kept): Promise<RequestStarted[]> {
-  const lines = async (file: string) => parseJournal(await readFile(join(level, file), "utf-8").catch(() => "")) as unknown as Record<string, unknown>[];
-  const journal = await lines(JOURNAL_RELATIVE_PATH);
+  const journal = await recordOfUnit(join(level, JOURNAL_RELATIVE_PATH));
   const became: RequestStarted[] = [];
   for (const { what, id } of started) {
     if (what === "footage") became.push({ what, id, state: "completed" });
     if (what === "run") {
-      const line = journal.find((event) => event.type === "tool-run" && (event.data as { correlationId?: unknown }).correlationId === id);
+      const line = journal.lines.find((event) => event.type === "tool-run" && (event.data as { correlationId?: unknown }).correlationId === id);
       became.push({ what, id, state: line ? (line.data as { outcome: "completed" }).outcome : "not-known" });
     }
     if (what === "message") {
-      const entries = await lines(AGENT_SESSION_PATH);
+      const session = await recordOfUnit(join(level, AGENT_SESSION_PATH));
       // Its entry is written before the agent is handed it.
-      became.push({ what, id, state: entries.some((entry) => entry.id === id) ? turnOf(entries, id) : "not-started" });
+      became.push({ what, id, state: session.lines.some((entry) => entry.id === id) ? turnOf(session.lines, id) : session.whole ? "not-started" : "not-known" });
     }
   }
   // The attempts a stage's run, or the pipeline's, opened since: the runtime gives them their ids.
   const stage = started.find(({ what }) => what === "stage");
   if (stage) {
     const already = became.length;
-    for (const event of journal) {
+    for (const event of journal.lines) {
       const { stageId, leaseId } = (event.data ?? {}) as { stageId?: string; leaseId?: string };
       if (event.type !== "stage-leased" || !stageId || !leaseId || String(event.at) < takenAt || (stage.id !== EVERY_STAGE && stage.id !== stageId)) continue;
-      const end = journal.find(({ type, data }) => /^stage-(completed|failed|released)$/.test(String(type)) && (data as { leaseId?: unknown }).leaseId === leaseId);
+      const end = journal.lines.find(({ type, data }) => /^stage-(completed|failed|released)$/.test(String(type)) && (data as { leaseId?: unknown }).leaseId === leaseId);
       became.push({ what: "stage", id: stageId, attempt: leaseId, state: end ? (String(end.type).slice("stage-".length) as "completed") : "not-known" });
     }
     // An attempt is in the journal before anything is performed.
-    if (became.length === already) became.push({ what: "stage", id: stage.id, state: "not-started" });
+    if (became.length === already) became.push({ what: "stage", id: stage.id, state: journal.whole ? "not-started" : "not-known" });
   }
   return became;
 }
@@ -519,7 +537,7 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         if (before?.answer) return again(reply, before.answer);
         const since = before ? { takenAt: before.takenAt } : {};
         if (before?.done) {
-          return refuse(reply, 409, "REQUEST_KEY_ANSWER_NOT_KEPT", `The work of this ${REQUEST_KEY_HEADER} was done, and answered ${before.done}; that answer was too large to keep, or made room for later ones. Nothing was started now: what it made is read at ${readAt(request, before)}.`, { ...since, status: before.done, read: readAt(request, before) });
+          return refuse(reply, 409, "REQUEST_KEY_ANSWER_NOT_KEPT", `The work of this ${REQUEST_KEY_HEADER} was done, and answered ${before.done}; that answer was too large to keep, or made room for later ones. Nothing was started now: what it made is read at ${readAt(request, before)}${before.started.some(({ what }) => what === "run") ? ", for as long as this gateway holds the run; after that the unit's journal has its line" : ""}.`, { ...since, status: before.done, read: readAt(request, before) });
         }
         if (before && await isAlive(file, before.by)) {
           void reply.header("retry-after", String(ASK_AGAIN_SECONDS));

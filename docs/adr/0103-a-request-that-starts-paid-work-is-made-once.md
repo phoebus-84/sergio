@@ -68,8 +68,9 @@ stage's `execute` or a tool's run, and are covered there.
      started, then or by the gateway itself later. The refusal lists what was noted with how it
      ended by the unit's records: the message's turn, the run's line in the journal, the stage's
      attempts, the clips that are in. `details.work` is `not-begun` only where the records, which
-     are written before the work, show that it never began: a new key is safe then. Everywhere else
-     it is `not-known`, and the message says that a new key may pay for the work twice.
+     are written before the work, show that it never began: a new key is safe then. Only a record that
+     is not there, or that is read whole, shows it: one that cannot be read, or has a line cut short,
+     proves nothing. Everywhere else it is `not-known`, and the message says that a new key may pay for the work twice.
 6. **What started nothing frees its key**: a `4xx`, a `503`, and a `500` that came before anything
    was noted as about to start, as a review's thread that cannot be read. The engine knows it there,
    and a key that repeated the failure after its cause was mended would help nobody. `retryable`
@@ -81,11 +82,15 @@ stage's `execute` or a tool's run, and are covered there.
    file, is refused, no route of a level's files writes in it, and no listing or watcher says it.
    Nor is it read: an answer is its credential's (4). The engine's other records are readable by the
    file routes; this one is refused to every route that takes a path, in its address, its query or
-   its body, by where the path is and by where it leads (one hook, `registerUnreadGuard`), and to
-   every path a tool is given (`guardPath`). Left as it is: no route and no tool of the engine's
-   reads `.requests`, while an agent's own shell reads the library's folder as it always could, and
-   finds there what the unit's journal, session and files already say, but for the result of a
-   tool that only reads, which the journal does not keep.
+   its body, by where the path is and by where it leads (one hook, `registerUnreadGuard`). A tool's
+   call is refused before the tool runs when any text of it, at any depth, is such a path, by its
+   words or by where it leads from the library or from a level the call names
+   (`holdFromEngineOnly`, where every tool is registered); a test gives one to every text of every
+   tool. `guardPath` refuses it too, for the tools that hold a path by it. Left as it is: what a
+   tool runs for its caller, a terminal's typed commands or a scene's Python, opens what the
+   machine's user can, and so does an agent's own shell, which reads the library's folder as it
+   always could. They find there what the unit's journal, session and files already say, but for the
+   result of a tool that only reads, which the journal does not keep.
    Not in `journal/`, as each unit has: a piece of music is rendered at a channel's or a series'
    level too, which has none.
 8. **One function serves it** (`studio/gateway/src/requests/keys.ts`): two hooks, over the list
@@ -162,6 +167,13 @@ without; what a route notes adds one write of the file.
 - A tool run's `202` is given again after a restart, though the gateway no longer holds the run:
   the unit's journal has its line.
 - A level renamed while its request is at work leaves the key taken with no answer.
+- `details.read` of a tool's run is the run, which the gateway holds until it restarts and for its
+  latest 200: past that it answers `404 RUN_NOT_FOUND`, and the unit's journal has the run's line, with
+  its outcome (`GET {unit}/journal?correlationId=<the run's id>`), and not what it said.
+- A cut's render replays its `202` though the render was in the gateway that stopped. Nothing says
+  that it died: no event, and no line. A client reads it from what is there: `rendering` is null in
+  the film's tree, since a render's lease falls with its process, and the cut's `status` names no
+  render newer than before. It then asks for the render with a new key; nothing was paid.
 - `details.started` for a stage lists every attempt at it since the key was taken: a later one may be
   somebody else's. The runtime gives an attempt its id, and the key does not know which was its own.
 - A key let go past both bounds can have its work done again. One at work is renewed by its owner and

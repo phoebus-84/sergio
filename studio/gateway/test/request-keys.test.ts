@@ -149,7 +149,7 @@ async function post(url: string, body: unknown, { key, as = "operator", to = one
 
 const journal = (type: string) => (parseJournal(readFileSync(join(episode, JOURNAL_RELATIVE_PATH), "utf-8")) as { type: string }[]).filter((event) => event.type === type).length;
 const threads = () => (existsSync(join(episode, "reviews")) ? readdirSync(join(episode, "reviews")) : []);
-const keysAt = (at: string) => (existsSync(join(at, ".requests")) ? readdirSync(join(at, ".requests")) : []);
+const keysAt = (at: string) => (existsSync(join(at, ".requests")) ? readdirSync(join(at, ".requests")).filter((name) => !name.startsWith(".")) : []);
 const refusal = (body: unknown) => expect(validateGatewayError(body, "RequestKeyRefusal"), JSON.stringify(body)).toEqual([]);
 
 const CHANNELS = "/api/channels/:channel";
@@ -622,6 +622,35 @@ describe("where the keys are kept", () => {
     }
   });
 
+  it("a record that cannot be read, or not whole, proves nothing: the work may have been done", async () => {
+    const unit = join(library, "kitchen/series/unreadable/episodes/ep");
+    mkdirSync(join(unit, "journal"), { recursive: true });
+    const base = "/api/channels/kitchen/series/unreadable/episodes/ep";
+    const [stage, message] = [newRequestKey(), newRequestKey()];
+    const asks = [
+      { key: stage, url: `${base}/stages/brief/execute`, body: {}, noted: { what: "stage", id: "brief" }, record: "events.jsonl" },
+      { key: message, url: `${base}/agent/messages`, body: { text: "Seen?" }, noted: { what: "message", id: "01KCAW2Q0000000000000000G1" }, record: "agent-session.jsonl" },
+    ];
+    for (const { key, url, body, noted, record } of asks) {
+      const before = new Set(keysAt(unit));
+      await post(url, body, { key });
+      const file = join(unit, ".requests", keysAt(unit).find((name) => !before.has(name))!);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null, done: null, started: [noted], by: { host: hostname(), pid: process.pid, id: "gone" } }));
+      const at = join(unit, "journal", record);
+      for (const [what, spoil, work] of [
+        ["a folder", () => mkdirSync(at), "not-known"],
+        ["a line cut short", () => writeFileSync(at, "{\"type\":\"stage-leas"), "not-known"],
+        ["not there", () => {}, "not-begun"],
+      ] as const) {
+        rmSync(at, { recursive: true, force: true });
+        spoil();
+        const { json } = await post(url, body, { key });
+        expect([json.error, json.details.work, json.details.started[0].state], `${record}: ${what}`).toEqual(["REQUEST_KEY_UNANSWERED", work, work === "not-begun" ? "not-started" : "not-known"]);
+        refusal(json);
+      }
+    }
+  });
+
   it("an answer that could not be written: the gateway that is still there does not say it is at work", async () => {
     const unit = join(library, "kitchen/series/unwritten/episodes/ep");
     mkdirSync(unit, { recursive: true });
@@ -649,12 +678,16 @@ describe("where the keys are kept", () => {
       writeFileSync(join(folder, name(i)), "{}");
       if (i < 1100) utimesSync(join(folder, name(i)), old + i, old + i);
     }
+    // What another gateway is writing at that moment is no key, and takes no key's place.
+    const writing = join(folder, `.${name(1119)}.1.1.sergio-write`);
+    writeFileSync(writing, "{}");
     const url = "/api/channels/kitchen/series/old/episodes/ep/music/render";
     expect((await post(url, { path: "a", cycles: 1 }, { key: newRequestKey() })).status).toBe(200);
     // The key just taken is one of the thousand, with today's 20 and the latest 979 old ones.
     await vi.waitFor(() => expect(keysAt(unit)).toHaveLength(1000));
     const left = new Set(keysAt(unit));
     expect([left.has(name(120)), left.has(name(121)), left.has(name(1119))]).toEqual([false, true, true]);
+    expect(existsSync(writing)).toBe(true);
 
     // However many there are, none of the last thirty days goes.
     const young = join(library, "kitchen/series/young/episodes/ep");

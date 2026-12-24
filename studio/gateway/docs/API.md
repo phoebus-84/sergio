@@ -103,7 +103,12 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   - `409 REQUEST_KEY_ANSWER_NOT_KEPT`: the work was done and answered,
     `details.status`, and that answer was over 256 KiB or made room for later
     ones (a level's keys take 16 MiB together). `details.read` is the path to
-    `GET` that says what it made.
+    `GET` that says what it made. A tool's run is held until the gateway
+    restarts: once it answers `404 RUN_NOT_FOUND`, the unit's journal has the
+    run's line, `GET {unit}/journal?correlationId=<run>`.
+- **A cut's render** replays its `202` though the gateway that rendered has
+  stopped: when `rendering` is null in the film's tree and the cut's `status`
+  names no newer render, it is gone, and a new key starts it again.
 - **Without the header** nothing is told from anything else, and nothing is
   kept. Every other route ignores it.
 
