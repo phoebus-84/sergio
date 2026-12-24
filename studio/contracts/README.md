@@ -296,7 +296,7 @@ be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malf
   number, seed, cost, `address` and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
 - the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of their units, each with the request that finishes it or drops it;
 - a take says the file it was `registeredFrom`; freeing space spares what such a step names (`step`);
-- the journal has `result-chosen` and `step-undone`, a file's line may be `kept`, and a run's asset may say `notMade`;
+- the journal has `result-chosen`, `step-undone` and `step-dropped`, a file's line may be `kept`, and a run's asset may say `notMade`;
 - a tool says whether it makes `several` results; `EngineRecord` has `steps`.
 
 The new fields of the answers are required, and a validator of an earlier version counts the new lines as malformed.

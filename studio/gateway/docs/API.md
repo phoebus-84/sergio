@@ -1700,7 +1700,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 | `POST {unit}/generations/drop` | `{ step }` | `StepDropped`: `{ step, files: [{ path, state }] }` |
 
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
-journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`.
+journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`; a step dropped has one too, `step-dropped`.
 
 - **Choosing** puts a result in place with its record. `result` is its number in the run, 1 when it is not
   said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the
@@ -1715,7 +1715,8 @@ journal under the `step` answered, and a line that says what it was, `result-cho
   `finish` is the request that makes it whole, under its own id; null once a file is `lost` or `changed`:
   `drop` is then the request that drops it, which changes no file; the next choice or undo over one of its files does too. `message` says all of it to a person.
   One whose record cannot be read is `what: "unreadable"`: its `step` is the record's name, `by` and `at` are null, `files` is empty, and it is dropped. Until it is finished, another
-  step over its files is refused, `409 STEP_UNFINISHED` with `details.step`.
+  step over its files is refused, `409 STEP_UNFINISHED` with `details.step`. So is any step once fifty wait to be finished
+  in the unit: `details.step` is then the oldest, and `details.waiting` how many.
 - **Refused** (`GenerationsRefusal`), and no file changed: `403 OPERATOR_REQUIRED`; `404 RESULT_NOT_FOUND`,
   `STEP_NOT_FOUND`; `409 CONFLICT` when a file is not as it was read, or as the step left it, with
   `details.path`, `currentRevision` and `changedBy` (`{ step, origin, at }` of what changed it, null when the history does

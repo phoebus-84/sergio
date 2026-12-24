@@ -58,7 +58,8 @@ place is told by the file's bytes, as before.
 - **A file changed since refuses the whole undo**, at the revision the step left: nothing is undone in part, and
   nothing written since is lost. The refusal says which file, and what changed it (`changedBy`: the step, who and when),
   or that the unit's history does not say it. It is the same of a choice, and of a step to finish.
-- **Two lines say what a step is**, after those of its files: `result-chosen` and `step-undone`.
+- **Two lines say what a step is**, after those of its files: `result-chosen` and `step-undone`. A third, `step-dropped`, says
+  that one left undone was given up, and by whom.
 - **A run may make several results** where its tool can: `pva_generate_image` takes `count`, up to
   four. Each is a draw of its own, with its reservation, its record and its seed, and fails alone. `GET /api/tools`
   says it of each tool (`several`), null for one that makes one.
@@ -72,7 +73,8 @@ place is told by the file's bytes, as before.
   file in place become the new one in the same step: their sound, their text and their voice. Their place in the unit stays,
   and their timing goes, for it measured another sound. A take that may be the line and is not shown to be (two lines had its sound, or its own is not the one that was
   in place) stays as it is, and the answer says which and why. `pva_register_take` writes through the
-  history now, all or none, over the document as it is when it is written: takes registered at once are all kept. A person may run it.
+  history now, all or none, over the document and the line as they are when it is written: takes registered at once are all kept, and one registered
+  while its line is spoken again, or another result of it chosen, is the new line. A person may run it.
 - **A kept version is played as a file in place is**: `/library/<unit>/.revisions/<path>/<id>`, signed the same,
   with ranges. The listing gives each result's `address`. `GET {level}/revisions?path=&id=` takes ranges too.
 - **A person chooses and undoes by the gateway**, with the operator's key; the agent chooses by
@@ -105,6 +107,10 @@ place is told by the file's bytes, as before.
   it was `unknown` as soon as a gateway was back. In that time its asset can be generated again, since the runs a new one is held
   to are the gateway's own, and those are gone; choosing a result of it is refused, `TOOL_RUNNING`, retryable.
 - A take whose sound is not that of its line's file any more, cut since or left behind by a file written by hand, follows nothing: it is registered again.
+- **Speech is not one step.** The line and its takes are written one after the other under their locks, so a process killed in the
+  middle can leave the new line beside the old take, and no `unfinished` says it: the take is registered again.
+- **Aligning a take still writes `takes.json` outside the history**, and can be lost, though it was answered as done, to a registration
+  or a line spoken at the same instant. It is aligned again; a paid aligner is paid again.
 - When the voice was given other words than the written ones (`spokenText`), new words are what it was
   given: the written text is a person's to change.
 - Whoever holds a credential can sign the address of a kept version. It is what `GET {level}/revisions` answered to the same credential.
@@ -119,5 +125,6 @@ place is told by the file's bytes, as before.
 - **Aligning the take that followed its line.** A call of its own, that may be paid and may take a minute: not one to make for a choice.
 - **Telling a run whose gateway was killed from one at work, at once.** Its name's lease says neither who holds it nor that they are
   gone; the record of a step does, by its process. The same could be asked of a run's name.
-- **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step.
+- **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step, and none is
+  lost. It is the next step, before anything more writes that document.
 - **Saying an unfinished step on the event stream.** No process is there to say it when it happens: it is found by whoever reads next.
