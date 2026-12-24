@@ -76,6 +76,7 @@ export default defineConfig({
           { text: "Running the agent", link: "/running" },
           { text: "Repository layout", link: "/repository-layout" },
           { text: "Contributing", link: "/contributing" },
+          { text: "Adding a model", link: "/how-to/add-a-model" },
         ],
       },
       {
