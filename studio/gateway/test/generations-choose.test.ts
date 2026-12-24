@@ -1,0 +1,388 @@
+// A result chosen, a run undone as one step, several results of one run, and a
+// line of narration that stays the unit's take (ADR-0106): a whole gateway over
+// a scratch library with the studio's own tools, every provider faked at fetch,
+// on a series' episode and on a film's shot alike.
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFilm, createScene, createShot } from "@studio/film";
+import type { GenerationChosen, Generations, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
+import { revisionOf } from "@studio/contracts/src/file-history.mjs";
+import { validateGenerations, type GenerationsDefinition } from "@studio/contracts/src/generations.mjs";
+import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
+import { validateToolRuns } from "@studio/contracts/src/tool-runs.mjs";
+import type { ToolRun } from "../src/contracts/types.js";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+
+type Ref = { channel: string; series: string; episode: string };
+const EPISODE: Ref = { channel: "kitchen", series: "basics", episode: "one" };
+const SHOT: Ref = { channel: "tide", series: "010-shore", episode: "010-sky" };
+const BOTH: [string, Ref][] = [["a series' episode", EPISODE], ["a film's shot", SHOT]];
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const ASSET = "assets/images/s1";
+const PICTURE = `${ASSET}.jpg`;
+const RECORD = `${ASSET}.provenance.json`;
+const PROMPT = `prompts/${ASSET}.txt`;
+const LINE = "artifacts/narration/n1";
+const TAKES = "artifacts/narration/takes.json";
+const VOICES = "http://voices.test";
+
+let dir: string;
+let library: string;
+let gateway: GatewayInstance;
+let operator: Record<string, string>;
+let token: Record<string, string>;
+let agents: { call(tool: string, ref: Ref, params: Record<string, unknown>): Promise<{ isError: boolean; content: { text: string }[] }> };
+let drawn = 0;
+let spoken = 0;
+let letGo: (() => void)[] = [];
+/** What a test waits for is looked at again when the gateway says that a run ended, and when a prompt comes to wait: never by the clock. */
+const over = new Set<string>();
+let looks: (() => void)[] = [];
+const look = () => { looks.forEach((again) => again()); };
+const when = (so: () => boolean) => new Promise<void>((resolve) => {
+  const again = () => { if (so()) { looks = looks.filter((one) => one !== again); resolve(); } };
+  looks.push(again);
+  again();
+});
+
+/** A line of speech, each its own sound. */
+function wav(n: number): Buffer {
+  const head = Buffer.alloc(44);
+  const data = Buffer.alloc(32_000, n);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8); head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16_000, 24); head.writeUInt32LE(32_000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34); head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gw-choose-"));
+  library = join(dir, "library");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(library, "kitchen"), { recursive: true });
+  await writeFile(join(library, "kitchen", "channel.json"), JSON.stringify({ title: "Kitchen" }));
+  createFilm(library, { slug: "tide", title: "Tide" });
+  createScene(library, { film: "tide", slug: "010-shore", title: "Shore" });
+  createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "Sky", source: "generated" });
+  for (const [name, value] of Object.entries({ AVG_LIBRARY_ROOT: library, AVG_OPERATOR_KEY_FILE: undefined, FAL_KEY: "a-key-for-tests", AVG_TTS_WORKER_URL: VOICES })) vi.stubEnv(name, value);
+  vi.stubGlobal("fetch", async (url: string | URL, init?: { body?: string; signal?: AbortSignal }) => {
+    const address = String(url);
+    if (address.startsWith("https://fal.run/")) {
+      const { prompt, seed } = JSON.parse(init!.body!) as { prompt: string; seed?: number };
+      if (prompt.includes("slow")) await new Promise<void>((resolve, reject) => { letGo.push(resolve); look(); init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)); });
+      if (prompt.includes("refused") || seed === 102) return Response.json({ detail: "not this" }, { status: 422 });
+      return Response.json({ images: [{ url: `https://cdn.example/${++drawn}.png` }], seed: seed ?? drawn });
+    }
+    if (address.startsWith("https://cdn.example/")) return new Response(Buffer.concat([PNG, Buffer.from(address)]));
+    if (address.startsWith(VOICES)) {
+      const said = join(dir, `said-${++spoken}.wav`);
+      writeFileSync(said, wav(spoken));
+      return Response.json({ ok: true, result: { job_id: `job-${spoken}`, wav_path: said, duration_sec: 1, actual_speaker: "ryan", model_path: "/models/a-voice", completed_at: "2026-12-24T10:00:00Z" } });
+    }
+    throw new Error(`unexpected fetch ${address}`);
+  });
+  const config = loadConfig();
+  config.port = 0;
+  config.host = "127.0.0.1";
+  config.token.file = join(dir, "keys", "token");
+  config.operatorKey.file = join(dir, "keys", "operator-key");
+  config.agentChoiceFile = join(dir, "keys", "agent-choice.json");
+  config.libraryRoots = [library];
+  gateway = await createGateway(config, resolveToken(config.token));
+  operator = { authorization: `Bearer ${(await readFile(join(dir, "keys", "operator-key"), "utf-8")).trim()}` };
+  token = { authorization: `Bearer ${gateway.token}` };
+  gateway.events.bus.subscribe({ send: ({ type, data }) => { if (/^tool-run\.(completed|failed)$/.test(type)) { over.add(String(data.run)); look(); } }, close: () => {}, isAlive: () => true });
+  await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator });
+  const { createToolHost, runHostedTool } = await import("@studio/agent/mcp/host.ts" as string) as any;
+  const { default: extension } = await import("@studio/agent/extensions/index.ts" as string) as any;
+  const host = createToolHost({ mode: "test", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => {}, setStatus: () => {}, message: () => {} });
+  extension(host.api);
+  agents = { call: (tool, ref, params) => runHostedTool(host, tool, { ...ref, ...params }) };
+}, 120_000);
+
+afterAll(async () => {
+  await gateway?.stop();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const at = (ref: Ref, ...path: string[]) => join(episodePath(library, ref.channel, ref.series, ref.episode), ...path);
+beforeEach(() => { mkdirSync(at(EPISODE), { recursive: true }); });
+afterEach(() => {
+  letGo.forEach((go) => go());
+  letGo = [];
+  rmSync(at(EPISODE), { recursive: true, force: true });
+  for (const name of ["assets", "prompts", "artifacts", ".revisions", "journal", "settings.yaml"]) rmSync(at(SHOT, name), { recursive: true, force: true });
+  rmSync(join(library, "tide", "journal"), { recursive: true, force: true });
+});
+
+const unit = (ref: Ref) => `/api/channels/${ref.channel}/series/${ref.series}/episodes/${ref.episode}`;
+async function list(ref: Ref, asset = ASSET): Promise<Generations> {
+  const res = await gateway.app.inject({ method: "GET", url: `${unit(ref)}/generations?asset=${asset}`, headers: operator });
+  expect(res.statusCode, res.body).toBe(200);
+  expect(validateGenerations("Generations", res.json()), res.body).toEqual([]);
+  expect(res.body).not.toContain(library);
+  return res.json() as Generations;
+}
+async function post<T>(ref: Ref, what: "choose" | "undo", payload: object, headers = operator) {
+  const res = await gateway.app.inject({ method: "POST", url: `${unit(ref)}/generations/${what}`, headers, payload });
+  const definition: GenerationsDefinition = res.statusCode >= 400 ? "GenerationsRefusal" : what === "choose" ? "GenerationChosen" : "StepUndone";
+  expect(validateGenerations(definition, res.json()), res.body).toEqual([]);
+  expect(res.body).not.toContain(library);
+  return { status: res.statusCode, body: res.json() as T & { error?: string; details?: Record<string, unknown> } };
+}
+const choose = (ref: Ref, payload: object, headers = operator) => post<GenerationChosen>(ref, "choose", payload, headers);
+const undo = (ref: Ref, step: string, headers = operator) => post<StepUndone>(ref, "undo", { step }, headers);
+async function start(ref: Ref, tool: string, params: Record<string, unknown>): Promise<ToolRun> {
+  const res = await gateway.app.inject({ method: "POST", url: `${unit(ref)}/tool-runs`, headers: operator, payload: { tool, params } });
+  expect(res.statusCode, res.body).toBe(202);
+  return res.json() as ToolRun;
+}
+async function ended(ref: Ref, id: string): Promise<ToolRun> {
+  await when(() => over.has(id));
+  return (await gateway.app.inject({ method: "GET", url: `${unit(ref)}/tool-runs/${id}`, headers: operator })).json() as ToolRun;
+}
+async function person(ref: Ref, params: Record<string, unknown>, tool = "pva_generate_image"): Promise<ToolRun> {
+  const run = await ended(ref, (await start(ref, tool, params)).id);
+  expect(run.state, run.error ?? "").toBe("completed");
+  return run;
+}
+const read = (ref: Ref, path: string) => (existsSync(at(ref, path)) ? revisionOf(readFileSync(at(ref, path))) : null);
+const state = (ref: Ref, paths = [PICTURE, RECORD, PROMPT]) => paths.map((path) => read(ref, path));
+const step = (ref: Ref, id: string) => parseJournal(readFileSync(at(ref, JOURNAL_RELATIVE_PATH), "utf-8"), { strict: true }).filter((line) => line.correlationId === id);
+const usd = (micros: number) => ({ currency: "USD", micros });
+
+describe.each(BOTH)("of %s", (_what, ref) => {
+  it("a result is chosen by its run, with its record, as one step that is undone and made again", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const was = state(ref);
+    const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const is = state(ref);
+    const { generations, assets: [asset] } = await list(ref);
+    expect(asset!.revision).toBe(is[0]);
+    expect(generations.map(({ run, results: [one] }) => [run, one!.result, one!.inPlace, one!.choosable])).toEqual([[second.id, 1, true, false], [first.id, 1, false, true]]);
+
+    // Read before somebody else's change: refused, and nothing is touched.
+    const stale = await choose(ref, { asset: ASSET, run: first.id, expectedRevision: was[0] });
+    expect([stale.status, stale.body.error, stale.body.details]).toEqual([409, "CONFLICT", { path: PICTURE, currentRevision: is[0] }]);
+    expect((await choose(ref, { asset: ASSET, run: first.id, expectedRevision: null })).status).toBe(409);
+    expect(state(ref)).toEqual(is);
+
+    const { status, body } = await choose(ref, { asset: ASSET, run: first.id, expectedRevision: is[0] });
+    expect([status, body.files.map(({ path }) => path), body.takes, body.takesLeft]).toEqual([200, [PICTURE, RECORD], [], null]);
+    // The prompt stays the words being worked on.
+    expect(state(ref)).toEqual([was[0], was[1], is[2]]);
+    const lines = step(ref, body.step!);
+    expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"], ["file-changed", "human"], ["result-chosen", "human"]]);
+    for (const line of lines) expect(isJournalEvent(line)).toBe(true);
+    // Choosing made nothing: the listing has the two runs, and which is in place has turned.
+    const after = await list(ref);
+    expect(after.generations.map(({ run, results: [one] }) => [run, one!.inPlace, one!.record!.inPlace, one!.choosable])).toEqual([[second.id, false, false, true], [first.id, true, true, false]]);
+    expect((await choose(ref, { asset: ASSET, run: first.id, expectedRevision: was[0] })).body).toMatchObject({ step: null, files: [] });
+
+    const undone = await undo(ref, body.step!);
+    expect([undone.status, state(ref)]).toEqual([200, is]);
+    expect((await undo(ref, undone.body.step)).status).toBe(200);
+    expect(state(ref)).toEqual([was[0], was[1], is[2]]);
+  });
+
+  it("the agent chooses by its tool, and its step is undone as a person's is", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const is = state(ref);
+    const answer = await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id });
+    expect(answer.isError, answer.content[0]!.text).toBe(false);
+    const chosen = /(choice_[0-9A-Z]{26})/.exec(answer.content[0]!.text)![1]!;
+    expect(step(ref, chosen).map(({ type, actor, data }) => [type, actor, data.origin])).toEqual([["file-changed", "pi", "agent"], ["file-changed", "pi", "agent"], ["result-chosen", "pi", "agent"]]);
+    expect((await undo(ref, chosen)).status).toBe(200);
+    expect(state(ref)).toEqual(is);
+    expect((await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id, result: 2 })).isError).toBe(true);
+    expect((await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id, expectedRevision: "0123456789abcdef" })).isError).toBe(true);
+    expect(state(ref)).toEqual(is);
+  });
+
+  it("a run is undone as one step, whoever ran it: the picture, its record and its prompt", async () => {
+    await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const was = state(ref);
+    expect((await agents.call("pva_generate_image", ref, { sceneId: "s1", prompt: "a pier" })).isError).toBe(false);
+    const is = state(ref);
+    const { run } = (await list(ref)).generations[0]!;
+    const undone = await undo(ref, run);
+    expect(undone.body.files.map(({ path }) => path).sort()).toEqual([PICTURE, RECORD, PROMPT].sort());
+    expect(state(ref)).toEqual(was);
+    const again = await undo(ref, run);
+    expect([again.status, again.body.error]).toEqual([409, "NOTHING_TO_UNDO"]);
+    expect((await undo(ref, undone.body.step)).status).toBe(200);
+    expect(state(ref)).toEqual(is);
+    // The words were written since: none of the three goes back.
+    await gateway.app.inject({ method: "PUT", url: `${unit(ref)}/files`, headers: operator, payload: { path: PROMPT, content: "a pier at night" } });
+    const refused = await undo(ref, run);
+    expect([refused.status, refused.body.error, refused.body.details]).toEqual([409, "CONFLICT", { path: PROMPT, currentRevision: revisionOf("a pier at night") }]);
+    expect(state(ref)).toEqual([is[0], is[1], revisionOf("a pier at night")]);
+  });
+
+  it("several results of one run are each paid, kept and chosen; the first is in place, and one refused leaves the others", async () => {
+    // Its four seeds are 100 to 103, and the provider refuses the third.
+    const run = await person(ref, { sceneId: "s1", prompt: "a lamp", seed: 100, count: 4 });
+    const { generations: [one], assets: [asset] } = await list(ref);
+    expect(one).toMatchObject({ run: run.id, state: "completed", reserved: usd(100_000), settled: usd(75_000), notMade: [{ state: "failed", error: expect.stringMatching(/422|not this/), reserved: usd(25_000), settled: usd(0) }] });
+    expect(one!.results.map(({ result, path, inPlace, available, choosable, reserved, settled }) => [result, path, inPlace, available, choosable, reserved, settled])).toEqual([
+      [1, PICTURE, true, true, false, usd(25_000), usd(25_000)], [2, PICTURE, false, true, true, usd(25_000), usd(25_000)], [3, PICTURE, false, true, true, usd(25_000), usd(25_000)],
+    ]);
+    expect(one!.results.map(({ seed }) => seed).sort()).toEqual([100, 101, 103]);
+    expect(new Set(one!.results.map(({ revision }) => revision)).size).toBe(3);
+    expect(new Set(one!.results.map(({ record }) => record!.revision)).size).toBe(3);
+
+    const third = one!.results[2]!;
+    expect((await choose(ref, { asset: ASSET, run: run.id, result: 3, expectedRevision: asset!.revision })).status).toBe(200);
+    expect(state(ref, [PICTURE, RECORD])).toEqual([third.revision, third.record!.revision]);
+    expect(JSON.parse(readFileSync(at(ref, RECORD), "utf-8")).seed).toBe(third.seed);
+    expect((await list(ref)).generations[0]!.results.map(({ inPlace, choosable }) => [inPlace, choosable])).toEqual([[false, true], [false, true], [true, false]]);
+    expect(await choose(ref, { asset: ASSET, run: run.id, result: 4, expectedRevision: third.revision })).toMatchObject({ status: 404, body: { error: "RESULT_NOT_FOUND" } });
+  });
+
+  it("the budget holds for each of several, and none made is a run that failed", async () => {
+    writeFileSync(at(ref, "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 60000\n");
+    await person(ref, { sceneId: "s1", prompt: "a lamp", count: 4 });
+    const { generations: [some] } = await list(ref);
+    expect([some!.results.length, some!.notMade.map(({ error, reserved }) => [/budget/.test(error), reserved])]).toEqual([2, [[true, null], [true, null]]]);
+    const failed = await ended(ref, (await start(ref, "pva_generate_image", { sceneId: "s2", prompt: "refused", count: 2 })).id);
+    expect(failed.state).toBe("failed");
+    const { generations: [none], assets: [asset] } = await list(ref, "assets/images/s2");
+    expect([none!.state, none!.results, none!.notMade.length, asset!.revision]).toEqual(["failed", [], 2, null]);
+  });
+
+  it("nothing is chosen while a run makes the asset, a person's or the agent's, nor by the gateway's token", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const is = state(ref);
+    const ask = { asset: ASSET, run: first.id, expectedRevision: is[0] };
+    expect(await choose(ref, ask, token)).toMatchObject({ status: 403, body: { error: "OPERATOR_REQUIRED" } });
+    expect(await undo(ref, first.id, token)).toMatchObject({ status: 403, body: { error: "OPERATOR_REQUIRED" } });
+
+    const mine = await start(ref, "pva_generate_image", { sceneId: "s1", prompt: "slow" });
+    await when(() => letGo.length === 1);
+    expect(await choose(ref, ask)).toMatchObject({ status: 409, body: { error: "TOOL_RUNNING", retryable: true, details: { run: mine.id } } });
+    // The agent's process sees a person's run too.
+    const told = await agents.call("pva_choose_generation", ref, { asset: ASSET, run: first.id });
+    expect([told.isError, told.content[0]!.text]).toEqual([true, expect.stringContaining(mine.id)]);
+    expect(await undo(ref, mine.id)).toMatchObject({ status: 409, body: { error: "TOOL_RUNNING" } });
+    letGo.forEach((go) => go());
+    await ended(ref, mine.id);
+
+    const theirs = agents.call("pva_generate_image", ref, { sceneId: "s1", prompt: "slow again" });
+    await when(() => letGo.length === 2);
+    expect((await choose(ref, { ...ask, expectedRevision: read(ref, PICTURE) })).body.error).toBe("TOOL_RUNNING");
+    letGo.forEach((go) => go());
+    await theirs;
+    expect((await choose(ref, { ...ask, expectedRevision: read(ref, PICTURE) })).status).toBe(200);
+  });
+
+  it("what was freed cannot be chosen, and is said to be no longer kept", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const kept = read(ref, RECORD)!;
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const is = state(ref);
+    const store = at(ref, ".revisions", RECORD);
+    for (const name of readdirSync(store)) if (name.endsWith(kept)) rmSync(join(store, name));
+    expect((await list(ref)).generations[1]!.results.map(({ available, record, choosable }) => [available, record!.available, choosable])).toEqual([[true, false, false]]);
+    expect(await choose(ref, { asset: ASSET, run: first.id, expectedRevision: is[0] })).toMatchObject({ status: 410, body: { error: "REVISION_NOT_KEPT", details: { path: RECORD } } });
+    expect(state(ref)).toEqual(is);
+  });
+
+  it("a line of narration spoken again, chosen or undone is the unit's take, each time, in the same step", async () => {
+    const takes = () => {
+      const doc = JSON.parse(readFileSync(at(ref, TAKES), "utf-8"));
+      expect(validateNarrationTakes(doc)).toEqual([]);
+      return doc as { takes: { id: string; text: string; audio: { path: string; hash: string }; timing?: unknown; voice: { provider: string } }[]; units: { sequence: { take: string }[] }[] };
+    };
+    const isTheLine = () => {
+      const { takes: [one, other], units } = takes();
+      const bytes = readFileSync(at(ref, `${LINE}.wav`));
+      expect(one!.audio.hash).toBe(`sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+      expect(readFileSync(at(ref, one!.audio.path)).equals(bytes)).toBe(true);
+      expect([one!.id, other!.id, units[0]!.sequence.map(({ take }) => take)]).toEqual(["title", "other", ["title", "other"]]);
+      expect(readdirSync(at(ref, "assets/takes")).filter((name) => name.startsWith("title."))).toEqual([one!.audio.path.split("/").at(-1)]);
+      return one!;
+    };
+    const speak = (text: string) => person(ref, { sceneId: "n1", text, voice: "ryan" }, "pva_synthesize_speech");
+    const first = await speak("The lamp.");
+    // The first is made a take by a person, as the agent does.
+    await person(ref, { take: "title", audio: `${LINE}.wav`, text: "The lamp.", language: "en", provider: "qwen-local", unit: "recital" }, "pva_register_take");
+    writeFileSync(at(ref, "artifacts/other.wav"), wav(200));
+    await person(ref, { take: "other", audio: "artifacts/other.wav", text: "Another.", language: "en", provider: "qwen-local", unit: "recital", pauseBefore: 1 }, "pva_register_take");
+    const untouched = takes().takes[1];
+    isTheLine();
+
+    const second = await speak("The pier.");
+    expect(isTheLine()).toMatchObject({ text: "The pier.", language: "en", voice: { provider: "qwen-local" } });
+    expect(step(ref, second.id).filter(({ type }) => type === "file-changed").map(({ data }) => data.path)).toEqual(expect.arrayContaining([`${LINE}.wav`, TAKES]));
+    expect(takes().takes[1]).toEqual(untouched);
+
+    const chosen = await choose(ref, { asset: LINE, run: first.id, expectedRevision: read(ref, `${LINE}.wav`) });
+    expect([chosen.status, chosen.body.takes, chosen.body.takesLeft]).toEqual([200, ["title"], null]);
+    expect(isTheLine().text).toBe("The lamp.");
+    await undo(ref, chosen.body.step!);
+    expect(isTheLine().text).toBe("The pier.");
+    await undo(ref, second.id);
+    expect(isTheLine().text).toBe("The lamp.");
+    expect(takes().takes[1]).toEqual(untouched);
+  });
+
+  it("a kept version is played from the middle, by the address of a file in place", async () => {
+    await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const bytes = readFileSync(at(ref, PICTURE));
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const [now, before] = (await list(ref)).generations.map(({ results: [one] }) => one!);
+    expect(now!.address).toMatch(/^\/library\/.*\/s1\.jpg$/);
+    expect(before!.address).toBe(before!.address!.replace(/[^/]+$/, before!.keptId!));
+    const ask = (url: string, headers: Record<string, string> = {}) => gateway.app.inject({ method: "GET", url, headers });
+    const signed = await gateway.app.inject({ method: "POST", url: "/api/library/signatures", headers: operator, payload: { paths: [before!.address, now!.address] } });
+    const [kept, inPlace] = (signed.json() as { signed: { url: string }[] }).signed.map(({ url }) => url);
+    for (const url of [kept!, inPlace!]) {
+      const part = await ask(url, { range: "bytes=10-19" });
+      expect([part.statusCode, part.headers["content-type"], part.rawPayload.length]).toEqual([206, "image/jpeg", 10]);
+    }
+    const middle = await ask(kept!, { range: "bytes=10-19" });
+    expect([middle.headers["content-range"], middle.rawPayload]).toEqual([`bytes 10-19/${bytes.length}`, bytes.subarray(10, 20)]);
+    expect((await ask(before!.address!)).statusCode).toBe(401);
+    // Its record, and what the engine keeps beside it, are not among what is served.
+    for (const path of [`${before!.address}.meta.json`, before!.address!.replace(/\/[^/]+$/, "")]) expect((await ask(path, operator)).statusCode, path).toBe(404);
+
+    // The route that answers a version by its id takes ranges too.
+    const url = `${unit(ref)}/revisions?path=${PICTURE}&id=${before!.keptId}`;
+    const part = await ask(url, { ...operator, range: "bytes=-5" });
+    expect([part.statusCode, part.headers["content-range"], part.rawPayload]).toEqual([206, `bytes ${bytes.length - 5}-${bytes.length - 1}/${bytes.length}`, bytes.subarray(-5)]);
+    expect([(await ask(url, { ...operator, range: `bytes=${bytes.length}-` })).statusCode, (await ask(url, operator)).rawPayload]).toEqual([416, bytes]);
+  });
+});
+
+describe("what is asked", () => {
+  it("is refused in the one shape: a choice of no asset, of what was not read, of nothing there", async () => {
+    const run = "run_01K6000000000000000000000A";
+    for (const [payload, status, error] of [
+      [{ asset: ASSET, run }, 400, "BAD_REQUEST"], [{ asset: "../s1", run, expectedRevision: null }, 400, "BAD_REQUEST"], [{ asset: ASSET, run, result: 0, expectedRevision: null }, 400, "BAD_REQUEST"],
+      [{ asset: ASSET, run, expectedRevision: null }, 404, "RESULT_NOT_FOUND"],
+    ] as const) expect(await choose(EPISODE, payload), JSON.stringify(payload)).toMatchObject({ status, body: { error } });
+    expect(await choose({ ...EPISODE, episode: "none" }, { asset: ASSET, run, expectedRevision: null })).toMatchObject({ status: 404, body: { error: "UNIT_NOT_FOUND" } });
+    expect(await undo(EPISODE, run)).toMatchObject({ status: 404, body: { error: "STEP_NOT_FOUND" } });
+  });
+
+  it("of which tools make several is said by the list of tools, and what several cost by the estimate", async () => {
+    const answer = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; several: unknown }[] };
+    expect(validateToolRuns("RunnableTools", answer)).toEqual([]);
+    expect(answer.tools.filter(({ several }) => several !== null).map(({ name, several }) => [name, several])).toEqual([["pva_generate_image", { param: "count", most: 4 }]]);
+    const res = await gateway.app.inject({ method: "POST", url: `${unit(EPISODE)}/tool-runs`, headers: operator, payload: { tool: "pva_estimate_cost", params: { tool: "pva_generate_image", params: { sceneId: "s1", prompt: "a", count: 3 } } } });
+    expect((res.json() as ToolRun).result!.details).toMatchObject({ answer: "priced", amount: usd(75_000) });
+  });
+});

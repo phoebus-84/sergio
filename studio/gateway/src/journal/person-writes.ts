@@ -80,6 +80,9 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   `POST ${FILM_UNIT}/cut/render`,
   // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
   `POST ${UNIT}/tool-runs`,
+  // A result put in place, and a step undone, whole or not at all (ADR-0106).
+  `POST ${UNIT}/generations/choose`,
+  `POST ${UNIT}/generations/undo`,
   // A pin on a source, made, renewed and removed (ADR-0099).
   `PUT ${UNIT}/pins/:pin`,
   `POST ${UNIT}/pins/:pin/renew`,

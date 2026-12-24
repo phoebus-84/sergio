@@ -35,6 +35,7 @@ import type { AssetKind, RunAsset, ToolRunData, ToolRunStartedData } from "@stud
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { isNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { assetOfFile, assetOfPrompt, assetOfRecord, boundedParams, isAsset, kindOfAsset, moneyOfSpends, promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
+import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalUnreadable, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
@@ -199,6 +200,7 @@ const bindingOf = (...found: unknown[]): Doc | null => found.map(doc).find((one)
 const UNIT_WORDS = new Set(["channel", "series", "episode", "film", "scene", "shot"]);
 
 interface Changed { path: string; revision: string; origin: string }
+const NO_MONEY = { reserved: null, settled: null };
 type Money = ReturnType<typeof moneyOfSpends> & { of: Generation["spendOf"]; binding: unknown };
 
 /** One asset of a run, as the run's lines tell it, before anything is opened. */
@@ -277,18 +279,28 @@ class Run {
   async read(shape: Shape, files: UnitFiles, spends: readonly JournalEvent[]): Promise<Generation> {
     const { ended, tool } = this;
     const { asset, ask, said: one } = shape;
-    const record = shape.record ? await this.record(files, shape.record) : null;
-    const recordState = shape.record ? await files.state(shape.record.path, shape.record.revision) : null;
-    const results: GenerationResult[] = [];
-    for (const { path, revision } of shape.results) results.push({ ...(await files.state(path, revision)), record: recordState });
-    // Made the same as what was there: no line says the file, and the record it wrote does.
-    if (results.length === 0 && record) {
-      const same = outputOf(record);
-      if (same && assetOfFile(same.path) === asset) results.push({ ...(await files.state(same.path, same.revision)), record: recordState });
-    }
-    const state = this.state(shape);
-    const { params, left } = await this.paramsOf(files, shape, record);
+    // Of a run asked for several, each result with its own record (ADR-0106); of any other, the one.
+    const several = asset !== null && this.lines.some(({ type, data }) => type === "file-changed" && data.change === "kept") ? resultsOfRun(this.lines, asset) : [];
+    const made = several.length > 0 ? several : [{ files: shape.results, record: shape.record ?? null }];
+    const records = await Promise.all(made.map(({ record: at }) => (at ? this.record(files, at) : null)));
+    const record = records[0] ?? null;
     const spent = this.moneyFor(asset, text(record?.reserveId), spends);
+    const { params, left } = await this.paramsOf(files, shape, record);
+    const results: GenerationResult[] = [];
+    for (const [i, { files: held, record: at }] of made.entries()) {
+      const own = records[i] ?? null;
+      const recordState = at ? await files.state(at.path, at.revision) : null;
+      const states = await Promise.all(held.map(({ path, revision }) => files.state(path, revision)));
+      // Made the same as what was there: no line says the file, and the record it wrote does.
+      const same = states.length === 0 && own ? outputOf(own) : null;
+      if (same && assetOfFile(same.path) === asset) states.push(await files.state(same.path, same.revision));
+      const all = [...states, ...(recordState ? [recordState] : [])];
+      const choosable = all.every(({ available }) => available) && !all.every(({ inPlace }) => inPlace);
+      const { reserved, settled } = several.length > 0 ? this.paidOn(text(own?.reserveId), spends) : spent.of === "asset" ? spent : NO_MONEY;
+      for (const state of states) results.push({ ...state, record: recordState, result: i + 1, seed: seedOf(own, several.length > 0 ? null : params), reserved, settled, choosable });
+    }
+    const notMade = (one?.notMade ?? []).map(({ outcome, error, reserveId }) => ({ state: outcome, error, ...this.paidOn(reserveId ?? null, spends) }));
+    const state = this.state(shape);
     return {
       run: this.id, asset, kind: shape.kind, ...(ended?.waitsFor ? { waitsFor: ended.waitsFor } : {}),
       tool: tool ?? (/^pva_[a-z0-9_]+$/.test(String(record?.tool)) ? String(record!.tool) : null),
@@ -297,8 +309,15 @@ class Run {
       error: one?.error ?? (state === "completed" ? null : ended?.error ?? null),
       prompt: await this.prompt(files, ask, record, shape.prompt),
       params, paramsLeftOut: left, seed: seedOf(record, params), references: referencesOf(record, params),
-      binding: bindingOf(record?.binding, spent.binding), reserved: spent.reserved, settled: spent.settled, spendOf: spent.of, results,
+      binding: bindingOf(record?.binding, spent.binding), reserved: spent.reserved, settled: spent.settled, spendOf: spent.of, results, notMade,
     };
+  }
+
+  /** What was put aside and settled on one spend; nulls when the ledger has none of that name. */
+  private paidOn(reserveId: string | null, spends: readonly JournalEvent[]): Pick<GenerationResult, "reserved" | "settled"> {
+    if (reserveId === null) return NO_MONEY;
+    const { reserved, settled } = moneyOfSpends(spends.filter((event) => event.data.reserveId === reserveId));
+    return { reserved, settled };
   }
 
   /** What became of one asset: what the run says of it, else what became of the run, unless it made this one all the same. */
@@ -317,7 +336,7 @@ class Run {
     return this.sent ? "unknown" : "completed";
   }
 
-  private async record(files: UnitFiles, { path, revision }: Changed): Promise<Doc | null> {
+  private async record(files: UnitFiles, { path, revision }: Pick<Changed, "path" | "revision">): Promise<Doc | null> {
     const kept = await files.read(path, revision, MAX_RECORD);
     try {
       return kept.text === null ? null : doc(JSON.parse(kept.text));
@@ -511,7 +530,7 @@ async function assetNow(files: UnitFiles, asset: string, generations: readonly G
   const revision = isAsset(asset) ? await files.revision(path) : null;
   const prompt = revision === null ? null : { path, revision, text: (await files.read(path, revision)).text };
   return {
-    asset, kind: generations[0]?.kind ?? kindOfAsset(asset, there.map(extensionOf)), files: there, twin: new Set(kinds).size < kinds.length, prompt,
+    asset, kind: generations[0]?.kind ?? kindOfAsset(asset, there.map(extensionOf)), files: there, revision: there[0] === undefined ? null : await files.revision(there[0]), twin: new Set(kinds).size < kinds.length, prompt,
     plan: plan ? { path: plan.path, text: said(plan.text).text, differs: prompt ? prompt.revision !== revisionOf(plan.text) && prompt.text?.trim() !== plan.text.trim() : null } : null,
   };
 }

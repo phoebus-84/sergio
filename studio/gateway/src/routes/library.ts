@@ -15,9 +15,11 @@
 // decoded once (contracts' `canonicalLibraryPath`), and the file served is
 // the one under the library with exactly those names, refused when a link
 // leads out of the library or through a dot file, or when the disk found it
-// under another case. Of the engine's own dot folders one thing is served: a
-// frame the editor shows (`<unit>/.cache/previews/`), by its exact name and
-// through no link at all.
+// under another case. Of the engine's own dot folders two things are served,
+// by their exact names and through no link at all: a frame the editor shows
+// (`<unit>/.cache/previews/`), and a kept version of a file the mount would
+// serve (`<unit>/.revisions/<path>/<id>`, ADR-0106), so that a clip that is
+// not in place is played, from any point, as one that is.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { promises as fsp } from "node:fs";
@@ -28,8 +30,11 @@ import {
   canonicalLibraryPath,
 } from "@studio/contracts/src/library-signature.mjs";
 import type { LibrarySignatures } from "@studio/contracts/bindings/ts/library-answers.ts";
+import { REVISIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
+import { isRevisionId } from "@studio/contracts/src/file-revisions.mjs";
 import { PREVIEWS } from "@studio/film";
 import { ErrorCode, GatewayError } from "../errors/index.js";
+import { contentTypeFor } from "./workspace-files.js";
 import type { LibrarySigner } from "../auth/library-signature.js";
 
 /** The most paths one request may ask to be signed. */
@@ -76,6 +81,16 @@ const isPreview = (segments: readonly string[]): boolean => {
     && folders.length > PREVIEWS.length && folders.slice(PREVIEWS.length).every((folder) => !folder.startsWith("."));
 };
 
+/** The path of the file a path is a kept version of, as the store names one (contracts file-revisions.mjs); null when it is none, or a version of a dot file. */
+const keptVersionOf = (segments: readonly string[]): readonly string[] | null => {
+  const at = segments.indexOf(REVISIONS_DIR);
+  const file = segments.slice(at + 1, -1);
+  return at > 0 && file.length > 0 && isRevisionId(segments.at(-1)!) && [...segments.slice(0, at), ...file].every((name) => !name.startsWith(".")) ? file : null;
+};
+
+/** What the mount serves of the engine's own folders, by its exact name alone. */
+const isOwn = (segments: readonly string[]): boolean => isPreview(segments) || keptVersionOf(segments) !== null;
+
 /**
  * The file under `root` named by `segments`, as a path relative to the
  * library's real root, or null when none may be served: not there, not a
@@ -86,8 +101,8 @@ const isPreview = (segments: readonly string[]): boolean => {
  * `render.mp4`, which is the path signed only by accident).
  */
 export async function servedFile(root: string, segments: readonly string[], fs: MountFs = nodeFs): Promise<{ realRoot: string; relative: string } | null> {
-  const preview = isPreview(segments);
-  if (segments.length === 0 || (!preview && segments.some((s) => s.startsWith(".")))) return null;
+  const own = isOwn(segments);
+  if (segments.length === 0 || (!own && segments.some((s) => s.startsWith(".")))) return null;
   let realRoot: string;
   let real: string;
   try {
@@ -99,7 +114,7 @@ export async function servedFile(root: string, segments: readonly string[], fs: 
   const relative = path.relative(realRoot, real);
   if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
   const parts = relative.split(path.sep);
-  if (preview ? parts.join("/") !== segments.join("/") : parts.some((p) => p.startsWith(".") || p === "")) return null;
+  if (own ? parts.join("/") !== segments.join("/") : parts.some((p) => p.startsWith(".") || p === "")) return null;
   if (parts.join("/") !== segments.join("/")) {
     // A link inside the library, or a disk that found the name under
     // another case: each name asked must be one its folder holds, as written.
@@ -165,11 +180,14 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const segments = canonical.slice("/library/".length).split("/");
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
-    // A dot name gets here only as a preview, which `servedFile` let through by its exact name.
+    // A dot name gets here only as a preview or a kept version, which `servedFile` let through by its exact name.
     // @fastify/static takes an address, and decodes it: the path checked is given encoded, so that
     // the file sent is the one checked, and not the one its name decoded again would be (`50%.png`, `a%2eb`).
     const address = file.relative.split(path.sep).map(encodeURIComponent).join("/");
-    return reply.sendFile(address, file.realRoot, { maxAge: 0, dotfiles: isPreview(segments) ? "allow" : "deny" });
+    // A kept version is called by its id: what it is, its file's name says.
+    const kept = keptVersionOf(segments)?.at(-1);
+    if (kept !== undefined) reply.header("content-type", contentTypeFor(kept) ?? "application/octet-stream");
+    return reply.sendFile(address, file.realRoot, { maxAge: 0, dotfiles: isOwn(segments) ? "allow" : "deny", ...(kept === undefined ? {} : { contentType: false }) });
   };
 
   app.get("/library/*", {

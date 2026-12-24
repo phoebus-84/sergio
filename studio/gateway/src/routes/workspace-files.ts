@@ -30,6 +30,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
+import { parseRange } from "../lib/range.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
@@ -659,7 +660,7 @@ export function registerWorkspaceFileRoutes(
   // ── Revisions ─────────────────────────────────────────────────────────
   app.get(`${prefix}/revisions`, {
     schema: {
-      description: `List stored versions of a file at the ${level} level; contentAvailable says whether each is still kept. With id, its bytes, or 410 REVISION_NOT_KEPT when it is no longer.`,
+      description: `List stored versions of a file at the ${level} level; contentAvailable says whether each is still kept. With id, its bytes, or the range of them asked, or 410 REVISION_NOT_KEPT when it is no longer.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
@@ -695,10 +696,19 @@ export function registerWorkspaceFileRoutes(
       }
       const type = contentTypeFor(query.path)
         ?? (isTextFile(query.path) ? "text/plain; charset=utf-8" : "application/octet-stream");
-      return reply
-        .header("content-type", type)
-        .header("content-length", String(stored.size))
-        .send(bytes.createReadStream());
+      // A clip among the kept is played from the middle as one in place is.
+      const range = parseRange(request.headers.range, stored.size);
+      if (range === "unsatisfiable") {
+        await bytes.close();
+        reply.header("content-range", `bytes */${stored.size}`);
+        return refuse(reply, 416, ErrorCode.RANGE_NOT_SATISFIABLE, `This version of ${query.path} is ${stored.size} bytes: the range asked starts past its end.`, { size: stored.size });
+      }
+      reply.header("content-type", type).header("accept-ranges", "bytes");
+      if (!range) return reply.header("content-length", String(stored.size)).send(bytes.createReadStream());
+      return reply.status(206)
+        .header("content-range", `bytes ${range.start}-${range.end}/${stored.size}`)
+        .header("content-length", String(range.end - range.start + 1))
+        .send(bytes.createReadStream({ start: range.start, end: range.end }));
     }
 
     const answer: RevisionList = { path: query.path, revisions: await listRevisions(store) };
