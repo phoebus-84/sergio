@@ -7,7 +7,9 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -205,6 +207,105 @@ for (const [what, ref] of [["an episode", EPISODE], ["a film's shot whose pipeli
     });
   });
 }
+
+describe("a rejection as its record may be, and a person's to end whatever the pipeline", () => {
+  const files: StageEvidence = {
+    appliesTo: ({ stageIds }) => stageIds.includes("spec"),
+    stages: async () => ({ spec: { state: "completed", reason: "written" } }),
+    reviewed: (id) => (id === "spec" ? ["episode-spec.json"] : null),
+  };
+  const held = async (s: Awaited<ReturnType<typeof setup>>) => specHold({ libraryRoot: s.root, ref: EPISODE });
+  const sent = async () => {
+    const s = await setup(EPISODE, files);
+    await writeFile(join(s.dir, "episode-spec.json"), "{}");
+    await s.decide("rejected");
+    return s;
+  };
+  type Data = Record<string, unknown>;
+  const kinds: [string, (data: Data) => Data][] = [
+    ["at the last instant that can be read", (data) => ({ ...data, at: "8999-12-31T23:59:59.999Z" })],
+    ["at a time past any clock's", (data) => ({ ...data, at: "9999-12-31T23:59:59.999Z" })],
+    ["at no time a clock gives", (data) => ({ ...data, at: "whenever" })],
+    ["on no files", ({ binding: _binding, ...data }) => data],
+  ];
+  it.each(kinds.flatMap(([what, change]) => (["human", null] as const).map((review) => [what, review ? "with its spec stage" : "with no such stage", review, change] as const)))(
+    "made %s, in a pipeline %s: held, approved, sent back again and approved again", async (_what, _where, review, change) => {
+      const s = await sent();
+      const file = join(s.dir, JOURNAL_RELATIVE_PATH);
+      const line = JSON.parse(await readFile(file, "utf-8"));
+      await writeFile(file, `${JSON.stringify({ ...line, data: signReceipt(change(line.data) as never, KEY) })}\n`);
+      await s.pipeline(review);
+      for (const decision of ["approved", "rejected", "approved"] as const) {
+        const hold = await held(s);
+        expect(hold !== null, `before it is ${decision}`).toBe(decision === "approved");
+        // With no `spec` stage a person decides on a spec sent back, and on no other.
+        if (!review && decision === "rejected") return;
+        const { reviewOf } = hold ?? { reviewOf: undefined };
+        const outcome = must(await s.svc.review(EPISODE, PIPELINE, "spec", { decision, principal: "operator", note: "Shorter.", ...(reviewOf ? { reviewOf } : {}) }));
+        expect(outcome.status).toBe(decision);
+      }
+      expect(await held(s)).toBeNull();
+    });
+
+  it.each(["skill", "human-or-skill"])("where the stage's review is `%s`, the agent's approval is a request, and holds on", async (review) => {
+    const s = await sent();
+    await s.pipeline(review);
+    expect(must(await s.svc.review(EPISODE, PIPELINE, "spec", { decision: "approved", principal: "agent" }))).toMatchObject({ status: "requested" });
+    expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "requested", origin: "agent" }, hold: { code: "spec-sent-back" } });
+    await s.decide("approved");
+    expect(await held(s)).toBeNull();
+  });
+});
+
+describe("how often the unit's journal is read", () => {
+  /** The journal's openings while `work` runs, by whichever of Node's readings. */
+  const reads = async (work: () => Promise<unknown>) => {
+    const { openSync, readFileSync, createReadStream, open } = fs;
+    const { readFile: whole, open: handle } = fs.promises;
+    let count = 0;
+    const counted = <F extends (...args: never[]) => unknown>(real: F): F => ((...args: Parameters<F>) => {
+      if (String(args[0]).endsWith(JOURNAL_RELATIVE_PATH)) count += 1;
+      return real(...args);
+    }) as F;
+    Object.assign(fs, { openSync: counted(openSync as never), readFileSync: counted(readFileSync as never), createReadStream: counted(createReadStream as never), open: counted(open as never) });
+    Object.assign(fs.promises, { readFile: counted(whole as never), open: counted(handle as never) });
+    syncBuiltinESMExports();
+    try {
+      await work();
+    } finally {
+      Object.assign(fs, { openSync, readFileSync, createReadStream, open });
+      Object.assign(fs.promises, { readFile: whole, open: handle });
+      syncBuiltinESMExports();
+    }
+    return count;
+  };
+
+  it.each([["an episode", EPISODE], ["a film's shot", SHOT]] as const)("is as often with the spec of %s sent back as before: the hold is told from what was read", async (_what, ref) => {
+    const s = await setup(ref);
+    await s.make("spec");
+    await s.decide("approved");
+    for (const id of Object.keys(STAGES)) await s.make(id);
+    const status = () => s.svc.status(ref, PIPELINE);
+    const claim = () => s.claim("sheet", "agent", true);
+    const before = [await reads(status), await reads(claim)];
+    expect(before.every((n) => n > 0)).toBe(true);
+    await s.decide("rejected");
+    // Refused by the hold, a claim asks no review gate, which reads the journal for itself.
+    const after = [await reads(status), await reads(claim)];
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBeLessThanOrEqual(before[1]!);
+  });
+
+  it("is once for the status and once for a claim, of a unit whose stages follow its files", async () => {
+    const all: StageEvidence = { appliesTo: () => true, stages: async () => ({ spec: { state: "completed", reason: "written" } }), reviewed: (id) => (id === "spec" ? ["episode-spec.json"] : null) };
+    const s = await setup(EPISODE, all);
+    await writeFile(join(s.dir, "episode-spec.json"), "{}");
+    for (const decision of ["approved", "rejected"] as const) {
+      await s.decide(decision);
+      expect([await reads(() => s.svc.status(EPISODE, PIPELINE)), await reads(() => s.claim("render", "agent", true))], decision).toEqual([1, 1]);
+    }
+  });
+});
 
 describe("the status of an episode whose stages follow its files", () => {
   const evidence = (spec: "completed" | "pending"): StageEvidence => ({

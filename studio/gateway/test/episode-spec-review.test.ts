@@ -12,7 +12,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { writeEditTimeline } from "@studio/episode";
 import { editSpec, specEpisode } from "@studio/episode/testing";
+import { isSpecSentBack, type SpecSentBackError } from "@studio/contracts/src/spec-hold.mjs";
+import { specHold, type SpecHold } from "@studio/runtime/spec-hold";
+import { reviewOfTake } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt } from "@studio/contracts/src/receipt.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { freeSpace } from "@studio/contracts/src/unit-space.mjs";
@@ -21,6 +25,7 @@ import type { SeriesWaiting } from "@studio/contracts/bindings/ts/series-answers
 import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
+import { builtinPipelinesPath } from "../src/runtime/client.js";
 import { createGateway } from "../src/server.js";
 
 const REF = { channel: "sample", series: "poetry", episode: "morning" };
@@ -33,6 +38,8 @@ afterEach(async () => {
 
 interface Review { state: string; reviewOf?: string; decision?: string; note?: string; origin?: string; reason?: string; files?: { path: string; revision: string }[] }
 interface Stage { stageId: string; state: string; stateReason?: string; stateReasonCode?: string; dependenciesMet: boolean; review?: Review; hold?: Record<string, unknown> }
+
+type Studio = Awaited<ReturnType<typeof studio>>;
 
 async function studio() {
   const root = mkdtempSync(join(tmpdir(), "gw-spec-review-"));
@@ -78,6 +85,32 @@ async function studio() {
     throw new Error(`no ${type} among ${said.map((event) => event.type).join(", ")}`);
   };
   return { root, episode, gateway, operator, ask, stages, shown, reviews, heard, said };
+}
+
+/**
+ * What building the episode comes to, asked of the function every tool and
+ * stage that builds goes through (@studio/episode; the agent's spec-hold.test
+ * holds that they do), with no key, as a tool has none: the refusal, or null
+ * when it was built. That a person's run of a tool through the gateway answers
+ * the same is held in tool-runs-studio.test.ts, which has the tools loaded.
+ */
+function refusal(s: Studio, episode = REF.episode): SpecSentBackError | null {
+  try {
+    writeEditTimeline(join(s.root, REF.channel, "series", REF.series, "episodes", episode), { episodeRef: { ...REF, episode } });
+    return null;
+  } catch (error) {
+    if (!isSpecSentBack(error)) throw error;
+    return error;
+  }
+}
+/** That it is refused, and what a tool answers with then. */
+async function held(s: Studio, why: string, episode = REF.episode): Promise<SpecHold> {
+  const refused = refusal(s, episode);
+  expect(refused, why).not.toBeNull();
+  const hold = (await specHold({ libraryRoot: s.root, ref: { ...REF, episode }, builtinPipelines: builtinPipelinesPath() }))!;
+  expect(hold, why).toMatchObject({ code: "spec-sent-back", origin: "human", note: "Shorter.", message: refused!.message });
+  expect(validateProductionAnswer("SpecHold", hold)).toEqual([]);
+  return hold;
 }
 
 describe("a person decides on an episode's spec", () => {
@@ -241,28 +274,14 @@ describe("what a person's decision says", () => {
 
 describe("a spec sent back holds the building of its episode (ADR-0107)", () => {
   const refused = { code: "spec-sent-back", unit: "sample/poetry/morning", stage: "spec", note: "Shorter.", stages: ["timeline", "check", "sheet", "render"] };
-  /** A person's run of a tool, once it has ended: its answer comes before its end does. */
-  const runs = (s: Awaited<ReturnType<typeof studio>>) => async (tool: string) => {
-    const { status, body } = await s.ask("person", "POST", "/tool-runs", { tool });
-    expect(status, JSON.stringify(body)).toBe(202);
-    await vi.waitFor(() => expect(s.said.some(({ type, data }) => /^tool-run\.(completed|failed)$/.test(type) && data.run === body.id)).toBe(true), { timeout: 60_000, interval: 20 });
-    return (await s.ask("person", "GET", `/tool-runs/${body.id}`)).body as { state: string; error: string | null; result: { details: Record<string, unknown> } };
-  };
-
-  it("refuses a person's run of the tools that build, by the code and in the words of the status; approved again, they get past it", async () => {
-    vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+  it("is said by the status with what a person reads and does, and not ended by a rewrite or a request; an approval ends it", async () => {
     const s = await studio();
-    const run = runs(s);
     await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() });
     const { spec, pictures } = await s.stages();
     expect(spec).toMatchObject({ state: "awaiting_review", hold: refused });
+    expect(await held(s, "sent back")).toEqual(spec!.hold);
     // What its files show of the later stages is not hidden.
     expect(pictures).toMatchObject({ state: "completed", dependenciesMet: false });
-    for (const tool of ["pva_layout_sheet", "pva_compose_video"]) {
-      const ended = await run(tool);
-      expect(ended).toMatchObject({ state: "failed", error: expect.stringContaining("spec-sent-back") });
-      expect(ended.result.details).toEqual(spec!.hold);
-    }
     expect(spec!.hold!.message).toMatch(/held until a person approves it\. Rewriting .* does not free them, nor does Sergio asking/);
     expect(spec!.hold!.message).toContain(` on ${new Date().toISOString().slice(0, 10)} ("Shorter.")`);
     // How, from where the person is: a command, and the route an application signs.
@@ -277,11 +296,10 @@ describe("a spec sent back holds the building of its episode (ADR-0107)", () => 
     expect((await s.ask("agent", "POST", "/stages/spec/approve", { note: "Mended: please read it." })).body.outcome.status).toBe("requested");
     const asked = (await s.stages()).spec!;
     expect(asked).toMatchObject({ review: { state: "requested", origin: "agent", note: "Mended: please read it.", reviewOf: rewritten.review!.reviewOf, files: rewritten.review!.files }, hold: refused });
-    expect((await run("pva_compose_video")).result.details).toMatchObject(refused);
+    expect(await held(s, "rewritten, and asked about")).toMatchObject(refused);
     await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: await s.shown() });
     expect((await s.stages()).spec).not.toHaveProperty("hold");
-    // The next gate it meets is the layout sheet's own.
-    expect((await run("pva_compose_video")).result.details).toMatchObject({ code: "sheet-review" });
+    expect(refusal(s)).toBeNull();
   });
 
   it("refuses the stages' claims, runs and executions by the same code, to the agent and to a person", async () => {
@@ -304,39 +322,25 @@ describe("a spec sent back holds the building of its episode (ADR-0107)", () => 
 
 describe("only a person's approval ends a person's rejection (ADR-0107)", () => {
   const SERIES = `/api/channels/${REF.channel}/series/${REF.series}`;
-  type Studio = Awaited<ReturnType<typeof studio>>;
   /** Any request, by its whole address, with whose credential. */
   const send = async (s: Studio, who: "person" | "agent", method: "GET" | "POST" | "PUT", url: string, payload?: object) => {
     const answer = await s.gateway.app.inject({ method, url, headers: { authorization: `Bearer ${who === "person" ? s.operator : s.gateway.token}` }, ...(payload ? { payload } : {}) });
     return { status: answer.statusCode, body: answer.json() };
   };
   const at = (episode: string) => `${SERIES}/episodes/${episode}`;
-  /** Ask the agent's own tool, as its process does: on the library, with no key. */
-  const build = async (s: Studio, episode = REF.episode) => {
-    vi.stubEnv("AVG_LIBRARY_ROOT", s.root);
-    const { registerCapabilityTools } = await import("../../agent/src/capability-tools.js");
-    const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
-    registerCapabilityTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
-    return tools.get("pva_build_timeline")!.execute("call-1", { ...REF, episode }, undefined, undefined, undefined);
-  };
-  const held = async (s: Studio, why: string, episode = REF.episode) => {
-    const built = await build(s, episode);
-    expect(built.details, `${why}: ${JSON.stringify(built.content)}`).toMatchObject({ code: "spec-sent-back", origin: "human", note: "Shorter." });
-    expect(validateProductionAnswer("SpecHold", built.details)).toEqual([]);
-    return built.details as { reviewOf: string; message: string };
-  };
+  /** What a decision on the spec as it is now is about, as the status says it; computed, since each status compiles the episode. */
+  const aboutNow = (s: Studio) => reviewOfTake(0, [{ path: "episode-spec.json", sha256: createHash("sha256").update(readFileSync(join(s.episode, "episode-spec.json"))).digest("hex") }]);
   const sentBack = async () => {
     const s = await studio();
-    expect((await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() })).body.outcome.status).toBe("rejected");
+    expect((await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: aboutNow(s) })).body.outcome.status).toBe("rejected");
     await held(s, "sent back");
     return s;
   };
-  const approve = async (s: Studio, reviewOf: string, episode = REF.episode) => {
+  const approve = async (s: Studio, reviewOf: string | undefined, episode = REF.episode) => {
     const { status, body } = await send(s, "person", "POST", `${at(episode)}/stages/spec/approve`, { reviewOf });
     expect(status, JSON.stringify(body)).toBe(200);
     expect(body.outcome, JSON.stringify(body)).toMatchObject({ status: "approved" });
-    const built = await build(s, episode);
-    expect(built.isError, JSON.stringify(built.content)).toBeFalsy();
+    expect(refusal(s, episode)).toBeNull();
   };
   const reviewed = (id: string, review: string) => [
     "pipeline:", `  id: ${id}`, '  version: "1.0.0"', "  extends:", "    pipeline: series-production", '    version: "1.2.0"', "  stages:",
@@ -389,7 +393,8 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     }
   });
 
-  it.each(["skill", "human-or-skill"])("holds where the spec's review is `%s`, which the agent may give: it is then asked of a person", async (review) => {
+  // `human-or-skill` too, in the runtime's spec-hold.test.
+  it.each(["skill"])("holds where the spec's review is `%s`, which the agent may give: it is then asked of a person", async (review) => {
     const s = await sentBack();
     await send(s, "agent", "PUT", `${SERIES}/files`, { path: "pipelines/own.yaml", content: reviewed("own", review) });
     await s.ask("agent", "PUT", "/files", { path: "pipeline.yaml", content: "pipeline: own\n" });
@@ -406,15 +411,14 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     expect((await s.ask("agent", "POST", "/stages/spec/reject", { note: "Mine." })).body.outcome.status).toBe("rejected");
     expect((await s.stages()).spec).toMatchObject({ state: "awaiting_review", review: { state: "rejected", origin: "agent" } });
     expect((await s.stages()).spec).not.toHaveProperty("hold");
-    expect((await build(s)).isError).toBeFalsy();
+    expect(refusal(s)).toBeNull();
   });
 
   describe("on a clock that moves back", () => {
     const DAY = 86_400_000;
     const decide = async (s: Studio, decision: "approve" | "reject", days: number) => {
       vi.setSystemTime(Date.now() + days * DAY);
-      const { reviewOf } = (await s.stages()).spec!.review!;
-      const { status, body } = await s.ask("person", "POST", `/stages/spec/${decision}`, { reviewOf, ...(decision === "reject" ? { note: "Shorter." } : {}) });
+      const { status, body } = await s.ask("person", "POST", `/stages/spec/${decision}`, { reviewOf: aboutNow(s), ...(decision === "reject" ? { note: "Shorter." } : {}) });
       expect([status, body.outcome?.status], JSON.stringify(body)).toEqual([200, decision === "reject" ? "rejected" : "approved"]);
       const { spec } = await s.stages();
       if (decision === "reject") {
@@ -423,8 +427,7 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
       } else {
         expect(spec).toMatchObject({ state: "completed", review: { state: "approved" } });
         expect(spec).not.toHaveProperty("hold");
-        const built = await build(s);
-        expect(built.isError, JSON.stringify(built.content)).toBeFalsy();
+        expect(refusal(s)).toBeNull();
       }
     };
     afterEach(() => { vi.useRealTimers(); });
@@ -443,26 +446,17 @@ describe("only a person's approval ends a person's rejection (ADR-0107)", () => 
     });
   });
 
+  // Each date there may be, with and without a `spec` stage, and decided on again after: the runtime's spec-hold.test.
   it.each([
     ["at the last instant that can be read", (data: Record<string, unknown>) => ({ ...data, at: "8999-12-31T23:59:59.999Z" })],
-    ["at a time past any clock's", (data: Record<string, unknown>) => ({ ...data, at: "9999-12-31T23:59:59.999Z" })],
-    ["at no time a clock gives", (data: Record<string, unknown>) => ({ ...data, at: "whenever" })],
     ["on no files", ({ binding: _binding, ...data }: Record<string, unknown>) => data],
-  ].flatMap(([what, change]) => ["series-production", "narrated-illustrated-video"].map((declared) => [what, declared, change] as [string, string, (data: Record<string, unknown>) => Record<string, unknown>])))(
-    "a rejection made %s is a person's to end, and to make again: with the pipeline %s", async (_what, declared, change) => {
-      const s = await sentBack();
-      const file = join(s.episode, JOURNAL_RELATIVE_PATH);
-      const [line] = parseJournal(readFileSync(file, "utf-8")) as { data: Record<string, unknown> }[];
-      writeFileSync(file, `${JSON.stringify({ ...line, data: signReceipt(change(line!.data) as never, s.operator) })}\n`);
-      writeFileSync(join(s.episode, "pipeline.yaml"), `pipeline: ${declared}\n`);
-      await approve(s, (await held(s, "as it is")).reviewOf);
-      if (declared === "series-production") {
-        for (const decision of ["reject", "approve"] as const) {
-          await s.ask("person", "POST", `/stages/spec/${decision}`, { reviewOf: await s.shown(), note: "Shorter." });
-          if (decision === "reject") await held(s, "again");
-          else expect((await build(s)).isError).toBeFalsy();
-        }
-      }
+  ])("a rejection made %s is a person's to end by the route, also where the pipeline has no such stage", async (_what, change) => {
+    const s = await sentBack();
+    const file = join(s.episode, JOURNAL_RELATIVE_PATH);
+    const [line] = parseJournal(readFileSync(file, "utf-8")) as { data: Record<string, unknown> }[];
+    writeFileSync(file, `${JSON.stringify({ ...line, data: signReceipt(change(line!.data) as never, s.operator) })}\n`);
+    writeFileSync(join(s.episode, "pipeline.yaml"), "pipeline: narrated-illustrated-video\n");
+    await approve(s, (await held(s, "as it is")).reviewOf);
   });
 
   it("says, once renamed, that its approval was under another name; and, where one does not verify, that the key may have been replaced", async () => {
