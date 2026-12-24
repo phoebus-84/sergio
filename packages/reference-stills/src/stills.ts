@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { ArchiveError, createHttp, extensionOf, imageSize, type HttpOptions } from "@av/archive-media";
+import { ArchiveError, asDrawn, createHttp, extensionOf, imageSize, MAX_PREVIEW_BYTES, PREVIEW_WITHIN_MS, type Asking, type DrawnPicture, type HttpOptions, type PreviewOptions } from "@av/archive-media";
 import { guardedFetch } from "@av/public-fetch";
 import { filmGrab } from "./film-grab.js";
 import { QUERY_FIELDS, type QueryField, type Still, type StillsHttp, type StillsProvider, type StillsQuery } from "./types.js";
@@ -31,6 +31,7 @@ export interface ProviderState {
   site: string;
   ready: boolean;
   searches: readonly QueryField[];
+  genres?: readonly string[];
   /** What must be found out first, of one that is not ready. */
   unverified?: readonly string[];
 }
@@ -118,7 +119,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
     const http = pace ? createHttp({ ...httpOptions, fetch: pace.fetch }) : shared;
     const inTurn = pace?.inTurn ?? (<T>(ask: () => Promise<T>) => ask());
     const asking: StillsHttp = { userAgent: http.userAgent, json: (url, more) => inTurn(() => http.json(url, { ...more, allowedHosts: [...provider.hosts], maxBytes: MAX_ANSWER_BYTES })) };
-    const download = (url: string, file: string, maxBytes: number) => inTurn(() => http.download(url, file, { maxBytes, allowedHosts: [...provider.downloadHosts] }));
+    const download = (url: string, file: string, maxBytes: number, more: Asking = {}) => inTurn(() => http.download(url, file, { ...more, maxBytes, allowedHosts: [...provider.downloadHosts] }));
     return [provider, { asking, download }] as const;
   }));
   const isReady = (provider: StillsProvider): boolean => !provider.unverified?.length;
@@ -133,7 +134,7 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
   return {
     providers: (): ProviderState[] => registry.map((provider) => ({
       id: provider.id, label: provider.label, site: provider.site, ready: isReady(provider), searches: provider.searches,
-      ...(isReady(provider) ? {} : { unverified: provider.unverified! }),
+      ...(provider.genres ? { genres: provider.genres } : {}), ...(isReady(provider) ? {} : { unverified: provider.unverified! }),
     })),
 
     /** Ask the providers that are ready, or those named. One that can look for nothing of the query is not asked. */
@@ -161,6 +162,22 @@ export function createStills(options: HttpOptions & { registry?: readonly Stills
         return [];
       }));
       return { ...found, stills: lists.flat() };
+    },
+
+    /**
+     * Save the small picture a search gave as a still's `previewUrl`: asked once, at the provider's pace, only from the
+     * hosts its pictures are on, and a picture by its bytes. The time it is waited for begins when its turn has come.
+     */
+    async preview(providerId: string, url: string, { file, maxBytes = MAX_PREVIEW_BYTES, withinMs = PREVIEW_WITHIN_MS, signal }: PreviewOptions): Promise<DrawnPicture> {
+      const provider = providerOf(providerId);
+      if (!isReady(provider)) throw new StillsError("not-ready", whyNot(provider));
+      await reaches.get(provider)!.download(url, file, maxBytes, { withinMs, retries: 0, ...(signal ? { signal } : {}) });
+      try {
+        return await asDrawn(file);
+      } catch (error) {
+        rmSync(file, { force: true });
+        throw error instanceof ArchiveError ? new StillsError("wrong-type", `${provider.label}: ${error.message}`) : error;
+      }
     },
 
     /** Save one still into `dir` as `<name>.<ext>`. Nothing is left there when it is refused. */

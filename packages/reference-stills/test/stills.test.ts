@@ -61,6 +61,38 @@ describe("saving a still", () => {
   });
 });
 
+describe("a still's preview", () => {
+  const SMALL = `https://${FAKE_HOST}/small/ferry-1.png`;
+
+  it("is the small picture the search gave, asked once and typed by its bytes", async () => {
+    const asked: string[] = [];
+    const file = join(dir, "p");
+    await expect(stills([fakeStills], fakeFetch(asked)).preview("fake-stills", SMALL, { file })).resolves.toMatchObject({ mime: "image/png", width: 480, height: 270 });
+    expect(readFileSync(file)).toEqual(fakePicture(480, 270, "ferry-1"));
+    expect(asked).toEqual([SMALL]);
+    const down: string[] = [];
+    const site = (async (url: string) => { down.push(url); return new Response("no", { status: 503 }); }) as typeof fetch;
+    await expect(stills([fakeStills], site).preview("fake-stills", SMALL, { file: join(dir, "q") })).rejects.toMatchObject({ code: "http" });
+    expect(down).toHaveLength(1);
+  });
+
+  it("comes from no host but the provider's, no more than the limit, and only as a picture; nothing is left of a refusal", async () => {
+    const asked: string[] = [];
+    const file = join(dir, "p");
+    for (const url of ["https://127.0.0.1/small/ferry-1.png", "https://other.example.org/small/ferry-1.png", SMALL.replace("https", "http")]) {
+      await expect(stills([fakeStills], fakeFetch(asked)).preview("fake-stills", url, { file })).rejects.toMatchObject({ code: "host-refused" });
+    }
+    expect(asked).toEqual([]);
+    const moved = (async () => new Response(null, { status: 302, headers: { location: "https://other.example.org/x.png" } })) as typeof fetch;
+    await expect(stills([fakeStills], moved).preview("fake-stills", SMALL, { file })).rejects.toMatchObject({ code: "host-refused" });
+    await expect(stills().preview("fake-stills", SMALL, { file, maxBytes: 10 })).rejects.toMatchObject({ code: "too-large" });
+    const page = (async () => new Response("<html>sign in</html>", { headers: { "content-type": "image/png" } })) as typeof fetch;
+    await expect(stills([fakeStills], page).preview("fake-stills", SMALL, { file })).rejects.toMatchObject({ code: "wrong-type" });
+    await expect(stills([waitingStills]).preview("waiting-stills", SMALL, { file })).rejects.toMatchObject({ code: "not-ready" });
+    expect(readdirSync(dir)).toEqual([]);
+  });
+});
+
 describe("a provider that cannot be asked yet", () => {
   it("is declared, is never asked, and says what must be found out first", async () => {
     const own = stills([waitingStills]);
@@ -95,6 +127,16 @@ describe("a provider's own pace", () => {
     clock.pass(5000);
     await own.search({ words: "lamp" });
     expect(clock.gaps()).toEqual([1000, 1000, 5000]);
+  });
+
+  it("is held for previews, those of two asked at once among them, and for the search after them", async () => {
+    const clock = made({}, list);
+    const two = [createStills({ ...clock.options, registry: [slow] }), createStills({ ...clock.options, registry: [slow] })];
+    await two[0]!.search({ words: "lamp" });
+    await Promise.all(["ferry-1", "ferry-2", "salt-1"].map((id, i) => two[i % 2]!.preview("fake-stills", `https://${FAKE_HOST}/small/${id}.png`, { file: join(dir, id) })));
+    await two[1]!.search({ words: "lamp" });
+    expect(clock.sent).toHaveLength(5);
+    expect(Math.min(...clock.gaps())).toBeGreaterThanOrEqual(1000);
   });
 
   it("is one for two that ask at once in a process, and for a retry and a redirect", async () => {

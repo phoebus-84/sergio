@@ -215,6 +215,7 @@ export const filmGrab: StillsProvider = {
   label: "FILMGRAB",
   site: `https://${HOST}`,
   searches: ["film", "director", "cinematographer", "year", "genre"],
+  genres: Object.keys(GENRES),
   hosts: [HOST],
   downloadHosts: [HOST],
   // Its robots file names no pace: one request a second, then.
