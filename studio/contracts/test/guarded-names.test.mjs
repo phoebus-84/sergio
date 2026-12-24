@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { changedNames, guardedAt, guardedNames } from "../src/guarded-names.mjs";
-import { namedByReference } from "../src/file-place.mjs";
+import { namedByReference, recordTouched } from "../src/file-place.mjs";
 
 const library = (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "guarded-names-")));
@@ -79,4 +79,94 @@ test("the disk is asked in proportion to the units, not to their square", async 
   const [hundred, four] = [await asked(100), await asked(400)];
   assert.ok(hundred >= 100, `${hundred}`);
   assert.ok(four <= hundred * 4.2, `${hundred} for 100 shots, ${four} for 400`);
+});
+
+const e = "c/series/s/episodes/e";
+/** What a move or a delete changes; the same when the second look is spared what the first has seen. */
+const changed = async (root, taken, put) => {
+  const before = await guardedNames(root);
+  const found = [];
+  for (const seen of [null, before]) found.push(records((await changedNames(before, await guardedNames(root, op(root, taken, put), seen))).map((one) => one.before ?? one.after)));
+  assert.deepEqual(found[0], found[1]);
+  return found[0];
+};
+
+test("a level renamed by which its own link would lead elsewhere, or nowhere, is a change", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/kept/lines.jsonl`);
+  // By the unit's own name, which the rename takes away.
+  link(`${e}/journal/events.jsonl`, "../../e/kept/lines.jsonl");
+  assert.deepEqual(await changed(root, e, "c/series/s/episodes/f"), ["journal"]);
+  put(`c/series/s/episodes/g/notes.md`);
+  put(`c/series/s/episodes/g/kept/lines.jsonl`);
+  link(`c/series/s/episodes/g/journal/events.jsonl`, "../kept/lines.jsonl");
+  assert.deepEqual(await changed(root, "c/series/s/episodes/g", "c/series/s/episodes/h"), []);
+});
+
+test("a folder that becomes a level brings no record of another place", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/notes.md`);
+  put("c/other/lines.jsonl");
+  link("c/way/journal/events.jsonl", join(root, "c/other/lines.jsonl"));
+  assert.deepEqual(await changed(root, "c/way", "c/series/s/episodes/new"), ["journal"]);
+  put("c/own/kept.jsonl");
+  link("c/own/journal/events.jsonl", "../kept.jsonl");
+  assert.deepEqual(await changed(root, "c/own", "c/series/s/episodes/new"), []);
+});
+
+test("the review of a layout sheet is known through a link of its own folder", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/artifacts/notes.md`);
+  put("c/sheets/review.json");
+  link(`${e}/artifacts/layout-sheet/review.json`, join(root, "c/sheets/review.json"));
+  assert.deepEqual(records(guardedAt(await guardedNames(root), join(root, "c/sheets/review.json"))), ["sheet-review"]);
+});
+
+test("a move makes the folders on its way: what a link leads to under them is then there", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/notes.md`);
+  put("c/mine/events.jsonl");
+  link(`${e}/journal`, join(root, "c/not/yet/there"));
+  assert.deepEqual(await changed(root, "c/mine", "c/not/yet/there"), ["journal"]);
+  // Not a folder beside it.
+  assert.deepEqual(await changed(root, "c/mine", "c/not/yet/elsewhere"), []);
+});
+
+test("a folder only the engine writes is held at any depth", async (t) => {
+  const { root, put, link } = library(t);
+  put("c/kept/a/b/c.json");
+  link(`${e}/.revisions`, join(root, "c/kept"));
+  const names = await guardedNames(root);
+  for (const at of ["c/kept/x", "c/kept/a/b/c.json", "c/kept/new/deep/er/x"]) assert.deepEqual(records(guardedAt(names, join(root, at))), ["revisions"], at);
+  assert.deepEqual(await changed(root, "c/kept/a/b/c.json"), ["revisions"]);
+});
+
+test("a move that makes the folder a unit's link leads to brings a unit, and no record of another place", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/notes.md`);
+  put("c/mine/events.jsonl");
+  link("c/series/s/episodes/f", join(root, "c/made/deep"));
+  assert.deepEqual(await changed(root, "c/mine", "c/made/deep/journal"), ["journal"]);
+  put("c/unit/notes.md");
+  assert.deepEqual(await changed(root, "c/unit", "c/made/deep"), []);
+});
+
+test("a unit with links of its own goes, or travels to another series, whole", async (t) => {
+  const { root, put, link } = library(t);
+  put(`${e}/kept/lines.jsonl`);
+  link(`${e}/journal/events.jsonl`, "../kept/lines.jsonl");
+  put("c/series/other/episodes/x/notes.md");
+  assert.deepEqual(await changed(root, e), []);
+  assert.deepEqual(await changed(root, e, "c/series/other/episodes/e"), []);
+  assert.deepEqual(await changed(root, "c/series/s"), []);
+});
+
+test("a link made by hand is known at the agent's next write, however large the library", async (t) => {
+  const { root, put, link } = library(t);
+  for (let n = 0; n < 800; n += 1) mkdirSync(join(root, `c/series/s${n % 8}/episodes/e${n}/artifacts`), { recursive: true });
+  put("c/kept/lines.jsonl");
+  const ask = (origin) => recordTouched(join(root, "c"), join(root, "c/kept/lines.jsonl"), "kept/lines.jsonl", { root, origin });
+  for (const origin of ["human", "agent"]) assert.equal(await ask(origin), null);
+  link("c/series/s1/episodes/e1/journal/events.jsonl", join(root, "c/kept/lines.jsonl"));
+  assert.equal((await ask("agent"))?.record, "journal");
 });

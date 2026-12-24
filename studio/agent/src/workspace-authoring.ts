@@ -14,8 +14,9 @@
 // helpers below and the two cannot drift again.
 // ---------------------------------------------------------------------------
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { mkdir, readFile } from "node:fs/promises";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
@@ -119,9 +120,10 @@ async function writeExclusive(
 ): Promise<void> {
   assertContained(root, target);
   for (let left = CREATES; ; left -= 1) {
-    await mkdir(await writePlace(root, root, path.dirname(target)), { recursive: true });
     try {
-      await writeFile(await writePlace(root, root, target), content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
+      const place = await writePlace(root, root, target);
+      // An episode's journal, and a settings file that says nothing, are made with their unit.
+      await atTheDoors(root, () => putFile(place, content, { fresh: true, ...(content === "" && target.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {}) }));
       result.createdFiles.push(path.relative(root, target));
       return;
     } catch (error) {

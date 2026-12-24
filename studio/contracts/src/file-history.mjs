@@ -55,6 +55,9 @@ import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, s
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
+/** Whether the change is the agent's and nobody asked yet for a person's files: a route of files did, by what the settings would say. */
+const persons = (history) => history.origin !== "human" && history.asked !== true;
+
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
 
@@ -440,11 +443,11 @@ export async function writeFiles(history, files) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
-  const door = { root: history.root, names: {} };
+  const door = { root: history.root, origin: history.origin, persons: persons(history), names: history.looks ?? {} };
   for (const file of files) {
     const named = file.named ?? file.path;
     const target = path.resolve(levelDir, file.path);
-    const hit = await recordTouched(levelDir, target, named, door);
+    const hit = await recordTouched(levelDir, target, named, { ...door, own: file.own });
     if (hit) return { outcome: "record", path: named, hit };
     if (file.limit !== undefined && file.content !== undefined && file.content.length > file.limit) {
       return { outcome: "too-large", path: named, size: file.content.length, limit: file.limit };
@@ -531,7 +534,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "not-a-file", path: named };
-  const hit = await recordTouched(levelDir, target, named, { root: history.root });
+  const hit = await recordTouched(levelDir, target, named, { root: history.root, origin: history.origin, persons: persons(history), names: history.looks });
   if (hit) return { outcome: "record", path: named, hit };
   // The real file, as a write names it: one lock and one store of earlier
   // contents however the path is spelled (#251), and no restore through a
@@ -576,13 +579,15 @@ export async function deleteFile(history, { path: asked, named = asked, expected
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
+  /** Taken now, whatever was seen before: what is judged is the library as this change finds it. */
+  const names = {};
   // A record only the engine writes, or a folder that holds one (#264).
-  const hit = await recordTouched(levelDir, target, named, { root: history.root, tree: true });
+  const hit = await recordTouched(levelDir, target, named, { root: history.root, origin: history.origin, persons: persons(history), names, tree: true });
   if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
   if (!place.key) return { outcome: "root", path: named };
-  const refusal = allow ? await allow({ real: place.real }) : null;
+  const refusal = allow ? await allow({ real: place.real, looks: names }) : null;
   if (refusal) return { outcome: "refused", path: named, refusal };
   // The lock is the real file's, as a write's is, and the entry's (a link
   // removed is the link); a folder's holds every file under it, so a folder
@@ -798,7 +803,7 @@ async function giveUp(history, levelDir, { left, states, name }) {
 async function placesOf(history, levelDir, changes) {
   const { dir: realLevel } = await realLevelOf(levelDir);
   const asked = [];
-  const door = { root: history.root, names: {} };
+  const door = { root: history.root, origin: history.origin, persons: persons(history), names: history.looks ?? {} };
   for (const change of changes) {
     const named = change.path;
     const target = path.resolve(levelDir, named);
@@ -967,7 +972,7 @@ export async function keepContents(history, files) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
-  const door = { root: history.root, names: {} };
+  const door = { root: history.root, origin: history.origin, persons: persons(history), names: history.looks ?? {} };
   for (const { path: named, content } of files) {
     const target = path.resolve(levelDir, named);
     const hit = await recordTouched(levelDir, target, named, door);
@@ -1000,7 +1005,7 @@ export async function makeFolder(history, { path: asked, named = asked }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
-  const hit = await recordTouched(levelDir, target, named, { root: history.root });
+  const hit = await recordTouched(levelDir, target, named, { root: history.root, origin: history.origin, persons: persons(history), names: history.looks });
   if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
@@ -1126,9 +1131,10 @@ export async function moveFile(history, { from: source, to: destination, namedFr
     if (await isThere(to)) return { outcome: "exists", path: namedTo };
     // A record only the engine writes, or a folder that holds one, moved
     // away; a file moved onto one's place (#264).
-    const hit = await recordTouched(levelDir, from, namedFrom, { root: history.root, tree: true, to: { target: to, named: namedTo } });
+    const looks = {};
+    const hit = await recordTouched(levelDir, from, namedFrom, { root: history.root, origin: history.origin, persons: persons(history), names: looks, tree: true, to: { target: to, named: namedTo } });
     if (hit) return { outcome: "record", path: hit.path, hit };
-    const refusal = allow ? await allow() : null;
+    const refusal = allow ? await allow({ looks }) : null;
     if (refusal) return { outcome: "refused", path: namedFrom, refusal };
 
     await fs.mkdir(path.dirname(to), { recursive: true });

@@ -1,6 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
+import { type Guarded, type Looks } from "./guarded-names.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
@@ -23,6 +24,10 @@ export interface FileHistory {
   correlationId?: string;
   /** How long to wait for a file another change holds, in milliseconds; longer than a lock left by a crash lasts, by default. */
   waitMs?: number;
+  /** A person's files were asked for already, as the file routes do; else the agent's change of one throws DoorRefused (doors.mjs). */
+  asked?: boolean;
+  /** The look at the library a door before this one has taken, for the same change (guarded-names.mjs). */
+  looks?: Looks;
   /** Stops that wait (`busy`); never a change that has begun. */
   signal?: AbortSignal | undefined;
   /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
@@ -78,6 +83,8 @@ export interface FileToWrite {
   limit?: number;
   /** What the line calls it, unless it is made with `create` (`created`); `written` by default. */
   change?: "written" | "uploaded";
+  /** The person's record that the writer keeps for them (doors.mjs): a tool saving a reference picture. */
+  own?: Guarded;
 }
 
 export interface WrittenFile {
@@ -154,7 +161,7 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   /** A folder that is not empty goes with everything in it. */
   recursive?: boolean;
   /** Asked before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
-  allow?: (at: { real: string }) => R | null | Promise<R | null>;
+  allow?: (at: { real: string; looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
 /** What a file is to hold: one of its kept contents, these bytes, or null, no file. `as`: it is not changed, and must be at that revision still. */
@@ -241,7 +248,7 @@ export declare function moveFile<R = never>(history: FileHistory, move: {
   namedFrom?: string;
   namedTo?: string;
   /** Asked under the lock before anything is moved; what it answers stops the move, unless null. */
-  allow?: () => R | null | Promise<R | null>;
+  allow?: (at: { looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileMovedTo<R>>;
 
 /** Put back what a delete killed midway left at `hidden` (a `.sergio-removing` name); false, never waiting, while a change of it is under way, or when its name does not say whose it is. */

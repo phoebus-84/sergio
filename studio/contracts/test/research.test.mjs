@@ -215,7 +215,7 @@ test("the bytes a provider gave stay reference-only whatever its record says lat
     const still = Buffer.from(`a provider's frame in ${project}`);
     const from = { kind: "film", title: "A made-up film", provider: "made-up", itemId: "1", pageUrl: "https://example.org/1" };
     const given = reference("ferry", still, { useSetBy: "engine", from });
-    await placeOutputs(dir, [{ path: referenceRecordPath("ferry"), content: JSON.stringify(given) }]);
+    await placeOutputs(dir, [{ path: referenceRecordPath("ferry"), content: JSON.stringify(given), own: "reference-picture" }]);
     const copy = put(path.join(at.root, project), "assets/copy.jpg", still);
     assert.ok(referenceLook(at.root, project).refusal(copy));
     await placeOutputs(dir, [{ path: referenceRecordPath("ferry"), content: JSON.stringify(reference("ferry", Buffer.from("another"), { use: "free", from: { kind: "own-file" } })) }], { origin: "human" });

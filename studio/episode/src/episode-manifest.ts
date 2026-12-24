@@ -16,14 +16,13 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
-import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
+import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
 import { episodeYaml } from "./new-episode.js";
 
 export interface EpisodeRef {
@@ -221,34 +220,8 @@ function nextFiles(ref: EpisodeRef, files: Files, set: EpisodeManifestSet): Map<
   return next;
 }
 
-/** Write every file, or none: each beside its place first, then all renamed, and those renamed put back when one cannot be. */
-function writeAll(dir: string, files: Files, next: Map<RecordFile, string>): void {
-  const made = [...next].map(([name, content]) => ({ name, content, target: placeOf(dir, name), temporary: temporaryFor(placeOf(dir, name)) }));
-  try {
-    for (const { target, temporary, content } of made) {
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(temporary, content, { encoding: "utf-8", flag: "wx" });
-    }
-    reportWrite(made.map(({ target }) => target), () => {
-      const done: typeof made = [];
-      try {
-        for (const each of made) {
-          renameSync(each.temporary, each.target);
-          done.push(each);
-        }
-      } catch (error) {
-        for (const { name, target } of done) {
-          const { bytes } = files[name];
-          if (bytes) writeFileSync(target, bytes);
-          else rmSync(target, { force: true });
-        }
-        throw error;
-      }
-    });
-  } finally {
-    for (const { temporary } of made) rmSync(temporary, { force: true });
-  }
-}
+/** Write every file, or none. */
+const writeAll = (dir: string, next: Map<RecordFile, string>): void => putFiles([...next].map(([name, content]) => ({ file: placeOf(dir, name), content })));
 
 /**
  * Change what an episode is called or what it is about, in every file that
@@ -279,7 +252,7 @@ export async function changeEpisodeManifest(
   const { why } = files["episode.json"];
   if (why !== undefined) throw new EpisodeManifestError(`episode.json cannot be changed: ${why}`, "bad-manifest", { file: "episode.json" });
   const next = nextFiles(ref, files, set);
-  if (next.size > 0) writeAll(dir, files, next);
+  if (next.size > 0) writeAll(dir, next);
   const answer = answerOf(ref, readFiles(dir));
   const keys = (["description", "title"] as const).filter((key) => before[key] !== answer[key]);
   return { answer, keys, written: next.size > 0 };

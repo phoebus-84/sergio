@@ -24,6 +24,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
 import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { originOf } from "./edits.js";
 
 const FILM_UNIT = "/api/films/:film/units/:scene/:shot";
@@ -120,6 +121,14 @@ const WRITES_NOTHING: Record<string, string> = {
   "PUT /api/agent/choice": "writes the gateway's own file, outside the library",
 };
 
+/**
+ * The routes whose writers ask the doors (contracts doors.mjs) with no wait of
+ * their own: the look is taken for them before their work. The file routes
+ * take theirs under the file's lock; the rest of the lists writes through the
+ * history, or no file of the library that a caller chooses.
+ */
+const LOOKED_FOR = new Set([...Object.keys(REPORTED), "POST /api/films", "POST /api/channels", "POST /api/channels/:channel/series", `POST ${SERIES}/episodes`]);
+
 /** The lists, for the test that holds them to the gateway's routes. */
 export const CHANGING_ROUTES = { reported: REPORTED, unreported: UNREPORTED, keptByHistory: KEPT_BY_HISTORY, writesNothing: WRITES_NOTHING };
 
@@ -141,6 +150,19 @@ export function registerPersonWrites(app: FastifyInstance, root: string): void {
     const ledger = requestLedger(root, { origin: originOf(request), warn: (message) => request.log.warn(message) });
     ledgers.set(request, ledger);
     withLedger(ledger, done);
+  });
+
+  // Who asks, for what writes with no more than that to go by; and the look, for the routes that write so. The agent's requests too.
+  app.addHook("preHandler", (request, _reply, done) => {
+    if (!CHANGES.has(request.method)) {
+      done();
+      return;
+    }
+    const entry = `${request.method} ${request.routeOptions.url ?? ""}`;
+    askedThrough({ by: originOf(request), entry }, () => {
+      if (!LOOKED_FOR.has(entry)) done();
+      else atTheDoors(root, done).catch(done);
+    });
   });
 
   app.addHook("onSend", async (request, _reply, payload) => {

@@ -139,7 +139,7 @@ async function refusedTogether(history, files, remove) {
   const taken = [];
   for (const gone of remove) {
     const target = path.resolve(history.levelDir, gone);
-    const hit = await recordTouched(history.levelDir, target, gone, { root: history.root, tree: true });
+    const hit = await recordTouched(history.levelDir, target, gone, { root: history.root, origin: history.origin, persons: history.origin !== "human", tree: true });
     if (hit) return { outcome: "record", path: gone, hit };
     if (!(await placeIn(history.root, history.levelDir, target))) return { outcome: "outside", path: gone };
     if ((await fs.lstat(target).catch(() => null))?.isDirectory()) return { outcome: "not-a-file", path: gone };

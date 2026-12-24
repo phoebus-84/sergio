@@ -1,0 +1,83 @@
+// What writes beside the history asks for the place first (doors.mjs,
+// guarded-write.mjs): by the look its request, or its tool's call, took.
+
+import assert from "node:assert/strict";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
+import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway } from "../src/guarded-write.mjs";
+
+/** A channel whose settings are kept in `kept/`, and an episode of it whose journal is. */
+function library(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "guarded-write-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const unit = join(root, "c/series/s/episodes/e");
+  mkdirSync(join(unit, "journal"), { recursive: true });
+  mkdirSync(join(root, "c/kept"));
+  writeFileSync(join(root, "c/kept/settings.md"), "agent: {mode: guarded}\n");
+  symlinkSync("kept/settings.md", join(root, "c/settings.yaml"));
+  writeFileSync(join(root, "c/kept/lines.jsonl"), "{}\n");
+  symlinkSync(join(root, "c/kept/lines.jsonl"), join(unit, "journal/events.jsonl"));
+  return { root, unit, at: (...parts) => join(root, ...parts) };
+}
+const as = (by, root, work) => askedThrough({ by, entry: "a test" }, () => atTheDoors(root, work));
+const refused = (code) => (error) => error instanceof DoorRefused && error.code === code;
+
+test("a person's file is held from the agent by any of its names, and the engine's from anyone", async (t) => {
+  const { root, unit, at } = library(t);
+  for (const file of [at("c/kept/settings.md"), at("c/settings.yaml"), at("c/series/s/settings.yaml")]) {
+    await assert.rejects(as("agent", root, () => putFile(file, "agent: {mode: free}\n")), refused("operator"), file);
+  }
+  for (const by of ["agent", "human"]) {
+    for (const file of [at("c/kept/lines.jsonl"), join(unit, "journal/events.jsonl"), join(unit, "journal/steps/x.json")]) {
+      await assert.rejects(as(by, root, () => putFile(file, "")), refused("ENGINE_RECORD"), `${by} ${file}`);
+      await assert.rejects(as(by, root, () => putFiles([{ file: join(unit, "notes.md"), content: "" }, { file, content: "" }])), refused("ENGINE_RECORD"));
+    }
+    await assert.rejects(as(by, root, () => putCopy(at("c/kept/settings.md"), at("c/kept/lines.jsonl"))), refused("ENGINE_RECORD"));
+    await assert.rejects(as(by, root, () => takeAway(at("c/kept/lines.jsonl"))), refused("ENGINE_RECORD"));
+    await assert.rejects(as(by, root, () => takeAway(join(unit, "journal/events.jsonl"))), refused("ENGINE_RECORD"));
+    await assert.rejects(as(by, root, () => moveFolder(at("c/kept"), at("c/aside"), ["lines.jsonl"])), DoorRefused);
+  }
+  assert.equal(existsSync(join(unit, "notes.md")), false, "none of several is written");
+  assert.equal(readFileSync(at("c/kept/lines.jsonl"), "utf-8"), "{}\n");
+  await as("human", root, () => putFile(at("c/settings.yaml"), "agent: {mode: free}\n"));
+  assert.equal(readFileSync(at("c/kept/settings.md"), "utf-8"), "agent: {mode: free}\n");
+  assert.ok(lstatSync(at("c/settings.yaml")).isSymbolicLink(), "a link is followed, and stays");
+});
+
+test("a new file takes the name: another name of the old one keeps what it had, and nothing is left beside it", async (t) => {
+  const { root, unit } = library(t);
+  const file = join(unit, "a.json");
+  writeFileSync(file, "old");
+  chmodSync(file, 0o640);
+  linkSync(file, join(unit, "b.json"));
+  await as("agent", root, () => putFile(file, "new"));
+  assert.deepEqual([readFileSync(file, "utf-8"), readFileSync(join(unit, "b.json"), "utf-8"), statSync(file).mode & 0o777], ["new", "old", 0o640]);
+  await assert.rejects(as("agent", root, () => putFile(file, "other", { fresh: true })), { code: "EEXIST" });
+  writeFileSync(join(unit, "made"), "made");
+  await as("agent", root, () => putMade(join(unit, "made"), file));
+  assert.equal(readFileSync(file, "utf-8"), "made");
+  assert.deepEqual(readdirSync(unit).sort(), ["a.json", "b.json", "journal"]);
+});
+
+test("several files are written, or none", async (t) => {
+  const { root, unit } = library(t);
+  writeFileSync(join(unit, "a"), "a");
+  mkdirSync(join(unit, "c", "full"), { recursive: true });
+  await assert.rejects(as("human", root, () => putFiles([{ file: join(unit, "a"), content: "x" }, { file: join(unit, "b"), content: "x" }, { file: join(unit, "c"), content: "x" }])));
+  assert.equal(readFileSync(join(unit, "a"), "utf-8"), "a");
+  assert.deepEqual(readdirSync(unit).sort(), ["a", "c", "journal"]);
+});
+
+test("with no look taken, the agent's write is refused and says what was to take it; a person's is made, and said once", async (t) => {
+  const { unit } = library(t);
+  const file = join(unit, "notes.md");
+  assert.throws(() => askedThrough({ by: "agent", entry: "PUT /some/route" }, () => putFile(file, "x")), (error) => refused("operator")(error) && /PUT \/some\/route/.test(error.message));
+  assert.equal(existsSync(file), false);
+  const said = t.mock.method(console, "warn", () => {});
+  for (const text of ["x", "y"]) askedThrough({ by: "human", entry: "PUT /some/route" }, () => putFile(file, text));
+  assert.equal(readFileSync(file, "utf-8"), "y");
+  assert.equal(said.mock.callCount(), 1);
+});

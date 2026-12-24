@@ -14,8 +14,8 @@
 // and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import {
   FILM_KNOWLEDGE, SCENE_KNOWLEDGE, SCENES_CONTAINER, SHOTS_CONTAINER, UNIT_DIRECTORIES, WORKSPACE_DIR,
@@ -25,7 +25,7 @@ import {
   DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
@@ -41,10 +41,10 @@ export interface CreateResult<L extends "film" | "scene" | "shot" = "film" | "sc
 const jsonDocument = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 
 function writeNew(root: string, target: string, content: string, result: CreateResult): void {
-  mkdirSync(dirname(target), { recursive: true });
   const name = relative(root, target);
   try {
-    reportWrite(target, () => writeFileSync(target, content, { encoding: "utf-8", flag: "wx" }));
+    // A unit's journal, and a settings file that says nothing, are made with it.
+    putFile(target, content, { fresh: true, ...(name.split(sep).slice(-2).join("/") === "journal/events.jsonl" ? { own: "journal" as const } : {}) });
     result.createdFiles.push(name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -63,14 +63,9 @@ function refuseElsewhere(root: string, within: string, dir: string): void {
   }
 }
 
-let temporaries = 0;
-
-/** Write through a temporary file, so no reader ever sees half a document. */
-export function writeAtomically(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
-  writeFileSync(temporary, content, "utf-8");
-  reportWrite(target, () => renameSync(temporary, target));
+/** Write through a temporary file, so no reader ever sees half a document; `own`, the record it is that this package keeps. */
+export function writeAtomically(target: string, content: string, own?: "cut-record"): void {
+  putFile(target, content, own ? { own } : {});
 }
 
 function text(label: string, value: string | undefined, max: number, required = false): string | undefined {

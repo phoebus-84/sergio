@@ -85,5 +85,5 @@ export function byOf(request: FastifyRequest): ChangeBy {
 
 /** The history a file route changes a level's files in: the unit the level is, if any, and whose credential asked. */
 export function historyOf(root: string, levelDir: string, unit: UnitRef | null, request: FastifyRequest): FileHistory {
-  return { root, levelDir, unit, origin: originOf(request), correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
+  return { root, levelDir, unit, asked: true, origin: originOf(request), correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
 }

@@ -431,6 +431,40 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect(notes.status).toBe(200);
   });
 
+  it("keeps an episode whose journal is kept through a link where episodes are, and one that is itself a link", async () => {
+    await fs.rename(at(...EPISODE, "journal"), at(...EPISODE, "kept"));
+    await fs.symlink("kept", at(...EPISODE, "journal"));
+    await both("POST", `${channel}/move`, { from: "series/s1/episodes/ep-01", to: "work" });
+    await both("POST", `${LEVELS.series.prefix}/move`, { from: "episodes", to: "aside" });
+    await fs.rename(at(...EPISODE), at("acme", "store"));
+    await fs.symlink(at("acme", "store"), at(...EPISODE));
+    await both("POST", `${channel}/move`, { from: "series/s1/episodes/ep-01", to: "work" });
+    await both("POST", `${channel}/move`, { from: "store", to: "work" });
+    // Said to a person: who reads what through it, and what to do.
+    const said = await (await fetch(`${base}${channel}/move`, { method: "POST", headers: json("operator"), body: JSON.stringify({ from: "store", to: "work" }) })).json();
+    expect(said.message).toContain("acme/series/s1/episodes/ep-01 reads through a link as a unit's journal");
+    expect(said.message).toContain("change that link first");
+    // One with its journal in it is anyone's to set aside, as ever: its journal is known there too.
+    untouched();
+  });
+
+  it("sets an episode aside whose records are its own, which are held there as well", async () => {
+    const aside = await fetch(`${base}${channel}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "series/s1/episodes/ep-01", to: "work" }) });
+    expect(aside.status, await aside.text()).toBe(200);
+    await both("PUT", `${channel}/files`, { path: "work/journal/events.jsonl", content: "" });
+  });
+
+  it("holds the library's proven pairings kept through a link into a channel", async () => {
+    await fs.mkdir(at("acme", "proven"));
+    await fs.symlink("acme/proven", at(".pairings"));
+    try {
+      await both("PUT", `${channel}/files`, { path: "proven/one.json", content: "{}" });
+      await both("DELETE", `${channel}/files?path=proven&recursive=true`);
+    } finally {
+      await fs.rm(at(".pairings"));
+    }
+  });
+
   it("lets an episode with links of its own be renamed, and one kept through a link go whole", async () => {
     await fs.rename(at(...EPISODE, "journal"), at(...EPISODE, "kept"));
     await fs.symlink("kept", at(...EPISODE, "journal"));
@@ -439,7 +473,9 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     expect(readFileSync(at(...SERIES, "episodes", "ep-02", "journal", "events.jsonl"), "utf-8")).toBe(before.text);
     await fs.rename(at(...SERIES, "episodes", "ep-02"), at("acme", "store"));
     await fs.symlink(at("acme", "store"), at(...SERIES, "episodes", "ep-02"));
-    const link = await fetch(`${base}${channel}/files?path=series/s1/episodes/ep-02`, { method: "DELETE", headers: auth() });
+    const away = `${base}${channel}/files?path=series/s1/episodes/ep-02`;
+    await refused(await fetch(away, { method: "DELETE", headers: auth() }));
+    const link = await fetch(away, { method: "DELETE", headers: auth("operator") });
     expect(link.status, await link.text()).toBe(200);
     expect(readFileSync(at("acme", "store", "kept", "events.jsonl"), "utf-8")).toBe(before.text);
   });

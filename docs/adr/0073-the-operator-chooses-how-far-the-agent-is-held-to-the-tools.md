@@ -84,15 +84,29 @@ Rules that follow:
   elsewhere, through links, one after another; so may be kept the records only the engine
   writes, which the same rule holds for every credential.
   - The library is looked at for the names that these files are read by, and for where each
-    leads (`guardedNames`, `studio/contracts/src/guarded-names.mjs`): once for a request, or
-    for a step of several files. A **write** is refused where one of them leads, or would be
-    made, by whatever name it is asked.
+    leads (`guardedNames`, `studio/contracts/src/guarded-names.mjs`). A **write**, or a
+    folder made, is refused where one of them leads, or would be made, by whatever name it
+    is asked.
   - A **move** or a **delete** is judged by the library as it would be after it. Refused is
     one by which such a name would be read from another file, from none, or from one where
     there was none: whether it takes the file, a folder that holds it or a link on the way
-    to it, or puts something in the place of one. A unit that is renamed, or goes, whole
-    takes its own with it. A link that none of these names goes through is anyone's to
-    move or to take away, also when it leads to such a file.
+    to it, or puts something in the place of one. A link that none of these names goes
+    through is anyone's to move or to take away, also when it leads to such a file.
+  - **A level that holds one of these files moves only to a place of the same kind**: a shot
+    to where a shot is read, a scene to where a scene is. This is for a cut's record, held
+    from the agent, and for whatever is kept through a link. What makes it a level does
+    not leave from over it: its film's `film.yaml`, the folder its kind is in. So nothing
+    guarded is, between two changes, where no door knows it. A record of the engine's that is
+    in its unit is known wherever the unit is. A level deleted whole is gone; the link of a
+    unit kept elsewhere is a person's to take away.
+  - **What writes a level's files beside the history asks the same doors**, by one helper
+    (`studio/contracts/src/guarded-write.mjs`): the styles, a film's documents and
+    footage, an episode's record and spec, its pins and takes, reviews, assets, a channel's
+    source, and the agent's making of a unit; so does what a tool puts in a unit through the
+    history. Who asks, and the look, are carried by the context of the request or of the
+    tool's call (`doors.mjs`); a write for the agent that finds no look is refused. The
+    writers not yet moved to it are listed by name in
+    `studio/contracts/test/library-writers.test.mjs`, a list that only shrinks.
   - Names are compared as the widest of the disks that do not tell names apart may take
     them (`guardedName`): the case of every letter, one that folds to another's or to two, a
     mark in one character or two, a character that shows nothing, a space before the name, a
@@ -102,9 +116,13 @@ Rules that follow:
     folds case; a folder only the engine reads, on any. How macOS and Windows take names
     was read, not run: no such disk was tried, and a short name Windows makes (`SETTIN~1`)
     is not among them.
-  - A hard link is no name of the file: a route's write puts a new file in its place, and
-    the other name keeps what it had.
-  - The look costs some 65 ms in a library of 2,000 units, and 4 ms in one of 100.
+  - A hard link is no name of the file: the file routes, and the writers above, put a new
+    file in its place, and the other name keeps what it had.
+  - A request takes one look for a write and two for a move or a delete. In a library of
+    2,000 units an agent's write is answered in some 85 ms where it was 20, and a move in
+    120 where it was 25. For a person's writes the look of a large library is kept for ten
+    seconds, and they cost what they did: theirs are held from a mistake, not from
+    themselves.
 
 ## Consequences
 

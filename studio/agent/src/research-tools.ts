@@ -85,7 +85,7 @@ async function keepRecord(root: string, level: ResearchLevel, definition: string
   const problems = validateResearch(definition, record);
   if (problems.length > 0) throw new Error(`it would not hold as a ${definition}: ${problems.slice(0, 5).map((p) => `${p.path} ${p.message}`).join("; ")}`);
   const at = (name: string) => join(level.dir, name);
-  await putInUnit(root, level.dir, [...files.map((file) => ({ ...file, path: at(file.path) })), { path: at(path), content: jsonText(record), expected: before === null ? null : revisionOf(before) }]);
+  await putInUnit(root, level.dir, [...files.map((file) => ({ ...file, path: at(file.path) })), { path: at(path), content: jsonText(record), expected: before === null ? null : revisionOf(before), own: "reference-picture" }]);
 }
 
 /** The record a level has under an id, as it is on the disk; null when it has none. */

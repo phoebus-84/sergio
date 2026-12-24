@@ -8,7 +8,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
@@ -17,7 +17,8 @@ import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -273,8 +274,7 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
+    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -350,7 +350,7 @@ export function registerReviewRoutes(
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
+    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -421,7 +421,7 @@ export function registerReviewRoutes(
     thread.updatedAt = new Date().toISOString();
 
     if (leadsOut(filePath)) return refuseLinked(reply);
-    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
+    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -473,7 +473,7 @@ export function registerReviewRoutes(
     }
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
+    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));

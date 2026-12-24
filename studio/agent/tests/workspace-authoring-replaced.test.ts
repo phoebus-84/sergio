@@ -12,9 +12,9 @@ import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace }
 
 /** What comes before a create of a file: it may refuse it, as the system would. */
 const disk = vi.hoisted(() => ({ before: null as ((target: string) => void) | null }));
-vi.mock("node:fs/promises", async (original) => {
-  const real = await original<typeof import("node:fs/promises")>();
-  return { ...real, writeFile: async (target: string, ...rest: unknown[]) => { disk.before?.(target); return (real.writeFile as (...args: unknown[]) => Promise<void>)(target, ...rest); } };
+vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
+  const real = await original<typeof import("@studio/contracts/src/guarded-write.mjs")>();
+  return { ...real, putFile: (target: string, ...rest: [string, object?]) => { disk.before?.(target); return real.putFile(target, ...rest); } };
 });
 const refusal = (code: string, target: string) => Object.assign(new Error(`${code}: open '${target}'`), { code, syscall: "open", path: target });
 

@@ -14,7 +14,8 @@ import * as fs from "./disk.mjs";
 import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
-import { changedNames, guardedAt, guardedNames } from "./guarded-names.mjs";
+import { askForPerson } from "./doors.mjs";
+import { changedNames, guardedAt, guardedNames, guardedNamesLately, isPersons } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -174,19 +175,21 @@ export async function namedByReference(file, folds) {
   return false;
 }
 
-/** What of the guarded names is not the engine's: a person's, held to the agent alone by the gateway's door. */
-const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
-
 /** The record a change would touch by a name of the library that a link is on the way to; null when none. */
-async function recordThroughLinks({ root, names = {}, tree, to }, target, named) {
-  const library = await (names.library ??= guardedNames(root));
+async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own }, target, named) {
+  const library = await (names.library ??= !tree && origin === "human" ? guardedNamesLately(root) : guardedNames(root));
+  /** The unit that reads the record there, as the library names it. */
+  const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
+  if (persons) askForPerson(library, target, await realPathOf(target), own);
   if (!tree) {
-    const hit = guardedAt(library, await realPathOf(target)).find(({ record }) => !A_PERSONS.has(record));
-    return hit ? { record: hit.record, path: named } : null;
+    const hit = guardedAt(library, await realPathOf(target)).find(({ record }) => !isPersons(record));
+    return hit ? { record: hit.record, path: named, reader: reader(hit) } : null;
   }
-  const after = await guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null });
-  const change = (await changedNames(library, after)).find(({ before, after: now }) => !A_PERSONS.has((before ?? now).record));
-  return change ? { record: (change.before ?? change.after).record, path: change.before ? named : to?.named ?? named } : null;
+  const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library));
+  const change = (await changedNames(library, after)).find(({ before, after: now, left }) => !isPersons((before ?? now).record)
+    // The link of a unit kept elsewhere is a person's to take away: nothing brings the unit back but their own hand.
+    && !(left !== undefined && !to && origin === "human"));
+  return change ? { record: (change.before ?? change.after).record, path: change.before ? named : to?.named ?? named, reader: reader(change.before ?? change.after) } : null;
 }
 
 /** The files and folders under `dir`, by their names below it; links are not followed. */

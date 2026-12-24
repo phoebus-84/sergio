@@ -18,8 +18,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, renameSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   PINS_DIR,
@@ -36,9 +36,10 @@ import {
 import type { PinChange, SourcePin, SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
-import { OutputRefused, placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
+import { OutputRefused, placeOutputs, whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { propagate } from "../staleness/index.js";
 import type { ResolvedPipeline } from "../pipeline/types.js";
 import type { EpisodeRef } from "./types.js";
@@ -102,11 +103,9 @@ function affectedBy(pipeline: ResolvedPipeline, usedBy: string[], ref: EpisodeRe
   return pipeline.stages.map((s) => s.definition.id).filter((id) => stale.has(id));
 }
 
-async function writeAtomically(file: string, content: string): Promise<void> {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, content, "utf-8");
-  reportWrite(file, () => renameSync(tmp, file));
-}
+/** Write a pin with no history to go through, asked for like any file of the unit. */
+const writeAtomically = (episodeDir: string, file: string, content: string): Promise<void> =>
+  atTheDoors(whereUnitIs(episodeDir).root, () => putFile(join(episodeDir, file), content));
 
 interface PinFile { file: string; raw: unknown; hash: string | null; error?: string }
 
@@ -152,8 +151,7 @@ async function putPin(
 ): Promise<PinRefusal | null> {
   const content = `${JSON.stringify(pin, null, 2)}\n`;
   if (!by) {
-    await mkdir(join(episodeDir, PINS_DIR), { recursive: true });
-    await writeAtomically(join(episodeDir, PINS_DIR, `${id}.json`), content);
+    await writeAtomically(episodeDir, join(PINS_DIR, `${id}.json`), content);
     return null;
   }
   try {
@@ -414,7 +412,7 @@ async function markReaders(
 async function putBack(episodeDir: string, id: string, read: Buffer, by: ChangeBy | undefined): Promise<void> {
   const path = `${PINS_DIR}/${id}.json`;
   if (by) await placeOutputs(episodeDir, [{ path, content: read }], patient(by));
-  else await writeAtomically(join(episodeDir, path), read.toString("utf-8"));
+  else await writeAtomically(episodeDir, path, read.toString("utf-8"));
 }
 
 /**

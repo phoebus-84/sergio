@@ -2,7 +2,7 @@
 // Kept alongside file-place.mjs so TypeScript consumers get the same contract.
 
 import { type EngineRecord } from "./engine-records.mjs";
-import { type GuardedLibrary } from "./guarded-names.mjs";
+import { type Guarded, type Looks } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -53,6 +53,8 @@ export declare function namesIn(level: RealLevel, file: string): string[] | null
 export interface RecordHit {
   record: EngineRecord;
   path: string;
+  /** For one kept through a link: the unit that reads it there, as the library names it. */
+  reader?: string;
 }
 /**
  * Whether `file` is an episode's render, or its report, that a reference of
@@ -81,7 +83,13 @@ export declare function recordTouched(levelDir: string, target: string, named: s
   /** The library's root: with it, a record a person keeps through links is known too. Whoever changes a file of a library gives it. */
   root?: string;
   /** Held between the calls of one step, which is judged by one look at the library. */
-  names?: { library?: Promise<GuardedLibrary> };
+  names?: Looks;
+  /** Ask for a person's files too, for the agent: throws DoorRefused. */
+  persons?: boolean;
+  /** The person's record that the writer keeps for them, as the tool that saves a reference picture does. */
+  own?: Guarded;
+  /** Whose credential asks: a person takes away the link of a unit kept elsewhere. */
+  origin?: "human" | "agent" | "unknown";
 }): Promise<RecordHit | null>;
 /** Where earlier contents of a file are kept: a level's folder, and the file's path in it. */
 export interface StorePlace {

@@ -21,6 +21,7 @@ import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
+import type { Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse, withoutLibraryPlace } from "../errors/index.js";
@@ -28,7 +29,7 @@ import { isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { parseRange } from "../lib/range.js";
-import { historyOf, unitOfLevel } from "../journal/edits.js";
+import { historyOf, originOf, unitOfLevel } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { refuseToAgent, refusedMove, refusedToAgent } from "../journal/operator-files.js";
 import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
@@ -228,7 +229,9 @@ export function refuseOutside(reply: FastifyReply, relative: string): FastifyRep
 export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply {
   const error = new GatewayError({
     code: ErrorCode.ENGINE_RECORD,
-    message: `${hit.path} is ${RECORD_NAMES[hit.record]}, which only the engine writes: it can be read here, not changed.${RECORD_WAY_OUT[hit.record] ?? ""} Nothing was changed`,
+    message: hit.reader === undefined
+      ? `${hit.path} is ${RECORD_NAMES[hit.record]}, which only the engine writes: it can be read here, not changed.${RECORD_WAY_OUT[hit.record] ?? ""} Nothing was changed`
+      : `${hit.path} is, or is on the way to, what ${hit.reader || "the library"} reads through a link as ${RECORD_NAMES[hit.record]}, which only the engine writes: change that link first, by hand, and then this. Nothing was changed`,
     details: { path: hit.path, record: hit.record },
   });
   return reply.status(error.statusCode).send(error.toJSON());
@@ -521,13 +524,17 @@ export function registerWorkspaceFileRoutes(
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const exists = () => fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
     const unit = unitFor(request);
-    const hit = await recordTouched(levelDir, target, body.path, { root });
+    /** One look at the library, for both doors. */
+    const looks: Looks = {};
+    const hit = await recordTouched(levelDir, target, body.path, { root, origin: originOf(request), names: looks });
     if (hit) return refuseRecord(reply, hit);
 
     // A folder, and a file, are made where the path really leads, and not
     // through a link out of the level: a create wrote through one (#211).
     if (body.kind === "directory") {
-      const result = await makeFolder(historyOf(root, levelDir, unit, request), { path: target, named: body.path });
+      const refusal = await refusedToAgent(root, request, [{ absolute: target, after: null, folder: true, named: body.path }], looks);
+      if (refusal) return refuseToAgent(reply, refusal);
+      const result = await makeFolder({ ...historyOf(root, levelDir, unit, request), looks }, { path: target, named: body.path });
       if (result.outcome === "exists") return exists();
       if (result.outcome !== "made") return refuseChange(reply, result);
       const made: FileCreated = { path: body.path, kind: "directory" };
@@ -537,9 +544,9 @@ export function registerWorkspaceFileRoutes(
     const content = Buffer.from(body.content ?? "", "utf-8");
     // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
     const made = await realTargetIn(levelDir, target);
-    const refusal = await refusedToAgent(root, request, [{ absolute: target, after: content, named: body.path }, ...(made ? [{ absolute: made.real, after: content, named: body.path }] : [])]);
+    const refusal = await refusedToAgent(root, request, [{ absolute: target, after: content, named: body.path }, ...(made ? [{ absolute: made.real, after: content, named: body.path }] : [])], looks);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(target, content, { history: historyOf(root, levelDir, unit, request), limit: textLimit, create: true, named: body.path });
+    const result = await writeText(target, content, { history: { ...historyOf(root, levelDir, unit, request), looks }, limit: textLimit, create: true, named: body.path });
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return refuseChange(reply, result);
@@ -583,12 +590,13 @@ export function registerWorkspaceFileRoutes(
       }
       files.push({ rel, abs, buffer: await part.toBuffer() });
     }
-    const door = { root, names: {} };
+    const looks: Looks = {};
+    const door = { root, origin: originOf(request), names: looks };
     for (const { rel, abs } of files) {
       const hit = await recordTouched(levelDir, abs, rel, door);
       if (hit) return refuseRecord(reply, hit);
     }
-    const refusal = await refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })));
+    const refusal = await refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })), looks);
     if (refusal) return refuseToAgent(reply, refusal);
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     // One step: every file decided before any is written, under all their
@@ -599,7 +607,7 @@ export function registerWorkspaceFileRoutes(
     };
     let result;
     try {
-      result = await writeFiles(historyOf(root, levelDir, unit, request), files.map(({ rel, abs, buffer }) => ({
+      result = await writeFiles({ ...historyOf(root, levelDir, unit, request), looks }, files.map(({ rel, abs, buffer }) => ({
         path: abs, named: rel, content: buffer, change: "uploaded" as const,
       })));
     } catch (error) {
@@ -641,7 +649,7 @@ export function registerWorkspaceFileRoutes(
     const result = await moveFile(historyOf(root, levelDir, unit, request), {
       from, to, namedFrom: body.from, namedTo: body.to,
       // What a held cut stands on is a person's (ADR-0073): moved from, or to.
-      allow: () => refusedMove(root, request, from, to, (absolute) => path.relative(levelDir, absolute).split(path.sep).join("/")),
+      allow: ({ looks }) => refusedMove(root, request, from, to, (absolute) => path.relative(levelDir, absolute).split(path.sep).join("/"), looks),
     });
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
@@ -677,9 +685,10 @@ export function registerWorkspaceFileRoutes(
     const unit = unitFor(request);
     // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
     const real = await realTargetIn(levelDir, target);
-    const refusal = await refusedToAgent(root, request, [{ absolute: target, after: content, named: relative }, ...(real ? [{ absolute: real.real, after: content, named: relative }] : [])]);
+    const looks: Looks = {};
+    const refusal = await refusedToAgent(root, request, [{ absolute: target, after: content, named: relative }, ...(real ? [{ absolute: real.real, after: content, named: relative }] : [])], looks);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(target, content, { history: historyOf(root, levelDir, unit, request), expected: body.expectedRevision, limit: textLimit, named: relative });
+    const result = await writeText(target, content, { history: { ...historyOf(root, levelDir, unit, request), looks }, expected: body.expectedRevision, limit: textLimit, named: relative });
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "exists") return notAFile(reply, relative);
     if (result.outcome !== "written") return refuseChange(reply, result, body.expectedRevision);
@@ -767,12 +776,13 @@ export function registerWorkspaceFileRoutes(
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
 
     const { path: relative, id, expectedRevision } = body;
-    const result = await restoreFile(historyOf(root, levelDir, unitFor(request), request), {
+    const looks: Looks = {};
+    const result = await restoreFile({ ...historyOf(root, levelDir, unitFor(request), request), looks }, {
       path: target, named: relative, id, expected: expectedRevision,
       // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
       allow: ({ kept, real }) => {
         const after = () => readFileSync(kept, "utf-8");
-        return refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: real, after, named: relative }]);
+        return refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: real, after, named: relative }], looks);
       },
     });
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
@@ -812,7 +822,7 @@ export function registerWorkspaceFileRoutes(
     const result = await deleteFile(historyOf(root, levelDir, unitFor(request), request), {
       path: target, named: relative, expected, recursive: query.recursive === "true",
       // What a held cut stands on is a person's (ADR-0073): the file, or any under the folder.
-      allow: () => refusedMove(root, request, target, null, (absolute) => path.relative(levelDir, absolute).split(path.sep).join("/") || relative),
+      allow: ({ looks }) => refusedMove(root, request, target, null, (absolute) => path.relative(levelDir, absolute).split(path.sep).join("/") || relative, looks),
     });
     switch (result.outcome) {
       case "deleted": return reply.send({ path: relative, deleted: true } satisfies FileDeleted);

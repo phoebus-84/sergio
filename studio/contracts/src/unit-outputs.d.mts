@@ -4,6 +4,7 @@
 // Its types name none of file-history.d.mts: @studio/film and @studio/episode
 // are compiled with NodeNext, which does not resolve what those import.
 
+import type { Guarded } from "./guarded-names.mjs";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { Rescued } from "./recovered.mjs";
 export type { Rescued };
@@ -57,6 +58,8 @@ export interface Output {
   temporary?: string;
   /** null: only where nothing is. */
   expected?: string | null;
+  /** The person's record that the writer keeps for them (doors.mjs): a tool saving a reference picture. */
+  own?: Guarded;
 }
 
 /** A file put in place: its path in the unit, its revision, and the id of what it replaced (null where nothing was). */

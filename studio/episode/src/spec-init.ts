@@ -7,7 +7,7 @@
 // existing spec is never replaced.
 // ---------------------------------------------------------------------------
 
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep, basename } from "node:path";
 import { EPISODE_SPEC_PATH, SERIES_TEMPLATE_MANIFEST, seriesTemplatePath } from "@studio/contracts/src/layout.mjs";
 import {
@@ -18,6 +18,7 @@ import {
   validateTemplateBundle,
   type EpisodeSpec,
 } from "@studio/contracts/src/series-templates.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { notWritable } from "./inside.js";
 
 export interface SpecInitProblem {
@@ -36,9 +37,6 @@ export type SpecInitResult =
     placeholders: string[];
   }
   | { ok: false; problems: SpecInitProblem[] };
-
-/** What a filesystem without hard links answers to link(2). */
-const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
 const EXACT = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const fail = (code: string, path: string, message: string): SpecInitResult => ({ ok: false, problems: [{ code, path, message }] });
 
@@ -102,28 +100,11 @@ export function initEpisodeSpec(
   const text = `${JSON.stringify(spec, null, 2)}\n`;
   const refused = notWritable(dir, target);
   if (refused) return fail("outside", EPISODE_SPEC_PATH, refused);
-  const temp = `${target}.${process.pid}.tmp`;
-  const exists = () => fail("spec-exists", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} already exists: edit it, never replace it`);
-  mkdirSync(dir, { recursive: true });
   try {
-    writeFileSync(temp, text, "utf-8");
-    try {
-      linkSync(temp, target);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") return exists();
-      if (!NO_HARD_LINKS.has(code ?? "")) throw error;
-      // A filesystem without hard links (exFAT, some network mounts): create
-      // the file exclusively instead — it still never replaces one.
-      try {
-        writeFileSync(target, text, { encoding: "utf-8", flag: "wx" });
-      } catch (second) {
-        if ((second as NodeJS.ErrnoException).code === "EEXIST") return exists();
-        throw second;
-      }
-    }
-  } finally {
-    rmSync(temp, { force: true });
+    putFile(target, text, { fresh: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    return fail("spec-exists", EPISODE_SPEC_PATH, `${EPISODE_SPEC_PATH} already exists: edit it, never replace it`);
   }
   return { ok: true, path: EPISODE_SPEC_PATH, spec, placeholders: placeholderPaths(spec.data, "$.data") };
 }
@@ -223,8 +204,6 @@ export function upgradeEpisodeSpec(
   }
   const refused = notWritable(dir, target);
   if (refused) return fail("outside", EPISODE_SPEC_PATH, refused) as SpecUpgradeResult;
-  const temp = `${target}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(upgraded, null, 2)}\n`, "utf-8");
-  renameSync(temp, target);
+  putFile(target, `${JSON.stringify(upgraded, null, 2)}\n`);
   return { ok: true, path: EPISODE_SPEC_PATH, spec: upgraded, from };
 }

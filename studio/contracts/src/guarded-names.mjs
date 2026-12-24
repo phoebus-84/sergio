@@ -23,7 +23,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
-import { RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
+import { PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
 import { foldsCaseAt, namedByReference, realPathOf } from "./file-place.mjs";
 
 /** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
@@ -39,7 +39,9 @@ const mayBeLevel = (name) => !/^[._]/.test(name);
  * for a move, is at `put`. A path given to it goes through no link.
  */
 class Disk {
-  constructor(folds, op) {
+  constructor(folds, op, seen) {
+    /** The disk as it is, already looked at: a folder the change does not touch is listed there. */
+    this.seen = seen;
     this.folds = folds;
     this.op = op;
     this.key = folds ? (file) => file.split(path.sep).map(guardedName).join(path.sep) : (file) => file;
@@ -93,11 +95,22 @@ class Disk {
     return this.listed.get(folder)?.get(name) ?? null;
   }
 
+  /** Whether what a move puts is under the folder. */
+  isAbovePut(folder) {
+    return Boolean(this.op?.put) && this.op.put.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  }
+
   /** List folders, each once. All are asked at once and waited for together: one after another costs a library of thousands several times as much. */
   async list(folders) {
-    const left = [...new Set(folders)].filter((folder) => !this.listed.has(folder));
-    if (left.length === 0) return;
     const { taken, put } = this.op ?? {};
+    const left = [];
+    for (const folder of new Set(folders)) {
+      if (this.listed.has(folder)) continue;
+      const known = this.seen?.listed.get(folder);
+      if (known && this.origin(folder) === folder && folder !== path.dirname(taken) && !this.isAbovePut(folder)) this.listed.set(folder, known);
+      else left.push(folder);
+    }
+    if (left.length === 0) return;
     const putIn = put && left.find((folder) => folder === path.dirname(put));
     await new Promise((resolve) => {
       let waited = left.length;
@@ -106,6 +119,11 @@ class Disk {
         const names = new Map();
         for (const entry of entries ?? []) names.set(entry.name, kindOf(entry));
         if (taken && path.dirname(taken) === folder) names.delete(path.basename(taken));
+        // A move makes the folders on the way to its place.
+        if (put && this.isAbovePut(folder) && path.dirname(put) !== folder) {
+          const next = put.slice(folder.length).split(path.sep).filter(Boolean)[0];
+          if (!names.has(next)) names.set(next, "folder");
+        }
         this.listed.set(folder, names);
         waited -= 1;
         if (waited === 0) resolve();
@@ -133,7 +151,7 @@ class Disk {
   /** `names` below `from`, itself through no link, with every link followed: where it is, what it is, and whether a link was on the way. */
   async resolve(from, names) {
     let at = from;
-    let links = 0;
+    const hops = [];
     const left = [...names];
     while (left.length > 0) {
       const name = left.shift();
@@ -147,16 +165,16 @@ class Disk {
         at = next;
         continue;
       }
-      links += 1;
-      if (links > MOST_LINKS) return { real: next, kind: null, linked: true };
+      hops.push(next);
+      if (hops.length > MOST_LINKS) return { real: next, kind: null, linked: true, hops };
       this.asked += 1;
       const to = await fs.readlink(this.origin(next)).catch(() => null);
       fs.goOn();
-      if (to === null) return { real: next, kind: null, linked: true };
+      if (to === null) return { real: next, kind: null, linked: true, hops };
       if (path.isAbsolute(to)) at = path.parse(to).root;
       left.unshift(...(path.isAbsolute(to) ? to.slice(path.parse(to).root.length) : to).split(path.sep === "\\" ? /[\\/]/ : "/"));
     }
-    return { real: at, kind: await this.kind(at), linked: links > 0 };
+    return { real: at, kind: await this.kind(at), linked: hops.length > 0, hops };
   }
 }
 
@@ -165,12 +183,14 @@ class Disk {
  * where a link is on the way to one: by the place the engine reads each from,
  * with where it really is. With `op`, as the library
  * would be after it: `taken` and `put` are entries, their folders' links
- * followed (`entryPathOf`).
+ * followed (`entryPathOf`); `before`, the library as it is, spares it what the
+ * change does not touch.
  */
-export async function guardedNames(root, op = null) {
+export async function guardedNames(root, op = null, before = null) {
+  const begun = performance.now();
   const base = await realPathOf(path.resolve(root));
   const folds = await foldsCaseAt(base, true);
-  const disk = new Disk(folds, op);
+  const disk = new Disk(folds, op, before?.disk);
   /** Levels by their place: what each is, and the folder it was before the change. */
   const levels = new Map();
   /** Guarded names by their place. */
@@ -179,7 +199,7 @@ export async function guardedNames(root, op = null) {
   const say = (level, record, place, found, more = {}) => {
     names.set(place, {
       place, record, level: level.place, real: found.real, linked: level.linked || found.linked,
-      origin: found.kind === null ? null : disk.origin(found.real), ...more,
+      origin: found.kind === null ? null : disk.origin(found.real), hops: [...level.hops, ...(found.hops ?? [])], ...more,
     });
   };
 
@@ -230,6 +250,11 @@ export async function guardedNames(root, op = null) {
     for (const level of found) {
       const { kind, place, real } = level;
       if (linked.has(level)) await linkedLevel(level);
+      if (CONTAINERS.film.includes(INNER[kind]?.container) || kind === "shot") {
+        const artifacts = has(real, CUT_RECORD[0]);
+        const folder = artifacts && path.join(real, artifacts);
+        level.record = folder !== undefined && disk.listed.has(folder) && has(folder, CUT_RECORD[1]) !== undefined;
+      }
       const settings = ["film", "channel", "series"].includes(kind) ? has(real, SETTINGS) : undefined;
       if (settings !== undefined) say(level, "settings", path.join(place, SETTINGS), await disk.resolve(real, [settings]));
       const container = INNER[kind] && has(real, INNER[kind].container);
@@ -243,13 +268,13 @@ export async function guardedNames(root, op = null) {
       const golden = level.kind === "series" ? has(level.real, "templates") !== undefined : level.golden;
       for (const [name, is] of disk.listed.get(at.real)) {
         if (!mayBeLevel(name) || is === "file") continue;
-        const own = is === "link" ? await disk.resolve(at.real, [name]) : { real: path.join(at.real, name), kind: is, linked: false };
-        if (own.kind === "folder") next.push(levelOf(kind, path.join(place, name), own, level.linked || at.linked, golden));
+        const own = is === "link" ? await disk.resolve(at.real, [name]) : { real: path.join(at.real, name), kind: is, linked: false, hops: [] };
+        if (own.kind === "folder") next.push(levelOf(kind, path.join(place, name), { ...own, above: [...level.hops, ...at.hops] }, level.linked || at.linked, golden));
       }
     }
     await walk(next);
   };
-  const levelOf = (kind, place, at, through, golden) => ({ kind, place, real: at.real, origin: disk.origin(at.real), linked: through || at.linked, golden });
+  const levelOf = (kind, place, at, through, golden) => ({ record: false, hops: [...(at.hops ?? []), ...(at.above ?? [])], kind, place, real: at.real, origin: disk.origin(at.real), linked: through || at.linked, golden });
 
   /** Every guarded name of a level that a link is on the way to something of. */
   const linkedLevel = async (level) => {
@@ -268,7 +293,7 @@ export async function guardedNames(root, op = null) {
       for (const each of await disk.names(folder.real)) {
         if (!is(each)) continue;
         const found = await disk.resolve(folder.real, [each]);
-        say(level, record, path.join(place, ...parts, each), { ...found, linked: folder.linked || found.linked });
+        say(level, record, path.join(place, ...parts, each), { ...found, linked: folder.linked || found.linked, hops: [...folder.hops, ...found.hops] });
       }
     };
     if (film) await look("cut-record", CUT_RECORD);
@@ -289,12 +314,18 @@ export async function guardedNames(root, op = null) {
         const found = await disk.resolve(output.real, [each]);
         if (!(linked || output.linked || found.linked)) continue;
         if (await namedByReference(path.join(place, "output", each), folds)) {
-          say({ linked, place: path.dirname(path.dirname(place)) }, "reference-source", path.join(place, "output", each), { ...found, linked: output.linked || found.linked });
+          say({ linked, hops: level.hops, place: path.dirname(path.dirname(place)) }, "reference-source", path.join(place, "output", each), { ...found, linked: output.linked || found.linked, hops: [...output.hops, ...found.hops] });
         }
       }
     }
   };
 
+  // The library itself keeps the pairings its approvals have proven (model-pairings.mjs).
+  const itself = levelOf("library", base, { real: base, linked: false }, false, false);
+  levels.set(base, itself);
+  if ((await disk.names(base)).some((name) => named(name) === PAIRINGS_DIR)) {
+    say(itself, "pairings", path.join(base, PAIRINGS_DIR), await disk.resolve(base, [PAIRINGS_DIR]), { folder: true });
+  }
   const projects = [];
   for (const project of await disk.names(base)) {
     if (!mayBeLevel(project) || disk.said(base, project) === "file") continue;
@@ -304,7 +335,22 @@ export async function guardedNames(root, op = null) {
     projects.push(levelOf(film ? "film" : "channel", path.join(base, project), at, false, false));
   }
   await walk(projects);
-  return { root: base, disk, op, levels, names, asked: () => disk.asked };
+  const library = { root: base, disk, op, levels, names, asked: () => disk.asked };
+  // A move or a delete may take a link: what was seen before it is not kept.
+  if (op) lately.delete(root);
+  else if (performance.now() - begun > WORTH_KEEPING_MS) lately.set(root, { library, until: performance.now() + KEPT_MS });
+  return library;
+}
+
+/** A look of a large library is kept a while, for a person's writes: a link is made by hand, and theirs are held from a mistake, not from themselves. */
+const lately = new Map();
+const WORTH_KEEPING_MS = 20;
+const KEPT_MS = 10_000;
+
+/** The library as it was seen in the last seconds, when it is large enough to be worth it; else as it is. Never for the agent. */
+export async function guardedNamesLately(root) {
+  const kept = lately.get(root);
+  return kept && kept.until > performance.now() ? kept.library : guardedNames(root);
 }
 
 const RECORDS = Object.entries(RECORD_FILES).map(([record, place]) => [record, place.split(/[\\/]/)]);
@@ -318,6 +364,10 @@ const INNER = {
   film: { kind: "scene", container: CONTAINERS.film[0] },
   scene: { kind: "shot", container: CONTAINERS.film[1] },
 };
+
+/** What of the guarded names is not the engine's: a person's, held to the agent alone. */
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
+export const isPersons = (record) => A_PERSONS.has(record);
 
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */
 export function guardedAt(library, real) {
@@ -340,6 +390,12 @@ export function guardedAt(library, real) {
   }
 }
 
+/** The cut's record of a level, with no link on its way. */
+const recordOf = (level) => {
+  const real = path.join(level.real, ...CUT_RECORD);
+  return { place: path.join(level.place, ...CUT_RECORD), record: "cut-record", level: level.place, real, linked: false, origin: real };
+};
+
 /** What is read by the name at `place`, of the level at `level`, in a library: the file on the disk as it is, or null. */
 async function readBy(library, level, place) {
   const name = library.names.get(place);
@@ -356,6 +412,13 @@ async function readBy(library, level, place) {
  * `after`; undefined when it is said only on the other side). `before` and
  * `after` are the library without and with the change. What the change takes
  * or puts by a guarded name itself, with no link, is told by that name.
+ *
+ * A level that holds a cut's record, or anything guarded that is kept through a
+ * link, is known by the place it is read at. So it moves only to a place of the
+ * same kind, and what makes it a level (its film's film.yaml, the folder its
+ * kind is in, the link that leads to it) does not leave from over it: between
+ * two changes nothing guarded is where no door knows it. One that would is
+ * among the changes, with `left`, its level. One deleted whole is gone.
  */
 export async function changedNames(before, after) {
   const { disk } = before;
@@ -367,6 +430,14 @@ export async function changedNames(before, after) {
   const cameFrom = (level) => (before.levels.has(level.place) ? null : was.get(disk.key(level.origin ?? "")) ?? null);
   const changes = [];
 
+  const stays = new Set([...after.levels.values()].map((level) => `${level.kind} ${disk.key(level.origin ?? "")}`));
+  const heldBy = new Map();
+  for (const name of before.names.values()) if (name.linked && name.origin !== null && !heldBy.has(name.level)) heldBy.set(name.level, name);
+  for (const level of before.levels.values()) {
+    const name = heldBy.get(level.place) ?? (level.record ? before.names.get(path.join(level.place, ...CUT_RECORD)) ?? recordOf(level) : undefined);
+    if (name === undefined || stays.has(`${level.kind} ${disk.key(level.real)}`) || (put === null && disk.holds(taken, level.real))) continue;
+    changes.push({ before: name, after: undefined, left: level.place });
+  }
   for (const [place, name] of before.names) {
     // A level that goes whole, or travels, takes its own with it.
     if (!after.levels.has(name.level)) continue;
@@ -385,7 +456,7 @@ export async function changedNames(before, after) {
       const from = old ?? name.level;
       const then = path.join(from, path.relative(name.level, place));
       if (!same(await readBy(before, from, then), name.origin)) changes.push({ before: before.names.get(then), after: name });
-    } else if (name.origin !== null && !disk.holds(level.origin, name.origin)) {
+    } else if (name.origin !== null && (level.origin === null || !disk.holds(level.origin, name.origin))) {
       // A folder that becomes a level brings what is in it, and nothing of another place.
       changes.push({ before: undefined, after: name });
     }

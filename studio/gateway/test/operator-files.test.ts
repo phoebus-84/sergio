@@ -506,4 +506,35 @@ describe("a move or a delete is judged by what every name of a person's file wou
     expect((await gone(app, CHANNEL_LEVEL, "alias.yaml")).statusCode).toBe(200);
     expect(existsSync(join(film, "settings.yaml"))).toBe(true);
   });
+
+  it("a shot with a cut's record leaves its place for no place that is none: not itself, nor its scenes, nor what makes the film one", async () => {
+    const { app, root, refused, record } = await held();
+    const shot = "scenes/010-shore/shots/010-sky";
+    for (const from of [shot, "scenes/010-shore/shots", "scenes/010-shore", "scenes", "film.yaml"]) await refused(await move(app, CHANNEL_LEVEL, from, "work"), `${from} moved away`);
+    await refused(await move(app, CHANNEL_LEVEL, shot, "scenes/010-shore/shots/_kept"), "to a name no level has");
+    await refused(await move(app, CHANNEL_LEVEL, shot, "scenes/020-sky"), "where a scene is read");
+    await refused(await gone(app, CHANNEL_LEVEL, "film.yaml"), "film.yaml deleted");
+    expect(readFileSync(recordPath(root, REF), "utf-8")).toBe(record);
+    // Level to level, whoever asks; and anywhere, a person.
+    for (const [headers, from, to] of [[{}, shot, "scenes/010-shore/shots/020-sky"], [OPERATOR, "scenes/010-shore/shots/020-sky", shot], [{}, "scenes/010-shore", "scenes/020-shore"], [OPERATOR, "scenes/020-shore", "work"]] as const) {
+      const res = await move(app, CHANNEL_LEVEL, from, to, headers);
+      expect(res.statusCode, `${from} to ${to}: ${res.body}`).toBe(200);
+    }
+    // One with no record of a cut is the agent's to set aside.
+    createScene(root, { film: "tide", slug: "030-dusk", title: "Dusk" });
+    expect((await move(app, CHANNEL_LEVEL, "scenes/030-dusk", "later")).statusCode).toBe(200);
+  });
+
+  it("no folder is made where a person's file is read, by any of its names", async () => {
+    const { app, root } = await held();
+    const channel = join(root, "harbour");
+    mkdirSync(join(channel, "series", "boats", "episodes"), { recursive: true });
+    const folder = (path: string, headers: Record<string, string> = {}) =>
+      app.inject({ method: "POST", url: `${HARBOUR}/files`, headers, payload: { path, kind: "directory" } });
+    no(await folder("series/boats/settings.yaml"), "a series' settings");
+    no(await folder("settings.yaml"), "the channel's");
+    symlinkSync("shared", join(channel, "settings.yaml"));
+    no(await folder("shared"), "where they lead");
+    expect((await folder("notes")).statusCode).toBe(201);
+  });
 });

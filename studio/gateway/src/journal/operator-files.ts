@@ -37,7 +37,7 @@ import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVISIONS_DIR, guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
-import { changedNames, guardedAt, guardedNames, type GuardedLibrary } from "@studio/contracts/src/guarded-names.mjs";
+import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
@@ -52,6 +52,8 @@ import { refuse } from "../errors/index.js";
 export interface FileChange {
   absolute: string;
   after: Buffer | string | null | (() => string);
+  /** It is a folder that is made there. */
+  folder?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
@@ -189,6 +191,7 @@ function modeWith(files: string[], file: string | null, text: string | null): st
 const refusals = {
   "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
+  place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
 };
 
@@ -202,6 +205,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
   if (places.some((place) => isCutRecord(library, place))) return refusals["cut-record"](named);
   if (places.some((place) => isReferenceRecord(library, place))) return refusals["reference-picture"](named);
   for (const files of places.map((place) => modeSettingsAt(library, place)).filter((each) => each !== null)) {
+    if (change.folder) return refusals.place(named);
     const before = modeWith(files, null, null);
     const after = modeWith(files, files[0]!, textOf(change));
     if (before !== after) return refusals.settings(named, before, after);
@@ -218,6 +222,7 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
+    if (change.folder) return refusals.place(named);
     const before = modeAt(names, place);
     const after = modeAt(names, place, { real, text: textOf(change) });
     if (before !== after) return refusals.settings(named, before, after);
@@ -235,13 +240,12 @@ const namedIn = (root: string, change: FileChange): string => change.named ?? pa
  * place the file routes and `PUT …/file/*` ask it.
  */
 export async function refusedToAgent(
-  root: string, request: Pick<FastifyRequest, "principal">, changes: readonly FileChange[],
+  root: string, request: Pick<FastifyRequest, "principal">, changes: readonly FileChange[], looks: Looks = {},
 ): Promise<OperatorRefusal | null> {
   if (originOf(request) === "human") return null;
-  let names: GuardedLibrary | undefined;
   for (const change of changes) {
     const named = namedIn(root, change);
-    const message = refusedByName(root, change, named) ?? refusedByLink(names ??= await guardedNames(root), change, named);
+    const message = refusedByName(root, change, named) ?? refusedByLink(await (looks.library ??= guardedNames(root)), change, named);
     if (message) return { path: named, message };
   }
   return null;
@@ -255,7 +259,7 @@ export async function refusedToAgent(
  * says a path as the request would.
  */
 export async function refusedMove(
-  root: string, request: Pick<FastifyRequest, "principal">, from: string, to: string | null, named: (absolute: string) => string,
+  root: string, request: Pick<FastifyRequest, "principal">, from: string, to: string | null, named: (absolute: string) => string, looks: Looks = {},
 ): Promise<OperatorRefusal | null> {
   if (originOf(request) === "human") return null;
   for (const change of await changesOfTree(root, from, to)) {
@@ -263,11 +267,15 @@ export async function refusedMove(
     const message = refusedByName(root, change, as);
     if (message) return { path: as, message };
   }
-  const before = await guardedNames(root);
-  const after = await guardedNames(root, { taken: entryAt(from), put: to === null ? null : entryAt(to) });
+  const before = await (looks.library ??= guardedNames(root));
+  const after = await (looks.after ??= guardedNames(root, { taken: entryAt(from), put: to === null ? null : entryAt(to) }, before));
   const settings = new Set<string>();
   for (const change of await changedNames(before, after)) {
     const { record } = (change.before ?? change.after)!;
+    if (change.left !== undefined) {
+      const level = path.relative(before.root, change.left).split(path.sep).join("/");
+      return { path: named(from), message: `${named(from)} would leave ${level} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073): it is moved to a place of the same kind, or by a person. Nothing was changed` };
+    }
     const as = change.before || to === null ? named(from) : named(to);
     if (record === "cut-record" || record === "reference-picture") return { path: as, message: refusals[record](as) };
   }
