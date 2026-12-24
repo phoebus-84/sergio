@@ -97,6 +97,14 @@ function journal(...unit: string[]): JournalEvent[] {
 const EP = ["kitchen", "series", "basics", "episodes", "ep-one"];
 const lineOf = (id: string, ...unit: string[]) => journal(...unit).filter((line) => line.type === "tool-run" && line.data.correlationId === id);
 
+describe("a run that only asks for a cost to be approved", () => {
+  it("gives its answer to who ran it, and the history says that it did not go on, and why", async () => {
+    const { body } = await run(EPISODE, "pva_edit_audio", { asks: true });
+    expect(await ended(EPISODE, body.id)).toMatchObject({ state: "completed", error: null, result: { details: { approval: "needed" } } });
+    expect(lineOf(body.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", error: "Nothing was reserved or started: tell the operator" });
+  });
+});
+
 describe("the list", () => {
   it("lists what is on the allowlist and registered, with its schema as it is, to either credential", async () => {
     for (const headers of [operator, agent]) {

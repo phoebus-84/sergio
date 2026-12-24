@@ -15,11 +15,12 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyBaseLogger } from "fastify";
-import { assetsAsked } from "@studio/agent/mcp/made-assets.mjs";
+import { assetsAsked, noted, waitsForApproval } from "@studio/agent/mcp/made-assets.mjs";
 import { MAX_SIZE, asJson, boundedAnswer, boundedUpdate, partsOf, shortened, sizeOf } from "@studio/agent/mcp/answer-size.mjs";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
+import { boundedParams } from "@studio/contracts/src/generation-assets.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
-import type { LostFile, RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { LostFile, RunAsset, ToolRunStartedData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { withoutLibraryPlace } from "../errors/index.js";
@@ -114,22 +115,24 @@ export class ToolRuns {
     return run && run.unit === unitKeyOf(ref) ? run : null;
   }
 
-  /** The runs of this tool in progress on the unit. Not asked of a read-only tool, which may run as often as it is asked. */
-  running(ref: UnitRef, tool: string): ToolRun[] {
-    return this.of(ref).filter((run) => run.tool === tool && run.state === "running");
+  /** The runs in progress on the unit, latest first, but for those of read-only tools, which may run as often as they are asked. */
+  running(ref: UnitRef): ToolRun[] {
+    return this.of(ref).filter((run) => run.state === "running" && !run.readOnly);
   }
 
-  /** The unit's runs in progress that may write, latest first, each with the assets it is asked to make. */
-  live(ref: UnitRef): { run: ToolRun; assets: RunAsset[] }[] {
-    return this.of(ref).filter((run) => run.state === "running" && !run.readOnly).map((run) => ({ run, assets: [...this.runs.get(run.id)!.assets.values()] }));
+  /** The assets a run in progress is asked to make, as far as its tool has said; null when no such run is. */
+  assetsOf(id: string): RunAsset[] | null {
+    const held = this.runs.get(id);
+    return held?.run.state === "running" ? [...held.assets.values()] : null;
   }
 
   /**
    * Start `tool` on the unit. `sent` is what the person sent, kept and
    * journaled; `params` what the tool is called with. The caller has asked
-   * `running` in the same turn of the event loop.
+   * `running` in the same turn of the event loop. `begun` resolves once the
+   * journal says that it started, when it generates an asset.
    */
-  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; ended: Promise<void> } {
+  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; begun: Promise<void>; ended: Promise<void> } {
     const run: ToolRun = {
       id: `run_${ulid()}`,
       unit: unitKeyOf(ref),
@@ -150,12 +153,14 @@ export class ToolRuns {
       reserved: null,
       settled: null,
     };
-    const assets = new Map(assetsAsked(tool.name, sent).flatMap(({ asset }) => (asset === null ? [] : [[asset, { asset }] as const])));
+    const asked = assetsAsked(tool.name, sent);
+    const assets = new Map<string, RunAsset>(asked.flatMap(({ asset, kind }) => (asset === null ? [] : [[asset, { asset, kind }] as const])));
     const held: Held = { ref, run, assets, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
     this.runs.set(run.id, held);
     this.say("tool-run.started", run, { kind: run.kind, readOnly: run.readOnly, origin, startedAt: run.startedAt });
-    held.ended = this.perform(tools, held, params);
-    return { run, ended: held.ended };
+    const begun = asked.length > 0 ? this.sayStarted(held) : Promise.resolve(false);
+    held.ended = begun.then((said) => this.perform(tools, held, params, said));
+    return { run, begun: begun.then(() => undefined), ended: held.ended };
   }
 
   /** Ask a run to stop: its tool is told by its signal, and ends when it does. */
@@ -188,7 +193,20 @@ export class ToolRuns {
     await tools?.close();
   }
 
-  private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>): Promise<void> {
+  /** What a line keeps of what was sent. */
+  private sent({ params }: ToolRun): Pick<ToolRunStartedData, "params" | "left"> {
+    const { params: kept, left } = boundedParams(params);
+    return { params: kept, ...(left.length > 0 ? { left } : {}) };
+  }
+
+  /** The first line of a run that generates an asset: its place among the unit's generations (ADR-0105). Whether it was written. */
+  private sayStarted({ ref, run, assets }: Held): Promise<boolean> {
+    return journalEdit(this.options.root, ref, {
+      type: "tool-run-started", data: { tool: run.tool, origin: run.origin, ...this.sent(run), ...(assets.size > 0 ? { assets: [...assets.values()] } : {}) },
+    }, this.options.log, run.id);
+  }
+
+  private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>, started: boolean): Promise<void> {
     const { root, log } = this.options;
     const { ref, run, controller } = held;
     const said = <T>(value: T): T => withoutLibraryPlace(value, root);
@@ -208,7 +226,7 @@ export class ToolRuns {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
         context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); }, lost: (file) => { lost.push(file); },
-          asset: (asset) => { if (!held.assets.get(asset.asset)?.prompt) held.assets.set(asset.asset, asset); } },
+          asset: (asset) => { noted(held.assets, asset); } },
         onUpdate: (update) => {
           // A tool that goes on talking after it ended says nothing of the run any more.
           if (over) return;
@@ -246,6 +264,8 @@ export class ToolRuns {
     // gave its result all the same completed, and its files are there; one
     // that broke for another reason failed, and says a stop had been asked.
     const outcome = !failed ? "completed" as const : stopped ? "cancelled" as const : "failed" as const;
+    // It answered, and what it answered is that nothing was started: a client reads it in the result, and the history that the run did not go on.
+    const waits = failed ? null : waitsForApproval(result.details);
     let error: string | null = null;
     if (failed) {
       const words = wordsOf(result.content) || (outcome === "cancelled" ? "stopped" : "the tool failed and did not say why");
@@ -259,7 +279,7 @@ export class ToolRuns {
     const endedAt = new Date().toISOString();
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : {}),
+      data: { tool: run.tool, origin: run.origin, outcome: waits === null ? outcome : "failed", correlationId: run.id, ...this.sent(run), ...(started ? { startedAt: run.startedAt } : {}), ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : waits !== null ? { error: waits } : {}),
         files: changed.size, ...(held.assets.size > 0 ? { assets: [...held.assets.values()] } : {}), ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
         ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}), ...(lost.length > 0 ? { lost: lost.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).

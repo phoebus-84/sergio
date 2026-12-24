@@ -177,16 +177,16 @@ describe("a picture a person makes", () => {
     const first = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp" });
     const second = await done(unit, "pva_generate_image", { sceneId: "lamp", prompt: "a lamp in the fog" });
     const lines = await step(second.id);
-    // The prompt first, as the run starts (ADR-0105). The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
-    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["file-changed", false], ["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
-    expect(lines[2]!.event.data.note).toMatch(/does not give it back/);
+    // Its first line, then the prompt, as the run starts (ADR-0105). The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
+    expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["tool-run-started", true], ["file-changed", false], ["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
+    expect(lines[3]!.event.data.note).toMatch(/does not give it back/);
     await undo(second.id, "undo_00000000-0000-4000-8000-000000000001");
     expect(prompt()).toBe("a lamp");
     await undo("undo_00000000-0000-4000-8000-000000000001", "undo_00000000-0000-4000-8000-000000000002");
     expect(prompt()).toBe("a lamp in the fog");
     await undo("undo_00000000-0000-4000-8000-000000000002", "undo_00000000-0000-4000-8000-000000000003");
 
-    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["file-changed", "spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
+    expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["tool-run-started", "file-changed", "spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
     await undo(first.id, "undo_00000000-0000-4000-8000-000000000004");
     expect([existsSync(at("lamp.jpg")), existsSync(at("lamp.provenance.json"))]).toEqual([false, false]);
     const spent = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json().events as Line[];
@@ -220,8 +220,8 @@ describe("a sound a person makes", () => {
     const at = unit === FILM ? join(library, "tide") : episode;
     expect(readFileSync(join(at, "assets/sounds/gust.wav")).subarray(0, 4).toString()).toBe("RIFF");
     const lines = parseJournal(readFileSync(join(at, JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === body.id);
-    expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"], ["file-changed", "human"], ["tool-run", "human"]]);
-    expect(lines[2]!.data).toMatchObject({ tool: "pva_synthesize_sound", outcome: "completed", files: 2 });
+    expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["tool-run-started", "human"], ["file-changed", "human"], ["file-changed", "human"], ["tool-run", "human"]]);
+    expect(lines[3]!.data).toMatchObject({ tool: "pva_synthesize_sound", outcome: "completed", files: 2 });
   }, 90_000);
 });
 

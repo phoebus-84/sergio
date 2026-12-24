@@ -1609,15 +1609,19 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   the lines of the files it made, which carry the same id (the event's own
   `correlationId` on both), have theirs. What the tool spends is on the unit's ledger with
   the actor `human`. The agent's call of a tool that makes files leaves the same
-  line, `origin` `agent` (ADR-0105).
+  line, `origin` `agent` (ADR-0105). A run that generates an asset has a line when it
+  starts too, `tool-run-started`, before the `202`. A text over 16 KiB, or what is
+  over 64 KiB together, is not in `params`: `left` says its place, length and hash. A run that
+  answered only that a rented machine's cost is to be approved is `completed` here, with that answer
+  in `result`, and `failed` in the journal, where it says that nothing was made.
 - **In memory.** The gateway holds the runs, the latest 200 that ended and,
   apart, the latest 20 of read-only tools; a restart forgets them.
 - **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
   token, which the agent holds; `404 UNIT_NOT_FOUND`; `400 BAD_REQUEST`;
   `404 TOOL_NOT_RUNNABLE` for a tool `GET /api/tools` does not list;
   `400 UNIT_MISMATCH` and `400 BAD_PARAMS`, with `details.problems`;
-  `409 TOOL_RUNNING` while the same tool runs on the unit for the same asset, or
-  for a tool that names none (a cut's render) runs on it at all, `details.run` its
+  `409 TOOL_RUNNING` while a run on the unit makes the same asset, whatever its
+  tool, or, of a tool that names none (a cut's render), while it runs on the unit at all, `details.run` its
   id, `retryable` (never for a read-only tool, which may run several times at
   once); `409 TOO_MANY_RUNS` while 4 runs of the tool are at work on the unit for
   other assets, `details.runs` their ids, `retryable`: what they put aside is
@@ -1639,18 +1643,25 @@ journal, the records and the kept versions, so it is the same after a restart.
 | Query | |
 |---|---|
 | `asset` | only this asset's: its path in the unit with no extension, `assets/images/s1` |
-| `kind` | only assets of this kind: `image`, `video`, `voice`, `music`, `sound`, `model3d` |
-| `limit` | 1 to 100, 20 by default; a person's runs in progress come besides, on the first page |
+| `kind` | only assets of this kind: `image`, `video`, `voice`, `music`, `sound`, `model3d`, `unknown` |
+| `limit` | 1 to 100, 20 by default; a page may hold fewer, or none, and have more after it |
 | `before` | what `earlier` named, for the page after |
 
 - **A generation**: `run`, `asset`, `kind`, `tool`, `by` (`human` or `agent`),
   `at`, `endedAt`, `state` (`running`, `completed`, `failed`, `cancelled`, or
   `unknown`: it began, and whoever ran it is gone with no word), `error`,
   `prompt` (`text`; `path` and `textRevision`, the file and the version of it
-  that is that text; `revision`, when this run wrote it), `params`, `seed`,
+  that is that text; `revision`, when this run wrote it; `keptId` when the file holds another
+  now), `params`, `seed`,
   `references`, `binding`, `reserved` and `settled` with `spendOf` (`asset`, or
   `run` when several assets were paid for together), and `results`. A run that makes
-  several assets has one for each.
+  several assets has one for each, with its own state, reason and cost.
+- **Order and pages.** By when each began, and one keeps its place when it ends.
+  Go on while `earlier` is not null, however few a page holds: it ends once it has
+  looked at 3,000 lines of the journal, or holds half a mebibyte.
+- **A long text** (over 16 KiB) is not in the answer: `textLeftOut` and `textBytes` say it,
+  and it is read at `path`, in the file or as `GET {unit}/revisions?path=&id=<keptId>`.
+  `paramsLeftOut` names what of `params` is not there.
 - **A result** is a file: `path`, `revision`, `inPlace` when the file holds those
   bytes now, else `keptId`, which `GET {unit}/revisions?path=&id=` answers them by;
   `available: false` when neither has them (a person freed the space); and the

@@ -4,7 +4,7 @@
 // its harness calls them, in a host of its own.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -143,15 +143,15 @@ describe("a unit's generations", () => {
     expect([earlier, unread]).toEqual([null, []]);
     expect(generations.map(({ run, by, state, tool, asset, kind }) => [run, by, state, tool, asset, kind])).toEqual([
       [third.id, "human", "completed", "pva_generate_image", "assets/images/s1", "image"],
-      [expect.stringMatching(/^step_/), "agent", "completed", "pva_generate_image", "assets/images/s1", "image"],
+      [expect.stringMatching(/^run_/), "agent", "completed", "pva_generate_image", "assets/images/s1", "image"],
       [first.id, "human", "completed", "pva_generate_image", "assets/images/s1", "image"],
     ]);
     const path = "prompts/assets/images/s1.txt";
     const fog = revisionOf("a lamp in the fog");
     expect(generations.map(({ prompt }) => prompt)).toEqual([
-      { text: "a lamp in the fog", path, revision: null, textRevision: fog },
-      { text: "a lamp in the fog", path, revision: fog, textRevision: fog },
-      { text: "a lamp", path, revision: revisionOf("a lamp"), textRevision: revisionOf("a lamp") },
+      { text: "a lamp in the fog", textLeftOut: false, textBytes: 17, path, revision: null, textRevision: fog, keptId: null, available: true },
+      { text: "a lamp in the fog", textLeftOut: false, textBytes: 17, path, revision: fog, textRevision: fog, keptId: null, available: true },
+      { text: "a lamp", textLeftOut: false, textBytes: 6, path, revision: revisionOf("a lamp"), textRevision: revisionOf("a lamp"), keptId: expect.stringContaining(revisionOf("a lamp")), available: true },
     ]);
     // What it cost: on the episode's ledger, and the shot's on its film's.
     for (const one of generations) {
@@ -211,20 +211,26 @@ describe("a unit's generations", () => {
     // The agent's too, told by the name its run holds.
     const agent = agents.call("pva_generate_image", ref, { sceneId: "s2", prompt: "slow pier" });
     await waiting(2);
-    expect((await list(ref)).generations.filter(({ state }) => state === "running").map(({ by }) => by)).toEqual(["human", "agent"]);
+    expect((await list(ref)).generations.filter(({ state }) => state === "running").map(({ by }) => by)).toEqual(["agent", "human"]);
     letGo.forEach((go) => go());
     await Promise.all([agent, ended(ref, body.id)]);
     expect((await list(ref)).generations.map(({ state }) => state)).toEqual(["completed", "completed", "completed"]);
   });
 
-  it("one whose process died says that nothing is known of its end", async () => {
-    const step = "step_00000000-0000-4000-8000-000000000001";
-    const by = { origin: "agent" as const, writer: "pi" as const, correlationId: step };
-    await placeOutputs(at(EPISODE), [{ path: "prompts/assets/images/s1.txt", content: "a lamp" }], by);
-    expect((await list(EPISODE)).generations).toMatchObject([{ run: step, asset: "assets/images/s1", state: "unknown", tool: null, by: "agent", endedAt: null, prompt: { text: "a lamp", revision: revisionOf("a lamp") }, results: [] }]);
-    await withNameHeld(library, runName(step), async () => {
-      expect((await list(EPISODE)).generations[0]!.state).toBe("running");
+  it("one whose process stopped reads as gone once its name's lease is over, and as it ended when it goes on", async () => {
+    const run = `run_${ulid()}`;
+    const line = (type: JournalEventInput["type"], data: Record<string, unknown>) => older(EPISODE, [{ type, actor: "pi", correlationId: run, data: { tool: "pva_generate_image", origin: "agent", params: { sceneId: "s1", prompt: "a lamp" }, ...data } }]);
+    await line("tool-run-started", { assets: [{ asset: "assets/images/s1", kind: "image" }] });
+    const state = async () => (await list(EPISODE)).generations.map((one) => one.state);
+    await withNameHeld(library, runName(run), async () => {
+      expect(await state()).toEqual(["running"]);
+      // A process held by its own work does not renew: its lease runs out, and nothing says that it lives.
+      const locks = readdirSync(join(library, ".locks")).filter((name) => name.endsWith(".name")).map((name) => join(library, ".locks", name));
+      for (const file of locks) writeFileSync(file, readFileSync(file, "utf-8").replace(/"expiresAt":"[^"]+"/, `"expiresAt":"${new Date(Date.now() - 1).toISOString()}"`));
+      expect(await state()).toEqual(["unknown"]);
     }, () => new Error("held"));
+    await line("tool-run", { outcome: "completed", correlationId: run, startedAt: new Date().toISOString() });
+    expect(await state()).toEqual(["completed"]);
   });
 
   it("of a run of several assets are one for each, with its own prompt and cost", async () => {
@@ -307,7 +313,7 @@ describe("a prompt is a text of the unit, with versions", () => {
     expect(await list(ref, "?asset=assets/images/s1")).toMatchObject({ generations: [], assets: [{ asset: "assets/images/s1", files: [], prompt: { path, text: "a lamp in the fog", revision: revisionOf("a lamp in the fog") } }] });
     await person(ref, { sceneId: "s1", prompt: "a lamp in the fog" });
     expect(await versions(ref)).toEqual([revisionOf("a lamp")]);
-    expect((await list(ref)).generations[0]!.prompt).toEqual({ text: "a lamp in the fog", path, revision: null, textRevision: revisionOf("a lamp in the fog") });
+    expect((await list(ref)).generations[0]!.prompt).toMatchObject({ text: "a lamp in the fog", path, revision: null, textRevision: revisionOf("a lamp in the fog") });
   });
 
   it("the agent prepares one by a plain write in its turn, and the turn's end keeps the version before (ADR-0090)", async () => {
@@ -379,7 +385,7 @@ describe("a generation whose tool names its files otherwise", () => {
     await line("pva_music_render", step, { params: { path: "music/theme.strudel" }, assets: [{ asset: "assets/sounds/theme", prompt: { path: "music/theme.strudel", revision, written: false } }] });
     await put("sound('hh')");
     const { generations, assets } = await list(EPISODE);
-    expect(generations).toMatchObject([{ asset: "assets/sounds/theme", kind: "sound", prompt: { text: "sound('bd')", path: "music/theme.strudel", revision: null, textRevision: revision } }]);
+    expect(generations).toMatchObject([{ asset: "assets/sounds/theme", kind: "music", prompt: { text: "sound('bd')", path: "music/theme.strudel", revision: null, textRevision: revision } }]);
     expect(assets).toMatchObject([{ prompt: { path: "music/theme.strudel", text: "sound('hh')" } }]);
   });
 });
@@ -437,6 +443,123 @@ describe("a unit made by v0.9.0", () => {
   });
 });
 
+describe("each asset of a run", () => {
+  it("has its own end, its own reason and its own cost: one drawn, one the provider refused", async () => {
+    const run = await person(EPISODE, { images: [{ sceneId: "s1", prompt: "a lamp" }, { sceneId: "s2", prompt: "refused" }] }, "pva_generate_images");
+    expect(run.state).toBe("completed");
+    const { generations } = await list(EPISODE);
+    expect(generations.map(({ asset, state, error, settled, results }) => [asset, state, error === null, settled, results.length])).toEqual([
+      ["assets/images/s1", "completed", true, usd(25_000), 1], ["assets/images/s2", "failed", false, usd(0), 0],
+    ]);
+    expect(generations[1]!.error).toMatch(/422|not this/);
+  });
+});
+
+describe("what the listing opens", () => {
+  it.each([
+    ["the prompt", "prompts/assets/images/s1.txt"], ["the art direction", "artifacts/art-direction.json"], ["the takes", "artifacts/narration/takes.json"],
+    ["the narration's manifest", "artifacts/narration/narration-manifest.json"], ["its mastering report", "artifacts/narration/mastering-report.json"],
+    ["a record", "assets/images/s1.provenance.json"], ["a result", "assets/images/s1.jpg"],
+  ])("is in the unit: %s that is a link out of it is not read", async (_what, path) => {
+    await person(EPISODE, { sceneId: "s1", prompt: "a lamp" });
+    const out = await mkdtemp(join(tmpdir(), "gw-generations-out-"));
+    try {
+      const secret = "a text of somebody else";
+      const docs = { scenes: [{ id: "s1", prompt: secret }], takes: [{ id: "s1", text: secret }], prompt: secret, seed: 99, captions: [{ segmentId: "s1", text: secret }], entries: [{ segmentId: "s1", wav: { path: "a.wav", durationSeconds: 1 } }] };
+      writeFileSync(join(out, "file"), path.endsWith(".json") ? JSON.stringify(docs) : secret);
+      rmSync(at(EPISODE, path), { force: true });
+      mkdirSync(dirname(at(EPISODE, path)), { recursive: true });
+      symlinkSync(join(out, "file"), at(EPISODE, path));
+      for (const asset of ["assets/images/s1", "artifacts/narration/s1"]) {
+        const answer = JSON.stringify(await list(EPISODE, `?asset=${asset}`));
+        expect(answer).not.toContain(secret);
+        expect(answer).not.toContain(revisionOf(secret));
+      }
+    } finally {
+      await rm(out, { recursive: true });
+    }
+  });
+});
+
+describe("a run is listed from its first trace", () => {
+  it("the agent's, sent the text the prompt holds already, while it works; and, its process gone, as unknown with what was put aside", async () => {
+    const put = await gateway.app.inject({ method: "PUT", url: `${unit(EPISODE)}/files`, headers: operator, payload: { path: "prompts/assets/images/s1.txt", content: "slow lamp" } });
+    expect(put.statusCode).toBe(200);
+    const working = agents.call("pva_generate_image", EPISODE, { sceneId: "s1", prompt: "slow lamp" });
+    await waiting(1);
+    const [now] = (await list(EPISODE)).generations;
+    expect(now).toMatchObject({ by: "agent", state: "running", asset: "assets/images/s1", reserved: usd(25_000), settled: null, prompt: { text: "slow lamp", revision: null, textRevision: revisionOf("slow lamp") } });
+    // Its process gone: its journal as it is now, in a unit nobody works in.
+    const dead: Ref = { ...EPISODE, episode: "dead" };
+    mkdirSync(at(dead, "journal"), { recursive: true });
+    writeFileSync(at(dead, JOURNAL_RELATIVE_PATH), readFileSync(at(EPISODE, JOURNAL_RELATIVE_PATH), "utf-8").replaceAll(now!.run, `run_${ulid()}`));
+    expect((await list(dead)).generations).toMatchObject([{ state: "unknown", endedAt: null, reserved: usd(25_000), settled: null, prompt: { text: "slow lamp" } }]);
+    rmSync(at(dead), { recursive: true });
+    letGo.forEach((go) => go());
+    await working;
+  });
+
+  it("the one a page has not shown is on the next, though it ended between the two and another landed", async () => {
+    const { body } = await start(EPISODE, "pva_generate_image", { sceneId: "s1", prompt: "slow lamp" });
+    await waiting(1);
+    for (const sceneId of ["s2", "s3"]) await person(EPISODE, { sceneId, prompt: sceneId });
+    const one = await list(EPISODE, "?limit=2");
+    expect(one.generations.map(({ asset }) => asset)).toEqual(["assets/images/s3", "assets/images/s2"]);
+    letGo.forEach((go) => go());
+    await ended(EPISODE, body.id);
+    await person(EPISODE, { sceneId: "s4", prompt: "s4" });
+    const two = await list(EPISODE, `?limit=2&before=${encodeURIComponent(one.earlier!)}`);
+    expect(two.generations.map(({ run, state }) => [run, state])).toEqual([[body.id, "completed"]]);
+    expect(two.earlier).toBeNull();
+  });
+});
+
+describe("a kind is the tool's to say", () => {
+  it("a piece of music is music, wherever it is put, and its code's version is said of a person's run too", async () => {
+    mkdirSync(at(EPISODE, "music"), { recursive: true });
+    writeFileSync(at(EPISODE, "music/theme.strudel"), "sound(");
+    const run = await person(EPISODE, { path: "music/theme.strudel" }, "pva_music_render");
+    expect(run.state).toBe("failed");
+    const { generations } = await list(EPISODE, "?kind=music");
+    expect(generations).toMatchObject([{ run: run.id, kind: "music", state: "failed", prompt: { path: "music/theme.strudel", text: "sound(", textRevision: revisionOf("sound(") } }]);
+  }, 60_000);
+
+  it("a motion that failed is a model's, and a workflow nobody found is of no known kind", async () => {
+    await agents.call("pva_generate_motion", EPISODE, { rigPath: "assets/models/none.glb", name: "walk", prompt: "walks" });
+    await agents.call("pva_comfyui_run", EPISODE, { workflow: "none", name: "a", inputs: { prompt: "a lamp" } });
+    expect((await list(EPISODE)).generations.map(({ asset, kind, state }) => [asset, kind, state])).toEqual([[null, "unknown", "failed"], ["assets/motion/walk", "model3d", "failed"]]);
+  });
+});
+
+describe("a text too long to be said", () => {
+  it("is in its file, and neither in the journal nor in the answer, which say how long it is and where it is read", async () => {
+    const long = "a lamp in the fog. ".repeat(110_000);
+    expect((await agents.call("pva_generate_image", EPISODE, { sceneId: "s1", prompt: long })).isError).toBe(false);
+    expect(Math.max(...readFileSync(at(EPISODE, JOURNAL_RELATIVE_PATH), "utf-8").split("\n").map((line) => line.length))).toBeLessThan(100_000);
+    const page = await list(EPISODE);
+    expect(JSON.stringify(page).length).toBeLessThan(200_000);
+    expect(page.generations[0]).toMatchObject({ prompt: { text: null, textLeftOut: true, textBytes: long.length, textRevision: revisionOf(long), keptId: null, available: true }, paramsLeftOut: ["$.prompt"] });
+    await person(EPISODE, { sceneId: "s1", prompt: "short" });
+    const { keptId, path } = (await list(EPISODE)).generations[1]!.prompt!;
+    const kept = await gateway.app.inject({ method: "GET", url: `${unit(EPISODE)}/revisions?path=${encodeURIComponent(path!)}&id=${encodeURIComponent(keptId!)}`, headers: operator });
+    expect(kept.body).toBe(long);
+  });
+
+  it("many long ones make shorter pages, and none is lost", async () => {
+    const texts = Array.from({ length: 60 }, (_, i) => `${i} ${"a lamp in the fog ".repeat(850)}`);
+    await older(EPISODE, texts.map((prompt) => ({ type: "tool-run" as const, actor: "human" as const, correlationId: `run_${ulid()}`, data: { tool: "pva_generate_image", origin: "human", outcome: "failed", error: "no", correlationId: "x", params: { sceneId: "s1", prompt } } })));
+    const seen: string[] = [];
+    let before: string | null = null;
+    do {
+      const page: Generations = await list(EPISODE, `?limit=100${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+      expect(JSON.stringify(page).length).toBeLessThan(1_000_000);
+      seen.push(...page.generations.map(({ prompt }) => prompt!.text!.split(" ")[0]!));
+      before = page.earlier;
+    } while (before);
+    expect(seen).toEqual(texts.map((_, i) => String(i)).reverse());
+  });
+});
+
 describe("runs of one tool at once", () => {
   it("work beside each other for different assets, up to four, and never two for one; the budget holds for them together", async () => {
     // Room for three pictures, and a fourth is refused by the budget and not by the gateway.
@@ -463,6 +586,18 @@ describe("runs of one tool at once", () => {
   }, 30_000);
 });
 
+describe("one asset has one run at a time", () => {
+  it("whatever the tool: a second is refused with the first's id", async () => {
+    const { body } = await start(EPISODE, "pva_generate_image", { sceneId: "s1", prompt: "slow lamp" });
+    await waiting(1);
+    const batch = await start(EPISODE, "pva_generate_images", { images: [{ sceneId: "s9", prompt: "a" }, { sceneId: "S1", prompt: "b" }] });
+    expect(batch).toMatchObject({ status: 409, body: { error: "TOOL_RUNNING", details: { run: body.id } } });
+    const workflow = await start(EPISODE, "pva_comfyui_run", { workflow: "w", name: "s1", inputs: {} });
+    expect(workflow).toMatchObject({ status: 409, body: { error: "TOOL_RUNNING", details: { run: body.id } } });
+    expect((await person(EPISODE, { images: [{ sceneId: "s2", prompt: "a" }] }, "pva_generate_images")).state).toBe("completed");
+  });
+});
+
 describe("GET /api/tools", () => {
   it("says which units each tool works on", async () => {
     const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; units: string[] }[] };
@@ -472,52 +607,100 @@ describe("GET /api/tools", () => {
 });
 
 describe("what a page costs", () => {
-  it("is its own length and not the journal's: of 1,000 generations against 50", async () => {
-    const make = async (ref: Ref, n: number) => {
-      const lines: Omit<JournalEventInput, "episode">[] = [];
-      for (let i = 0; i < n; i += 1) {
-        const id = `run_${ulid()}`;
-        const reserveId = `rsv_${ulid()}`;
-        const path = `assets/images/s${i % 40}.jpg`;
-        const prompt = `picture ${i} ${"of a lamp in the fog ".repeat(10)}`;
-        const line = (type: JournalEventInput["type"], data: Record<string, unknown>) => lines.push({ type, actor: "human", correlationId: id, data });
-        line("file-changed", { change: "written", path: `prompts/${path.replace(".jpg", ".txt")}`, kind: "file", revision: revisionOf(prompt), previous: null, fromNothing: true, origin: "human" });
-        line("spend-reserved", { reserveId, capability: "image.generate", provider: "fal", purpose: `image s${i % 40}`, estimate: usd(25_000) });
-        line("spend-settled", { reserveId, cost: usd(25_000), basis: "estimate" });
-        line("file-changed", { change: "written", path, kind: "file", revision: revisionOf(`${i}`), previous: null, fromNothing: true, origin: "human" });
-        line("file-changed", { change: "written", path: path.replace(".jpg", ".provenance.json"), kind: "file", revision: revisionOf(`r${i}`), previous: null, fromNothing: true, origin: "human" });
-        line("tool-run", { tool: "pva_generate_image", origin: "human", outcome: "completed", correlationId: id, params: { sceneId: `s${i % 40}`, prompt }, files: 2, assets: [{ asset: path.replace(".jpg", "") }] });
-      }
-      await older(ref, lines);
-    };
-    const large: Ref = { ...EPISODE, episode: "large" };
-    const small: Ref = { ...EPISODE, episode: "small" };
-    await make(large, 1_000);
-    await make(small, 50);
-    const reader = new JournalReader();
-    const options = { root: library, reader, hashOf: async () => "0".repeat(64), live: () => [] };
-    const took = async (ref: Ref, query: { limit: number; asset?: string }) => {
-      const from = performance.now();
-      const page = await listGenerations(options, ref, query);
-      return { ms: performance.now() - from, page };
-    };
-    // Each journal is read once, as every reader of it does; then the two are asked by turns.
-    for (const ref of [large, small]) await took(ref, { limit: 20 });
-    const best = { large: Infinity, small: Infinity, asset: Infinity };
-    const bytes = reader.bytesRead;
-    for (let i = 0; i < 15; i += 1) {
-      best.small = Math.min(best.small, (await took(small, { limit: 20 })).ms);
-      const page = await took(large, { limit: 20 });
-      expect(page.page.generations).toHaveLength(20);
-      best.large = Math.min(best.large, page.ms);
+  const large: Ref = { ...EPISODE, episode: "large" };
+  const vast: Ref = { ...EPISODE, episode: "vast" };
+  const small: Ref = { ...EPISODE, episode: "small" };
+  const reader = new JournalReader();
+  const options = { root: library, reader, hashOf: async () => "0".repeat(64), live: () => null };
+
+  const make = async (ref: Ref, n: number) => {
+    const lines: string[] = [];
+    for (let i = 0; i < n; i += 1) {
+      const id = `run_${ulid()}`;
+      const reserveId = `rsv_${ulid()}`;
+      const asset = `assets/images/s${i % 40}`;
+      const prompt = `picture ${i} ${"of a lamp in the fog ".repeat(10)}`;
+      const line = (type: JournalEventInput["type"], data: Record<string, unknown>) => lines.push(`${JSON.stringify(buildJournalEvent({ type, actor: "human", episode: ref, correlationId: id, data }))}\n`);
+      const file = (path: string, revision: string) => line("file-changed", { change: "written", path, kind: "file", revision, previous: null, fromNothing: true, origin: "human" });
+      const params = { sceneId: `s${i % 40}`, prompt };
+      line("tool-run-started", { tool: "pva_generate_image", origin: "human", params, assets: [{ asset, kind: "image" }] });
+      file(`prompts/${asset}.txt`, revisionOf(prompt));
+      line("spend-reserved", { reserveId, capability: "image.generate", provider: "fal", purpose: `image s${i % 40}`, estimate: usd(25_000) });
+      line("spend-settled", { reserveId, cost: usd(25_000), basis: "estimate" });
+      file(`${asset}.jpg`, revisionOf(`${i}`));
+      file(`${asset}.provenance.json`, revisionOf(`r${i}`));
+      line("tool-run", { tool: "pva_generate_image", origin: "human", outcome: "completed", correlationId: id, params, startedAt: new Date().toISOString(), files: 2, assets: [{ asset, kind: "image" }] });
     }
-    const perPage = (reader.bytesRead - bytes) / 30;
-    for (let i = 0; i < 3; i += 1) best.asset = Math.min(best.asset, (await took(large, { limit: 20, asset: "assets/images/s7" })).ms);
-    const size = readFileSync(at(large, JOURNAL_RELATIVE_PATH)).length;
-    console.log(`a page of 20: ${best.large.toFixed(1)} ms of 1,000 generations, ${best.small.toFixed(1)} ms of 50 (ratio ${(best.large / best.small).toFixed(2)}); of one asset, 25 in 1,000: ${best.asset.toFixed(1)} ms (ratio ${(best.asset / best.small).toFixed(2)}); ${Math.round(perPage / 1024)} KB read a page of ${Math.round(size / 1024)}`);
-    expect(best.large / best.small).toBeLessThan(4);
-    // No more is read than the page's runs and the lines walked past.
-    expect(perPage).toBeLessThan(size / 10);
-    for (const ref of [large, small]) rmSync(at(ref), { recursive: true, force: true });
+    await mkdir(at(ref, "journal"), { recursive: true });
+    await writeFile(at(ref, JOURNAL_RELATIVE_PATH), lines.join(""));
+  };
+  /** A page, how long it took, and the longest nothing else was let through meanwhile. */
+  const took = async (ref: Ref, query: { limit: number; asset?: string; kind?: string; before?: string }) => {
+    let held = 0;
+    let last = performance.now();
+    let on = true;
+    const tick = () => { const now = performance.now(); held = Math.max(held, now - last); last = now; if (on) setImmediate(tick); };
+    setImmediate(tick);
+    const from = performance.now();
+    const page = await listGenerations({ ...options, root: library }, ref, query);
+    const ms = performance.now() - from;
+    on = false;
+    return { ms, held, page };
+  };
+  const best = async (ref: Ref, query: Parameters<typeof took>[1], times = 9) => {
+    const all = [];
+    for (let i = 0; i < times; i += 1) all.push(await took(ref, query));
+    return { ms: Math.min(...all.map(({ ms }) => ms)), held: all.map(({ held }) => held).sort((a, b) => a - b)[Math.floor(times / 2)]!, page: all[0]!.page };
+  };
+
+  beforeAll(async () => {
+    await make(small, 50);
+    await make(large, 1_000);
+    await make(vast, 10_000);
+    // Each journal is read once, as every reader of it does.
+    for (const ref of [small, large, vast]) await took(ref, { limit: 1 });
+  }, 120_000);
+  afterAll(() => { for (const ref of [small, large, vast]) rmSync(at(ref), { recursive: true, force: true }); });
+
+  it("is its own length and not the journal's, whatever is asked of it: of 1,000 and of 10,000 runs against 50", async () => {
+    const quiet = await best(small, { limit: 20 });
+    const said: string[] = [];
+    for (const [name, ref] of [["1,000", large], ["10,000", vast]] as const) {
+      for (const [what, query, most] of [["any", {}, 3], ["one asset", { asset: "assets/images/s7" }, 5], ["a kind with none", { kind: "voice" }, 5], ["an asset with none", { asset: "assets/images/none" }, 5]] as const) {
+        const one = await best(ref, { limit: 20, ...query });
+        said.push(`${name} runs, ${what}: ${one.ms.toFixed(1)} ms, ${(one.ms / quiet.ms).toFixed(2)} times; held ${one.held.toFixed(1)} ms`);
+        expect(one.ms / quiet.ms, `${name} ${what}`).toBeLessThan(most);
+        expect(one.held / quiet.ms, `${name} ${what}: held`).toBeLessThan(1);
+        // Whether there may be more is said.
+        if (what.startsWith("a") && what.endsWith("none")) expect(one.page.generations).toEqual([]);
+      }
+    }
+    console.log(`a page of 20 of 50 runs: ${quiet.ms.toFixed(1)} ms, held ${quiet.held.toFixed(1)} ms\n${said.join("\n")}`);
   }, 60_000);
+
+  it("reads none of what it does not answer: no record, and as many lines as it may look at", async () => {
+    const before = reader.bytesRead;
+    const { page } = await took(vast, { limit: 20, kind: "voice" });
+    const size = readFileSync(at(vast, JOURNAL_RELATIVE_PATH)).length;
+    expect(page).toMatchObject({ generations: [], assets: [], earlier: expect.any(String) });
+    expect(reader.bytesRead - before).toBeLessThan(size / 10);
+  });
+
+  it("goes on to the end by its cursor, and finds the one there is", async () => {
+    await appendFile(at(large, JOURNAL_RELATIVE_PATH), "");
+    const first = readFileSync(at(large, JOURNAL_RELATIVE_PATH), "utf-8").split("\n", 1)[0]!;
+    const run = (JSON.parse(first) as JournalEvent).correlationId;
+    const found: Generation[] = [];
+    let before: string | undefined;
+    let pages = 0;
+    do {
+      const { page }: { page: Generations } = await took(large, { limit: 100, asset: "assets/images/s0", ...(before ? { before } : {}) });
+      found.push(...page.generations);
+      before = page.earlier ?? undefined;
+      pages += 1;
+    } while (before);
+    expect(found).toHaveLength(25);
+    expect(found.at(-1)!.run).toBe(run);
+    expect(pages).toBeLessThan(6);
+  });
 });

@@ -13,6 +13,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import type { Generations, GenerationsErrorCode, GenerationsQuery } from "@studio/contracts/bindings/ts/generations.ts";
 import { GENERATIONS_PAGE_LIMIT, validateGenerations } from "@studio/contracts/src/generations.mjs";
+import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { isName, unitFolder, unitKeyOf } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { NoSuchPlace, listGenerations, type ListingOptions } from "../generations/listing.js";
@@ -41,6 +42,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     const query = queryOf(request.query ?? {});
     const found = validateGenerations("GenerationsQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
+    if (query.asset !== undefined && !isAsset(query.asset)) return refuse(reply, 400, "BAD_REQUEST", "An asset is named by its path in the unit, with no extension: assets/images/s1.");
     const { asset, kind, limit = GENERATIONS_PAGE_LIMIT.default, before } = query as GenerationsQuery;
     try {
       return await listGenerations(options, ref, { asset, kind, limit, before }) satisfies Generations;

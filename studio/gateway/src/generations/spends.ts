@@ -13,7 +13,7 @@ import { moneyOfSpends } from "@studio/contracts/src/generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex } from "../journal/reader.js";
+import { JournalUnreadable, stepMark, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 
 /** The units whose journal may hold what a run on `ref` spent: itself, and in a film the levels above it. */
 export function ledgersOf(root: string, ref: UnitRef): UnitRef[] {
@@ -22,15 +22,33 @@ export function ledgersOf(root: string, ref: UnitRef): UnitRef[] {
   return [...new Map(units.map((unit) => [unitKeyOf(unit), unit])).values()].filter((unit) => unitFolder(root, unit) !== null);
 }
 
-/** The lines of a step in a journal, in its order. */
-export async function linesOfStep(reader: JournalReader, index: JournalIndex, step: string): Promise<{ offset: number; event: JournalEvent }[]> {
-  if (index.indexed) return (await reader.ofStep(index, Array(index.count).keys(), step, Infinity)).map(({ place, event }) => ({ offset: index.offsetAt(place), event }));
-  const lines: { offset: number; event: JournalEvent }[] = [];
-  for await (const line of reader.backwards(index)) {
-    const event = line.isOf(step) ? line.event() : null;
-    if (event) lines.push({ offset: line.offset, event });
+/** A line of a journal, with where it starts. */
+export interface Line { offset: number; event: JournalEvent }
+
+/** How many marks are looked at with nothing else let through. */
+const MARKS = 200_000;
+
+/** The lines of each of these steps in a journal, in its order: one pass over the marks of its lines, whatever their number. */
+export async function linesOfSteps(reader: JournalReader, index: JournalIndex, steps: readonly string[]): Promise<Map<string, Line[]>> {
+  const found = new Map<string, Line[]>(steps.map((step) => [step, []]));
+  if (steps.length === 0) return found;
+  if (index.indexed) {
+    const marks = new Set(steps.map(stepMark));
+    const places: number[] = [];
+    for (let place = 0; place < index.count; place += 1) {
+      if (marks.has(index.stepAt(place))) places.push(place);
+      if (place % MARKS === MARKS - 1) await new Promise((resolve) => setImmediate(resolve));
+    }
+    const offsets = places.map((place) => index.offsetAt(place));
+    // Two steps may have one mark: each line is read before it is said to be of one.
+    (await reader.eventsNear(index, places)).forEach((event, i) => found.get(stepOfEvent(event) ?? "")?.push({ offset: offsets[i]!, event }));
+    return found;
   }
-  return lines.reverse();
+  for await (const line of reader.backwards(index)) {
+    const event = steps.some((step) => line.isOf(step)) ? line.event() : null;
+    if (event) found.get(stepOfEvent(event)!)!.unshift({ offset: line.offset, event });
+  }
+  return found;
 }
 
 export const isSpend = (event: JournalEvent): boolean => event.type.startsWith("spend-");
@@ -41,7 +59,7 @@ export async function moneyOfRun(reader: JournalReader, root: string, ref: UnitR
   for (const unit of ledgersOf(root, ref)) {
     try {
       const index = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
-      if (index) spends.push(...(await linesOfStep(reader, index, run)).map(({ event }) => event).filter(isSpend));
+      if (index) spends.push(...(await linesOfSteps(reader, index, [run])).get(run)!.map(({ event }) => event).filter(isSpend));
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return { reserved: null, settled: null };

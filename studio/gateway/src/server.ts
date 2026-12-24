@@ -555,7 +555,7 @@ export async function createGateway(
   });
   registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
   // How a unit's assets were made, each time, whoever asked (ADR-0105).
-  registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (ref) => toolRuns.live(ref) });
+  registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
   // What a unit takes on disk, and freeing it (ADR-0094).
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
