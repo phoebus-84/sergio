@@ -41,6 +41,7 @@ import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
 import { provenBy } from "./pairings.js";
 import { REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
+import { SPEC_STAGE, specHold, type SpecHold } from "./spec-hold.js";
 import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
@@ -356,18 +357,30 @@ export class ExecutionService {
         ? await this.reviewOfFiles(ref, stage, stages.map((s) => s.definition.id), episodeDir, paths, events.value)
         : { state: "invalid" as const, files: [], reason: events.error.message };
       report.review = review;
+      // Said whatever the files show of the spec: one sent back, then half rewritten, holds all the same.
+      const hold = await this.holdOf(ref, stages, events.ok ? events.value : null);
+      if (hold && stage.definition.id === SPEC_STAGE) report.hold = hold;
       if (report.state !== "completed" || review.state === "unreviewed" || review.state === "approved") continue;
       report.state = "awaiting_review";
       report.stateReasonCode = "review";
       report.stateReason = `"${stage.definition.id}" ${
         review.state === "requested" ? "is awaiting review"
           : review.state === "rejected" ? `was sent back: ${review.note ?? "no note given"}`
-          : review.reason}. What the files show of the later stages stands: the later stages are not held for it, nor are the tools that build and render`;
+          : review.reason}. ${report.hold
+        ? `What was built before stays; ${report.hold.stages.map((id) => `"${id}"`).join(", ")} and the tools that build and render are held until it is decided on again`
+        : "What the files show of the later stages stands: the later stages are not held for it, nor are the tools that build and render"}`;
       waiting.add(stage.definition.id);
     }
     for (const report of reports) {
       if (report.dependsOn.some((id) => waiting.has(id))) report.dependenciesMet = false;
     }
+  }
+
+  /** What a spec sent back holds of the unit (ADR-0107); `events` null: a journal the service could not read strictly, read for this alone. */
+  private async holdOf(ref: EpisodeRef, stages: ResolvedStage[], events: JournalEvent[] | null): Promise<SpecHold | null> {
+    const asked = { libraryRoot: this.options.libraryRoot, ref, stages };
+    // Not readable at all: the status says so already, in the stage's review.
+    return events ? specHold({ ...asked, events }) : specHold(asked).catch(() => null);
   }
 
   /** Where the review of one stage's files stands, from the journal and the files as they are now. */
@@ -562,6 +575,9 @@ export class ExecutionService {
     // Which completed stages are stale, computed once: the report below says
     // so of the stage itself, and `whyBlocked` refuses its dependents for it.
     const stale = staleStages(events.value, stages, derived, pinned);
+    // What a spec sent back holds (ADR-0107), read once: said of the `spec`
+    // stage, and what refuses the stages it holds.
+    const hold = await this.holdOf(ref, stages, events.value);
 
     // The budget guard's verdict, as a claim asks it below the gates: a read
     // since avg-91o (the spend is reserved by the paid call itself), so a
@@ -595,7 +611,7 @@ export class ExecutionService {
       let stateReasonCode: StageReasonCode | null = null;
       if (instance.status === "pending") {
         try {
-          const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+          const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
           stateReason = refusal?.reason ?? null;
           stateReasonCode = refusal?.code ?? null;
         } catch (e) {
@@ -685,7 +701,7 @@ export class ExecutionService {
         // sentence the claim gives.
         let refusal: { reason: string; code: StageReasonCode } | null = null;
         try {
-          refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+          refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, hold, verdicts, principal);
         } catch {
           refusal = null;
         }
@@ -758,6 +774,7 @@ export class ExecutionService {
             ...(drift.length > 0 ? { drift } : {}),
           },
         } : {}),
+        ...(hold && stage.definition.id === SPEC_STAGE ? { hold } : {}),
       });
     }
 
@@ -926,10 +943,19 @@ export class ExecutionService {
     stale: Map<string, Staleness>,
     episodeDir: string,
     reviewCtx: ReviewContext,
+    hold: SpecHold | null,
     verdicts?: Map<string, ReviewVerdict>,
     principal: Principal = "agent",
   ): Promise<Refusal | null> {
     const stageId = stage.definition.id;
+
+    // ── A spec sent back ──────────────────────────────────────────────────
+    // Before everything else, and whoever asks: a stage two steps below the
+    // spec depends on stages that completed and were accepted, and none of
+    // the gates below looks further than those (ADR-0107).
+    if (hold?.stages.includes(stageId)) {
+      return { code: hold.code, reason: `"${stageId}" cannot run: ${hold.message}` };
+    }
 
     // A dependency is satisfied when it completed AND its review, if one is
     // required, is not outstanding. Completion is what happened; acceptance is
@@ -1219,7 +1245,8 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) },
+      await this.holdOf(ref, stages, events.value), undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 
     const ctx: DispatchContext = {
