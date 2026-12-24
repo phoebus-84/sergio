@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
@@ -127,7 +127,7 @@ function footagePlace({ dir, name, kind }: ReturnType<typeof logOf>, relative: s
     return writePlaceSync(dir, dir, join(dir, relative));
   } catch (error) {
     if (!(error instanceof PathRefused)) throw error;
-    throw new FilmError(`${name}/${relative} is not in the ${kind}: a symbolic link leads out of it, and its footage is written inside it`, "bad-input");
+    throw new FilmError(`${name}/${relative} is not in the ${kind}: a symbolic link leads out of it, and nothing of its footage is written through one. Make footage/ a folder inside the ${kind}, and bring an original too large to keep twice in with "link", which leaves it where it is`, "bad-input");
   }
 }
 
@@ -408,23 +408,37 @@ async function loggedLink(root: string, film: string, relative: string): Promise
   return `sha256:${await hashFile(original)}` === clip.hash ? join(filmDir(root, film), relative) : null;
 }
 
+/** Whether `path` is a link in place: its last part, whatever is on the way to it. */
+const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
+/** Whether `relative` leads out of `folder`, by its text or through a link. */
+function escapes(folder: string, relative: string): PathRefused | null {
+  try {
+    writePlaceSync(folder, folder, join(folder, relative));
+    return null;
+  } catch (error) {
+    if (error instanceof PathRefused) return error;
+    throw error;
+  }
+}
+
 /**
  * Whether a file named in a unit or in its film (`base`), as a cut names one,
- * is really elsewhere: by its text, or through a link (ADR-0104). A clip the
- * log says is a link is where a person had it brought from, and is not, while
- * the file there has the size the log says: its bytes are not read each time a
- * cut is resolved, as they are when a tool is asked to look at it.
+ * is really elsewhere: by its text, or through a link (ADR-0104). Two are
+ * elsewhere because a person put them there, and are used: a clip the log says
+ * is a link, and a clip of the log when the film's whole `footage/` is a link
+ * to where it is kept. Each only as the log has it: at its path, and with the
+ * size it had. Its bytes are not read each time a cut is resolved, as they are
+ * when a tool is asked to look at it.
  */
 export function leadsOut(root: string, film: string, base: string, relative: string): boolean {
-  try {
-    writePlaceSync(base, base, join(base, relative));
-    return false;
-  } catch (error) {
-    if (!(error instanceof PathRefused)) throw error;
-    if (error.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(filmPath(root, film)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
-    const clip = readFootage(root, film).find((logged) => logged.linked && logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
-    return !clip || statSync(join(base, relative), { throwIfNoEntry: false })?.size !== clip.bytes;
-  }
+  const refused = escapes(base, relative);
+  if (!refused) return false;
+  if (refused.code !== PATH_LINK_ESCAPE || resolve(base) !== resolve(filmPath(root, film)) || !existsSync(join(base, FOOTAGE_CATALOG))) return true;
+  const clip = readFootage(root, film).find((logged) => logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+  if (!clip || statSync(join(base, relative), { throwIfNoEntry: false })?.size !== clip.bytes) return true;
+  const kept = join(base, FOOTAGE_DIR);
+  return !(clip.linked || (isLink(kept) && escapes(kept, relative.slice(FOOTAGE_DIR.length + 1)) === null));
 }
 
 /**
