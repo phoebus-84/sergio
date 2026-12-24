@@ -10,9 +10,8 @@
 
 import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
 import { WORKERS } from "@studio/contracts/src/model-choice.mjs";
-import type { ModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { rolesOf } from "@studio/contracts/src/model-roles.mjs";
-import { gatherModels, voiceIn } from "./model-list.js";
+import { gatherModels } from "./model-list.js";
 import { ModelRefused, modelFor, ranOn, saidFor, type Chosen, type ModelAsk, type ModelBinding, type ModelUnit } from "./model-choice.js";
 import { type Runs } from "./model-runs.js";
 import { modelAsked } from "./models-asked.js";
@@ -124,22 +123,43 @@ export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: Vo
 /** The name of the model of ElevenLabs that speaks a line: the call's, else the one chosen for the unit; undefined is the package's default. */
 export const elevenLabsSpeaks = (p: { model?: string | undefined }, { chosen }: Speaker): string | undefined => p.model ?? (chosen?.binding.provider === ELEVENLABS_PROVIDER ? chosen.profile?.runs.name : undefined);
 
-/** The folder a checkpoint is read from: named as its repository, or as the worker names the one it makes. */
-const isFolderOf = ({ id, runs }: ModelProfile, folder: string): boolean => folder.toLowerCase() === runs.name.split("/").at(-1)!.toLowerCase() || voiceIn(folder) === id;
+/** Which checkpoint the voice worker loaded, as it says of the files themselves (`source_of`, in packages/voice): `verified` when their hashes are those its catalogue pins. */
+export interface LoadedCheckpoint { repository?: string | null; revision?: string | null; verified?: boolean }
 
-/** The voice worker's choice, now that it has said which model it holds: by the revision, or by the folder it reads it from. */
-export function heldBy(libraryRoot: string, binding: ModelBinding, { revision, path }: { revision?: string | null | undefined; path?: string | null | undefined }): ModelBinding {
-  const parts = (path ?? "").split(/[\\/]/).filter(Boolean);
-  const held = gatherModels(libraryRoot, { provider: "local" }).models.find((model) =>
-    (revision ? model.runs.version === revision : parts.includes(model.runs.version ?? "") || (parts.length > 0 && isFolderOf(model, parts.at(-1)!))));
+const lastOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** Why what the worker said names no model of the studio's. */
+function unnamed({ source, folder, used, fake }: WorkerSaid): string {
+  if (fake) return "the voice worker is in fake mode: no model spoke";
+  if (used) return `the voice worker says it used ${lastOf(used)}, which no profile declares`;
+  const named = source?.repository ? `${source.repository}${source.revision ? `@${source.revision}` : ""}` : undefined;
+  if (source?.verified) return `the voice worker loaded ${named}, which no profile declares`;
+  const from = folder ? ` from ${lastOf(folder)}` : "";
+  if (source) return `the files the voice worker loaded${from} are not those of a checkpoint in its catalogue${named ? ` (their download record says ${named})` : ""}, so this proves no model: install the catalogue's again to have it said`;
+  return `the voice worker does not say which checkpoint it loaded${from}: update it and start it again to have it said`;
+}
+
+interface WorkerSaid {
+  source?: LoadedCheckpoint | null | undefined;
+  /** Where it loaded it from: said to a person, and never taken for what is in it. */
+  folder?: string | null | undefined;
+  /** A model it names, which is none of its checkpoints: its aligner. */
+  used?: string | undefined;
+  /** It made silence, for a test. */
+  fake?: boolean;
+}
+
+/** The voice worker's choice, now that it has said which model it loaded: by its files, never by the folder they were in. */
+export function heldBy(libraryRoot: string, binding: ModelBinding, said: WorkerSaid): ModelBinding {
+  const { source } = said;
+  const held = source?.verified ? gatherModels(libraryRoot, { provider: "local" }).models.find(({ runs }) => runs.name === source.repository && runs.version === source.revision) : undefined;
   const { note, ...known } = binding;
   const { note: unsaid } = WORKERS.find(({ id }) => id === WORKER)!;
   // What else the choice's note says holds, whatever the worker says of its model.
   const more = note?.replace(unsaid, "").replace(/^; /, "");
   const noted = (...notes: (string | undefined)[]) => { const all = notes.filter(Boolean); return all.length > 0 ? { note: all.join("; ") } : {}; };
   if (held) return { ...known, model: held.id, ...(held.revision ? { revision: held.revision } : {}), declared: true, ...noted(more) };
-  const said = revision ?? parts.at(-1);
-  return { ...known, declared: false, ...noted(said ? `the voice worker says it used ${said}, which no profile declares` : unsaid, more) };
+  return { ...known, declared: false, ...noted(unnamed(said), more) };
 }
 
 // ── The words' timing ──────────────────────────────────────────────────────

@@ -62,7 +62,7 @@ import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
 import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
 import { falId } from "./model-runs.js";
-import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type VoiceAsk } from "./speech-model.js";
+import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type LoadedCheckpoint, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -289,6 +289,7 @@ interface WorkerSynthesis {
   actual_speaker?: string | null;
   model_path?: string | null;
   model_identity_sha256?: string | null;
+  model_source?: LoadedCheckpoint | null;
   created_at?: string;
   completed_at?: string | null;
   runtime?: Record<string, unknown> | null;
@@ -359,6 +360,7 @@ interface CloneSynthesis {
   model_profile: string;
   model_revision?: string | null;
   model_identity_sha256?: string | null;
+  model_source?: LoadedCheckpoint | null;
   reference_audio_sha256: string;
   reference_text_sha256: string;
   seed?: number | null;
@@ -369,6 +371,9 @@ interface CloneSynthesis {
   warning?: string | null;
   runtime?: Record<string, unknown> | null;
 }
+
+/** Which model spoke, when its record cannot say: why, for the answer. */
+const undeclared = ({ declared, note }: ModelBinding): string => (declared || !note ? "" : ` ⚠️ ${note}`);
 
 const CLONE_LANGUAGES: Record<string, string> = { auto: "auto", italian: "italian", english: "english", german: "german", french: "french", spanish: "spanish", portuguese: "portuguese", russian: "russian", japanese: "japanese", korean: "korean", chinese: "chinese" };
 
@@ -555,7 +560,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     return episodePath(LIBRARY_ROOT, channel, series, episode);
   }
   /** What a timing says of its aligner, once it has said its model. */
-  const alignedWith = (binding: ModelBinding) => (model: string): ModelBinding => (binding.provider === "local" ? heldBy(LIBRARY_ROOT, binding, { path: model }) : binding);
+  const alignedWith = (binding: ModelBinding) => (model: string): ModelBinding => (binding.provider === "local" ? heldBy(LIBRARY_ROOT, binding, { used: model }) : binding);
   /** The episode or channel source a tool works in (avg-dcf.2). */
   const where = (params: WorkspaceParams) => workspaceOf(LIBRARY_ROOT, params);
 
@@ -1527,7 +1532,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const receipt = {
             provider: WORKER_PROVIDER,
             method: "voice-clone",
-            binding: heldBy(LIBRARY_ROOT, binding, { revision: c.model_revision }),
+            binding: heldBy(LIBRARY_ROOT, binding, { source: c.model_source, fake: c.provider_mode === "fake" }),
             synthesisId: c.synthesis_id,
             voice: { id: c.voice_id, revisionSha256: c.voice_revision_sha256, referenceAudioSha256: c.reference_audio_sha256, referenceTextSha256: c.reference_text_sha256 },
             model: { profile: c.model_profile, size: c.model_size, revision: c.model_revision ?? null, identitySha256: c.model_identity_sha256 ?? null },
@@ -1546,7 +1551,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           };
           await putInUnit(LIBRARY_ROOT, dir, [{ path: destPath, content: wav }, { path: receiptPath, content: jsonText(receipt) }]);
           return {
-            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}` }],
+            content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}${undeclared(receipt.binding)}` }],
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
           };
         }
@@ -1558,7 +1563,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const r = result.result;
         const receipt = {
           provider: WORKER_PROVIDER,
-          binding: heldBy(LIBRARY_ROOT, binding, { path: r.model_path }),
+          binding: heldBy(LIBRARY_ROOT, binding, { source: r.model_source, folder: r.model_path, fake: r.provider_mode === "fake" }),
           jobId: r.job_id,
           model: r.model_path ? r.model_path.split("/").pop() : null,
           modelIdentitySha256: r.model_identity_sha256 ?? null,
@@ -1581,7 +1586,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}`,
+            text: `✅ ${params.sceneId} — ${result.durationSec.toFixed(1)}s, ${receipt.speaker ?? voice} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${undeclared(receipt.binding)}`,
           }],
           details: { audioPath: destPath, durationSec: result.durationSec, receiptPath, receipt },
         };

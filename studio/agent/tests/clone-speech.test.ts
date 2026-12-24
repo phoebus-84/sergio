@@ -61,6 +61,8 @@ describe("a clone voice", () => {
     const receipt = JSON.parse(readFileSync(join(root, "poesia", "sources", "novembre", "artifacts", "narration", "recita-01.synthesis.json"), "utf-8"));
     expect(receipt).toMatchObject({ method: "voice-clone", voice: { id: VOICE, revisionSha256: "a".repeat(64), referenceAudioSha256: "c".repeat(64) }, model: { profile: "base", size: "1.7B" }, seed: 7, durationSeconds: 8.5 });
     expect(receipt.runtime).toEqual({ backend: "torch", device: "cuda:0", dtype: "bfloat16", attention: "sdpa" });
+    // The revision it was asked for is not what it loaded: that, it did not say.
+    expect(receipt.binding.declared).toBe(false);
     expect(existsSync(join(root, "poesia", "sources", "novembre", "artifacts", "narration", "recita-01.wav"))).toBe(true);
   });
 
