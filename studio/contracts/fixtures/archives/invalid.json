@@ -1,0 +1,11 @@
+[
+  {"name":"an archive that does not say what it is for","definition":"ArchiveList","base":0,"code":"required","patch":[{"op":"remove","path":"/archives/2/use"}]},
+  {"name":"a use there is not","definition":"ArchiveList","base":0,"code":"enum","patch":[{"op":"replace","path":"/archives/2/use","value":"free"}]},
+  {"name":"a key's value beside its name","definition":"ArchiveList","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/archives/1/key/value","value":"x"}]},
+  {"name":"a search by what none is asked by","definition":"ArchiveList","base":0,"code":"enum","patch":[{"op":"replace","path":"/archives/0/search/by/0/by","value":"colour"}]},
+  {"name":"a preview at another address than the engine's","definition":"MediaSearch","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/candidates/0/preview","value":"https://upload.wikimedia.org/thumb/Storm.jpg"}]},
+  {"name":"a still's preview in a unit of the library","definition":"ReferenceSearch","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/stills/0/preview","value":"/library/tide/references/a.jpg"}]},
+  {"name":"a search that does not count what it left out","definition":"MediaSearch","base":0,"code":"required","patch":[{"op":"remove","path":"/leftOut"}]},
+  {"name":"a count that is less than none","definition":"MediaSearch","base":1,"code":"minimum","patch":[{"op":"replace","path":"/leftOut/licence","value":-1}]},
+  {"name":"a refusal with another family's code","definition":"PreviewRefusal","base":0,"code":"enum","patch":[{"op":"replace","path":"/error","value":"RUN_NOT_FOUND"}]}
+]
