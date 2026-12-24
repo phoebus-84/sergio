@@ -343,6 +343,18 @@ export function defineProfile(opts: {
 
 // ─── Predefined profiles ──────────────────────────────────────────────
 
+const PROFILES: EndpointProfile[] = [];
+const PROFILE_MAP = new Map<string, EndpointProfile>();
+
+/** Defines a profile and puts it in the registry, in one step: a profile written below is one a call may use, and none is left out by forgetting it. */
+function registered(opts: Parameters<typeof defineProfile>[0]): EndpointProfile {
+  const profile = defineProfile(opts);
+  if (PROFILE_MAP.has(profile.profileId)) throw new FalValidationError(`${profile.profileId} is defined twice`, { profileId: profile.profileId });
+  PROFILES.push(profile);
+  PROFILE_MAP.set(profile.profileId, profile);
+  return profile;
+}
+
 /**
  * Width and height behind fal's names for a size. NOT verified: fal's page and
  * its OpenAPI schema list the names without their pixels (2026-12-22), and a
@@ -358,7 +370,7 @@ const FLUX_IMAGE_SIZES: Readonly<Record<string, readonly [number, number]>> = {
 };
 
 /** FLUX.1 [dev] – text-to-image generation. */
-export const fluxDevV1: EndpointProfile = defineProfile({
+export const fluxDevV1: EndpointProfile = registered({
   profileId: "fal-ai/flux/dev@v1",
   endpointId: "fal-ai/flux/dev",
   operation: "text-to-image",
@@ -459,7 +471,7 @@ export const fluxDevV1: EndpointProfile = defineProfile({
 });
 
 /** FLUX.1 [fill] – inpainting / image editing. */
-export const fluxFillV1: EndpointProfile = defineProfile({
+export const fluxFillV1: EndpointProfile = registered({
   profileId: "fal-ai/flux/fill@v1",
   endpointId: "fal-ai/flux/fill",
   operation: "image-edit",
@@ -583,7 +595,7 @@ export const fluxFillV1: EndpointProfile = defineProfile({
  * Example deprecated profile for testing deprecation diagnostics.
  * This profile is known-deprecated and should trigger clear diagnostics.
  */
-export const deprecationExample: EndpointProfile = defineProfile({
+export const deprecationExample: EndpointProfile = registered({
   profileId: "fal-ai/legacy/model@v1",
   endpointId: "fal-ai/legacy/model",
   operation: "text-to-image",
@@ -630,7 +642,7 @@ export const deprecationExample: EndpointProfile = defineProfile({
 
 // ─── Nano Banana Pro ─────────────────────────────────────────────────
 
-const nanoBananaPro: EndpointProfile = defineProfile({
+export const nanoBananaPro: EndpointProfile = registered({
   profileId: "fal-ai/nano-banana-pro@v1",
   endpointId: "fal-ai/nano-banana-pro",
   operation: "text-to-image",
@@ -744,7 +756,7 @@ const flux3MaxPricing = (endpointId: string) => readAtFal(endpointId, {
 });
 
 /** FLUX 3 Max — text to video with optional native audio. */
-export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
+export const flux3MaxTextToVideo: EndpointProfile = registered({
   profileId: "blackforestlabs/flux-3-max/text-to-video@v1",
   endpointId: "blackforestlabs/flux-3-max/text-to-video",
   operation: "text-to-video",
@@ -757,7 +769,7 @@ export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
 });
 
 /** FLUX 3 Max — image to video, optionally constrained by a closing frame. */
-export const flux3MaxImageToVideo: EndpointProfile = defineProfile({
+export const flux3MaxImageToVideo: EndpointProfile = registered({
   profileId: "blackforestlabs/flux-3-max/image-to-video@v1",
   endpointId: "blackforestlabs/flux-3-max/image-to-video",
   operation: "image-to-video",
@@ -860,7 +872,7 @@ const H3_RULE = {
 };
 
 /** MiniMax H3 — text to video. */
-export const minimaxH3TextToVideo: EndpointProfile = defineProfile({
+export const minimaxH3TextToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/text-to-video@v1",
   endpointId: "minimax/h3/text-to-video",
   operation: "text-to-video",
@@ -932,7 +944,7 @@ const H3_I2V_INPUTS: Readonly<Record<string, InputDeclaration>> = {
 };
 
 /** MiniMax H3 — image to video, including first/last frame. */
-export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
+export const minimaxH3ImageToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/image-to-video@v1",
   endpointId: "minimax/h3/image-to-video",
   operation: "image-to-video",
@@ -945,7 +957,7 @@ export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
 });
 
 /** MiniMax H3 Max Turbo — image to video, first/last frame, cheaper and faster, up to 1080P. */
-export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
+export const minimaxH3MaxTurboImageToVideo: EndpointProfile = registered({
   profileId: "minimax/h3-max-turbo/image-to-video@v1",
   endpointId: "minimax/h3-max-turbo/image-to-video",
   operation: "image-to-video",
@@ -972,7 +984,7 @@ export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
 const H3_REFERENCE_SECONDS = { min: 2, max: 15 };
 
 /** MiniMax H3 — reference to video, driven by multimodal references. */
-export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
+export const minimaxH3ReferenceToVideo: EndpointProfile = registered({
   profileId: "minimax/h3/reference-to-video@v1",
   endpointId: "minimax/h3/reference-to-video",
   operation: "reference-to-video",
@@ -1051,7 +1063,7 @@ export const H3_MAX_LIP_SYNC: Readonly<{
 });
 
 /** MiniMax H3 Max — lip-sync: one image and one audio to a talking video. */
-export const minimaxH3MaxLipSync: EndpointProfile = defineProfile({
+export const minimaxH3MaxLipSync: EndpointProfile = registered({
   profileId: "minimax/h3-max/lip-sync/image-to-video@v1",
   endpointId: "minimax/h3-max/lip-sync/image-to-video",
   operation: "image-to-video",
@@ -1123,7 +1135,7 @@ export const WAN_22_TURBO_PRICES_USD: Readonly<Record<"480p" | "580p" | "720p", 
 });
 
 /** Wan 2.2 A14B turbo — image to video, with an optional end frame. */
-export const wan22TurboImageToVideo: EndpointProfile = defineProfile({
+export const wan22TurboImageToVideo: EndpointProfile = registered({
   profileId: "wan/v2.2-a14b/image-to-video/turbo@v1",
   endpointId: "fal-ai/wan/v2.2-a14b/image-to-video/turbo",
   operation: "image-to-video",
@@ -1230,7 +1242,7 @@ export const TRIPO_H31: Readonly<{
 });
 
 /** Tripo H3.1 — one picture to a textured 3D model. */
-export const tripoH31ImageTo3d: EndpointProfile = defineProfile({
+export const tripoH31ImageTo3d: EndpointProfile = registered({
   profileId: "tripo3d/h3.1/image-to-3d@v1",
   endpointId: "tripo3d/h3.1/image-to-3d",
   operation: "image-to-3d",
@@ -1330,7 +1342,7 @@ export const HYPER3D_RIG: Readonly<{
  * described in words; stock clips come at no further price. It wants the
  * model +y up and facing +z.
  */
-export const hyper3dRigging: EndpointProfile = defineProfile({
+export const hyper3dRigging: EndpointProfile = registered({
   profileId: "hyper3d/rigging@v1",
   endpointId: "hyper3d/rigging",
   operation: "model-to-rig",
@@ -1439,7 +1451,7 @@ export const HUNYUAN_MOTION: Readonly<{
  * at the origin. It is of no use until it is carried to the rig that will
  * play it. A person's body only: no animal, no object.
  */
-export const hunyuanMotion: EndpointProfile = defineProfile({
+export const hunyuanMotion: EndpointProfile = registered({
   profileId: "fal-ai/hunyuan-motion@v1",
   endpointId: "fal-ai/hunyuan-motion",
   operation: "text-to-motion",
@@ -1497,7 +1509,7 @@ export const MESHY_RIG: Readonly<{
  * templates, with a walk and a run added. Humanoids with clear limbs only,
  * and GLB only.
  */
-export const meshyRigging: EndpointProfile = defineProfile({
+export const meshyRigging: EndpointProfile = registered({
   profileId: "meshy/rigging@v1",
   endpointId: "meshy/rigging",
   operation: "model-to-rig",
@@ -1539,28 +1551,4 @@ export function meshyRigPriceUsd(options: { animation?: boolean } = {}): number 
   return requirePrice(meshyRigging, { enable_animation: options.animation ?? false });
 }
 
-// ─── Registry ─────────────────────────────────────────────────────────
-
-const PROFILES: readonly EndpointProfile[] = Object.freeze([
-  fluxDevV1,
-  fluxFillV1,
-  nanoBananaPro,
-  flux3MaxTextToVideo,
-  flux3MaxImageToVideo,
-  minimaxH3TextToVideo,
-  minimaxH3ImageToVideo,
-  minimaxH3MaxTurboImageToVideo,
-  minimaxH3ReferenceToVideo,
-  minimaxH3MaxLipSync,
-  wan22TurboImageToVideo,
-  tripoH31ImageTo3d,
-  hyper3dRigging,
-  meshyRigging,
-  hunyuanMotion,
-  deprecationExample,
-]);
-
-const PROFILE_MAP = new Map<string, EndpointProfile>();
-for (const p of PROFILES) {
-  PROFILE_MAP.set(p.profileId, p);
-}
+Object.freeze(PROFILES);

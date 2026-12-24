@@ -10,6 +10,7 @@ import {
   deprecationDiagnostic,
   computeSchemaFingerprint,
 } from "../src/profiles.js";
+import * as profiles from "../src/profiles.js";
 import { ProfileContract } from "../src/contracts/v1.js";
 import { FalClientImpl } from "../src/client.js";
 import { MockServer } from "./fixtures/mock-server.js";
@@ -28,6 +29,14 @@ import type {
 // ─── Profile definitions ──────────────────────────────────────────────
 
 describe("predefined profiles", () => {
+  it("are in the registry by being defined: each once, found by its id", () => {
+    const ids = listProfiles().map((p) => p.profileId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const [name, one] of Object.entries(profiles)) if (one !== null && typeof one === "object" && "parameterSchema" in one) expect(getProfile((one as EndpointProfile).profileId), name).toBe(one);
+    expect(ids).toContain("fal-ai/nano-banana-pro@v1");
+    expect(Object.isFrozen(listProfiles())).toBe(true);
+  });
+
   it("fluxDevV1 is a text-to-image profile", () => {
     expect(fluxDevV1.operation).toBe("text-to-image");
     expect(fluxDevV1.profileId).toBe("fal-ai/flux/dev@v1");
