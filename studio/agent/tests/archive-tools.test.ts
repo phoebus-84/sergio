@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, DEFAULT_POLICY, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateArchives } from "@studio/contracts/src/archives.mjs";
+import { saysStopped } from "../src/stopped.js";
 import { archiveSettings, registerArchiveTools } from "../src/archive-tools.js";
 
 /** Pi's archive tools (avg-fe8.2), on a fake museum: the channel's policy decides what may be fetched. */
@@ -37,13 +38,13 @@ const item = (id: string, licence: string): ArchiveItem => ({
 const ITEMS = [item("pd", "pdm"), item("nc", "CC BY-NC 4.0")];
 const SMALL = [{ ...item("small", "pdm"), width: 300, height: 200 }, { ...item("small-nc", "CC BY-NC 4.0"), width: 300, height: 200 }];
 
-function tools(items = ITEMS) {
+function tools(items = ITEMS, answer: (init: RequestInit) => Promise<Response> = async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) {
   const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], hosts: ["museum.example"], downloadHosts: ["files.example"], previewHosts: [], site: "https://museum.example", searchedBy: "words", licences: [], licencePerItem: true, search: async () => items, item: async (id) => items.find((i) => i.id === id)! };
-  const fake = (async () => new Response(png(3000, 2000), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
+  const fake = ((_url: string, init: RequestInit) => answer(init)) as unknown as typeof fetch;
   const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined });
   const registered = new Map<string, any>();
   registerArchiveTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, { archive });
-  return (name: string, params: Record<string, unknown>) => registered.get(name)!.execute("call", params);
+  return (name: string, params: Record<string, unknown>, signal?: AbortSignal) => registered.get(name)!.execute("call", params, signal);
 }
 
 describe("archive tools", () => {
@@ -96,6 +97,15 @@ describe("archive tools", () => {
     expect([nc.isError, nc.content[0].text]).toEqual([true, expect.stringContaining("licence-refused")]);
     const checked = await run("pva_check_provenance", { channel: "sample", series: "poetry", episode: "morning" });
     expect(checked.content[0].text).toContain("✅ 1 archive files");
+  });
+
+  it("a fetch told to stop ends, says so, and puts nothing in the episode", async () => {
+    const stop = new AbortController();
+    // The file never comes: what ends the fetch is that it was told to stop.
+    const run = tools(ITEMS, (init) => new Promise((_resolve, reject) => { init.signal!.addEventListener("abort", () => reject(init.signal!.reason as Error)); stop.abort(); }));
+    const stopped = await run("pva_fetch_media", { channel: "sample", series: "poetry", episode: "morning", provider: "museum", id: "pd", name: "storm" }, stop.signal);
+    expect(saysStopped(stopped, stop.signal), stopped.content[0].text).toBe(true);
+    expect(readdirSync(join(EP(), "assets", "images"))).toEqual([]);
   });
 
   it("follows the channel's settings, the series' over them", async () => {

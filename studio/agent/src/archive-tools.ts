@@ -150,7 +150,7 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
       rendition: Type.Optional(Type.String({ description: "Provider rendition id advertised by search; default is the quality-first choice" })),
       replace: Type.Optional(Type.Boolean({ description: "Replace a file of that name" })),
     }),
-    async execute(_id, params) {
+    async execute(_id, params, signal) {
       try {
         const ws = workspaceOf(libraryRoot(), params);
         const dir = ws.dir;
@@ -158,7 +158,7 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
         const settings = archiveSettings(libraryRoot(), params.channel, params.series);
         const got = await fetchIntoWorkspace(dir, {
           archive: await archive(), provider: params.provider, id: params.id, name: params.name,
-          policy: settings.policy, quality: settings.quality, ...(params.rendition ? { rendition: params.rendition } : {}), ...(params.replace ? { replace: true } : {}),
+          policy: settings.policy, quality: settings.quality, ...(params.rendition ? { rendition: params.rendition } : {}), ...(params.replace ? { replace: true } : {}), ...(signal ? { signal } : {}),
         });
         const f = got.record.file;
         const size = f.width && f.height ? `${f.width}×${f.height}` : f.durationSeconds ? `${f.durationSeconds.toFixed(1)} s` : "";

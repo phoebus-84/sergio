@@ -38,6 +38,8 @@ export interface FetchIntoWorkspace {
   rendition?: string;
   /** Replace a file of that name already fetched. */
   replace?: boolean;
+  /** Ends the fetch; nothing is put in the workspace. */
+  signal?: AbortSignal;
 }
 
 /** Files in the medium's folder whose name, without extension, is `name`. */
@@ -83,6 +85,7 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
       dir: staging, name: options.name,
       ...(options.policy ? { policy: options.policy } : {}), ...(options.quality ? { quality: options.quality } : {}), ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
       ...(options.rendition ? { rendition: options.rendition } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       probe: async (file) => probeMedia(file),
     }));
     const fileName = got.file.slice(staging.length + 1);
