@@ -314,7 +314,8 @@ the policy, and compares no schema with the one before.
 - `generations.schema.json`: the routes `choose`, `undo`, `finish` and `drop` under `{unit}/generations`, what each takes
   (`GenerationChoice`, `StepToUndo`, `StepToFinish`, `StepToDrop`) and its answer. They take no `Idempotency-Key`, since a second makes
   nothing: a client whose first answer was lost sees, on its repeat, `200` with `step: null` (choose), `409 NOTHING_TO_UNDO` (undo) or
-  `404 STEP_NOT_FOUND` (finish, drop) for something that worked, and reads the listing to know; a result says its number, seed, cost, `address`
+  `404 STEP_NOT_FOUND` (finish, drop) for something that worked, and reads the listing to know. A late repeat of a choice or an undo, when the files moved on since, is
+  answered `409 CONFLICT`; a result says its number, seed, cost, `address`
   and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
 - the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`), and `FilmJournal` and `SeriesJournal` those of
   their units, each with the request that finishes it or drops it;

@@ -144,4 +144,8 @@ place is told by the file's bytes, as before.
   gone; the record of a step does, by its process. The same could be asked of a run's name.
 - **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step, and none is
   lost. It is the next step, before anything more writes that document.
+- **A read that waits on a pipe**, as [ADR-0104](0104-a-tool-writes-and-probes-only-inside-its-unit.md) leaves it for every read but
+  `readCheckedFile`'s. The sound a take is registered from is never read from a pipe or a device, but the last look at its place, under the
+  locks, opens what is there by its path: one put there at that instant is waited on, and that registration does not end and keeps its locks
+  until the gateway restarts. A pipe standing where `takes.json` or a line's `.synthesis.json` should be holds the process that reads it.
 - **Saying an unfinished step on the event stream.** No process is there to say it when it happens: it is found by whoever reads next.
