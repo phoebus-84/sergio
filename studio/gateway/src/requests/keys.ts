@@ -9,8 +9,8 @@
 // So a client makes a key for one piece of work and sends it in a header
 // (contracts request-key.mjs, which lists the routes that take one). All of
 // them are served here, by one pair of hooks: a route does nothing for it,
-// but where only the route knows whether its work had begun (`workStarted`),
-// or that it starts none (`startsNoWork`).
+// but say where its work begins, and what it is, which only it knows
+// (`workStarted`).
 //
 //  - Before the handler, the key is taken: a file made exclusively, so one
 //    request alone has it, whichever gateway on the library asks. A second
@@ -18,28 +18,31 @@
 //  - Before the answer is sent, it is written beside the key, whether or not
 //    anybody is still there to read it. A second request gets it to the letter.
 //  - A key whose request has no answer (the gateway was killed at work) stays
-//    taken: what the work came to is not known, and is not done again unasked.
+//    taken: a repeat is told what it had started, as far as the unit's records
+//    know, and the work is not done again unasked.
 //  - A refusal that started nothing gives the key back.
 //
 // The keys are in the folder of the level whose work they started, `.requests`,
 // one of the engine's own (contracts engine-folder.mjs: a link there is
 // refused), a file a key, named by its hash: so looking one up costs the same
-// among any number, and they go where the unit goes and when it goes. The key
+// among any number, and they go where the unit goes and when it goes. Those
+// older than 30 days are let go, but for the level's latest 1000. The key
 // itself is written nowhere, logged nowhere and said in no answer: a client
 // may have made it of something it should not.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { EngineFolderRefused, engineFolder, makeEngineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { REQUESTS_DIR } from "@studio/contracts/src/engine-records.mjs";
-import { SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { AGENT_SESSION_PATH, SELF, UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { REPLAYED_HEADER, REQUEST_KEY_HEADER, REQUEST_KEY_ROUTES, isRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
-import type { RequestKeyErrorCode } from "@studio/contracts/bindings/ts/gateway-error.ts";
+import type { RequestKeyErrorCode, RequestKeyRefusal, RequestStarted } from "@studio/contracts/bindings/ts/gateway-error.ts";
 import { ErrorCode, refuse as refuseInOneShape } from "../errors/index.js";
 
 const CHANNEL = "/api/channels/:channel";
@@ -90,6 +93,22 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   "POST /api/library/signatures": "signs addresses, and writes nothing",
 };
 
+/** The stage of a run of the whole pipeline: whichever it comes to. */
+export const EVERY_STAGE = "*";
+
+/** How long a key is kept, whatever their number: a client does not send one again so late. */
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+/** How many of a level's latest keys are kept, whatever their age. */
+export const KEEP_LATEST = 1000;
+/** How many keys are taken at a level between two looks for those to let go. */
+const LOOK_EVERY = 100;
+
+/** What a request had started, by its route: a record that a repeat can be told of. */
+export interface Started {
+  what: "message" | "run" | "stage" | "footage";
+  id: string;
+}
+
 /** An answer as it was sent, and is given again. */
 interface Answer {
   status: number;
@@ -103,6 +122,7 @@ interface Kept {
   request: string;
   route: string;
   takenAt: string;
+  started: Started[];
   answer: Answer | null;
 }
 
@@ -118,7 +138,8 @@ interface Taken extends Kept {
   file: string;
   end: (answer: Answer | null) => void;
   began: boolean;
-  noWork: boolean;
+  /** What was asked to be noted so far, in order. */
+  noted: Promise<void>;
 }
 
 /** The key each request at work here took. */
@@ -128,16 +149,19 @@ const taken = new WeakMap<object, Taken>();
  * Say that the work a request asked for has begun: a refusal after this keeps
  * the key, whatever its status, since a repeat would do again what was done.
  * A success, and a failure that is not a refusal (500), keep it without this.
+ * With what was started, it is noted beside the key, for whoever asks again
+ * after the gateway stopped without an answer: resolved once it is.
  */
-export function workStarted(request: FastifyRequest): void {
+export async function workStarted(request: FastifyRequest, started?: Started): Promise<void> {
   const key = taken.get(request);
-  if (key) key.began = true;
-}
-
-/** Say that a request starts no work, though its route does for others: its key is not kept. */
-export function startsNoWork(request: FastifyRequest): void {
-  const key = taken.get(request);
-  if (key) key.noWork = true;
+  if (!key) return;
+  key.began = true;
+  if (!started) return;
+  key.started.push(started);
+  key.noted = key.noted.then(() => write(key, null)).catch((error: unknown) => {
+    request.log.warn({ err: error }, "what a request with a key started could not be noted");
+  });
+  await key.noted;
 }
 
 const hash = (...parts: string[]): string => {
@@ -155,18 +179,19 @@ const isAnswer = (value: unknown): value is Answer => {
   return typeof answer === "object" && answer !== null && Number.isInteger(answer.status) && typeof answer.body === "string" && (answer.type === null || typeof answer.type === "string");
 };
 
-/** What a key's file says, or null when it says nothing that can be used: cut short, or not one of these. A link is refused. */
-async function readKept(file: string): Promise<Kept | null> {
+/** What a key's file says; null when it says nothing that can be used (cut short, or not one of these), undefined when it is gone. A link is refused. */
+async function readKept(file: string): Promise<Kept | null | undefined> {
   let text: string;
   try {
     text = await readFile(file, { encoding: "utf-8", flag: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ELOOP") throw new EngineFolderRefused(file);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
   try {
     const kept = JSON.parse(text) as Kept | null;
-    if (!kept || typeof kept.request !== "string" || typeof kept.takenAt !== "string" || !(kept.answer === null || isAnswer(kept.answer))) return null;
+    if (!kept || typeof kept.request !== "string" || typeof kept.takenAt !== "string" || !Array.isArray(kept.started) || !(kept.answer === null || isAnswer(kept.answer))) return null;
     return kept;
   } catch {
     return null;
@@ -195,9 +220,77 @@ async function take(level: string, name: string, kept: Kept): Promise<boolean> {
   return true;
 }
 
+/** Write a key's file over with what is known of its request now; nothing where its folder has gone. */
+async function write({ level, file, request, route, takenAt, started }: Taken, answer: Answer | null): Promise<void> {
+  if (!(await engineFolder(level, REQUESTS_DIR))) return; // looked at each time: the work may be long
+  const temporary = temporaryFor(file);
+  try {
+    await writeFile(temporary, JSON.stringify({ request, route, takenAt, started, answer } satisfies Kept), { flag: "wx" });
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Let go the keys past both bounds: older than KEEP_MS, and not among the
+ * level's KEEP_LATEST. A file that a gateway killed in a write left goes as an
+ * old key does. One that goes meanwhile was another's to remove.
+ */
+async function letOldGo(level: string): Promise<void> {
+  const dir = await engineFolder(level, REQUESTS_DIR);
+  const names = dir ? await readdir(dir) : [];
+  if (names.length <= KEEP_LATEST) return;
+  const aged = (await Promise.all(names.map(async (name) => {
+    const stat = await lstat(join(dir!, name)).catch(() => null);
+    return stat?.isFile() ? [{ name, at: stat.mtimeMs }] : [];
+  }))).flat().sort((a, b) => b.at - a.at);
+  const before = Date.now() - KEEP_MS;
+  for (const { name, at } of aged.slice(KEEP_LATEST)) if (at < before) await rm(join(dir!, name), { force: true });
+}
+
+/** What the unit's records say became of what a request had started. */
+async function whatBecameOf(level: string, { started, takenAt }: Kept): Promise<RequestStarted[]> {
+  const lines = async (file: string) => parseJournal(await readFile(join(level, file), "utf-8").catch(() => "")) as unknown as Record<string, unknown>[];
+  const journal = await lines(JOURNAL_RELATIVE_PATH);
+  const became: RequestStarted[] = [];
+  for (const { what, id } of started) {
+    if (what === "footage") became.push({ what, id, state: "completed" });
+    if (what === "run") {
+      const line = journal.find((event) => event.type === "tool-run" && (event.data as { correlationId?: unknown }).correlationId === id);
+      became.push({ what, id, state: line ? (line.data as { outcome: "completed" }).outcome : "not-known" });
+    }
+    if (what === "message") became.push({ what, id, state: turnOf(await lines(AGENT_SESSION_PATH), id) });
+  }
+  // The attempts a stage's run, or the pipeline's, opened since: the runtime gives them their ids.
+  const stage = started.find(({ what }) => what === "stage");
+  if (stage) {
+    for (const event of journal) {
+      const { stageId, leaseId } = (event.data ?? {}) as { stageId?: string; leaseId?: string };
+      if (event.type !== "stage-leased" || !stageId || !leaseId || String(event.at) < takenAt || (stage.id !== EVERY_STAGE && stage.id !== stageId)) continue;
+      const end = journal.find(({ type, data }) => /^stage-(completed|failed|released)$/.test(String(type)) && (data as { leaseId?: unknown }).leaseId === leaseId);
+      became.push({ what: "stage", id: stageId, attempt: leaseId, state: end ? (String(end.type).slice("stage-".length) as "completed") : "not-known" });
+    }
+  }
+  return became;
+}
+
+/** How the turn a person's message began ended, by the session's record: the first turn open is the one an end ends (ADR-0064). */
+function turnOf(entries: Record<string, unknown>[], message: string): RequestStarted["state"] {
+  const open: unknown[] = [];
+  for (const { kind, answers, outcome } of entries) {
+    if (kind === "turn-start") open.push(answers);
+    if (kind !== "turn-end") continue;
+    if (answers === undefined ? open.shift() === message : answers === message) {
+      return outcome === "done" ? "completed" : outcome === "stopped" ? "cancelled" : "failed";
+    }
+  }
+  return "not-known";
+}
+
 /** Whether what a request was answered leaves its key taken. */
 function keeps(key: Taken, status: number): boolean {
-  if (key.noWork) return false;
   return key.began || status < 400 || (status >= 500 && status !== 503);
 }
 
@@ -205,6 +298,8 @@ function keeps(key: Taken, status: number): boolean {
 export function registerRequestKeys(app: FastifyInstance, { root }: { root: string }): void {
   const routes = new Set(REQUEST_KEY_ROUTES);
   const flights = new Map<string, Flight>();
+  /** How many keys were taken at each level since the last look for old ones. */
+  const looked = new Map<string, number>();
 
   // Said in each route's schema, from here: a route that joins the list says it too.
   app.addHook("onRoute", (route) => {
@@ -225,11 +320,11 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
     } as typeof route.schema;
   });
 
-  const refuse = (reply: FastifyReply, status: number, error: RequestKeyErrorCode, message: string, takenAt?: string) =>
-    refuseInOneShape(reply, status, error, message, { header: REQUEST_KEY_HEADER, ...(takenAt ? { takenAt } : {}) });
+  const refuse = (reply: FastifyReply, status: number, error: RequestKeyErrorCode, message: string, details: NonNullable<RequestKeyRefusal["details"]> = {}) =>
+    refuseInOneShape(reply, status, error, message, { header: REQUEST_KEY_HEADER, ...details });
 
   const reused = (reply: FastifyReply, takenAt?: string) =>
-    refuse(reply, 422, "REQUEST_KEY_REUSED", `This ${REQUEST_KEY_HEADER} was sent before with another request: a key is one piece of work's. Nothing was started; make a new key for this one.`, takenAt);
+    refuse(reply, 422, "REQUEST_KEY_REUSED", `This ${REQUEST_KEY_HEADER} was sent before with another request: a key is one piece of work's. Nothing was started; make a new key for this one.`, takenAt ? { takenAt } : {});
 
   const again = (reply: FastifyReply, { status, type, body }: Answer) => {
     void reply.status(status).header(REPLAYED_HEADER, "true");
@@ -290,17 +385,21 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
         flights.delete(file);
         settle(answer);
       };
-      const kept: Kept = { request: asked, route, takenAt: new Date().toISOString(), answer: null };
+      const kept: Kept = { request: asked, route, takenAt: new Date().toISOString(), started: [], answer: null };
       try {
         if (await take(level, name, kept)) {
-          taken.set(request, { ...kept, level, file, end, began: false, noWork: false });
+          taken.set(request, { ...kept, level, file, end, began: false, noted: Promise.resolve() });
+          const count = looked.get(level) ?? 0;
+          looked.set(level, (count + 1) % LOOK_EVERY);
+          if (count === 0) letOldGo(level).catch((error: unknown) => { request.log.warn({ err: error }, "old keys of requests could not be let go"); });
           return;
         }
         const before = await readKept(file);
         end(null);
+        if (before === undefined) continue; // given back meanwhile, by another gateway on the library
         if (before && before.request !== asked) return reused(reply, before.takenAt);
         if (before?.answer) return again(reply, before.answer);
-        return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""} and its answer is not known: the gateway stopped before it gave one or could not keep it, or another gateway is at work on it. Nothing was started now: look at what the unit has, and send a new key to have the work done again.`, before?.takenAt);
+        return refuse(reply, 409, "REQUEST_KEY_UNANSWERED", `A request with this ${REQUEST_KEY_HEADER} was taken${before ? ` at ${before.takenAt}` : ""} and its answer is not known: it was in flight when the gateway stopped, or is in another gateway on this library, or its answer could not be kept. Nothing was started now, nor will be with this key: \`details.started\` has what it had started, as far as the unit's records know. Send a new key to have the work done again.`, before ? { takenAt: before.takenAt, started: await whatBecameOf(level, before) } : {});
       } catch (error) {
         end(null);
         throw error;
@@ -319,21 +418,12 @@ export function registerRequestKeys(app: FastifyInstance, { root }: { root: stri
       type: type === undefined ? null : String(type),
       body: typeof payload === "string" ? payload : Buffer.isBuffer(payload) ? payload.toString("utf-8") : "",
     };
-    const temporary = temporaryFor(key.file);
+    await key.noted;
     try {
-      // Looked at again: the work may have been long.
-      if (await engineFolder(key.level, REQUESTS_DIR)) {
-        if (keeps(key, answer.status)) {
-          const { request: asked, route, takenAt } = key;
-          await writeFile(temporary, JSON.stringify({ request: asked, route, takenAt, answer } satisfies Kept), { flag: "wx" });
-          await rename(temporary, key.file);
-        } else {
-          await rm(key.file, { force: true });
-        }
-      }
+      if (keeps(key, answer.status)) await write(key, answer);
+      else if (await engineFolder(key.level, REQUESTS_DIR)) await rm(key.file, { force: true });
     } catch (error) {
       // The work is done and its answer goes out; a repeat finds the key taken with no answer, and starts nothing.
-      await rm(temporary, { force: true }).catch(() => undefined);
       request.log.warn({ err: error }, "the answer of a request with a key could not be kept");
     } finally {
       key.end(answer);

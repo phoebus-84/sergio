@@ -11,6 +11,11 @@
   "RequestKeyErrorCode": ["REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_UNANSWERED"],
   "RequestKeyRefusal": [
     { "error": "REQUEST_KEY_REUSED", "message": "This Idempotency-Key was sent before with another request.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e25", "details": { "header": "Idempotency-Key", "takenAt": "2026-01-01T10:00:00.000Z" } },
-    { "error": "REQUEST_KEY_MALFORMED", "message": "The Idempotency-Key is not one this gateway takes.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e26", "details": { "header": "Idempotency-Key" } }
+    { "error": "REQUEST_KEY_MALFORMED", "message": "The Idempotency-Key is not one this gateway takes.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e26", "details": { "header": "Idempotency-Key" } },
+    { "error": "REQUEST_KEY_UNANSWERED", "message": "A request with this Idempotency-Key began and its answer is not known.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e27", "details": { "header": "Idempotency-Key", "takenAt": "2026-01-01T10:00:00.000Z", "started": [{ "what": "message", "id": "01KCAW2Q0000000000000000G1", "state": "not-known" }] } }
+  ],
+  "RequestStarted": [
+    { "what": "stage", "id": "script", "attempt": "lease-1", "state": "completed" },
+    { "what": "run", "id": "run_01KCAW2Q0000000000000000G1", "state": "not-known" }
   ]
 }

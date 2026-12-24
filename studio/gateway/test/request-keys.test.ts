@@ -7,9 +7,10 @@
 // ---------------------------------------------------------------------------
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -329,12 +330,11 @@ describe("one key, one piece of work", () => {
     expect((await post(url, body, { key })).replayed).toBe("true");
   });
 
-  it("a tool that only reads is asked again, since it starts no work", async () => {
-    const key = newRequestKey();
-    const body = { tool: "pva_voices" };
-    const answers = [await post(`${EPISODE}/tool-runs`, body, { key }), await post(`${EPISODE}/tool-runs`, body, { key })];
-    expect(answers.map(({ status, replayed }) => [status, replayed])).toEqual([[200, null], [200, null]]);
-    expect(answers[0]!.json.id).not.toBe(answers[1]!.json.id);
+  it("a tool that only reads is run once too, and has one line in the journal", async () => {
+    const [key, before] = [newRequestKey(), journal("tool-run")];
+    const [first, second] = [await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key }), await post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key })];
+    expect([first.status, second.status, second.text, second.replayed]).toEqual([200, 200, first.text, "true"]);
+    expect(journal("tool-run")).toBe(before + 1);
   });
 
   it("a page of another origin may send the key and read that an answer is a repeat", async () => {
@@ -439,6 +439,120 @@ describe("where the keys are kept", () => {
     } finally {
       await two.gateway.stop();
     }
+  });
+
+  it("a gateway killed at work: started again, it says what each key had started, and starts neither", { timeout: 60_000 }, async () => {
+    const at = mkdtempSync(join(dir, "killed-"));
+    const unit = join(at, "library", "kitchen", "series", "basics", "episodes", "ep-one");
+    mkdirSync(unit, { recursive: true });
+    mkdirSync(join(at, "keys"));
+    const start = async () => {
+      const child = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./support/hanging-gateway.ts", import.meta.url)), at], { stdio: ["ignore", "pipe", "inherit"], env: { PATH: process.env.PATH, HOME: at } });
+      let said = "";
+      child.stdout.on("data", (text) => { said += String(text); });
+      const base = await vi.waitFor(() => /gateway at (\S+)/.exec(said)![1]!, { timeout: 40_000 });
+      const operator = readFileSync(join(at, "keys", "operator-key"), "utf-8").trim();
+      return { child, to: { base, operator } as Running };
+    };
+    const kill = (child: ChildProcess) => new Promise((resolve) => { child.once("exit", resolve); child.kill("SIGKILL"); });
+    const [message, run] = [newRequestKey(), newRequestKey()];
+    const send = (to: Running) => [
+      post(`${EPISODE}/agent/messages`, { text: "In flight." }, { key: message, to }),
+      post(`${EPISODE}/tool-runs`, { tool: "pva_voices" }, { key: run, to }),
+    ] as const;
+
+    const first = await start();
+    const cut = Promise.allSettled(send(first.to));
+    // Each has noted what it started.
+    await vi.waitFor(() => expect(keysAt(unit).filter((name) => name.endsWith(".json") && !name.startsWith(".")).map((name) => JSON.parse(readFileSync(join(unit, ".requests", name), "utf-8")).started.length)).toEqual([1, 1]), { timeout: 20_000 });
+    await kill(first.child);
+    expect((await cut).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+
+    const second = await start();
+    try {
+      const [said, ran] = await Promise.all(send(second.to));
+      for (const { status, json } of [said, ran]) {
+        expect([status, json.error]).toEqual([409, "REQUEST_KEY_UNANSWERED"]);
+        refusal(json);
+      }
+      const entries = readFileSync(join(unit, "journal", "agent-session.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line));
+      expect(entries.map(({ kind }) => kind)).toEqual(["person"]);
+      expect(said.json.details.started).toEqual([{ what: "message", id: entries[0].id, state: "not-known" }]);
+      expect(ran.json.details.started).toEqual([{ what: "run", id: expect.stringMatching(/^run_/), state: "not-known" }]);
+      const runs = await fetch(`${second.to.base}${EPISODE}/tool-runs`, { headers: { authorization: `Bearer ${second.to.operator}` } });
+      expect(await runs.json()).toEqual({ runs: [] });
+    } finally {
+      await kill(second.child);
+    }
+  });
+
+  it("what a request with no answer had started is said as the unit's records have it", async () => {
+    /** Take away the answer of a key, as a gateway killed before it wrote one leaves it. */
+    const unanswered = async (url: string, body: unknown) => {
+      const [key, before] = [newRequestKey(), new Set(keysAt(episode))];
+      const first = await post(url, body, { key });
+      const file = join(episode, ".requests", keysAt(episode).find((name) => !before.has(name))!);
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), answer: null }));
+      return { first, ask: async () => (await post(url, body, { key })).json.details.started };
+    };
+    const attempts = journal("stage-leased");
+    const stage = await unanswered(`${EPISODE}/stages/illustrations/execute`, { rerun: true });
+    expect(journal("stage-leased")).toBe(attempts + 1);
+    expect(await stage.ask()).toEqual([{ what: "stage", id: "illustrations", attempt: expect.any(String), state: "completed" }]);
+    const run = await unanswered(`${EPISODE}/tool-runs`, { tool: "pva_edit_audio" });
+    await vi.waitFor(async () => expect(await run.ask()).toEqual([{ what: "run", id: run.first.json.id, state: "failed" }]));
+    const message = await unanswered(`${EPISODE}/agent/messages`, { text: "Ended." });
+    await vi.waitFor(async () => expect(await message.ask()).toEqual([{ what: "message", id: message.first.json.entry.id, state: "completed" }]));
+    refusing = "no room";
+    const refused = await unanswered(`${EPISODE}/agent/messages`, { text: "Refused." });
+    expect(await refused.ask()).toEqual([{ what: "message", id: refused.first.json.entry.id, state: "failed" }]);
+    expect(journal("stage-leased")).toBe(attempts + 1);
+  });
+
+  it("the oldest keys go: those past thirty days, but for the level's latest thousand", async () => {
+    const unit = join(library, "kitchen/series/old/episodes/ep");
+    const folder = join(unit, ".requests");
+    mkdirSync(folder, { recursive: true });
+    const name = (n: number) => `${n.toString(16).padStart(64, "0")}.json`;
+    const old = Date.now() / 1000 - 31 * 24 * 60 * 60;
+    // 1100 old ones, a second apart, and 20 of today.
+    for (let i = 0; i < 1120; i++) {
+      writeFileSync(join(folder, name(i)), "{}");
+      if (i < 1100) utimesSync(join(folder, name(i)), old + i, old + i);
+    }
+    const url = "/api/channels/kitchen/series/old/episodes/ep/music/render";
+    expect((await post(url, { path: "a", cycles: 1 }, { key: newRequestKey() })).status).toBe(200);
+    // The key just taken is one of the thousand, with today's 20 and the latest 979 old ones.
+    await vi.waitFor(() => expect(keysAt(unit)).toHaveLength(1000));
+    const left = new Set(keysAt(unit));
+    expect([left.has(name(120)), left.has(name(121)), left.has(name(1119))]).toEqual([false, true, true]);
+
+    // However many there are, none of the last thirty days goes.
+    const young = join(library, "kitchen/series/young/episodes/ep");
+    mkdirSync(join(young, ".requests"), { recursive: true });
+    for (let i = 0; i < 1200; i++) writeFileSync(join(young, ".requests", name(i)), "{}");
+    await post("/api/channels/kitchen/series/young/episodes/ep/music/render", { path: "a", cycles: 1 }, { key: newRequestKey() });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(keysAt(young)).toHaveLength(1201);
+  });
+
+  it("they go with a unit renamed, and what is asked of the space it takes does not count them, and says so", async () => {
+    const [from, to] = [join(library, "kitchen/series/basics/episodes/named"), join(library, "kitchen/series/basics/episodes/renamed")];
+    mkdirSync(from, { recursive: true });
+    const [key, before] = [newRequestKey(), music.made];
+    const url = (name: string) => `/api/channels/kitchen/series/basics/episodes/${name}/music/render`;
+    await post(url("named"), { path: "a", cycles: 1 }, { key });
+    const [kept] = keysAt(from);
+    expect((await post("/api/channels/kitchen/series/basics/move", { from: "episodes/named", to: "episodes/renamed" })).status).toBeLessThan(300);
+    expect(keysAt(to)).toEqual([kept]);
+    // Asked of the new name it is another request: refused, and not done again.
+    expect((await post(url("renamed"), { path: "a", cycles: 1 }, { key })).json.error).toBe("REQUEST_KEY_REUSED");
+    expect(music.made).toBe(before + 1);
+    const space = "/api/channels/kitchen/series/basics/episodes/renamed/space";
+    const measured = await (await fetch(one.base + space, { headers: { authorization: `Bearer ${one.operator}` } })).json() as { notMeasured: { why: string }[] };
+    expect(measured.notMeasured.some(({ why }) => why.includes(".requests/"))).toBe(true);
+    await post(`${space}/free`, { dryRun: false, olderThanDays: 0, keepLast: 0 });
+    expect(keysAt(to)).toEqual([kept]);
   });
 
   it("a key is known after the gateway starts again", { timeout: 60_000 }, async () => {

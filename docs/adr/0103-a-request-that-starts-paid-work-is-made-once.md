@@ -56,16 +56,20 @@ stage's `execute` or a tool's run, and are covered there.
    two gateways on one library cannot both have it. The answer is written before it is sent,
    whether or not the connection is still there. A key whose request never had an answer, since
    the gateway was killed at work, stays taken: a repeat is told so, `409
-   REQUEST_KEY_UNANSWERED`, and starts nothing. What the work came to is not known then, and the
-   unit is where to look.
+   REQUEST_KEY_UNANSWERED`, and nothing is started, then or by the gateway itself later. So that a
+   client can go on without guessing, a route notes beside the key what it starts as it starts it
+   (`workStarted`), and the refusal says each with how it ended by the unit's records: the
+   message's entry and its turn, the run and its line in the journal, the stage's attempts and
+   their ends, the clips that are in. `not-known` is one that was in flight. For a cut's render,
+   a piece's and a review nothing is noted: the first and the last are answered in moments, and a
+   piece that was rendered is in the unit with its record.
 6. **A refusal that started nothing frees its key**: a `4xx`, or a `503`. `retryable` promises
    that the same request may succeed later, and it holds with the same key. Once work began the
    key is kept whatever came of it. A `500` keeps it: it may have come after a provider was paid. A
    route says `workStarted` where a `4xx` can follow work done: a stage's run, footage of several
    files.
 7. **The keys are kept in the level's folder, `.requests/`**, a file a key, beside what they
-   started and for as long: they are there after a restart, go with a unit renamed, and go when it
-   does. It is a folder of the engine's own (`makeEngineFolder`): a link at it, or at a key's
+   started: they are there after a restart, and go when the unit does. It is a folder of the engine's own (`makeEngineFolder`): a link at it, or at a key's
    file, is refused, no route of a level's files writes in it, and no listing or watcher says it.
    Not in `journal/`, as each unit has: a piece of music is rendered at a channel's or a series'
    level too, which has none.
@@ -81,16 +85,32 @@ stage's `execute` or a tool's run, and are covered there.
 
 ### What bounds the store
 
-No count and no age. A key let go before what it started would let the same request do the work
-again, and the conversation and the journal beside it are not cut either. What bounds it is the
-work: one file for each request that carried a key and began some, of some 300 bytes and its answer.
-Refusals leave none, nor do the tools that only read, which a panel asks at each opening and
-whose repeat costs nothing.
+**A key is kept for thirty days whatever their number, and past that while it is among its level's
+latest thousand.** The oldest go first. A repeat a network makes comes within seconds, and one a
+client makes on purpose within days. So a conversation, which is not cut, outlives the keys of its
+older messages: a key sent again after that starts its work again. A count alone could let go of a
+key an hour old in a busy unit, so neither bound acts without the other: within thirty days what
+bounds the store is the work itself. The files are looked at when the gateway first takes a key at
+a level, and at each hundredth after.
+
+A key is some 350 bytes and its answer, which for a message is the message, for a read-only tool's
+run its result (up to some 2 MiB). A refusal that started nothing leaves none.
+
+### What counts and moves a level
+
+- **The space a unit takes** (ADR-0094) does not count `.requests/`, and says so among what is not
+  measured. **Freeing space** does not touch it: a key let go early would let its work be done
+  again. The age above is what frees it.
+- **A unit renamed** takes its keys with it, as its journal. A key was sent for the unit's old
+  name: with the new one it is another request, refused, and with the old one there is no unit.
+- **A unit copied** by hand takes them too, and they mean nothing there, for the same reason. The
+  engine copies no unit.
 
 A key is found by its name, so the check costs the same among any number: measured with a new key
 and its repeat each time, a level with 5000 keys took 0.95 to 1.11 times what one with a single key
 did, over four runs (a test holds it under 3). A new key and its repeat, on a route whose work is
-replaced by nothing, took 1.75 to 1.87 times two requests without.
+replaced by nothing, took 1.75 to 1.87 times two requests
+without; what a route notes adds one write of the file.
 
 ### What is left out
 
@@ -116,6 +136,7 @@ replaced by nothing, took 1.75 to 1.87 times two requests without.
   person's second click would have the second click answered with the first's work.
 - A stage's `execute` that is answered `200` with a `blocked` outcome is answered: its key gives
   that again. To ask later, make a new key.
+- A read-only tool's run with a key is one run too: its line in the journal is one.
 - A tool run's `202` is given again after a restart, though the gateway no longer holds the run:
   the unit's journal has its line.
 - A level renamed while its request is at work leaves the key taken with no answer.

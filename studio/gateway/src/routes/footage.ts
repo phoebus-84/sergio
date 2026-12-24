@@ -85,8 +85,9 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
         // One for all the files, after what the body says: the project's reference pictures are read once (ADR-0095).
         const options = { ...rest, references: referenceLook(root, projectOfLog(owner)) } as Parameters<typeof ingestFootage>[3];
         for (const file of files as string[]) {
-          results.push(await ingestFootage(root, owner, file, options));
-          workStarted(request); // one is in: a refusal of the next does not take it out
+          const brought = await ingestFootage(root, owner, file, options);
+          results.push(brought);
+          await workStarted(request, { what: "footage", id: brought.clip.id }); // one is in: a refusal of the next does not take it out
         }
         return reply.status(201).send({ results });
       } catch (error) {

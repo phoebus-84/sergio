@@ -7,5 +7,6 @@
   { "name": "retryable as a word", "definition": "GatewayError", "base": 3, "code": "type", "patch": [{ "op": "replace", "path": "/retryable", "value": "yes" }] },
   { "name": "a code in camel case", "definition": "GatewayError", "base": 1, "code": "pattern", "patch": [{ "op": "replace", "path": "/error", "value": "sceneNotFound" }] },
   { "name": "a key's refusal with another refusal's code", "definition": "RequestKeyRefusal", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "CONFLICT" }] },
-  { "name": "a key's refusal that says the time beside the details", "definition": "RequestKeyRefusal", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/takenAt", "value": "2026-01-01T10:00:00.000Z" }] }
+  { "name": "a key's refusal that says the time beside the details", "definition": "RequestKeyRefusal", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/takenAt", "value": "2026-01-01T10:00:00.000Z" }] },
+  { "name": "something started whose state is a guess", "definition": "RequestStarted", "base": 1, "code": "enum", "patch": [{ "op": "replace", "path": "/state", "value": "running" }] }
 ]

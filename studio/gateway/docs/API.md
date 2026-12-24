@@ -59,7 +59,7 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
 | `POST {unit}/agent/messages` | a turn of the agent |
 | `POST {unit}/reviews`, `POST {unit}/reviews/:threadId/messages` | a thread or a message, and a turn of the agent when the unit's session is live |
 | `POST {unit}/stages/:stage/execute`, `POST {unit}/execute` | the stage's attempt, or each stage's until one stops |
-| `POST {unit}/tool-runs` | a run, unless the tool is `readOnly` |
+| `POST {unit}/tool-runs` | a run, a `readOnly` tool's too |
 | `POST /api/films/:film/units/:scene/:shot/cut/render` | a render, preview or final |
 | `POST {level}/music/render` | a piece's render |
 | `POST /api/films/:film/footage`, `POST {unit}/footage` | files brought in: copied, probed, their proxies made |
@@ -74,8 +74,8 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   first is at work waits for its answer. In a refusal given again the
   `correlationId` is the first request's: the one the log has it under. The
   order of the body's fields does not matter.
-- **It is kept with the unit's files**, for as long as they are, and across a
-  restart of the gateway: a run's `202` is given again though the run itself
+- **It is kept with the unit's files**, across a restart of the gateway, for
+  thirty days, and after that while it is among the unit's latest thousand: a run's `202` is given again though the run itself
   is held no longer. A key is known for the unit (for music, the level) it was
   sent to, and for the credential that sent it.
 - **What frees it.** A refusal that started nothing (a `4xx`, a `503`): the
@@ -87,9 +87,13 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
   REQUEST_KEY_MALFORMED`; `422 REQUEST_KEY_REUSED` for a key sent before with
   another request; `409 REQUEST_KEY_UNANSWERED` for one whose request began
   and has no answer, because the gateway stopped first or could not keep it,
-  or because another gateway on the library is at work on it. A client then
-  looks at what the unit has, and sends a new key only to have the work done
-  again. No refusal and no log line says the key.
+  or because another gateway on the library is at work on it. Its
+  `details.started` lists what the request had started, as far as the unit's
+  records know: `{ what, id, attempt?, state }`, `what` a `message` (its entry
+  in the session), a `run`, a `stage` (with its `attempt`) or `footage`, and
+  `state` `completed`, `failed`, `cancelled`, `released`, or `not-known` for
+  one in flight when the gateway stopped. The gateway never starts it again by
+  itself: a client sends a new key to have the work done again. No refusal and no log line says the key.
 - **Without the header** nothing is told from anything else, and nothing is
   kept. Every other route ignores it.
 
@@ -1739,7 +1743,7 @@ Uploads are multipart and capped on their own.
 | `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
 | `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
 | `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
-| `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose request began and whose answer is not known, with `details.takenAt`; nothing was started again |
+| `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose request began and whose answer is not known, with `details.takenAt` and `details.started`; nothing was started again |
 | `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

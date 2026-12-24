@@ -41,12 +41,12 @@
       "minLength": 16,
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9._:-]+$",
-      "description": "What a client sends in the header `Idempotency-Key` of a request that starts paid or long work (ADR-0103; the routes that take it are REQUEST_KEY_ROUTES in src/request-key.mjs): made once for one piece of work, as a UUID is, and sent again only with the same request. A second request with it is answered as the first was, status and body, with the header `Idempotency-Replayed: true`, and starts nothing; one that comes while the first is at work waits for its answer. It is kept as long as the unit is, across a restart. A refusal that started nothing (a 4xx, a 503) leaves the key free: the same request may be sent again with it. A request without one is not told from another."
+      "description": "What a client sends in the header `Idempotency-Key` of a request that starts paid or long work (ADR-0103; the routes that take it are REQUEST_KEY_ROUTES in src/request-key.mjs): made once for one piece of work, as a UUID is, and sent again only with the same request. A second request with it is answered as the first was, status and body, with the header `Idempotency-Replayed: true`, and starts nothing; one that comes while the first is at work waits for its answer. It is kept with the unit's files, across a restart: for 30 days, and after that while it is among the unit's latest 1000. A refusal that started nothing (a 4xx, a 503) leaves the key free: the same request may be sent again with it. A request without one is not told from another."
     },
     "RequestKeyErrorCode": {
       "type": "string",
       "enum": ["REQUEST_KEY_MALFORMED", "REQUEST_KEY_REUSED", "REQUEST_KEY_UNANSWERED"],
-      "description": "How a route that takes a request's key refuses it, having started nothing. 400 REQUEST_KEY_MALFORMED: not a RequestKey. 422 REQUEST_KEY_REUSED: the key was sent before with another request (another route, unit or body), whose answer is not this one's: make a key for each piece of work. 409 REQUEST_KEY_UNANSWERED: a request with this key began and its answer is not known, because the gateway stopped before it gave one, or could not keep it, or another gateway on the same library is at work on it: look at the unit for what it made, and send a new key only to have the work done again. No refusal says the key."
+      "description": "How a route that takes a request's key refuses it, having started nothing. 400 REQUEST_KEY_MALFORMED: not a RequestKey. 422 REQUEST_KEY_REUSED: the key was sent before with another request (another route, unit or body), whose answer is not this one's: make a key for each piece of work. 409 REQUEST_KEY_UNANSWERED: a request with this key began and its answer is not known, because the gateway stopped before it gave one, or could not keep it, or another gateway on the same library is at work on it: `details.started` says what it had started, as far as the unit's records know. The gateway never starts it again by itself: send a new key to have the work done again. No refusal says the key."
     },
     "RequestKeyRefusal": {
       "type": "object",
@@ -58,9 +58,26 @@
           "type": "object",
           "properties": {
             "header": { "const": "Idempotency-Key" },
-            "takenAt": { "type": "string", "description": "When the first request with the key came, as a date-time; absent when what was kept of it cannot be read." }
+            "takenAt": { "type": "string", "description": "When the first request with the key came, as a date-time; absent when what was kept of it cannot be read." },
+            "started": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/RequestStarted" },
+              "description": "With REQUEST_KEY_UNANSWERED: what the request had started, as far as the records of the unit know. Empty when they know of nothing: it may have been at work all the same. Absent when what was kept of the request cannot be read."
+            }
           }
         }
+      }
+    },
+    "RequestStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["what", "id", "state"],
+      "description": "Something a request whose answer is not known had started, and what the unit's records say became of it.",
+      "properties": {
+        "what": { "type": "string", "enum": ["message", "run", "stage", "footage"], "description": "`message`: the person's entry of the unit's session with the agent. `run`: a tool's run, whose line the unit's journal has once it ended. `stage`: an attempt at a stage, by the unit's journal. `footage`: a clip that is in the unit's footage log." },
+        "id": { "type": "string", "minLength": 1, "description": "The entry's id, the run's, the stage's or the clip's." },
+        "attempt": { "type": "string", "minLength": 1, "description": "A stage's attempt: the id of its lease." },
+        "state": { "type": "string", "enum": ["completed", "failed", "cancelled", "released", "not-known"], "description": "How it ended, by the records: a message's is its turn's. `not-known` when they do not say: it was in flight when the gateway stopped, or still is in another gateway." }
       }
     }
   }
