@@ -88,6 +88,13 @@ describe("the previews kept", () => {
     expect(MAX_NAMED).toBeGreaterThanOrEqual(MAX_ENDED_READS * largest);
   });
 
+  it.skipIf(process.platform === "win32")("are in a folder that only the person it is of opens", async () => {
+    const own = previews();
+    const [one] = await named(own, "1");
+    await own.read(one!);
+    expect((statSync(join(dir, "kept")).mode & 0o777).toString(8)).toBe("700");
+  });
+
   it("need no folder to be there, and say nothing of where it is when it cannot be made", async () => {
     await expect(previews().sweep()).resolves.toBeUndefined();
     writeFileSync(join(dir, "kept"), "a file where the folder would be");

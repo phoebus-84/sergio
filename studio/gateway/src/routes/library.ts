@@ -175,6 +175,8 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const mark = url.indexOf("?");
     const pathPart = mark === -1 ? url : url.slice(0, mark);
     const canonical = canonicalLibraryPath(pathPart);
+    // What is said instead of a preview is no more to be guessed at than the picture is.
+    if ((canonical ?? pathPart).startsWith(PREVIEW_PREFIX)) reply.header("x-content-type-options", "nosniff");
     if (!canonical) throw refusal(request, 403, "Not a path the library serves: a path under /library/ without `..`, `.`, an empty name, or a slash or backslash inside a name.");
 
     const authorization = request.headers.authorization;

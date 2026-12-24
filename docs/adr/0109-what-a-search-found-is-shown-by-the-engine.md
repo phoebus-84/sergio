@@ -52,21 +52,31 @@ of its own. How many results were left out for their licence was in a sentence.
    Institute of Chicago's picture server answers only who names itself in the header its API
    documents: its provider says that header, and the address is `clientPreviewUrl`, which a viewer
    could not open.
-6. **8 MiB and 15 seconds at most**, the time counted from when the request leaves, not while it
+6. **8 MiB and 15 seconds at most**, 5 for a still, whose site is asked one thing at a time; the time counted from when the request leaves, not while it
    waits its turn. Nearly every preview is under some hundred kB; the heaviest known kind is an
    animated GIF of a few MB. That is from what the providers give as known, not a measure.
 7. **Only a PNG, a JPEG, a GIF or a WebP, by its bytes**, whatever the site called it. An SVG is a
    document: it is drawn here, 512 px on its long side, and the PNG is what is kept and given.
-   What draws is `@resvg/resvg-js` 2.6 (MPL-2.0), which this repository has already for what is
-   fetched: a renderer in Rust that runs no script and asks no network. It draws what the SVG holds
-   and nothing else: one with a link that is neither into itself, to the web (which is not asked)
-   nor data it carries is refused, and so is one with entities, and no font is read. One over 1 MiB
-   is not drawn. **It is drawn in a process of its own**, two at once at most, with none of this
-   one's settings, which is ended after 5 seconds or when the gateway stops: a few kB can keep a
-   renderer busy for minutes. What cannot be drawn so is `PREVIEW_NOT_A_PICTURE`. The SVG of
-   `pva_fetch_media` is drawn by the same function, up to a minute.
+   It is read as XML (`saxes`, ISC) and written again with what may be drawn, so that what is drawn
+   is what was read: no doctype, no comment, and of its links those into itself and the pictures it
+   carries as data, each known by its bytes. A link of an element that loads nothing (`<a>`) is left
+   out, and so is a picture on the web, which is not asked. **A picture that names a file is refused,
+   whether or not the file is there.** Entities may be plain text, a hundred of a thousand characters
+   and a mebibyte of text between them; any other kind is refused.
+   What draws is `@resvg/resvg-wasm` 2.6 (MPL-2.0): the renderer the repository had, by the same
+   authors, as WebAssembly, where it **has no way to a file or to the network**, whatever the reading
+   lets through. It reads no font and runs no script.
+   **It is drawn in a process of its own**, two at once at most, given none of this one's settings
+   and no more than 1 GiB for the renderer (V8's own bound, the same on Linux, macOS and Windows) and
+   256 MiB for what surrounds it. The pictures it carries are of 64 million pixels at most, all
+   together, as the drawing is: 256 MiB of each. It is ended after 5 seconds, or when it is told to
+   stop; and since it draws on a thread, it ends itself when its time is over or when this process is
+   gone. One over 1 MiB is not drawn. What cannot be drawn so is `PREVIEW_NOT_A_PICTURE`. The SVG of
+   `pva_fetch_media`, up to 32 MiB, is drawn by the same function, up to a minute, and stops with the
+   run.
 8. **Given as a picture and nothing more**: the type of its bytes, `nosniff`, and a policy
-   (`default-src 'none'; sandbox`) by which a page opened at its address runs nothing.
+   (`default-src 'none'; sandbox`) by which a page opened at its address runs nothing. A refusal is
+   `nosniff` too.
 9. **Kept in the engine's own cache**, `~/.cache/sergio/archive-previews`, on every system, beside
    the archives' answers and the models, which are there already: never in a library, in no journal, among no assets. 256 MiB and seven days from when
    it was fetched, held at each write and looked through when the gateway starts and every hour

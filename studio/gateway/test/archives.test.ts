@@ -44,7 +44,7 @@ const kept = () => join(dir, "previews");
 /** The pictures asked for, in order; and what is answered for one, when it is not the usual picture. */
 let pictures: string[] = [];
 let sentWith: Record<string, string>[] = [];
-let answers: (url: string) => Response | Promise<Response>;
+let answers: (url: string, init?: RequestInit) => Response | Promise<Response>;
 const elsewhere: string[] = [];
 const asset = (n: number) => ({ id: `Wood${n}`, type: "material", title: `Wood ${n}`, thumbnails: { "512-PNG": `https://acg-media.struffelproductions.com/${n}.png` }, downloads: [{ attributes: "2K-JPG", extension: "zip", url: `https://ambientcg.com/${n}.zip` }] });
 
@@ -66,7 +66,7 @@ beforeAll(async () => {
     if (/^https:\/\/(acg-media\.struffelproductions\.com|api\.iconify\.design\/mdi|www\.artic\.edu\/iiif)\//.test(url) || url.includes("/photo-gallery/")) {
       pictures.push(url);
       sentWith.push(init?.headers as Record<string, string>);
-      return answers(url);
+      return answers(url, init);
     }
     if (url.startsWith("https://api.artic.edu/")) return Response.json({ config: { iiif_url: "https://www.artic.edu/iiif/2" }, data: [{ id: 1, title: "Wave", is_public_domain: true, image_id: "b3974542", thumbnail: { width: 4000, height: 3000 } }] });
     if (url.startsWith("https://ambientcg.com/api/")) return Response.json({ assets: [asset(1), asset(2)] });
@@ -174,7 +174,10 @@ describe("a result's preview", () => {
       [preview, 401], [`${preview}?token=${gateway.token}`, 401], [`${preview}?exp=${exp}&sig=${await signLibraryPath(gateway.token, other.preview, exp)}`, 403],
       [`${preview}?exp=${exp - 1200}&sig=${await signLibraryPath(gateway.token, preview, exp - 1200)}`, 403],
     ] as const;
-    for (const [url, status] of refused) expect((await get(url, {})).statusCode, url).toBe(status);
+    for (const [url, status] of refused) {
+      const res = await get(url, {});
+      expect([res.statusCode, res.headers["x-content-type-options"]], url).toEqual([status, "nosniff"]);
+    }
     expect((await get(preview, { authorization: "Bearer nobody" })).statusCode).toBe(401);
     expect(pictures).toEqual([]);
   });
@@ -184,6 +187,7 @@ describe("a result's preview", () => {
     for (const name of ["A".repeat(43), encodeURIComponent("https://acg-media.struffelproductions.com/9.png"), Buffer.from("https://acg-media.struffelproductions.com/9.png").toString("base64url"), `${preview.slice(PREVIEW_PREFIX.length)}/x`, "x"]) {
       const res = await get(`${PREVIEW_PREFIX}${name}`);
       expect([403, 404], name).toContain(res.statusCode);
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
       if (res.statusCode === 404) expect(validateArchives("PreviewRefusal", res.json())).toEqual([]);
     }
     // What is asked beside it is not read.
@@ -242,7 +246,7 @@ describe("a result's preview", () => {
     for (const [answer, error, retryable] of cases) {
       answers = answer;
       const res = await get(candidates[1].preview);
-      expect([res.statusCode, res.json().error, res.json().retryable ?? false]).toEqual([502, error, retryable]);
+      expect([res.statusCode, res.json().error, res.json().retryable ?? false, res.headers["x-content-type-options"]]).toEqual([502, error, retryable, "nosniff"]);
       expect(validateArchives("PreviewRefusal", res.json())).toEqual([]);
       expect(res.body).not.toContain(dir);
       expect(existsSync(kept()) ? readdirSync(kept()) : []).toEqual([]);
@@ -250,6 +254,26 @@ describe("a result's preview", () => {
     answers = () => new Response(new Uint8Array(PNG));
     expect((await get(candidates[1].preview)).statusCode).toBe(200);
   });
+
+  it("that is being fetched when the gateway stops is told to stop, and refused", async () => {
+    let begin!: () => void;
+    const begun = new Promise<void>((resolve) => { begin = resolve; });
+    let told = false;
+    answers = (_url, init) => new Promise((_resolve, reject) => {
+      begin();
+      init!.signal!.addEventListener("abort", () => { told = true; reject(init!.signal!.reason as Error); });
+    });
+    const [{ preview }] = (await media("ambientcg")).candidates;
+    const asked = get(preview);
+    await begun;
+    const before = performance.now();
+    await gateway.stop();
+    // Not by the request's own time, 15 seconds, being over.
+    expect(performance.now() - before).toBeLessThan(14_000);
+    expect(told).toBe(true);
+    expect((await asked).json().error).toBe("PREVIEW_UNAVAILABLE");
+    gateway = await start();
+  }, 60_000);
 
   it("of a search made before the gateway started again is not known, until a search names it: then it is the one kept", async () => {
     const [{ preview }] = (await media("ambientcg")).candidates;
