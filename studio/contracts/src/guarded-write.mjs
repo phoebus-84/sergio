@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
-import { chmodSync, constants, copyFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { askTheDoors } from "./doors.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
@@ -106,10 +106,20 @@ export function putCopy(from, file) {
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 
-/** Give a file made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
+/** What a folder holds, by the names below it, links not followed; nothing for a file. */
+function filesIn(folder, names = []) {
+  if (!lstatSync(path.join(folder, ...names), { throwIfNoEntry: false })?.isDirectory()) return [];
+  return readdirSync(path.join(folder, ...names), { withFileTypes: true }).flatMap((entry) => {
+    const below = [...names, entry.name];
+    return [path.join(...below), ...(entry.isDirectory() ? filesIn(folder, below) : [])];
+  });
+}
+
+/** Give a file, or a folder, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
 export function putMade(temporary, file) {
   const entry = entryOf(file);
   askTheDoors(file, entry, { gone: true });
+  for (const each of filesIn(temporary)) askTheDoors(path.join(file, each), path.join(entry, each));
   reportWrite(entry, () => renameSync(temporary, entry));
 }
 
@@ -132,6 +142,10 @@ export function moveFolder(from, to, files) {
   const [taken, put] = [entryOf(from), realPathOfSync(path.resolve(to))];
   askTheDoors(from, taken, { gone: true });
   askTheDoors(to, put);
+  for (const each of filesIn(taken)) {
+    askTheDoors(path.join(from, each), path.join(taken, each));
+    askTheDoors(path.join(to, each), path.join(put, each));
+  }
   mkdirSync(path.dirname(put), { recursive: true });
   reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put));
 }

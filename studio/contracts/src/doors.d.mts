@@ -18,3 +18,5 @@ export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awai
 export declare function askForPerson(look: GuardedLibrary, asked: string, real: string, own?: Guarded): void;
 /** Throw (DoorRefused) when what is being served may not change the file at `real`. */
 export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean }): void;
+/** Why the agent may not make what is not there yet at `real`, beside its being a guarded name: what makes a channel a film, or a person's file where a link leads to nothing yet; null when it may. */
+export declare function refusedToMake(look: GuardedLibrary, real: string): string | null;

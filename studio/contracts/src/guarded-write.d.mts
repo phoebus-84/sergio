@@ -15,7 +15,7 @@ export declare function putFile(file: string, content: string | Uint8Array, opti
 export declare function putFiles(files: readonly { file: string; content: string | Uint8Array }[]): void;
 /** Copy the file at `from` as the one at `file`. */
 export declare function putCopy(from: string, file: string): void;
-/** Give a file made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
+/** Give a file, or a folder, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
 export declare function putMade(temporary: string, file: string): void;
 /** Ask for a place that something else is about to make a file or a folder at. Answers where it is. */
 export declare function placeAsked(file: string): string;

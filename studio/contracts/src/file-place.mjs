@@ -15,7 +15,7 @@ import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./la
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
-import { changedNames, guardedAt, guardedNames, isPersons } from "./guarded-names.mjs";
+import { changedNames, guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -182,7 +182,10 @@ async function recordThroughLinks({ root, names = {}, tree, to, origin, persons 
   const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
   if (persons) askForPerson(library, target, await realPathOf(target), own);
   if (!tree) {
-    const hit = guardedAt(library, await realPathOf(target)).find(({ record }) => !isPersons(record));
+    const real = await realPathOf(target);
+    // What makes a film of a channel takes its episodes from where they are read, with what they keep elsewhere.
+    const mark = madeAt(library, real)?.mark;
+    const hit = guardedAt(library, real).find(({ record }) => !isPersons(record)) ?? (mark === undefined ? undefined : keptThroughLinks(library, mark)[0]);
     return hit ? { record: hit.record, path: named, reader: reader(hit) } : null;
   }
   const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library));

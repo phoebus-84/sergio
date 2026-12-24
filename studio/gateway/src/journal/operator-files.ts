@@ -38,6 +38,7 @@ import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER
 import { REVISIONS_DIR, guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
+import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
@@ -227,7 +228,8 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
     const after = modeAt(names, place, { real, text: textOf(change) });
     if (before !== after) return refusals.settings(named, before, after);
   }
-  return null;
+  const made = refusedToMake(names, real);
+  return made === null ? null : `${named} ${made}`;
 }
 
 const namedIn = (root: string, change: FileChange): string => change.named ?? path.relative(root, change.absolute).split(path.sep).join("/");
@@ -270,11 +272,17 @@ export async function refusedMove(
   const before = await (looks.library ??= guardedNames(root));
   const after = await (looks.after ??= guardedNames(root, { taken: entryAt(from), put: to === null ? null : entryAt(to) }, before));
   const settings = new Set<string>();
-  for (const change of await changedNames(before, after)) {
+  const inLibrary = (place: string): string => path.relative(before.root, place).split(path.sep).join("/");
+  for (const change of await changedNames(before, after, { strict: true })) {
+    if (change.mark !== undefined) {
+      return { path: named(from), message: `${named(from)} moved or deleted would change whether ${inLibrary(change.mark)} is a film or a channel, and nothing in it would be read as it was (ADR-0073): that is a person's to do, not the agent's. Nothing was changed` };
+    }
+    if (change.came !== undefined) {
+      return { path: named(from), message: `${named(from)} would be read as ${inLibrary(change.came)} with what only a person or the engine puts there (${change.record}) already in it (ADR-0073). A new one is made with the tool that makes it, and what goes in it is put there after; to bring back one that was set aside, ask the person. Nothing was changed` };
+    }
     const { record } = (change.before ?? change.after)!;
     if (change.left !== undefined) {
-      const level = path.relative(before.root, change.left).split(path.sep).join("/");
-      return { path: named(from), message: `${named(from)} would leave ${level} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073): it is moved to a place of the same kind, or by a person. Nothing was changed` };
+      return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
     if (record === "cut-record" || record === "reference-picture") return { path: as, message: refusals[record](as) };
@@ -300,9 +308,10 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * move, is at its place under `to` with the same text. A file that is not a
  * folder is itself.
  *
- * A record whose unit's folder is `from` or inside it is no change: the unit
- * travels whole, its cut and its record together, or goes whole (main's
- * answer to a unit renamed, moved or deleted, which releases nothing). Its
+ * A record whose unit's folder is `from` or inside it is not judged here, but
+ * by the whole library as it would be (`changedNames`): the unit travels whole
+ * to a place of its kind, or is deleted whole, and one that comes to such a
+ * place from elsewhere is refused. Its
  * `artifacts` folder alone, or the record alone, is still a change: taken
  * away, it leaves a cut with nothing to compare; brought into another unit,
  * a cut with a record the agent chose.

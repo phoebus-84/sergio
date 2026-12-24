@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
@@ -189,6 +189,18 @@ test("what is written meanwhile in a tool's call is asked for by a look of its o
     one.elsewhere(CHANGES["a unit made"].change);
     await assert.rejects(atTheDoors(one.root, () => putFile(join(one.root, KEPT), "x")), (error) => error.code === "ENGINE_RECORD");
   }));
+});
+
+test("a look taken between the one that judges a move and the move itself is not kept for what is written after it", async (t) => {
+  const one = box(t);
+  // A folder a person made, whose journal is kept elsewhere: no unit yet.
+  one.link("library/c/bag/journal/events.jsonl", `library/${KEPT}`);
+  one.put("library/c/bag/notes.md");
+  const before = await settled(t, one.root);
+  await guardedNames(one.root, { taken: join(one.root, "c/bag"), put: join(one.root, "c/series/s/episodes/new") }, before);
+  assert.deepEqual(guardedAt(await guardedNames(one.root), join(one.root, KEPT)), []);
+  renameSync(join(one.root, "c/bag"), join(one.root, "c/series/s/episodes/new"));
+  await refusedToBoth(one.root, KEPT);
 });
 
 test("what is asked of a look after it was taken does not make the next one take a change for known", async (t) => {

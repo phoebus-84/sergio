@@ -81,3 +81,24 @@ test("with no look taken, the agent's write is refused and says what was to take
   assert.equal(readFileSync(file, "utf-8"), "y");
   assert.equal(said.mock.callCount(), 1);
 });
+
+test("a file that says nothing is made with its unit where a person's settings are read, and never put over what is there", async (t) => {
+  const { root, at } = library(t);
+  rmSync(at("c/settings.yaml"));
+  const text = (name) => readFileSync(at(name), "utf-8");
+  for (const said of ["agent: {mode: strict}\n", "", "# a note\n"]) {
+    writeFileSync(at("c/settings.yaml"), said);
+    for (const blank of ["", "# nothing\n"]) {
+      await assert.rejects(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(root, "c/settings.yaml"), blank))), refused("operator"));
+      assert.equal(text("c/settings.yaml"), said);
+    }
+  }
+  await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(root, "c/series/new/settings.yaml"), "# nothing\n")));
+  assert.equal(text("c/series/new/settings.yaml"), "# nothing\n");
+});
+
+test("no film is made of a channel where a journal is read through a link, by anyone", async (t) => {
+  const { root, at } = library(t);
+  for (const by of ["agent", "human"]) await assert.rejects(as(by, root, () => putFile(at("c/film.yaml"), "slug: c\n")), refused(by === "agent" ? "operator" : "ENGINE_RECORD"), by);
+  assert.equal(existsSync(at("c/film.yaml")), false);
+});

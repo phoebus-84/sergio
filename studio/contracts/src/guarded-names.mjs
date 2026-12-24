@@ -264,6 +264,11 @@ async function walked(root, op, before, known) {
     });
   };
 
+  /** Where links lead, to nothing yet, that a level, or what one is in, would be read by. */
+  const lost = [];
+  /** Where a project would be made a film: what it is, and the place. */
+  const marks = [];
+
   const named = folds ? guardedName : (name) => name;
   /** What a level at `real` has by one of these names, as the disk spells it. */
   const has = (real, name) => (folds ? [...disk.listed.get(real).keys()].find((each) => guardedName(each) === name) : disk.listed.get(real).has(name) ? name : undefined);
@@ -319,11 +324,12 @@ async function walked(root, op, before, known) {
         const folder = artifacts && path.join(real, artifacts);
         level.record = folder !== undefined && disk.listed.has(folder) && has(folder, CUT_RECORD[1]) !== undefined;
       }
-      const settings = ["film", "channel", "series"].includes(kind) ? has(real, SETTINGS) : undefined;
+      const settings = ["film", "channel", "series"].includes(kind) ? has(real, SETTINGS) ?? (level.linked ? SETTINGS : undefined) : undefined;
       if (settings !== undefined) say(level, "settings", path.join(place, SETTINGS), await disk.resolve(real, [settings]));
       const container = INNER[kind] && has(real, INNER[kind].container);
       if (container === undefined) continue;
       const at = await disk.resolve(real, [container]);
+      if (at.kind === null) lost.push(at.real);
       if (at.kind === "folder") inner.push({ level, at, place: path.join(place, INNER[kind].container), kind: INNER[kind].kind });
     }
     await disk.list(inner.map(({ at }) => at.real));
@@ -334,6 +340,7 @@ async function walked(root, op, before, known) {
       for (const [name, is] of disk.listed.get(at.real)) {
         if (!mayBeLevel(name) || is === "file") continue;
         const own = is === "link" ? await disk.resolve(at.real, [name]) : { real: path.join(at.real, name), kind: is, linked: false, hops: [] };
+        if (own.kind === null) lost.push(own.real);
         if (own.kind === "folder") next.push(levelOf(kind, path.join(place, name), { ...own, above: [...level.hops, ...at.hops] }, level.linked || at.linked, golden));
       }
     }
@@ -347,7 +354,8 @@ async function walked(root, op, before, known) {
     const film = kind === "film" || kind === "scene" || kind === "shot";
     const there = new Set([...disk.listed.get(real).keys()].map(named));
     const look = async (record, parts, more) => {
-      if (there.has(parts[0])) say(level, record, path.join(place, ...parts), await disk.resolve(real, parts), more);
+      // In a level kept elsewhere, also one that is not there: where it would be made is no place of a level by its own path.
+      if (there.has(parts[0]) || linked) say(level, record, path.join(place, ...parts), await disk.resolve(real, parts), more);
     };
     /** The files of a folder that `is` says are guarded: those there, and, by the folder, one that would be made there. */
     const lookIn = async (record, parts, is) => {
@@ -399,11 +407,13 @@ async function walked(root, op, before, known) {
     if (!mayBeLevel(project) || disk.said(base, project) === "file") continue;
     const at = await disk.resolve(base, [project]);
     if (at.kind !== "folder") continue;
-    const film = (await disk.resolve(at.real, [FILM_MANIFEST])).kind !== null;
+    const mark = await disk.resolve(at.real, [FILM_MANIFEST]);
+    const film = mark.kind !== null;
+    if (!film) marks.push({ level: path.join(base, project), at: [path.join(at.real, FILM_MANIFEST), mark.real] });
     projects.push(levelOf(film ? "film" : "channel", path.join(base, project), at, false, false));
   }
   await walk(projects);
-  return { root: base, disk, op, levels, names, asked: () => disk.asked };
+  return { root: base, disk, op, levels, names, lost, marks, asked: () => disk.asked };
 }
 
 // ── A look, and the next ────────────────────────────────────────────────────
@@ -549,11 +559,54 @@ export function guardedAt(library, real) {
   }
 }
 
+const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
+
+/**
+ * What a file or a folder made at `real`, where nothing is, would change of the
+ * guarded things beside being one of them by a name there is (`guardedAt`). A
+ * thing made brings no link and takes no folder's place, so it can only make a
+ * channel a film (`mark`, the channel's place): then nothing in it is read
+ * where it was; or be, in a level that is made with it because a link leads
+ * there, a file a level has (`lost`). Null when it does neither. That the whole
+ * library, compared before and after, says no more is held by a test.
+ */
+export function madeAt(library, real) {
+  const { disk } = library;
+  const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
+  const isIn = (folder, file) => wide(file) === wide(folder) || wide(file).startsWith(wide(folder) + path.sep);
+  for (const { level, at } of library.marks) if (at.some((mark) => isIn(mark, real))) return { mark: level };
+  if (REFERENCE_NAMES.has(guardedName(path.basename(real))) && library.lost.some((folder) => disk.holds(folder, real))) return { lost: true };
+  return null;
+}
+
+/** The names of the engine's records that a channel's levels read through a link: what no one may take from where they are read. */
+export const keptThroughLinks = (library, project) =>
+  [...library.names.values()].filter((name) => name.linked && name.origin !== null && !isPersons(name.record) && name.level.startsWith(project + path.sep));
+
 /** The cut's record of a level, with no link on its way. */
 const recordOf = (level) => {
   const real = path.join(level.real, ...CUT_RECORD);
   return { place: path.join(level.place, ...CUT_RECORD), record: "cut-record", level: level.place, real, linked: false, origin: real };
 };
+
+/** The first guarded thing a level has, by a link or not: what it is; null for none. */
+async function heldIn(library, level) {
+  const { disk } = library;
+  for (const name of library.names.values()) if (name.level === level.place && name.origin !== null && name.record !== "settings") return name.record;
+  if (level.record) return "cut-record";
+  for (const [record, parts] of [...RECORDS, ...FOLDERS]) if ((await disk.resolve(level.real, parts)).kind !== null) return record;
+  const list = async (parts) => {
+    const at = await disk.resolve(level.real, parts);
+    return at.kind === "folder" ? disk.names(at.real) : [];
+  };
+  if ((await list([REFERENCES_DIR])).some((name) => guardedName(name).endsWith(REFERENCE_SUFFIX))) return "reference-picture";
+  if (level.kind === "series") {
+    for (const id of await list(["templates"])) {
+      if ((await list(["templates", id, "references"])).some((name) => guardedName(name).endsWith(".json"))) return "reference";
+    }
+  }
+  return null;
+}
 
 /** What is read by the name at `place`, of the level at `level`, in a library: the file on the disk as it is, or null. */
 async function readBy(library, level, place) {
@@ -578,16 +631,35 @@ async function readBy(library, level, place) {
  * kind is in, the link that leads to it) does not leave from over it: between
  * two changes nothing guarded is where no door knows it. One that would is
  * among the changes, with `left`, its level. One deleted whole is gone.
+ *
+ * With `strict`, as the agent is judged, the only thing that brings a guarded
+ * one to a place is a level that travels whole to a place of its own kind, with
+ * the things it had. A folder that becomes a level with any in it is a change,
+ * with `came`, that level: whoever wrote them, they were not of that level. And
+ * so is a project that would be a film, or one no more (`mark`).
  */
-export async function changedNames(before, after) {
+export async function changedNames(before, after, { strict = false } = {}) {
   const { disk } = before;
   const { taken, put } = after.op;
   const same = (a, b) => (a === null || b === null ? a === b : disk.key(a) === disk.key(b));
   /** The level each folder was, before. */
-  const was = new Map([...before.levels.values()].map((level) => [disk.key(level.real), level.place]));
+  const was = new Map([...before.levels.values()].map((level) => [disk.key(level.real), level]));
   /** What a level that was not there is, when it is one that travelled: its place before. */
-  const cameFrom = (level) => (before.levels.has(level.place) ? null : was.get(disk.key(level.origin ?? "")) ?? null);
+  const cameFrom = (level) => {
+    const old = before.levels.has(level.place) ? undefined : was.get(disk.key(level.origin ?? ""));
+    return old && (!strict || old.kind === level.kind) ? old.place : null;
+  };
   const changes = [];
+  if (strict) {
+    for (const level of after.levels.values()) {
+      const old = before.levels.get(level.place);
+      if (old ? old.kind !== level.kind : false) changes.push({ before: undefined, after: undefined, mark: level.place });
+      else if (!old && cameFrom(level) === null) {
+        const record = await heldIn(after, level);
+        if (record !== null) changes.push({ before: undefined, after: undefined, came: level.place, record });
+      }
+    }
+  }
 
   if (letGo.late()) await letGo();
   const stays = new Set([...after.levels.values()].map((level) => `${level.kind} ${disk.key(level.origin ?? "")}`));

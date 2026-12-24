@@ -38,6 +38,10 @@ export interface GuardedLibrary {
   root: string;
   names: Map<string, GuardedName>;
   levels: Map<string, { kind: "library" | "channel" | "series" | "episode" | "film" | "scene" | "shot"; place: string; real: string; origin: string | null; record: boolean }>;
+  /** Where links lead, to nothing yet, that a level would be read by. */
+  lost: string[];
+  /** Of each channel, where a file would make it a film. */
+  marks: { level: string; at: string[] }[];
   /** How many entries and links the disk was asked about, one by one. */
   asked(): number;
 }
@@ -53,5 +57,9 @@ export declare function guardedNames(root: string, op?: TreeChange | null, befor
 export declare function isPersons(record: Guarded): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */
 export declare function guardedAt(library: GuardedLibrary, real: string): GuardedName[];
-/** The guarded names that a move or a delete changes, before and after it. */
-export declare function changedNames(before: GuardedLibrary, after: GuardedLibrary): Promise<{ before: GuardedName | undefined; after: GuardedName | undefined; left?: string }[]>;
+/** What a file or a folder made at `real`, where nothing is, would change beside being a guarded name: a channel made a film (`mark`), or a file of a level that a link, leading to nothing yet, would then make (`lost`). */
+export declare function madeAt(library: GuardedLibrary, real: string): { mark: string } | { mark?: undefined; lost: true } | null;
+/** The engine's records that the levels of the project at `project` read through a link. */
+export declare function keptThroughLinks(library: GuardedLibrary, project: string): GuardedName[];
+/** The guarded names that a move or a delete changes, before and after it. With `strict`, as the agent is judged: also a level that comes with a guarded thing in it (`came`, and what it is), and a project whose kind changes (`mark`). */
+export declare function changedNames(before: GuardedLibrary, after: GuardedLibrary, options?: { strict?: boolean }): Promise<{ before: GuardedName | undefined; after: GuardedName | undefined; left?: string; came?: string; mark?: string; record?: Guarded }[]>;

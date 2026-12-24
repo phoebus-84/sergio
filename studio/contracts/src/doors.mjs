@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
-import { guardedAt, guardedNames, isPersons } from "./guarded-names.mjs";
+import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/doors")] ??= { here: new AsyncLocalStorage(), by: undefined, said: new Set() });
@@ -69,12 +69,24 @@ const refusal = (record, named) => (isPersons(record)
   ? new DoorRefused("operator", `${named} is ${PERSONS[record]} (ADR-0073): it is a person's to change, not the agent's. Nothing was written`, { path: named })
   : new DoorRefused("ENGINE_RECORD", `${named} is, or leads to, a record only the engine writes (${record}): it can be read, not changed. Nothing was written`, { path: named, record }));
 
+/** What makes a level what it is, said to the agent that would make it. */
+export const MARK_REFUSED = "would make a film of a channel, where nothing in it is read as it was (ADR-0073): that is not the agent's to do. A film is made with the tool, or the page, that makes one. Nothing was written";
+const LOST_REFUSED = "is where a link of the library leads, and would be a person's file there (ADR-0073): it is a person's to make, not the agent's. Nothing was written";
+
+/** Why the agent may not make what is not there yet at `real`, beside its being a guarded name; null when it may. */
+export function refusedToMake(look, real) {
+  const made = madeAt(look, real);
+  return made === null ? null : made.mark === undefined ? LOST_REFUSED : MARK_REFUSED;
+}
+
 /** Throw when the agent may not change the file at `real`, a person's by its own name or by one that leads to it: for the history function, whose engine's door is its own. `own`, the record its writer keeps. */
 export function askForPerson(look, asked, real, own) {
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const name = byName(look, real);
   if (name !== null && name !== own && isPersons(name)) throw refusal(name, named);
   for (const each of guardedAt(look, real)) if (each.record !== own && isPersons(each.record)) throw refusal(each.record, named);
+  const why = refusedToMake(look, real);
+  if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
 }
 
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
@@ -121,6 +133,11 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);
   for (const each of guardedAt(look, real)) if (held(each.record)) throw refusal(each.record, named);
+  const why = by === "agent" ? refusedToMake(look, real) : null;
+  if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
+  const mark = madeAt(look, real)?.mark;
+  const [kept] = mark === undefined ? [] : keptThroughLinks(look, mark);
+  if (kept) throw refusal(kept.record, named);
   if (!gone) return;
   for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);

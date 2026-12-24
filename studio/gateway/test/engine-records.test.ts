@@ -448,6 +448,19 @@ describe("the engine's records, refused to the file routes (#264)", () => {
     untouched();
   });
 
+  it("no film.yaml is made in a channel where an episode keeps its journal through a link, by anyone", async () => {
+    await fs.rename(at(...EPISODE, "journal"), at("acme", "kept"));
+    await fs.symlink("../../../../kept", at(...EPISODE, "journal"));
+    await both("PUT", `${channel}/files`, { path: "kept/events.jsonl", content: "" });
+    for (const who of ["agent", "operator"] as const) {
+      for (const [method, body] of [["PUT", { path: "film.yaml", content: "" }], ["POST", { path: "film.yaml", kind: "directory" }], ["POST", { path: "film.yaml/x", content: "" }]] as const) {
+        const res = await fetch(`${base}${channel}/files`, { method, headers: json(who), body: JSON.stringify(body) });
+        expect(res.status, `${who}: ${method} ${JSON.stringify(body)}: ${await res.text()}`).toBe(403);
+      }
+    }
+    await both("PUT", `${channel}/files`, { path: "kept/events.jsonl", content: "" });
+  });
+
   it("sets an episode aside whose records are its own, which are held there as well", async () => {
     const aside = await fetch(`${base}${channel}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "series/s1/episodes/ep-01", to: "work" }) });
     expect(aside.status, await aside.text()).toBe(200);

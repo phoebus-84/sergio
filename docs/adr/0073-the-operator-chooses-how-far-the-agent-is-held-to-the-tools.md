@@ -95,18 +95,26 @@ Rules that follow:
   - **A level that holds one of these files moves only to a place of the same kind**: a shot
     to where a shot is read, a scene to where a scene is. This is for a cut's record, held
     from the agent, and for whatever is kept through a link. What makes it a level does
-    not leave from over it: its film's `film.yaml`, the folder its kind is in. So nothing
-    guarded is, between two changes, where no door knows it. A record of the engine's that is
-    in its unit is known wherever the unit is. A level deleted whole is gone; the link of a
-    unit kept elsewhere is a person's to take away.
+    not leave from over it: its film's `film.yaml`, the folder its kind is in. A record of
+    the engine's that is in its unit is known wherever the unit is. A level deleted whole
+    is gone; the link of a unit kept elsewhere is a person's to take away.
+  - **For the agent, a level that travels whole to a place of its kind is all that brings one
+    of these files to where it is read.** A folder that would become a level with one
+    already in it is refused, whoever put it there: a person brings back a unit that was
+    set aside. A project that is there is made a film, or a film no more, by no agent:
+    `film.yaml` is what tells it, as a file or a folder. An episode, a series, a scene or a
+    shot is one by its folder's place.
+  - A write replaces no folder and brings no link, so it is judged by the look alone: by the
+    names there are, by whether it makes a film of a channel, and by the links that lead to
+    nothing yet. A test holds this against the library as each write leaves it
+    (`studio/contracts/test/made-things.test.mjs`).
   - **What writes a level's files beside the history asks the same doors**, by one helper
     (`studio/contracts/src/guarded-write.mjs`): the styles, a film's documents and
     footage, an episode's record and spec, its pins and takes, reviews, assets, a channel's
     source, and the agent's making of a unit; so does what a tool puts in a unit through the
-    history. Who asks, and the look, are carried by the context of the request or of the
-    tool's call (`doors.mjs`); a write for the agent that finds no look is refused. The
-    writers not yet moved to it are listed by name in
-    `studio/contracts/test/library-writers.test.mjs`, a list that only shrinks.
+    history. A folder it moves is asked for by all it holds. Who asks, and the look, are
+    carried by the context of the request or of the tool's call (`doors.mjs`); a write for
+    the agent that finds no look is refused. The other writers follow in the next change.
   - Names are compared as the widest of the disks that do not tell names apart may take
     them (`guardedName`): the case of every letter, one that folds to another's or to two, a
     mark in one character or two, a character that shows nothing, a space before the name, a
