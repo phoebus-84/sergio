@@ -376,7 +376,32 @@
       ],
       "earlier": "evt_01K0000000000000000000000A#120+1",
       "malformed": 0,
-      "unread": []
+      "unread": [],
+      "unfinished": [
+        {
+          "step": "undo_01K6000000000000000000000D",
+          "what": "undo",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "done"
+            },
+            {
+              "path": "assets/images/s1.provenance.json",
+              "state": "owed"
+            }
+          ],
+          "finish": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+            "body": {
+              "step": "undo_01K6000000000000000000000D"
+            }
+          }
+        }
+      ]
     },
     {
       "unit": "tide/_/_",
@@ -384,7 +409,8 @@
       "assets": [],
       "earlier": null,
       "malformed": 0,
-      "unread": []
+      "unread": [],
+      "unfinished": []
     }
   ],
   "GenerationChosen": [
@@ -433,6 +459,18 @@
       ]
     }
   ],
+  "StepFinished": [
+    {
+      "step": "undo_01K6000000000000000000000D",
+      "files": [
+        {
+          "path": "assets/images/s1.jpg",
+          "revision": "0123456789abcdef",
+          "previous": null
+        }
+      ]
+    }
+  ],
   "GenerationsQuery": [
     {},
     {
@@ -458,6 +496,11 @@
   "StepToUndo": [
     {
       "step": "run_01K6000000000000000000000A"
+    }
+  ],
+  "StepToFinish": [
+    {
+      "step": "undo_01K6000000000000000000000D"
     }
   ],
   "GenerationsRefusal": [

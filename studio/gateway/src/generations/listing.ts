@@ -41,6 +41,7 @@ import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js"
 import { JournalUnreadable, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 import { planTexts, type PlanText } from "./plan-texts.js";
 import { isSpend, ledgersOf, linesOfSteps, type Line } from "./spends.js";
+import { unfinishedOf } from "./unfinished.js";
 import { UnitFiles, said, type SaidText } from "./unit-files.js";
 
 export interface ListingOptions {
@@ -414,7 +415,7 @@ export async function listGenerations(options: ListingOptions, ref: UnitRef, { a
   const { root, reader } = options;
   const dir = unitFolder(root, ref)!;
   const files = new UnitFiles(root, dir, (file) => options.hashOf(file));
-  const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [] };
+  const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: await unfinishedOf(root, ref) };
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
   answer.malformed = index?.malformed ?? 0;
   const ledgers: JournalIndex[] = [];

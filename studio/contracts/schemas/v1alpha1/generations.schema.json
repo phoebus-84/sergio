@@ -715,7 +715,8 @@
         "assets",
         "earlier",
         "malformed",
-        "unread"
+        "unread",
+        "unfinished"
       ],
       "description": "GET {unit}/generations: how the unit's assets were made, each time, by a person and by the agent alike. Read from the journal, the records and the kept versions: it is the same after the gateway restarts.",
       "properties": {
@@ -758,6 +759,13 @@
             "$ref": "agent-session.schema.json#/$defs/UnitKey"
           },
           "description": "The units whose journal could not be read for what was spent (a shot pays on its film's ledger): `reserved` and `settled` may then be null for that alone."
+        },
+        "unfinished": {
+          "type": "array",
+          "items": {
+            "$ref": "journal-answers.schema.json#/$defs/UnfinishedStep"
+          },
+          "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), as the unit's journal says them: a picture may be in place beside the record of another until the step is finished. Empty when there is none."
         }
       }
     },
@@ -993,6 +1001,27 @@
         }
       }
     },
+    "StepFinished": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "files"
+      ],
+      "description": "POST {unit}/generations/finish, `{ step }`: every file of the step is as it was to leave it, and the journal says it whole, under its own id.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          }
+        }
+      }
+    },
     "GenerationsErrorCode": {
       "type": "string",
       "enum": [
@@ -1005,6 +1034,7 @@
         "CONFLICT",
         "REVISION_NOT_KEPT",
         "REVISION_DAMAGED",
+        "STEP_UNFINISHED",
         "TOOL_RUNNING",
         "NOTHING_TO_UNDO",
         "NOT_UNDOABLE",
@@ -1013,7 +1043,7 @@
         "ENGINE_RECORD",
         "ENGINE_FOLDER"
       ],
-      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read. Of a choice and an undo: 403 OPERATOR_REQUIRED, for any credential but the operator's; 404 RESULT_NOT_FOUND, STEP_NOT_FOUND; 409 CONFLICT, a file is not as it was read, or as the step left it (`details.path`, `currentRevision`); 410 REVISION_NOT_KEPT, what is to be put back is no longer kept; 409 REVISION_DAMAGED, it is not what was kept; 409 TOOL_RUNNING, a run at work makes the asset, or is the step (`details.run`), retryable; 409 NOTHING_TO_UNDO, the step changed no file, or each is already as it was before; 409 NOT_UNDOABLE, something it changed was not kept; 409 FILE_BUSY, retryable; 403 FORBIDDEN, ENGINE_RECORD and 409 ENGINE_FOLDER, as the file routes refuse a path. Whatever is refused, no file was changed."
+      "description": "400 BAD_REQUEST: a query that is not a GenerationsQuery, a place the journal does not hold, or a unit not named by three folder names. 404 UNIT_NOT_FOUND. 500 JOURNAL_UNREADABLE: the unit's journal cannot be read. Of a choice and an undo: 403 OPERATOR_REQUIRED, for any credential but the operator's; 404 RESULT_NOT_FOUND, STEP_NOT_FOUND; 409 CONFLICT, a file is not as it was read, or as the step left it (`details.path`, `currentRevision`, and `changedBy`: the `step`, `origin` and `at` of what changed it, null when the unit's history does not say it); 409 STEP_UNFINISHED, a step stopped before it was made whole is over one of the files (`details.step`), and is finished first; 410 REVISION_NOT_KEPT, what is to be put back is no longer kept; 409 REVISION_DAMAGED, it is not what was kept; 409 TOOL_RUNNING, a run at work makes the asset, or is the step (`details.run`), retryable; 409 NOTHING_TO_UNDO, the step changed no file, or each is already as it was before; 409 NOT_UNDOABLE, something it changed was not kept; 409 FILE_BUSY, retryable; 403 FORBIDDEN, ENGINE_RECORD and 409 ENGINE_FOLDER, as the file routes refuse a path. Whatever is refused, no file was changed."
     },
     "GenerationsRefusal": {
       "type": "object",
@@ -1075,6 +1105,21 @@
         "available": {
           "type": "boolean",
           "description": "Whether that version can be read, from the file or from what is kept."
+        }
+      }
+    },
+    "StepToFinish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step"
+      ],
+      "description": "POST {unit}/generations/finish, by a person (ADR-0106): the step `unfinished` names, as its `finish.body`.",
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       }
     }

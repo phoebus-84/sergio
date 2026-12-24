@@ -991,7 +991,7 @@ stages, outcomes and takes are closed: a field the runtime adds goes into
 the schema with it. The other routes' answers have no schema yet.
 
 `GET …/journal` answers `UnitJournal` of `journal-answers.schema.json`
-(#228): `{ unit, events, undo, earlier, malformed }`, a page of the unit's journal
+(#228): `{ unit, events, undo, earlier, malformed, unfinished }`, a page of the unit's journal
 in the order of its lines, oldest first; `undo[i]` is what puts back what
 `events[i]` changed, as a film's entry says it, or null. `limit` is 1 to 200, 50 when the
 query has none; `before`, a cursor, asks the events just before it;
@@ -1693,6 +1693,7 @@ journal, the records and the kept versions, so it is the same after a restart.
 |---|---|---|
 | `POST {unit}/generations/choose` | `{ asset, run, result?, expectedRevision }` | `GenerationChosen`: `{ asset, run, result, step, files, takes, takesLeft }` |
 | `POST {unit}/generations/undo` | `{ step }` | `StepUndone`: `{ undone, step, files }` |
+| `POST {unit}/generations/finish` | `{ step }` | `StepFinished`: `{ step, files }` |
 
 Each is one step of the history (ADR-0106): every file or none, each change with its line in the
 journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`.
@@ -1704,9 +1705,14 @@ journal under the `step` answered, and a line that says what it was, `result-cho
   to be aligned again; `takesLeft` says why when they could not.
 - **Undoing** takes a run's id, a choice's `step`, or an undo's, which does the first again. Every file
   goes back to what it held before the step, or is taken away when nothing was there.
+- **A step a process was stopped in** is said by `unfinished`, in this listing and in the unit's journal:
+  `{ step, what, by, at, files: [{ path, state }], finish }`, each file `done`, `owed`, or `changed` by something else since.
+  `finish` is the request that makes it whole, under its own id; null once a file was changed. Until it is finished, another
+  step over its files is refused, `409 STEP_UNFINISHED` with `details.step`.
 - **Refused** (`GenerationsRefusal`), and no file changed: `403 OPERATOR_REQUIRED`; `404 RESULT_NOT_FOUND`,
   `STEP_NOT_FOUND`; `409 CONFLICT` when a file is not as it was read, or as the step left it, with
-  `details.path` and `currentRevision`; `409 TOOL_RUNNING` while a run makes the asset, `details.run`,
+  `details.path`, `currentRevision` and `changedBy` (`{ step, origin, at }` of what changed it, null when the history does
+  not say); `409 TOOL_RUNNING` while a run makes the asset, `details.run`,
   `retryable`; `410 REVISION_NOT_KEPT`; `409 REVISION_DAMAGED`; `409 NOTHING_TO_UNDO`; `409 NOT_UNDOABLE`
   when something the step changed was not kept; `409 FILE_BUSY`, `retryable`; `403 ENGINE_RECORD`, `FORBIDDEN`.
 

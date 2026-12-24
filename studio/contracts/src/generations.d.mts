@@ -1,13 +1,14 @@
 // Type declarations for how a unit's assets were made, each time (ADR-0105).
 // The documents' types are generated from the schema into bindings/ts/generations.ts.
 
-export type GenerationsDefinition = "Generations" | "GenerationChosen" | "StepUndone" | "GenerationsQuery" | "GenerationChoice" | "StepToUndo" | "GenerationsRefusal";
+export type GenerationsDefinition = "Generations" | "GenerationChosen" | "StepUndone" | "StepFinished" | "GenerationsQuery" | "GenerationChoice" | "StepToUndo" | "StepToFinish" | "GenerationsRefusal";
 
 /** Each route's answer, by the definition of generations.schema.json that describes it. */
 export declare const GENERATIONS_ROUTES: Readonly<{
   "GET /api/channels/:channel/series/:series/episodes/:episode/generations": "Generations";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/choose": "GenerationChosen";
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/undo": "StepUndone";
+  "POST /api/channels/:channel/series/:series/episodes/:episode/generations/finish": "StepFinished";
 }>;
 
 /** How many generations a page holds when the query does not say, and the most it may ask. */

@@ -41,7 +41,7 @@ export declare function whereUnitIs(dir: string): { root: string; unit: EpisodeR
 export declare class OutputRefused extends Error {
   readonly code: string;
   /** What refused it (FileRefusal of file-history.d.mts). */
-  readonly refusal: { outcome: "no-unit" | "record" | "outside" | "not-a-file" | "busy" | "stale" | "exists" | "too-large" | "overlap" | "root" | "not-empty" | "failed"; path: string };
+  readonly refusal: { outcome: "no-unit" | "record" | "outside" | "not-a-file" | "unfinished" | "busy" | "stale" | "exists" | "too-large" | "overlap" | "root" | "not-empty" | "failed"; path: string };
   /** What of the step was made before it, by its path in the unit: placed, or taken away, and journaled. */
   readonly written: readonly string[];
   /** What became of each file that could not be put in place, for a call that asked `rescue`. */

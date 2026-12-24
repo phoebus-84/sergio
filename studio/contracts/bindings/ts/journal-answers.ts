@@ -5,7 +5,7 @@
  */
 
 import type { UnitKey, UnitLevel } from "./agent-session.js";
-import type { JournalEvent } from "./journal-event.js";
+import type { Origin, JournalEvent } from "./journal-event.js";
 import type { GatewayError } from "./gateway-error.js";
 
 export type EventId = string;
@@ -44,6 +44,8 @@ export interface UnitJournal {
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
   malformed: number;
+  /** The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none. */
+  unfinished: UnfinishedStep[];
   /** With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say. */
   elsewhere?: StepElsewhere[];
 }
@@ -53,6 +55,30 @@ export interface NoLongerKept {
   id: string;
   /** When a person freed its space (a `space-freed` line says the run); null when nothing says when it went: it was removed by hand. */
   droppedAt: string | null;
+}
+
+export interface UnfinishedStep {
+  /** The `correlationId` its lines have, or will have. */
+  step: string;
+  /** `choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them. */
+  what: "choice" | "undo" | "result";
+  /** Who asked for it. */
+  by: Origin;
+  /** When it began to change files. */
+  at: string;
+  files: ({
+    path: string;
+    /** `done`: it is as the step was to leave it; `owed`: it is as it was before the step; `changed`: it is neither, something else changed it since. */
+    state: "done" | "owed" | "changed";
+  })[];
+  /** What a person's client asks to finish it, whole. Null when a file of it was changed by something else since: it can be finished no more, and goes with the next result chosen, or step undone, over one of its files. */
+  finish: {
+    method: "POST";
+    path: string;
+    body: {
+    step: string;
+  };
+  } | null;
 }
 
 export interface StepElsewhere {

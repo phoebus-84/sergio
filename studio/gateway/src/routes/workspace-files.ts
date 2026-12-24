@@ -246,6 +246,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
   locks: "in the folder of the locks its writers hold",
+  steps: "the note of a step of several files that is being made, or was stopped (ADR-0106)",
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
   pairings: "among the library's proven pairings, which a person's approval alone makes",

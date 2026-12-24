@@ -41,6 +41,7 @@ import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit,
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
+import { unfinishedOf } from "../generations/unfinished.js";
 
 export interface JournalRouteOptions {
   /** The library the gateway serves. */
@@ -564,7 +565,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], earlier: null, malformed: index?.malformed ?? 0, ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
+    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
     if (!index) {
       if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
       return answer;

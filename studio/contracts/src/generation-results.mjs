@@ -16,17 +16,49 @@ import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
-import { changeTogether } from "./file-history.mjs";
+import { changeTogether, finishStep as finish } from "./file-history.mjs";
 import { isNameHeld } from "./file-locks.mjs";
 import { placeIn } from "./file-place.mjs";
 import { keptIdsOf, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { PROMPTS_DIR, assetOfFile, assetOfRecord, kindOfAsset, runName } from "./generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
+import { unfinishedSteps } from "./step-record.mjs";
 
 const STARTED = "tool-run-started";
 const extensionOf = (file) => path.posix.extname(file).slice(1);
 const base = (file) => path.posix.basename(file);
+
+/**
+ * What last changed a file of the unit, by its journal: the step, who asked and
+ * when, when the file is still as that line says. Null when no line says how
+ * it came to be what it is: it was changed outside the studio's history.
+ */
+async function lastChange(dir, at, revision) {
+  let last = null;
+  const input = createReadStream(path.join(dir, JOURNAL_RELATIVE_PATH));
+  try {
+    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+      if (!line.includes('"file-changed"') || !line.includes(JSON.stringify(at))) continue;
+      try {
+        const event = JSON.parse(line);
+        if (event.type === "file-changed" && event.data.change !== "kept" && (event.data.path === at || event.data.to === at)) last = event;
+      } catch { /* a line half written, or no line */ }
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  } finally {
+    input.destroy();
+  }
+  const holds = last && (last.data.change === "deleted" || (last.data.change === "moved" && last.data.path === at) ? null : last.data.revision ?? null);
+  return last && holds === revision ? { step: last.correlationId ?? null, origin: last.data.origin, at: last.at } : null;
+}
+
+/** A refusal with what changed the file it is over, for whoever is told that their work was in the way. */
+const told = async (dir, refused) => (refused.outcome === "stale" ? { ...refused, by: await lastChange(dir, refused.path, refused.stale.currentRevision) } : refused);
+
+/** The step left undone that is over one of these files and can be finished; null when there is none. */
+const leftOver = async (dir, names) => (await unfinishedSteps(dir)).find((one) => one.finishable && one.files.some((file) => names.includes(file.path))) ?? null;
 
 /** The lines of a step in a unit's journal, in order, and the runs that began in it and have no end there. */
 export async function readSteps(dir, step) {
@@ -179,11 +211,13 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
     if (!putting.has(name)) changes.push({ path: name, put: null, expected: (await at(name))?.revision, there: false });
   }
 
+  const left = await leftOver(dir, changes.map((one) => one.path));
+  if (left) return { outcome: "unfinished", path: left.files[0].path, step: left.step };
   if (changes.every(({ there }) => there)) return { outcome: "in-place" };
   const inPlace = [];
   for (const name of now.files) inPlace.push((await at(name))?.revision ?? null);
   if (expected !== undefined && (expected === null ? inPlace.length > 0 : !inPlace.includes(expected))) {
-    return { outcome: "stale", path: now.files[0] ?? chosen.files[0].path, stale: { message: `The asset's file is not the one read (expected ${expected ?? "none"}, found ${inPlace[0] ?? "none"})`, currentRevision: inPlace[0] ?? null } };
+    return told(dir, { outcome: "stale", path: now.files[0] ?? chosen.files[0].path, stale: { message: `The asset's file is not the one read (expected ${expected ?? "none"}, found ${inPlace[0] ?? "none"})`, currentRevision: inPlace[0] ?? null } });
   }
 
   const first = chosen.files[0];
@@ -194,9 +228,10 @@ export async function chooseResult(history, { asset, run, result = 1, expected, 
   });
   const step = `choice_${ulid()}`;
   const changed = await changeTogether({ ...history, correlationId: step }, [...changes.map(({ there: _there, ...change }) => change), ...(more?.changes ?? [])], {
+    what: "choice",
     lines: [{ type: "result-chosen", data: { asset, run, result, path: first.path, revision: first.revision } }],
   });
-  return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : changed;
+  return changed.outcome === "changed" ? { ...changed, outcome: "chosen", step, path: first.path, revision: first.revision, ...(more?.said ? { said: more.said } : {}) } : told(dir, changed);
 }
 
 /** The kinds of line a step that is undone may have beside its files: what they say is no state of the unit's. */
@@ -206,12 +241,13 @@ const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled"
  * Undo a step: every file it changed is put back to what it held before the
  * step, together or not at all, and one is taken away that was not there. A
  * file that is not as the step left it refuses them all (`stale`), so that
- * work made since is never overwritten. It is a step of its own: undoing that
- * one does the first again.
+ * work made since is never overwritten; what changed it is said. It is a step
+ * of its own: undoing that one does the first again.
  */
 export async function undoStep(history, step) {
   const { root, unit } = history;
   const dir = episodePath(root, unit.channel, unit.series, unit.episode);
+  if ((await unfinishedSteps(dir)).some((one) => one.step === step && one.finishable)) return { outcome: "unfinished", step };
   const { lines, open } = await readSteps(dir, step);
   if (lines.length === 0) return { outcome: "no-step" };
   if (open.has(step) && await isNameHeld(root, runName(step))) return { outcome: "making", run: step };
@@ -232,8 +268,14 @@ export async function undoStep(history, step) {
   if (files.size === 0) return { outcome: "nothing" };
   const changes = [...files].map(([name, { before, after }]) => ({ path: name, put: before === null ? null : { id: before }, expected: after }));
   const undo = `undo_${ulid()}`;
-  const changed = await changeTogether({ ...history, correlationId: undo }, changes, { lines: [{ type: "step-undone", data: { step } }] });
-  return changed.outcome === "changed" ? { ...changed, outcome: "undone", step: undo } : changed.outcome === "same" ? { outcome: "nothing" } : changed;
+  const changed = await changeTogether({ ...history, correlationId: undo }, changes, { what: "undo", lines: [{ type: "step-undone", data: { step } }] });
+  return changed.outcome === "changed" ? { ...changed, outcome: "undone", step: undo } : changed.outcome === "same" ? { outcome: "nothing" } : told(dir, changed);
+}
+
+/** Finish a step a process was stopped in (`unfinishedSteps`), as it was to be made, under its own id. */
+export async function finishStep(history, step) {
+  const { root, unit } = history;
+  return told(episodePath(root, unit.channel, unit.series, unit.episode), await finish(history, step));
 }
 
 /** What a file held before a change, by its line: the id it is kept under, null for no file, undefined when nothing says it. */
@@ -252,7 +294,8 @@ export function whyNot(refused) {
     case "nothing": return "There is nothing to undo: the step changed no file, or each is already as it was before it.";
     case "not-undoable": return `It cannot be undone as one step: ${refused.why}.`;
     case "making": return `The run ${refused.run} is at work on it: wait for it to end, or stop it.`;
-    case "stale": return `${at} was changed since: nothing was changed, so that no work is lost. ${refused.stale.message}`;
+    case "stale": return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
+    case "unfinished": return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
     case "not-kept": case "unknown": return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;
     case "damaged": return `What is kept of ${at} is damaged: its bytes are not those that were kept. Nothing was changed.`;
     case "record": return `${at} is a record only the engine writes. Nothing was changed.`;

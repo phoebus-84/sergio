@@ -4,6 +4,7 @@
 //   GET  {unit}/generations          ?asset=&kind=&limit=&before=
 //   POST {unit}/generations/choose   { asset, run, result?, expectedRevision }
 //   POST {unit}/generations/undo     { step }
+//   POST {unit}/generations/finish   { step }
 //
 // `{unit}` is /api/channels/:channel/series/:series/episodes/:episode, an
 // episode or a film's unit with `_` for a level itself. A person's runs and
@@ -14,14 +15,16 @@
 // Choosing puts a result in place with its record, and undoing puts back every
 // file a step changed (ADR-0106): each one step of the history, made whole or
 // not at all by the contracts' own functions, which the agent's tool calls too.
-// Both are a person's here: the agent has its tool.
+// A step a process was stopped in is said by the listing and by the journal
+// (generations/unfinished.ts), and finished by the third.
+// All are a person's here: the agent has its tool.
 // ---------------------------------------------------------------------------
 
 import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorCode, GenerationsQuery, StepToUndo, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
+import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorCode, GenerationsQuery, StepFinished, StepToFinish, StepToUndo, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
 import { makesAsset } from "@studio/agent/mcp/made-assets.mjs";
-import { chooseResult, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
+import { chooseResult, finishStep, undoStep, whyNot } from "@studio/contracts/src/generation-results.mjs";
 import { GENERATIONS_PAGE_LIMIT, validateGenerations } from "@studio/contracts/src/generations.mjs";
 import { isAsset } from "@studio/contracts/src/generation-assets.mjs";
 import { takesAlongside, type TakesChosen } from "@studio/episode";
@@ -42,7 +45,7 @@ const refuse = (reply: FastifyReply, status: number, error: GenerationsErrorCode
 const REFUSED: Readonly<Record<Refusal["outcome"], [status: number, code: GenerationsErrorCode, retryable?: true]>> = {
   "no-unit": [404, "UNIT_NOT_FOUND"], "no-result": [404, "RESULT_NOT_FOUND"], "no-step": [404, "STEP_NOT_FOUND"],
   stale: [409, "CONFLICT"], "not-kept": [410, "REVISION_NOT_KEPT"], unknown: [410, "REVISION_NOT_KEPT"], damaged: [409, "REVISION_DAMAGED"],
-  making: [409, "TOOL_RUNNING", true], nothing: [409, "NOTHING_TO_UNDO"], "not-undoable": [409, "NOT_UNDOABLE"], busy: [409, "FILE_BUSY", true],
+  unfinished: [409, "STEP_UNFINISHED"], making: [409, "TOOL_RUNNING", true], nothing: [409, "NOTHING_TO_UNDO"], "not-undoable": [409, "NOT_UNDOABLE"], busy: [409, "FILE_BUSY", true],
   record: [403, "ENGINE_RECORD"], outside: [403, "FORBIDDEN"], "not-a-file": [409, "CONFLICT"], overlap: [409, "CONFLICT"],
 };
 type Refusal = Parameters<typeof whyNot>[0];
@@ -51,7 +54,7 @@ function refused(reply: FastifyReply, why: Refusal): FastifyReply {
   const [status, code, retryable] = REFUSED[why.outcome];
   return refuse(reply, status, code, whyNot(why), {
     ...("path" in why && why.path !== undefined ? { path: why.path } : {}), ...("run" in why ? { run: why.run } : {}),
-    ...(why.outcome === "stale" ? { currentRevision: why.stale.currentRevision } : {}), ...("droppedAt" in why ? { droppedAt: why.droppedAt } : {}),
+    ...(why.outcome === "stale" ? { currentRevision: why.stale.currentRevision, changedBy: why.by } : {}), ...(why.outcome === "unfinished" ? { step: why.step } : {}), ...("droppedAt" in why ? { droppedAt: why.droppedAt } : {}),
   }, retryable ? { retryable } : undefined);
 }
 
@@ -92,7 +95,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
   });
 
   /** A person's change of the unit, asked with a body held to `definition`; null with the refusal sent. */
-  const asked = <T>(request: FastifyRequest<{ Params: UnitParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo", takes: string) => {
+  const asked = <T>(request: FastifyRequest<{ Params: UnitParams }>, reply: FastifyReply, definition: "GenerationChoice" | "StepToUndo" | "StepToFinish", takes: string) => {
     if (request.principal !== "operator") {
       refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator does this here: send the operator key, not the gateway's token. The agent chooses a result by its tool.");
       return null;
@@ -144,5 +147,21 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (undone.outcome !== "undone") return refused(reply, undone);
     noteCutWrites(root, request, undone.files.map((file) => join(call.dir, file.path)), request.log);
     return { undone: call.body.step, step: undone.step, files: undone.files } satisfies StepUndone;
+  });
+
+  app.post<{ Params: UnitParams }>(`${UNIT}/generations/finish`, {
+    schema: {
+      description:
+        "Finish a step a process was stopped in before it was made whole, operator only: { step } (StepToFinish in generations.schema.json), as `unfinished` of the listing and of the journal names it. " +
+        "The files it owes are put as it was to put them, and the journal says it under its own id: StepFinished. 409 CONFLICT when something else changed one of its files since.",
+      tags: ["tools"],
+    } as never,
+  }, async (request, reply) => {
+    const call = asked<StepToFinish>(request, reply, "StepToFinish", "{ step }: a step that `unfinished` names");
+    if (!call) return reply;
+    const finished = await finishStep(call.history, call.body.step);
+    if (finished.outcome !== "finished") return refused(reply, finished);
+    noteCutWrites(root, request, finished.files.map((file) => join(call.dir, file.path)), request.log);
+    return { step: finished.step, files: finished.files } satisfies StepFinished;
   });
 }

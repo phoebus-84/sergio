@@ -454,7 +454,7 @@ describe("a unit made by v0.9.0", () => {
   });
 
   it("with no journal has none", async () => {
-    expect(await list(EPISODE)).toEqual({ unit: "kitchen/basics/one", generations: [], assets: [], earlier: null, malformed: 0, unread: [] });
+    expect(await list(EPISODE)).toEqual({ unit: "kitchen/basics/one", generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: [] });
   });
 });
 

@@ -29,6 +29,12 @@ place is told by the file's bytes, as before.
   decides each under the locks of all, keeps what each holds, makes what each will hold ready
   beside it, and only then renames. A rename that fails puts back those before it, and nothing is
   said in the journal.
+- **A step is written down before its first rename** (`journal/steps/`, an engine's record): each file, what it
+  held, what it is to hold and where those bytes are. The record goes once the journal has said the step. No file system
+  renames several files at once, so a process killed between two leaves some made: the record then says so. The listing
+  and the journal answer such a step in `unfinished`, each file `done`, `owed` or `changed`, with the
+  request that finishes it (`finish`). A client guesses nothing. It is finished under its own id, as whoever asked for it, and
+  can then be undone. Until then no other step is made over its files: it is refused, `STEP_UNFINISHED`, naming it.
 - **What makes way for a result**: another format of the asset's name, so that no twin is left,
   and a record that is not this result's. Both are kept. The prompt's file stays: it holds the words being
   worked on, and the listing says each result's own.
@@ -36,8 +42,11 @@ place is told by the file's bytes, as before.
   on. It is refused while a run makes the asset, whoever's: a person's run holds its name in
   `.locks/` as the agent's does, so that each process sees the other's.
 - **A step is undone as one**: every file it changed goes back to what it held before it, the
-  prompt too. One that was changed since refuses them all. It is a step itself, and undoing it makes the
-  first again: there is no other redo. The undo of one line stays as it was.
+  prompt too. It is a step itself, and undoing it makes the first again: there is no other redo. The undo of one line
+  stays as it was.
+- **A file changed since refuses the whole undo**, at the revision the step left: nothing is undone in part, and
+  nothing written since is lost. The refusal says which file, and what changed it (`changedBy`: the step, who and when),
+  or that the unit's history does not say it. It is the same of a choice, and of a step to finish.
 - **Two lines say what a step is**, after those of its files: `result-chosen` and `step-undone`.
 - **A run may make several results** where its tool can: `pva_generate_image` takes `count`, up to
   four. Each is a draw of its own, with its reservation, its record and its seed, and fails alone. `GET /api/tools`
@@ -69,8 +78,11 @@ place is told by the file's bytes, as before.
 
 ## Consequences
 
-- **A process killed between two renames leaves part of a step, and no line of it.** Nothing a file
-  system offers prevents it. Asked again, the step is finished: a file that holds already what it is to hold is left.
+- A step left undone, one of whose files something else changed since, can be finished no more: `finish` is null. It is
+  forgotten when the next step is made over one of its files, once the journal has said what it had made.
+- Until a step left undone is finished, a picture can be in place beside the record of another. It is said, and not prevented: a
+  tool, or a person's hand, writes those files as before.
+- One stopped less than a lock's lease ago (30 s) on another machine, or whose process id was given again, is taken for one at work until then.
 - A kept result is dropped by a person who frees space as any kept version is, and can then not be chosen: `choosable` is false.
 - **The undo of a run of narration is refused once its take was aligned**: the alignment wrote the same
   document since. The result before is chosen instead, and the take follows it.
@@ -83,6 +95,8 @@ place is told by the file's bytes, as before.
 
 ## Left open
 
-- Several results of the other tools: a clip costs much and a line of speech takes the voice a turn each.
-- Undoing a step from the agent's side: it chooses the result it wants.
-- Aligning the take that followed: a call of its own, that may be paid.
+- **Several results of the other tools.** A clip costs dollars and a line of speech takes the voice a turn each, so several at
+  once is a decision of cost before it is one of files; and each tool places what it makes its own way.
+- **Undoing, and finishing, a step from the agent's side.** Both put back a person's work too. The agent chooses the result it wants.
+- **Aligning the take that followed its line.** A call of its own, that may be paid and may take a minute: not one to make for a choice.
+- **Saying an unfinished step in a film's merged journal**, and on the event stream: each unit's own journal says it.

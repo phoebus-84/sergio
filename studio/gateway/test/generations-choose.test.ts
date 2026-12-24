@@ -4,16 +4,19 @@
 // on a series' episode and on a film's shot alike.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createFilm, createScene, createShot } from "@studio/film";
-import type { GenerationChosen, Generations, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
+import type { GenerationChosen, Generations, StepFinished, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
 import { revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { validateGenerations, type GenerationsDefinition } from "@studio/contracts/src/generations.mjs";
-import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
+import type { UnfinishedStep, UnitJournal } from "@studio/contracts/bindings/ts/journal-answers.ts";
+import { isJournalEvent, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
@@ -134,9 +137,9 @@ async function list(ref: Ref, asset = ASSET): Promise<Generations> {
   expect(res.body).not.toContain(library);
   return res.json() as Generations;
 }
-async function post<T>(ref: Ref, what: "choose" | "undo", payload: object, headers = operator) {
+async function post<T>(ref: Ref, what: "choose" | "undo" | "finish", payload: object, headers = operator) {
   const res = await gateway.app.inject({ method: "POST", url: `${unit(ref)}/generations/${what}`, headers, payload });
-  const definition: GenerationsDefinition = res.statusCode >= 400 ? "GenerationsRefusal" : what === "choose" ? "GenerationChosen" : "StepUndone";
+  const definition: GenerationsDefinition = res.statusCode >= 400 ? "GenerationsRefusal" : ({ choose: "GenerationChosen", undo: "StepUndone", finish: "StepFinished" } as const)[what];
   expect(validateGenerations(definition, res.json()), res.body).toEqual([]);
   expect(res.body).not.toContain(library);
   return { status: res.statusCode, body: res.json() as T & { error?: string; details?: Record<string, unknown> } };
@@ -174,7 +177,7 @@ describe.each(BOTH)("of %s", (_what, ref) => {
 
     // Read before somebody else's change: refused, and nothing is touched.
     const stale = await choose(ref, { asset: ASSET, run: first.id, expectedRevision: was[0] });
-    expect([stale.status, stale.body.error, stale.body.details]).toEqual([409, "CONFLICT", { path: PICTURE, currentRevision: is[0] }]);
+    expect([stale.status, stale.body.error, stale.body.details]).toEqual([409, "CONFLICT", { path: PICTURE, currentRevision: is[0], changedBy: { step: second.id, origin: "human", at: expect.any(String) } }]);
     expect((await choose(ref, { asset: ASSET, run: first.id, expectedRevision: null })).status).toBe(409);
     expect(state(ref)).toEqual(is);
 
@@ -227,7 +230,7 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     // The words were written since: none of the three goes back.
     await gateway.app.inject({ method: "PUT", url: `${unit(ref)}/files`, headers: operator, payload: { path: PROMPT, content: "a pier at night" } });
     const refused = await undo(ref, run);
-    expect([refused.status, refused.body.error, refused.body.details]).toEqual([409, "CONFLICT", { path: PROMPT, currentRevision: revisionOf("a pier at night") }]);
+    expect([refused.status, refused.body.error, refused.body.details]).toEqual([409, "CONFLICT", { path: PROMPT, currentRevision: revisionOf("a pier at night"), changedBy: { step: expect.any(String), origin: "human", at: expect.any(String) } }]);
     expect(state(ref)).toEqual([is[0], is[1], revisionOf("a pier at night")]);
   });
 
@@ -297,6 +300,38 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     for (const name of readdirSync(store)) if (name.endsWith(kept)) rmSync(join(store, name));
     expect((await list(ref)).generations[1]!.results.map(({ available, record, choosable }) => [available, record!.available, choosable])).toEqual([[true, false, false]]);
     expect(await choose(ref, { asset: ASSET, run: first.id, expectedRevision: is[0] })).toMatchObject({ status: 410, body: { error: "REVISION_NOT_KEPT", details: { path: RECORD } } });
+    expect(state(ref)).toEqual(is);
+  });
+
+  it("a step a process was killed in is said by the listing and the journal, with what finishes it, and is then undone", async () => {
+    await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const was = state(ref);
+    const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const is = state(ref);
+    const killed = spawnSync(process.execPath, [fileURLToPath(new URL("../../contracts/scripts/lib/killed-step.mjs", import.meta.url)), library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"], { encoding: "utf-8" });
+    expect([killed.signal, killed.stdout], killed.stderr).toEqual(["SIGKILL", ""]);
+    // One of the three is back, and the others are not.
+    expect(state(ref).filter((one, i) => one !== is[i])).toHaveLength(1);
+
+    const { unfinished: [left, ...others] } = await list(ref) as Generations & { unfinished: UnfinishedStep[] };
+    expect(others).toEqual([]);
+    expect([left!.what, left!.by, left!.files.map((file) => file.state)]).toEqual(["undo", "human", ["done", "owed", "owed"]]);
+    const journal = await gateway.app.inject({ method: "GET", url: `${unit(ref)}/journal`, headers: token });
+    expect(validateJournalAnswer("UnitJournal", journal.json()), journal.body).toEqual([]);
+    expect((journal.json() as UnitJournal).unfinished).toEqual([left]);
+    // Asked again, what is refused names the step to finish.
+    const again = await undo(ref, second.id);
+    expect(again).toMatchObject({ status: 409, body: { error: "STEP_UNFINISHED", details: { step: left!.step } } });
+    expect((await choose(ref, { asset: ASSET, run: second.id, expectedRevision: read(ref, PICTURE) })).body.error).toBe("STEP_UNFINISHED");
+
+    const { method, path, body } = left!.finish!;
+    expect((await gateway.app.inject({ method, url: path, headers: token, payload: body })).statusCode).toBe(403);
+    const finished = await gateway.app.inject({ method, url: path, headers: operator, payload: body });
+    expect(validateGenerations("StepFinished", finished.json()), finished.body).toEqual([]);
+    expect([finished.statusCode, (finished.json() as StepFinished).step, state(ref)]).toEqual([200, left!.step, was]);
+    expect((await list(ref)).unfinished).toEqual([]);
+    expect((await post(ref, "finish", body)).body.error).toBe("STEP_NOT_FOUND");
+    expect((await undo(ref, left!.step)).status).toBe(200);
     expect(state(ref)).toEqual(is);
   });
 

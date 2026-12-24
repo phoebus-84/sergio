@@ -79,6 +79,7 @@ const WORDS = {
   record: ({ hit }) => `it is a record only the engine writes (${hit.record})`,
   outside: () => "it leads out of its unit through a symbolic link",
   "not-a-file": () => "no file can be there: a folder has its name, or a file has the name of one of its folders",
+  unfinished: ({ step }) => `the step ${step} was stopped before it was made whole, and is over it: finish it first`,
   busy: () => "another process is changing it and it did not come free: try again",
   stale: ({ stale }) => stale.message,
   "too-large": ({ size, limit }) => `it is ${size} bytes, over the ${limit} it may be`,

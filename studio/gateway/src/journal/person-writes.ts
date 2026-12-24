@@ -83,6 +83,7 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   // A result put in place, and a step undone, whole or not at all (ADR-0106).
   `POST ${UNIT}/generations/choose`,
   `POST ${UNIT}/generations/undo`,
+  `POST ${UNIT}/generations/finish`,
   // A pin on a source, made, renewed and removed (ADR-0099).
   `PUT ${UNIT}/pins/:pin`,
   `POST ${UNIT}/pins/:pin/renew`,

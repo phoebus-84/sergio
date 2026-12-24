@@ -182,12 +182,23 @@ export type FilesChanged =
   | { outcome: "unknown"; path: string }
   | { outcome: "not-kept"; path: string; id: string; droppedAt: string | null }
   | { outcome: "damaged"; path: string; id: string }
+  /** A step stopped before it was made whole is over one of the files, and can be finished: it is, first. */
+  | { outcome: "unfinished"; path: string; step: string }
   | FileRefusal;
 
-/** Change several files of a unit together or none, each kept, and say each in its journal as one step, with `lines` after them (ADR-0106). An error it throws, or a refusal, leaves them as they were; one that could not be put back says so. */
+/** Change several files of a unit together or none, each kept, and say each in its journal as one step, with `lines` after them (ADR-0106). It is written down before the first file is changed, so that one a process is stopped in is told (`unfinishedSteps`) and finished. An error it throws, or a refusal, leaves them as they were; one that could not be put back says so. */
 export declare function changeTogether(history: FileHistory & { unit: EpisodeRef }, changes: readonly FileToChange[], options?: {
+  /** What the step is, for whoever finds it left undone. */
+  what?: "choice" | "undo" | "result";
   lines?: readonly ({ type: "result-chosen"; data: Omit<ResultChosenData, "origin"> } | { type: "step-undone"; data: Omit<StepUndoneData, "origin"> })[];
 }): Promise<FilesChanged>;
+
+/** Finish a step a process was stopped in, from what it wrote down: the files it owes, then its lines, as whoever asked for it. */
+export declare function finishStep(history: FileHistory & { unit: EpisodeRef }, step: string): Promise<
+  | { outcome: "finished"; step: string; files: ChangedFile[] }
+  | { outcome: "no-step" }
+  | Exclude<FilesChanged, { outcome: "changed" | "same" }>
+>;
 
 /** Keep contents made for files of a unit, one result's, without putting any in place (ADR-0106); the id each is kept under. */
 export declare function keepContents(history: FileHistory, files: readonly { path: string; content: Uint8Array }[]): Promise<

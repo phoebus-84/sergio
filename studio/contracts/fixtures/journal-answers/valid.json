@@ -106,6 +106,44 @@
         null,
         null,
         null
+      ],
+      "unfinished": [
+        {
+          "step": "undo_01K6000000000000000000000D",
+          "what": "undo",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "done"
+            },
+            {
+              "path": "assets/images/s1.provenance.json",
+              "state": "owed"
+            }
+          ],
+          "finish": {
+            "method": "POST",
+            "path": "/api/channels/kitchen/series/basics/episodes/one/generations/finish",
+            "body": {
+              "step": "undo_01K6000000000000000000000D"
+            }
+          }
+        },
+        {
+          "step": "choice_01K6000000000000000000000E",
+          "what": "choice",
+          "by": "human",
+          "at": "2026-12-24T10:00:00.000Z",
+          "files": [
+            {
+              "path": "assets/images/s1.jpg",
+              "state": "changed"
+            }
+          ],
+          "finish": null
+        }
       ]
     },
     {
@@ -149,7 +187,8 @@
       "malformed": 2,
       "noLongerKept": [
         null
-      ]
+      ],
+      "unfinished": []
     },
     {
       "unit": "lessons/physics/tides",
@@ -157,7 +196,8 @@
       "undo": [],
       "earlier": null,
       "malformed": 0,
-      "noLongerKept": []
+      "noLongerKept": [],
+      "unfinished": []
     },
     {
       "unit": "lighthouse/010-shore/020-close",
@@ -259,7 +299,8 @@
           "droppedAt": "2026-12-23T10:00:00.000Z"
         },
         null
-      ]
+      ],
+      "unfinished": []
     }
   ],
   "FilmJournal": [

@@ -25,7 +25,9 @@ export interface MadeResult {
 export declare function resultsOfRun(lines: readonly { type: string; data: Record<string, unknown> }[], asset: string): MadeResult[];
 
 type Unit = FileHistory & { unit: EpisodeRef };
-type Refused = Exclude<FilesChanged, { outcome: "changed" | "same" }>;
+/** What last changed a file, by the unit's journal: null when no line says it. */
+export interface ChangedBy { step: string | null; origin: "human" | "agent" | "unknown"; at: string }
+type Refused = Exclude<FilesChanged, { outcome: "changed" | "same" | "stale" }> | (Extract<FilesChanged, { outcome: "stale" }> & { by: ChangedBy | null });
 
 export type ResultChosen<S = never> =
   | { outcome: "chosen"; step: string; files: ChangedFile[]; path: string; revision: string; said?: S }
@@ -62,10 +64,15 @@ export type StepUndone =
   /** Something it changed was not kept, or is no file. */
   | { outcome: "not-undoable"; path?: string; why: string }
   | { outcome: "making"; run: string }
+  /** The step itself was stopped before it was made whole: it is finished first. */
+  | { outcome: "unfinished"; path?: string; step: string }
   | Refused;
 
 /** Put back every file a step changed, together or not at all, as a step of its own: undone in turn, it makes the first again. */
 export declare function undoStep(history: Unit, step: string): Promise<StepUndone>;
+
+/** Finish a step a process was stopped in, under its own id; `no-step` when none of that id was left. */
+export declare function finishStep(history: Unit, step: string): Promise<{ outcome: "finished"; step: string; files: ChangedFile[] } | { outcome: "no-step" } | Refused>;
 
 /** Why a result was not put in place, or a step not undone, in words a person can be shown. */
 export declare function whyNot(refused: Exclude<ResultChosen<unknown>, { outcome: "chosen" | "in-place" }> | Exclude<StepUndone, { outcome: "undone" }>): string;

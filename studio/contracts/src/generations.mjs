@@ -11,6 +11,7 @@ import addFormats from "ajv-formats";
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import identity from "../schemas/v1alpha1/identity.schema.json" with { type: "json" };
+import journalAnswers from "../schemas/v1alpha1/journal-answers.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import toolRuns from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/generations.schema.json" with { type: "json" };
@@ -20,17 +21,18 @@ export const GENERATIONS_ROUTES = Object.freeze({
   "GET /api/channels/:channel/series/:series/episodes/:episode/generations": "Generations",
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/choose": "GenerationChosen",
   "POST /api/channels/:channel/series/:series/episodes/:episode/generations/undo": "StepUndone",
+  "POST /api/channels/:channel/series/:series/episodes/:episode/generations/finish": "StepFinished",
 });
 
 /** How many generations a page holds when the query does not say, and the most it may ask. */
 export const GENERATIONS_PAGE_LIMIT = Object.freeze({ default: 20, max: schema.$defs.GenerationsQuery.properties.limit.maximum });
 
 /** Every definition a document can be held to: the answers, what each route takes and the refusal. */
-export const GENERATIONS_DEFINITIONS = Object.freeze([...Object.values(GENERATIONS_ROUTES), "GenerationsQuery", "GenerationChoice", "StepToUndo", "GenerationsRefusal"]);
+export const GENERATIONS_DEFINITIONS = Object.freeze([...Object.values(GENERATIONS_ROUTES), "GenerationsQuery", "GenerationChoice", "StepToUndo", "StepToFinish", "GenerationsRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
-for (const each of [agentSession, gatewayError, identity, journalEvent, toolRuns, schema]) ajv.addSchema(each);
+for (const each of [agentSession, gatewayError, identity, journalEvent, journalAnswers, toolRuns, schema]) ajv.addSchema(each);
 
 /** `/results/0/path` as `$.results[0].path`. */
 function pathOf(pointer) {
