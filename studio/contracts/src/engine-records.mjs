@@ -43,6 +43,9 @@
 //   staging         `<unit>/.making/…`: what a tool at work has made so far,
 //                   and who is at work there (unit-outputs.mjs, withStaging):
 //                   removed by its own run, or by the next once it is dead.
+//   pairings        `<library>/.pairings/…`: the models a person's approval has
+//                   proven in a stage (model-pairings.mjs, ADR-0102), written
+//                   by the review alone.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -77,6 +80,9 @@ export const TURNS_DIR = ".cache/turns";
 
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export const STAGING_DIR = ".making";
+
+/** The folder of the library's proven pairings (model-pairings.mjs). */
+export const PAIRINGS_DIR = ".pairings";
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -132,6 +138,8 @@ export function engineRecordIn(parts, folds = false) {
   }
   const staging = at.indexOf(STAGING_DIR);
   if (staging >= 0) return { record: "staging", owner: staging };
+  const pairings = at.indexOf(PAIRINGS_DIR);
+  if (pairings >= 0) return { record: "pairings", owner: pairings };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

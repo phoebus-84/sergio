@@ -22,6 +22,7 @@
     "./package.json": "./package.json",
     "./lint/model-names.json": "./lint/model-names.json",
     "./model-defaults.json": "./model-defaults.json",
+    "./model-pairings.json": "./model-pairings.json",
     "./pipelines/*": "./pipelines/*"
   }
 }

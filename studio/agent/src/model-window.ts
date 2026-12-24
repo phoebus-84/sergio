@@ -17,6 +17,7 @@ import { atlasEnv } from "./location-tools.js";
 import { resolveConfig } from "./config.js";
 import { gatherModels } from "./model-list.js";
 import { saidFor, type ModelUnit } from "./model-choice.js";
+import { chosenBy } from "./model-pairings.js";
 import { TOOL_ROLES, type ToolRoles } from "./tool-roles.js";
 
 type Here = { usable: true } | { usable: false | null; why: string };
@@ -63,11 +64,12 @@ export async function modelChoice(libraryRoot: string, unit: ModelUnit, role: st
   const { models, unusable } = gatherModels(libraryRoot, { channel: unit.channel });
   const { binding = null, profile, refused = null } = chooseModel({ role, ...saidFor(role, { libraryRoot, ...unit }), models, unusable });
   const here = await hereNow(libraryRoot);
+  const by = binding ? chosenBy(libraryRoot, binding) : undefined;
   const chosen: Model | null = binding ? profile ?? WORKERS.find((w) => w.id === (binding.model ?? "local:worker")) ?? null : null;
   const at: Here | null = binding ? here(chosen ?? ({ provider: binding.provider } as Model)) : null;
   const all = new Map<string, Model>([...models, ...WORKERS].map((m) => [m.id, m]));
   return {
-    role, unit, binding, refused,
+    role, unit, binding, refused, ...(by ? { chosenBy: by } : {}),
     ...(at ? { usable: at.usable, ...("why" in at ? { why: at.why } : {}) } : {}),
     wouldDo: wouldDo({ role, models, but: chosen?.id ?? binding?.model }).map((model) => ({ model, ...here(all.get(model)!) })),
     tools: Object.entries(TOOL_ROLES).flatMap(([tool, roles]) => Object.entries(roles.asks).filter(([, ask]) => ask.role === role).map(([when]) => ({

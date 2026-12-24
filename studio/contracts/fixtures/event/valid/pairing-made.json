@@ -1,0 +1,22 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q00000000000000000A",
+  "episodeRef": {
+    "channel": "lighthouse",
+    "series": "010-shore",
+    "episode": "020-close"
+  },
+  "at": "2026-12-15T10:03:00.000Z",
+  "actor": "human",
+  "type": "pairing-made",
+  "data": {
+    "origin": "human",
+    "stageId": "illustrations",
+    "pairing": "0123456789abcdef",
+    "pipeline": "narrated-illustrated-video",
+    "role": "still-from-prompt",
+    "model": "fal:owner/pictures@v1",
+    "revision": "v1"
+  }
+}

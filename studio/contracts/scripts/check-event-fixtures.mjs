@@ -41,6 +41,8 @@ const validFixtures = [
   "fixtures/event/valid/tool-run.json",
   // What a person freed of what the engine kept (ADR-0094).
   "fixtures/event/valid/space-freed.json",
+  // A model a person's approval has proven in a stage (ADR-0102).
+  "fixtures/event/valid/pairing-made.json",
 ];
 
 for (const fixturePath of validFixtures) {
@@ -61,6 +63,7 @@ const invalidFixtures = [
   "fixtures/event/invalid/cut-changed-without-origin.json",
   "fixtures/event/invalid/file-changed-renamed.json",
   "fixtures/event/invalid/space-freed-by-the-agent.json",
+  "fixtures/event/invalid/pairing-made-by-the-agent.json",
   "fixtures/event/invalid/manifest-changed-no-keys.json",
   "fixtures/event/invalid/tool-run-failed-without-why.json",
 ];

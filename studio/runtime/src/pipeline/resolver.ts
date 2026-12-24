@@ -190,7 +190,7 @@ async function resolveChain(
  * - Stages present only in child are added.
  * - Stages present only in parent are preserved.
  */
-function mergeStages(
+export function mergeStages(
   parent: StageDefinition[],
   parentSources: ChainStageRef[],
   child: StageDefinition[],

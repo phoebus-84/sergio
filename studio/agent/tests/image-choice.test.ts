@@ -203,7 +203,8 @@ describe("a picture says what made it", () => {
     expect(made).toEqual({
       apiVersion: "studio.video/v1alpha1", kind: "ImageProvenance", tool: "pva_generate_image",
       provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7, references: [],
-      binding: { role: "still-from-prompt", rule: "default", provider: "fal", model: "fal:fal-ai/flux/dev@v1", declared: true, where: ["cloud"] },
+      binding: { role: "still-from-prompt", rule: "default", provider: "fal", model: "fal:fal-ai/flux/dev@v1", revision: "v1", declared: true, where: ["cloud"] },
+      reserveId: journal().find((e) => e.type === "spend-settled")!.data.reserveId,
       request: { image_size: "landscape_4_3", num_inference_steps: 28 },
       again: { provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7 },
       cost: { basis: "estimate", amount: 0.025, currency: "USD", profile: "fal-ai/flux/dev@v1" },

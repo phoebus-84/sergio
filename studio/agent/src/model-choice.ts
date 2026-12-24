@@ -12,15 +12,15 @@
 // where it needs it (`notHere`), and by the window's read before.
 // ---------------------------------------------------------------------------
 
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { chooseModel, wouldDo, type ModelBinding, type ModelRefusal, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
 import { SELF, UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import type { ModelProfile, ModelProvider } from "@studio/contracts/src/model-profile.mjs";
+import { PAIRINGS_DECIDE } from "@studio/contracts/src/model-pairings.mjs";
 import { modelsPassedOver, modelsSaidFor, type ModelUnit } from "@studio/runtime/models";
 import DEFAULTS from "@studio/pipelines/model-defaults.json" with { type: "json" };
 import { gatherModels } from "./model-list.js";
+import { builtInPipelines, heldToPairings } from "./model-pairings.js";
 import { modelAsked } from "./models-asked.js";
 import { olderPictureChoice } from "./image-provider.js";
 import type { Runs } from "./model-runs.js";
@@ -29,10 +29,6 @@ export type { ModelBinding, ModelUnit };
 
 /** The studio's own model for each kind of work; null where nothing is chosen until somebody does. */
 export const MODEL_DEFAULTS: Readonly<Record<string, string | null>> = DEFAULTS;
-
-const BUILT_IN_PIPELINES = join(dirname(createRequire(import.meta.url).resolve("@studio/pipelines/package.json")), "pipelines");
-
-const builtInPipelines = () => process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES;
 
 /** What a call says of its model: one, named by a parameter (`from`). */
 export type CallModel = Omit<Extract<SaidModel, { model: string }>, "rule">;
@@ -109,6 +105,9 @@ export function modelFor(libraryRoot: string, { role, unit, call, own, runs, qui
   // Only a refusal names what would do, whoever runs it.
   if (answer.refused && named) answer = ask();
   if (answer.refused) throw new ModelRefused(answer.refused);
+  // Off: what is on trial is said, and refused to nobody (ADR-0102).
+  const held = PAIRINGS_DECIDE ? heldToPairings(libraryRoot, unit, answer.binding) : null;
+  if (held) throw new ModelRefused(held);
   if (!quiet) modelAsked(answer.binding);
   return { binding: answer.binding, profile: answer.profile };
 }

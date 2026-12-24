@@ -92,6 +92,21 @@ describe("GET /api/models", () => {
     expect([nowhere.statusCode, nowhere.json().error]).toEqual([404, "UNIT_NOT_FOUND"]);
   });
 
+  it("says which are proven in a pipeline's stage, and refuses a stage that is not there or does not ask the work", async () => {
+    const stage = "role=still-from-prompt&pipeline=series-production&stage=pictures";
+    const { models } = await list(`?${stage}`);
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((model) => model.standing?.standing === "on-trial")).toBe(true);
+    const { choice } = await list(`?channel=a-channel&${stage}`);
+    expect(choice).toMatchObject({ binding: { rule: "default" }, standing: { standing: "on-trial" } });
+    const refused = async (query: string) => { const answer = await get(query); return [answer.statusCode, answer.json().error]; };
+    expect(await refused("?role=still-from-prompt&pipeline=nowhere&stage=pictures")).toEqual([404, "NOT_FOUND"]);
+    expect(await refused("?role=still-from-prompt&pipeline=series-production&stage=nowhere")).toEqual([404, "NOT_FOUND"]);
+    expect(await refused("?role=still-from-prompt&pipeline=series-production&stage=takes")).toEqual([400, "BAD_REQUEST"]);
+    expect(await refused("?pipeline=series-production&stage=pictures")).toEqual([400, "BAD_REQUEST"]);
+    expect(await refused("?role=still-from-prompt&stage=pictures")).toEqual([400, "BAD_REQUEST"]);
+  }, 60_000);
+
   it("says what it cannot read by its place in the library, in no word of the system's: no absolute path is in any answer", async () => {
     const channel = join(root, "a-channel");
     const breaks: Record<string, () => void> = {

@@ -162,6 +162,16 @@
         "expiresAt": { "type": "string", "format": "date-time" },
         "forAgent": { "const": true, "description": "On `claimed` and `would-run`: the claim is the one the operator took for the agent (#216)." },
         "durationMs": { "type": "number", "minimum": 0 },
+        "pairings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["made", "missing"],
+          "description": "On a person's approval of a stage that asks a model for work (ADR-0102): what it proved. The approval stands whatever is here.",
+          "properties": {
+            "made": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Each model now proven in the stage, or proven there already, in a sentence." },
+            "missing": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Why another proves nothing: which link of its evidence is missing, in a sentence." }
+          }
+        },
         "dryRun": { "type": "boolean", "description": "True when this was a dry run: nothing was leased, dispatched or written (the agent's dry run of a stage held for it says so too, #216)." }
       }
     },

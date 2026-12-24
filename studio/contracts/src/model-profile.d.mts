@@ -8,7 +8,7 @@ export declare const MODEL_PROVIDERS: readonly ModelProvider[];
 export declare const MEDIA_KINDS: readonly MediaKind[];
 export declare const INPUT_ROLES: readonly InputRole[];
 
-export type ModelDefinition = "ModelProfile" | "ModelList" | "ModelQuery" | "ModelRole" | "ModelBinding" | "ModelRefusal" | "ModelChoice";
+export type ModelDefinition = "ModelProfile" | "ModelList" | "ModelQuery" | "ModelRole" | "ModelBinding" | "ModelRefusal" | "ModelChoice" | "ModelPairing" | "ShippedPairing" | "ModelPairings";
 
 /** Every definition a document can be held to. */
 export declare const MODEL_DEFINITIONS: readonly ModelDefinition[];
