@@ -106,9 +106,10 @@ export function speakerFor(libraryRoot: string, unit: ModelUnit | undefined, p: 
 
 /** What a line's record says of its model, for the provider that speaks it. `checkpoint`: of a rented machine, what it was given. */
 export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: VoiceAsk, { provider, chosen }: Speaker, checkpoint?: string): ModelBinding {
-  if (provider === ELEVENLABS_PROVIDER && p.model !== undefined && p.model !== spokenWith().runs.name) {
-    // One of its models, by the name it gives them: the studio's declaration is of another.
-    const call = { from: "model", model: `${ELEVENLABS_PROVIDER}:${p.model}`, undeclared: `the studio has no declaration of this model of ElevenLabs, only of ${spokenWith().runs.name}: its price and its limits are not known` };
+  if (provider === ELEVENLABS_PROVIDER && p.model !== undefined && p.model !== (chosen?.profile ?? spokenWith()).runs.name) {
+    // One of its models, by the name it gives them: declared under an id of the studio's, or by nobody.
+    const declared = elevenLabsModels().find(({ runs }) => runs.name === p.model);
+    const call = { from: "model", model: declared?.id ?? `${ELEVENLABS_PROVIDER}:${p.model}`, undeclared: `the studio has no declaration of this model of ElevenLabs, only of ${elevenLabsModels().filter((model) => rolesOf(model).includes("speech-from-text")).map(({ runs }) => runs.name).join(", ")}: its price and its limits are not known` };
     return modelFor(libraryRoot, { role: speechWork(p), unit, call }).binding;
   }
   if (chosen) {
@@ -119,6 +120,9 @@ export function spokenBy(libraryRoot: string, unit: ModelUnit | undefined, p: Vo
   const { binding } = modelFor(libraryRoot, { role: speechWork(p), unit, call: { from: "provider", model, asItIs: true, undeclared: "the machine was given a model the studio does not declare" } });
   return checkpoint ? ranOn(binding, "rented") : binding;
 }
+
+/** The name of the model of ElevenLabs that speaks a line: the call's, else the one chosen for the unit; undefined is the package's default. */
+export const elevenLabsSpeaks = (p: { model?: string | undefined }, { chosen }: Speaker): string | undefined => p.model ?? (chosen?.binding.provider === ELEVENLABS_PROVIDER ? chosen.profile?.runs.name : undefined);
 
 const bare = (name: string) => name.toLowerCase().replace("-12hz", "");
 /** The folder a checkpoint is read from: its repository's name, or the one the worker makes for it, which ends in its backend (directory_name, in packages/voice). */

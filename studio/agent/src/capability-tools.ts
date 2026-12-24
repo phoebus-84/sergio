@@ -62,7 +62,7 @@ import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
 import { modelFor, notHere, undeclaredLine, unitOf, type ModelBinding } from "./model-choice.js";
 import { falId } from "./model-runs.js";
-import { WORKER_PROVIDER, alignerFor, alignsHere, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type VoiceAsk } from "./speech-model.js";
+import { WORKER_PROVIDER, alignerFor, alignsHere, elevenLabsSpeaks, heldBy, speakerFor, speaksHere, spokenBy, voiceNeeded, type VoiceAsk } from "./speech-model.js";
 import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
@@ -1499,7 +1499,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             text: params.text,
             voiceId: params.voiceId!,
             apiKey,
-            ...(params.model ? { model: params.model } : {}),
+            model: elevenLabsSpeaks(params, speaker),
             ...(params.languageCode ? { languageCode: params.languageCode } : {}),
             ...(params.seed !== undefined ? { seed: params.seed } : {}),
             ...(params.voiceSettings ? { voiceSettings: params.voiceSettings as Record<string, number | boolean> } : {}),

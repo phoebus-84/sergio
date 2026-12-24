@@ -22,6 +22,18 @@ export interface SpeechProfile {
   defaultVoiceSettings: Readonly<Record<string, number | boolean>>;
 }
 
+/** A model a line may be spoken with besides the default: it takes and answers the same. */
+export interface OtherSpeechModel {
+  /** US dollars per thousand characters of text sent. */
+  usdPerThousandCharacters: number;
+  /** What it is, in a sentence. */
+  description: string;
+}
+
+/** Every other model a line may be spoken with, by the name ElevenLabs gives it. Being here is all it takes: its profile and its price are read from its line. */
+export const OTHER_SPEECH_MODELS: Readonly<Record<string, OtherSpeechModel>> = Object.freeze({
+});
+
 export const ELEVENLABS_PROFILES: Readonly<{ forcedAlignment: PriceProfile; speechSynthesis: SpeechProfile }> = Object.freeze({
   // Billed like speech-to-text: about $0.40 an hour of audio.
   forcedAlignment: Object.freeze({ usdPerMinute: 0.0067, estimate: true as const }),
@@ -36,6 +48,8 @@ export const ELEVENLABS_PROFILES: Readonly<{ forcedAlignment: PriceProfile; spee
   }),
 });
 
-/** What synthesizing `characters` of text is estimated to cost, in US dollars. */
-export const speechSynthesisUsd = (characters: number): number =>
-  Math.round((characters / 1000) * ELEVENLABS_PROFILES.speechSynthesis.usdPerThousandCharacters * 1e6) / 1e6;
+/** What synthesizing `characters` of text is estimated to cost, in US dollars: with a model that is not declared, what the default would. */
+export const speechSynthesisUsd = (characters: number, model?: string, others: Readonly<Record<string, OtherSpeechModel>> = OTHER_SPEECH_MODELS): number => {
+  const { usdPerThousandCharacters } = model !== undefined && Object.hasOwn(others, model) ? others[model]! : ELEVENLABS_PROFILES.speechSynthesis;
+  return Math.round((characters / 1000) * usdPerThousandCharacters * 1e6) / 1e6;
+};
