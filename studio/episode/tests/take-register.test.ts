@@ -122,6 +122,12 @@ describe("registerTake", () => {
     const was = readFileSync(at("reviews/references/r1/sound.wav"));
     const { take } = await registerTake(root, { take: "t1", audio: "reviews/references/r1/sound.wav", text: "a", voice: QWEN });
     expect([take.registeredFrom, readFileSync(at("reviews/references/r1/sound.wav"))]).toEqual(["reviews/references/r1/sound.wav", was]);
+    // Where only the engine reads too, by its name or through a link: not read.
+    tone(".requests/sound.wav", 0.2);
+    mkdirSync(at("linked"));
+    symlinkSync(at(".requests/sound.wav"), at("linked/sound.wav"));
+    for (const audio of [".requests/sound.wav", "linked/sound.wav"]) await expect(registerTake(root, { take: "t2", audio, text: "a", voice: QWEN })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringContaining("only the engine reads") });
+    expect(takes().takes).toHaveLength(1);
   });
 
   it("registers a take again from its own file, named as takes were before", async () => {

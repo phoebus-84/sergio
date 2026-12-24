@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
+import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
@@ -270,6 +271,7 @@ export function registerReviewRoutes(
     };
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
+    await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     reportWrite(filePath, () => writeFileSync(filePath, JSON.stringify(thread, null, 2), "utf-8"));
@@ -324,6 +326,9 @@ export function registerReviewRoutes(
 
     let thread: StoredThread;
     try {
+      await readThread(filePath);
+      await workStarts(request);
+      // Read again, and written with nothing awaited between.
       thread = (await readThread(filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") {

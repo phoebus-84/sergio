@@ -12,7 +12,7 @@
 
 import { readlinkSync, realpathSync } from "node:fs";
 import * as path from "node:path";
-import { PATH_LINK_ESCAPE, climbs, guardPath, isWithin } from "./path-guard.mjs";
+import { PATH_ENGINE_ONLY, PATH_LINK_ESCAPE, climbs, guardPath, isEngineOnly, isWithin } from "./path-guard.mjs";
 
 /** A path that is not where it must be; `code` is the guard's. */
 export class PathRefused extends Error {
@@ -66,6 +66,7 @@ function placeWithinSync(root, targetPath, within) {
   const realRoot = realPathOfSync(normalizedRoot);
   const real = realPathOfSync(resolved);
   if (!isWithin(realRoot, real)) throw new PathRefused(`Path "${targetPath}" escapes ${within} through a symbolic link`, PATH_LINK_ESCAPE);
+  if (isEngineOnly(realRoot, real) || isEngineOnly(normalizedRoot, resolved)) throw new PathRefused(`Path "${targetPath}" is in a folder only the engine reads`, PATH_ENGINE_ONLY);
   return path.join(normalizedRoot, path.relative(realRoot, real));
 }
 

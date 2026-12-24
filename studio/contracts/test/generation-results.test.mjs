@@ -442,7 +442,7 @@ for (const [what, unit] of UNITS) {
     await writeFile(outside, "not the unit's");
     const with0 = (more) => ({ ...whole, files: [{ ...whole.files[0], ...more }, ...whole.files.slice(1)] });
     const wrong = [
-      { step: whole.step, files: whole.files.map(({ path, from, to }) => ({ path, from, to })) }, with0({ path: "../../../../../outside.txt" }), with0({ path: "journal/events.jsonl" }), with0({ path: "/etc/hostname" }),
+      { step: whole.step, files: whole.files.map(({ path, from, to }) => ({ path, from, to })) }, with0({ path: "../../../../../outside.txt" }), with0({ path: "journal/events.jsonl" }), with0({ path: ".requests/key.json" }), with0({ path: "/etc/hostname" }),
       with0({ content: "../../secret" }), { ...whole, step: "another" }, { ...whole, more: 1 }, { ...whole, files: [whole.files[0], whole.files[0]] }, [], null, "{ half",
     ];
     const called = file.slice(0, -5);

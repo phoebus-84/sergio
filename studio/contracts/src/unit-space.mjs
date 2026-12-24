@@ -69,7 +69,7 @@ const AGAIN = Object.freeze({
 const NOT_MEASURED = Object.freeze({
   cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/): a render without them draws them again. They can be large" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
-  otherCaches: { what: "otherCaches", why: "The rest of .cache/, such as what was measured of the media, and what a tool at work is making (.making/)" },
+  otherCaches: { what: "otherCaches", why: "The rest of .cache/, such as what was measured of the media, what a tool at work is making (.making/), and the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer" },
 });
 const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(level) ? "cutPieces" : "levelFiles"], NOT_MEASURED.otherCaches];
 

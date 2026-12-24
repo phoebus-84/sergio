@@ -23,6 +23,7 @@ import { JOURNAL_RELATIVE_PATH, parseJournal, ulid } from "@studio/contracts/src
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER, newRequestKey } from "@studio/contracts/src/request-key.mjs";
 import { validateToolRuns } from "@studio/contracts/src/tool-runs.mjs";
 import type { ToolRun } from "../src/contracts/types.js";
 import { loadConfig } from "../src/config/index.js";
@@ -257,6 +258,46 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect(JSON.parse(readFileSync(at(ref, RECORD), "utf-8")).seed).toBe(third.seed);
     expect((await list(ref)).generations[0]!.results.map(({ inPlace, choosable }) => [inPlace, choosable])).toEqual([[false, true], [false, true], [true, false]]);
     expect(await choose(ref, { asset: ASSET, run: run.id, result: 4, expectedRevision: third.revision })).toMatchObject({ status: 404, body: { error: "RESULT_NOT_FOUND" } });
+  });
+
+  it("four results asked with a key are one run, and its repeat starts nothing and draws none", async () => {
+    const [key, before] = [newRequestKey(), drawn];
+    const ask = () => gateway.app.inject({ method: "POST", url: `${unit(ref)}/tool-runs`, headers: { ...operator, [REQUEST_KEY_HEADER]: key }, payload: { tool: "pva_generate_image", params: { sceneId: "s1", prompt: "a lamp", count: 4 } } });
+    const first = await ask();
+    expect(first.statusCode, first.body).toBe(202);
+    const run = await ended(ref, (first.json() as ToolRun).id);
+    expect([run.state, drawn - before]).toEqual(["completed", 4]);
+    const again = await ask();
+    expect([again.statusCode, again.body, again.headers[REPLAYED_HEADER.toLowerCase()], drawn - before]).toEqual([202, first.body, "true", 4]);
+    const { generations, unfinished } = await list(ref);
+    expect([generations.map(({ run: id, results }) => [id, results.length]), unfinished]).toEqual([[[run.id, 4]], []]);
+    expect(lines(ref).filter(({ type }) => type === "spend-reserved")).toHaveLength(ref === SHOT ? 0 : 4);
+  });
+
+  it("a choice, an undo, a finish and a drop asked a second time do no second thing", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    const second = await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const ask = { asset: ASSET, run: first.id, expectedRevision: read(ref, PICTURE) };
+    const kill = () => expect(spawnSync(process.execPath, [KILLED_STEP, library, JSON.stringify(ref), JSON.stringify({ step: second.id }), "2"]).signal).toBe("SIGKILL");
+    const twice = async (what: () => Promise<{ status: number; body: { error?: string; step?: string | null } }>) => {
+      const one = await what();
+      expect(one.status, JSON.stringify(one.body)).toBe(200);
+      const [is, count] = [state(ref), lines(ref).length];
+      const two = await what();
+      expect([state(ref), lines(ref).length]).toEqual([is, count]);
+      return [two.status, two.body.error ?? two.body.step];
+    };
+    let chosen = "";
+    expect(await twice(async () => { const made = await choose(ref, ask); chosen ||= made.body.step!; return made; })).toEqual([200, null]);
+    expect(await twice(() => undo(ref, chosen))).toEqual([409, "NOTHING_TO_UNDO"]);
+    kill();
+    const [left] = (await list(ref)).unfinished;
+    expect(await twice(() => post(ref, "finish", { step: left!.step }))).toEqual([404, "STEP_NOT_FOUND"]);
+    expect((await undo(ref, left!.step)).status).toBe(200);
+    kill();
+    const [stuck] = (await list(ref)).unfinished;
+    writeFileSync(at(ref, PICTURE), "by hand");
+    expect(await twice(() => post(ref, "drop", { step: stuck!.step }))).toEqual([404, "STEP_NOT_FOUND"]);
   });
 
   it("the budget holds for each of several, and none made is a run that failed", async () => {

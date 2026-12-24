@@ -9,6 +9,7 @@ import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claud
 import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
+import { registerRequestKeys } from "./requests/keys.js";
 import { registerPersonWrites } from "./journal/person-writes.js";
 import { TurnKeeper, type TurnFiles } from "./rpc/turn-files.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -16,7 +17,7 @@ import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRout
 import { registerReviewRoutes } from "./routes/reviews.js";
 import fastifyStatic from "@fastify/static";
 import fastifyMultipart from "@fastify/multipart";
-import { registerWorkspaceFileRoutes } from "./routes/workspace-files.js";
+import { registerUnreadGuard, registerWorkspaceFileRoutes } from "./routes/workspace-files.js";
 import { registerMediaRoutes } from "./routes/media.js";
 import { MediaMeasures } from "./workspace/media-measures.js";
 import { registerAssetRoutes } from "./routes/assets.js";
@@ -275,6 +276,10 @@ export async function createGateway(
   });
   // Then the names in the address, for every route (ADR-0097).
   registerUnitAddressGuard(app);
+  // And a path into what only the engine reads, whichever route is asked (ADR-0103).
+  registerUnreadGuard(app, libraryRoot);
+  // Then a request that was made already: it gets its answer, and nothing below is done for it (ADR-0103).
+  registerRequestKeys(app, { root: libraryRoot });
   // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
   registerPersonWrites(app, libraryRoot);
 

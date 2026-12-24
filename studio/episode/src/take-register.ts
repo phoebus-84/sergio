@@ -25,7 +25,7 @@ import { measureSilences } from "./speech-align.js";
 import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
-import { climbs } from "@studio/contracts/src/path-guard.mjs";
+import { climbs, isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { notWritable } from "./inside.js";
 
@@ -103,6 +103,7 @@ export async function registerTake(episodeDir: string, options: RegisterTakeOpti
   if (outside(episodeDir, source) || !existsSync(source) || outside(root, realpathSync(source)) || !statSync(source).isFile()) {
     throw new RegisterTakeError("bad-audio", `${options.audio} is not a file of this episode`);
   }
+  if (isEngineOnly(root, realpathSync(source)) || isEngineOnly(resolve(episodeDir), source)) throw new RegisterTakeError("bad-audio", `${options.audio} is in a folder only the engine reads`);
   const ext = extname(source).toLowerCase();
   if (!AUDIO.has(ext)) throw new RegisterTakeError("bad-audio", `${options.audio} is not audio this studio takes (${[...AUDIO].join(", ")})`);
 

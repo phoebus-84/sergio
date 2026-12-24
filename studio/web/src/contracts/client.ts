@@ -8,6 +8,7 @@ import type {
   ConnectionState,
   WsEvent,
 } from "$contracts/gateway";
+import { REQUEST_KEY_HEADER, newRequestKey, takesRequestKey } from "@studio/contracts/src/request-key.mjs";
 
 /**
  * Typed HTTP and event client for the Sergio Gateway.
@@ -19,6 +20,16 @@ export interface GatewayClientOptions {
   baseUrl: string;
   tokenProvider: () => string | null;
   fetch?: typeof fetch;
+}
+
+/**
+ * The key of a request that starts paid or long work, as a header (ADR-0103):
+ * none for any other. A browser may send a request again by itself when its
+ * connection is cut, and the gateway tells that by the key. One for each call,
+ * so a person who asks twice has the work done twice.
+ */
+export function requestKeyHeader(method: string | undefined, path: string): Record<string, string> {
+  return takesRequestKey(method ?? "GET", path) ? { [REQUEST_KEY_HEADER]: newRequestKey() } : {};
 }
 
 export class GatewayClient {
@@ -108,6 +119,7 @@ export class GatewayClient {
     const token = this.#tokenProvider();
     const headers: Record<string, string> = {
       Accept: "application/json",
+      ...requestKeyHeader(init?.method, path),
       ...(init?.headers as Record<string, string> ?? {}),
     };
     if (token) {

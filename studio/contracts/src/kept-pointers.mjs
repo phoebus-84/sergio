@@ -46,14 +46,14 @@ import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { AT_ONCE } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
-import { LOCKS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
+import { LOCKS_DIR, REQUESTS_DIR, REVISIONS_DIR, STAGING_DIR } from "./engine-records.mjs";
 import { ATTEMPTS_DIR } from "./takes.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 import { CONTAINERS } from "./layout.mjs";
 import { projectKindOf } from "./file-place.mjs";
 import { isWithin, realPathOf } from "./path-guard.mjs";
 
-const NOT_READ = new Set([REVISIONS_DIR, LOCKS_DIR, STAGING_DIR, ".cache", ".cut", ".git", "node_modules"]);
+const NOT_READ = new Set([REVISIONS_DIR, LOCKS_DIR, STAGING_DIR, REQUESTS_DIR, ".cache", ".cut", ".git", "node_modules"]);
 const RECORD = /\.(json|jsonl|ya?ml)$/i;
 const SHA256 = /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/g;
 const CHARACTER = "character.yaml";

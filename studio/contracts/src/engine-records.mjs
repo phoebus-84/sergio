@@ -49,6 +49,10 @@
 //   pairings        `<library>/.pairings/…`: the models a person's approval has
 //                   proven in a stage (model-pairings.mjs, ADR-0102), written
 //                   by the review alone.
+//   requests        `<level>/.requests/…`: the keys clients sent with the requests
+//                   that started paid or long work, each with its answer (the
+//                   gateway's requests/keys.ts, ADR-0103): one removed lets the
+//                   same request do its work again, one written answers for it.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -61,7 +65,7 @@
 //                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
-// A path is matched by its last names (the store, the locks and the staging by any one of them), as the
+// A path is matched by its last names (the store, the locks, the staging and the requests by any one of them), as the
 // watcher always matched the session record: a file of that name in that
 // folder is the record, at whatever level the route that names it is.
 // ---------------------------------------------------------------------------
@@ -89,6 +93,15 @@ export const STAGING_DIR = ".making";
 
 /** The folder of the library's proven pairings (model-pairings.mjs). */
 export const PAIRINGS_DIR = ".pairings";
+/** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
+export const REQUESTS_DIR = ".requests";
+
+/**
+ * Whether a path, by its names, is in a folder that only the engine reads: the
+ * answers given to one credential are not another's (ADR-0103). Case is folded
+ * whatever the disk does: a spelling too many is refused, and none gets by.
+ */
+export const isUnread = (parts) => parts.some((part) => foldName(part, true) === REQUESTS_DIR);
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -146,6 +159,8 @@ export function engineRecordIn(parts, folds = false) {
   if (staging >= 0) return { record: "staging", owner: staging };
   const pairings = at.indexOf(PAIRINGS_DIR);
   if (pairings >= 0) return { record: "pairings", owner: pairings };
+  const requests = at.indexOf(REQUESTS_DIR);
+  if (requests >= 0) return { record: "requests", owner: requests };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

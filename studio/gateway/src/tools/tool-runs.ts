@@ -82,6 +82,9 @@ function boundedResult(run: ToolRun, result: ToolRunResult, already: readonly ("
 const wordsOf = (content: readonly { type: string; [key: string]: unknown }[]): string =>
   content.flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n").trim();
 
+/** The id of a run not started yet: for who must note it first (ADR-0103). */
+export const newRunId = (): string => `run_${ulid()}`;
+
 export class ToolRuns {
   private readonly runs = new Map<string, Held>();
   private opening: Promise<OperatorTools> | null = null;
@@ -136,9 +139,9 @@ export class ToolRuns {
    * was sent is kept and, when it generates an asset, the journal says that
    * it started.
    */
-  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>): { run: ToolRun; begun: Promise<void>; ended: Promise<void> } {
+  start(tools: OperatorTools, tool: OperatorTool, ref: UnitRef, origin: Origin, sent: Record<string, unknown>, params: Record<string, unknown>, id = newRunId()): { run: ToolRun; begun: Promise<void>; ended: Promise<void> } {
     const run: ToolRun = {
-      id: `run_${ulid()}`,
+      id,
       unit: unitKeyOf(ref),
       tool: tool.name,
       kind: tool.kind,

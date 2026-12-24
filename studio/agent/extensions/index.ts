@@ -159,7 +159,7 @@ export default function (api: ExtensionAPI): void {
   // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
   // Then the text it is given is kept as its asset's prompt, before it asks anyone (ADR-0105); and, outermost,
   // the agent's call leaves the line in the journal that a person's run does.
-  const pi = sayingPassedOver(keepingPrompts(refusingReferences(holdingUnitNames(stepPerCall(journalingRuns(api, libraryRootNow)), (name) => definitions.get(name))), libraryRootNow),
+  const pi = sayingPassedOver(keepingPrompts(refusingReferences(holdingUnitNames(stepPerCall(journalingRuns(api, libraryRootNow)), (name) => definitions.get(name), libraryRootNow)), libraryRootNow),
     { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);

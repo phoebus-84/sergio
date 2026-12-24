@@ -17,3 +17,35 @@ export interface GatewayError {
   /** Said only when the gateway knows it: true when the same request, sent again unchanged, may succeed later (the gateway, the runtime or the agent was not ready, a request came too fast, a render holds the film). Absent otherwise: a client changes the request, or the library, before it asks again. */
   retryable?: boolean;
 }
+
+export type RequestKey = string;
+
+export type RequestKeyErrorCode = "REQUEST_KEY_MALFORMED" | "REQUEST_KEY_REUSED" | "REQUEST_KEY_AT_WORK" | "REQUEST_KEY_UNANSWERED" | "REQUEST_KEY_ANSWER_NOT_KEPT";
+
+export type RequestKeyRefusal = GatewayError & {
+  error?: RequestKeyErrorCode;
+  details?: {
+    header?: "Idempotency-Key";
+    /** When the first request with the key came, as a date-time; absent when what was kept of it cannot be read. */
+    takenAt?: string;
+    /** With REQUEST_KEY_UNANSWERED: what the request had started, as far as the records of the unit know. Empty when they know of nothing: it may have been at work all the same. Absent when what was kept of the request cannot be read. */
+    started?: RequestStarted[];
+    /** With REQUEST_KEY_UNANSWERED: `not-begun` when the gateway knows that the work never began, so that a new key starts it for the first time; `not-known` when it can have begun, and may have paid. */
+    work?: "not-begun" | "not-known";
+    /** With REQUEST_KEY_ANSWER_NOT_KEPT: the status the first request was answered with. */
+    status?: number;
+    /** With REQUEST_KEY_ANSWER_NOT_KEPT: the path to GET that says what the request made. */
+    read?: string;
+  };
+};
+
+export interface RequestStarted {
+  /** `message`: the person's entry of the unit's session with the agent. `run`: a tool's run, whose line the unit's journal has once it ended. `stage`: an attempt at a stage, by the unit's journal. `footage`: a clip that is in the unit's footage log. */
+  what: "message" | "run" | "stage" | "footage";
+  /** The entry's id, the run's, the stage's or the clip's. */
+  id: string;
+  /** A stage's attempt: the id of its lease. */
+  attempt?: string;
+  /** How it ended, by the records: a message's is its turn's. `not-started` when it was about to be and the records, which are written first, have nothing of it. `not-known` when they do not say: it was in flight when the gateway stopped. */
+  state: "not-started" | "completed" | "failed" | "cancelled" | "released" | "not-known";
+}

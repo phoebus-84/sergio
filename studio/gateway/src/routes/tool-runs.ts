@@ -28,8 +28,9 @@ import type { RunnableTools, ToolRunAnswer, ToolRunErrorCode, ToolRunRequest, To
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
+import { workStarts } from "../requests/keys.js";
 import { refusedBeside, unitsOf } from "../tools/at-once.js";
-import type { ToolRuns } from "../tools/tool-runs.js";
+import { newRunId, type ToolRuns } from "../tools/tool-runs.js";
 
 export interface ToolRunRouteOptions {
   /** The library the gateway serves. */
@@ -113,6 +114,8 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
         : refuse(reply, 400, "BAD_PARAMS", `These are not what ${name} takes: ${said}`, { problems: prepared.problems });
     }
 
+    const id = newRunId();
+    await workStarts(request, { what: "run", id });
     // Asked and started with nothing awaited between, so that two requests cannot both pass.
     const beside = tool.readOnly ? null : refusedBeside(runs.running(ref), { tool: name, params: sent });
     if (beside?.why === "same") {
@@ -121,7 +124,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
     if (beside) {
       return refuse(reply, 409, "TOO_MANY_RUNS", `${beside.runs.length} runs of ${name} are at work on ${unitKeyOf(ref)}, as many as may be at once: wait for one, or stop it.`, { runs: beside.runs.map(({ id }) => id) }, { retryable: true });
     }
-    const { run, begun, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params);
+    const { run, begun, ended } = runs.start(tools, tool, ref, originOf(request), sent, prepared.params, id);
     const answer: ToolRunAnswer = run;
     if (!tool.readOnly) {
       // Its line is in the journal first: who is told that it started finds it among the unit's generations.

@@ -19,6 +19,12 @@ export interface TrustCheck {
 /** The code of a path whose text stays inside but whose real place does not. */
 export declare const PATH_LINK_ESCAPE: "PATH_LINK_ESCAPE";
 
+/** The code of a path into a folder that only the engine reads: a level's `.requests` (ADR-0103). */
+export declare const PATH_ENGINE_ONLY: "PATH_ENGINE_ONLY";
+
+/** Whether `real` is in such a folder, by its names below `realRoot`. */
+export declare function isEngineOnly(realRoot: string, real: string): boolean;
+
 /** A path with every symbolic link in it resolved, whether or not it is there yet. */
 export declare function realPathOf(target: string, depth?: number): Promise<string>;
 
