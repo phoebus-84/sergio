@@ -1,0 +1,13 @@
+// Type declarations for a file read as the one that was checked (read-checked.mjs, #280).
+
+export interface ReadCheckedOptions {
+  /** The most it may hold: a longer one is refused, unread. */
+  maxBytes?: number;
+  /** For its tests. Run between the check and the open: where a test swaps a link in. */
+  beforeOpen?: () => void | Promise<void>;
+  /** For its tests. false: do as on a platform that cannot say where an open file is. */
+  kernelPlace?: boolean;
+}
+
+/** The bytes of the file at `resolved`, a place a guard allowed in `root`: of the file that was opened, held to `root` then. Throws PathRefused when it is outside, and an Error when it is no regular file; neither waits on a pipe. */
+export declare function readCheckedFile(root: string, resolved: string, options?: ReadCheckedOptions): Promise<Buffer>;
