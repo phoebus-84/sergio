@@ -1,5 +1,5 @@
 {
-  "pva_generate_image": { "kind": "image", "folder": "assets/images", "by": "sceneId", "text": "prompt" },
+  "pva_generate_image": { "kind": "image", "folder": "assets/images", "by": "sceneId", "text": "prompt", "several": { "param": "count", "most": 4 } },
   "pva_generate_images": { "kind": "image", "each": "images", "folder": "assets/images", "by": "sceneId", "text": "prompt" },
   "pva_generate_minimax_h3_video": { "kind": "video", "folder": "assets/video", "by": "shotId", "text": "prompt" },
   "pva_generate_flux3_max_video": { "kind": "video", "folder": "assets/video/flux-3-max", "by": "name", "text": "prompt" },

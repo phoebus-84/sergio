@@ -30,6 +30,10 @@ export declare function generates(tool: string): boolean;
 export declare function assetsAsked(tool: string, params: Record<string, unknown>): AssetAsked[];
 /** Whether two calls are asked for one asset, whatever their tools; null when either's assets are not known. */
 export declare function sameAsset(one: { tool: string; params: Record<string, unknown> }, other: { tool: string; params: Record<string, unknown> }): boolean | null;
+/** How a tool is asked for several results of one asset in a run (ADR-0106); null for one that makes one. */
+export declare function severalOf(tool: string): { param: string; most: number } | null;
+/** Whether a run, by its `tool-run-started` line, is asked for an asset. */
+export declare function makesAsset(started: { tool: string; params: Record<string, unknown>; assets?: readonly RunAsset[] }, asset: string): boolean;
 /** What a run waits for, and its tool's words, when it answered only that a cost is to be approved first; null for any other answer. */
 export declare function waitsForApproval(details: unknown): { waitsFor: WaitsFor; words: string } | null;
 /** The words among a workflow's inputs, by the names the studio's own give them. */

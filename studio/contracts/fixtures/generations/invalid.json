@@ -5,5 +5,9 @@
   {"name": "a field the gateway does not send", "definition": "Generations", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/generations/0/changed", "value": true}]},
   {"name": "a page larger than there is", "definition": "GenerationsQuery", "base": 0, "code": "maximum", "patch": [{"op": "add", "path": "/limit", "value": 101}]},
   {"name": "a place that is an event's id alone", "definition": "GenerationsQuery", "base": 0, "code": "pattern", "patch": [{"op": "add", "path": "/before", "value": "evt_01K0000000000000000000000A"}]},
-  {"name": "a refusal with another family's code", "definition": "GenerationsRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "TOOL_RUNNING"}]}
+  {"name": "a refusal with another family's code", "definition": "GenerationsRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "RUN_ENDED"}]},
+  {"name": "a choice that does not say what it was read at", "definition": "GenerationChoice", "base": 0, "patch": [{"op": "remove", "path": "/expectedRevision"}], "code": "required"},
+  {"name": "a result counted from nothing", "definition": "GenerationChoice", "base": 0, "patch": [{"op": "replace", "path": "/result", "value": 0}], "code": "minimum"},
+  {"name": "a step undone in no step of its own", "definition": "StepUndone", "base": 0, "patch": [{"op": "remove", "path": "/step"}], "code": "required"},
+  {"name": "a result that does not say whether it can be chosen", "definition": "Generations", "base": 0, "patch": [{"op": "remove", "path": "/generations/2/results/0/choosable"}], "code": "required"}
 ]

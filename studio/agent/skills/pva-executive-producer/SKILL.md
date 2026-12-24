@@ -107,6 +107,10 @@ commands become available through the agent.
   (`prompts/assets/images/s1.txt`), and each run writes it. To **prepare a prompt without generating**,
   write that file: it is a new version, for the person to read and generate from. Read it before you
   generate: the person may have prepared one.
+  To give the person **several to choose among**, call `pva_generate_image` with `count` (2 to 4), after
+  saying what they cost together: the first is in place, the others are kept. `pva_choose_generation
+  { asset, run, result }` puts the one they want in place with its record; also one that a later
+  run replaced. Never draw again a picture that is still kept.
 - `pva_list_models { role, channel, series, episode }` — **Which model does a kind of work
   here, and why.** A tool asks for a kind of work (`still-from-prompt`, `speech-from-text`,
   `clip-from-first-frame`…), and who does it is written down: in the unit's `pipeline.yaml`
@@ -148,7 +152,8 @@ commands become available through the agent.
   Only when ElevenLabs is asked for by name, use `provider: "elevenlabs"` with
   `voiceId` (paid, spend ledger): its record keeps each word's timing, so after
   `pva_register_take`, `pva_align_take` with `provider: "synthesis"` times the take
-  from it, with no second paid call.
+  from it, with no second paid call. A line spoken again under the same `sceneId`, or chosen, is its take
+  at once: only align it again.
 - `pva_clean_voice` — Clean only, on the same ComfyUI server: separate a recording's voice
   from music and noise (optional `start`/`duration` cut) into a new `assets/…wav`, with a
   `.clean.json` record. Nothing is cloned.

@@ -45,7 +45,7 @@
     "UnitJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "events", "undo", "noLongerKept", "earlier", "malformed"],
+      "required": ["unit", "events", "undo", "noLongerKept", "earlier", "malformed", "unfinished"],
       "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
@@ -54,6 +54,7 @@
         "noLongerKept": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }] }, "description": "For each of `events`, in its place: the earlier content its undo would have put back, when that is no longer kept (ADR-0094), and `undo` is then null; null for every other." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
+        "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnfinishedStep" }, "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none." },
         "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/StepElsewhere" }, "description": "With `correlationId`, and only then: the other journals of the film, or of the channel, that hold events of the step, and how many (a shot's run pays on its film's ledger; a film's render writes in each unit it goes through). Whatever `type` was asked. Empty when this journal has all of it there; a step can go on in another film or channel, which this does not say." }
       }
     },
@@ -65,6 +66,47 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "description": "The id it was kept under: the entry's `previous`." },
         "droppedAt": { "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }], "description": "When a person freed its space (a `space-freed` line says the run); null when nothing says when it went: it was removed by hand." }
+      }
+    },
+    "UnfinishedStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "what", "by", "at", "files", "finish"],
+      "description": "A step that changes several files together, and that a process was stopped in (ADR-0106): some of its files may be made and others not. It wrote down what it was to do before it began, and is finished from that.",
+      "properties": {
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` its lines have, or will have." },
+        "what": { "enum": ["choice", "undo", "result"], "description": "`choice`: a result being put in place; `undo`: a step being undone; `result`: the first of several results being put in place by the run that made them." },
+        "by": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin", "description": "Who asked for it." },
+        "at": { "type": "string", "format": "date-time", "description": "When it began to change files." },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "state"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "state": { "enum": ["done", "owed", "changed"], "description": "`done`: it is as the step was to leave it; `owed`: it is as it was before the step; `changed`: it is neither, something else changed it since." }
+            }
+          }
+        },
+        "finish": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "path", "body"],
+              "properties": {
+                "method": { "const": "POST" },
+                "path": { "type": "string", "pattern": "^/api/" },
+                "body": { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "type": "string", "minLength": 1 } } }
+              }
+            },
+            { "type": "null" }
+          ],
+          "description": "What a person's client asks to finish it, whole. Null when a file of it was changed by something else since: it can be finished no more, and goes with the next result chosen, or step undone, over one of its files."
+        }
       }
     },
     "StepElsewhere": {

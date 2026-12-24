@@ -47,6 +47,8 @@
         "unit-created",
         "tool-run",
         "tool-run-started",
+        "result-chosen",
+        "step-undone",
         "turn-unrecorded",
         "space-freed",
         "pairing-made",
@@ -103,7 +105,7 @@
       "required": ["change", "path", "kind", "previous", "origin"],
       "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Or the agent changed a file of it by itself in a turn, found when the turn ended (ADR-0090): `origin` is `agent`, and the line's `correlationId` the turn's id, which all its lines share. Paths are relative to the unit's folder and forward-slashed.",
       "properties": {
-        "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored"] },
+        "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored", "kept"], "description": "`kept` (ADR-0106): a content a run made for the file, one of several results, was put among its kept versions and not in place: no file changed, and `revision` is the content's." },
         "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
         "kind": { "enum": ["file", "directory"] },
         "to": { "type": "string", "minLength": 1, "description": "Where it was moved to; only on `moved`." },
@@ -262,6 +264,41 @@
       "then": { "properties": { "error": false, "partial": false } },
       "else": { "required": ["error"], "properties": { "error": {} } }
     },
+    "ResultNotMade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "error"],
+      "description": "One of several results that was not made.",
+      "properties": {
+        "outcome": { "enum": ["failed", "cancelled"] },
+        "error": { "type": "string", "minLength": 1, "description": "Why: 1,000 characters at most." },
+        "reserveId": { "type": "string", "minLength": 1, "description": "The spend it was asked on; absent when nothing was put aside for it." }
+      }
+    },
+    "ResultChosenData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "asset", "run", "result", "path", "revision"],
+      "description": "`result-chosen` (ADR-0106): a result of a run was put in place as its asset's, with its record. The `file-changed` lines of the same `correlationId` say each file; it is undone as one step.",
+      "properties": {
+        "origin": { "$ref": "#/$defs/Origin" },
+        "asset": { "type": "string", "minLength": 1, "description": "Where it is in the unit, without its extension: `assets/images/s1`." },
+        "run": { "type": "string", "minLength": 1, "description": "The run that made it." },
+        "result": { "type": "integer", "minimum": 1, "description": "Which of the run's results, from 1." },
+        "path": { "type": "string", "minLength": 1, "description": "Its file, in the unit." },
+        "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+      }
+    },
+    "StepUndoneData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "step"],
+      "description": "`step-undone` (ADR-0106): every file a step changed was put back to what it held before it, in one step, whose `file-changed` lines have this line's `correlationId`. Undoing that one makes the first again.",
+      "properties": {
+        "origin": { "$ref": "#/$defs/Origin" },
+        "step": { "type": "string", "minLength": 1, "description": "The `correlationId` of the step undone." }
+      }
+    },
     "ToolRunStartedData": {
       "type": "object",
       "additionalProperties": false,
@@ -311,6 +348,7 @@
         "kind": { "$ref": "#/$defs/AssetKind" },
         "outcome": { "enum": ["failed", "cancelled"], "description": "What became of this one, of a run that makes several, when it was not made. Absent for one that was, and when the run's own outcome is all there is to say." },
         "error": { "type": "string", "minLength": 1, "description": "Why it was not made: with `outcome`, 1,000 characters at most." },
+        "notMade": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ResultNotMade" }, "description": "Of a run asked for several results of the asset (ADR-0106): those it could not make, in the order it met them. Absent when it made them all, or was asked for one." },
         "prompt": {
           "type": "object",
           "additionalProperties": false,
@@ -346,6 +384,8 @@
         { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } },
         { "if": { "properties": { "type": { "const": "tool-run-started" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunStartedData" }, "correlationId": true }, "required": ["correlationId"] } },
+        { "if": { "properties": { "type": { "const": "result-chosen" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ResultChosenData" }, "correlationId": true }, "required": ["correlationId"] } },
+        { "if": { "properties": { "type": { "const": "step-undone" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/StepUndoneData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "turn-unrecorded" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/TurnUnrecordedData" }, "correlationId": true }, "required": ["correlationId"] } },
         { "if": { "properties": { "type": { "const": "space-freed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/SpaceFreedData" } } } },
         { "if": { "properties": { "type": { "const": "pairing-made" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/PairingMadeData" } } } }

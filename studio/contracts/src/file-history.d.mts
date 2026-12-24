@@ -1,7 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
-import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
+import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
 import type { LibraryLockOptions } from "./file-locks.mjs";
@@ -157,6 +157,55 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   allow?: (at: { real: string }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
+/** What a file is to hold: one of its kept contents, these bytes, those of a file on disk (copied), or null, no file. */
+export type FilePut = { id: string } | { content: Uint8Array } | { file: string } | null;
+
+export interface FileToChange {
+  /** Where, in the level's folder; not through a link. */
+  path: string;
+  put: FilePut;
+  expected?: string | null | undefined;
+}
+
+export interface ChangedFile {
+  path: string;
+  /** What it holds now; null when it was taken away. */
+  revision: string | null;
+  /** The id what it held is kept under; null when nothing was there. */
+  previous: string | null;
+}
+
+export type FilesChanged =
+  | { outcome: "changed"; files: ChangedFile[] }
+  /** Each holds already what it was to hold: nothing was changed, nor said. */
+  | { outcome: "same"; files: [] }
+  | { outcome: "unknown"; path: string }
+  | { outcome: "not-kept"; path: string; id: string; droppedAt: string | null }
+  | { outcome: "damaged"; path: string; id: string }
+  /** A step stopped before it was made whole is over one of the files, and can be finished: it is, first. */
+  | { outcome: "unfinished"; path: string; step: string }
+  | FileRefusal;
+
+/** Change several files of a unit together or none, each kept, and say each in its journal as one step, with `lines` after them (ADR-0106). It is written down before the first file is changed, so that one a process is stopped in is told (`unfinishedSteps`) and finished. An error it throws, or a refusal, leaves them as they were; one that could not be put back says so. */
+export declare function changeTogether(history: FileHistory & { unit: EpisodeRef }, changes: readonly FileToChange[], options?: {
+  /** What the step is, for whoever finds it left undone. */
+  what?: "choice" | "undo" | "result";
+  lines?: readonly ({ type: "result-chosen"; data: Omit<ResultChosenData, "origin"> } | { type: "step-undone"; data: Omit<StepUndoneData, "origin"> })[];
+}): Promise<FilesChanged>;
+
+/** Finish a step a process was stopped in, from what it wrote down: the files it owes, then its lines, as whoever asked for it. */
+export declare function finishStep(history: FileHistory & { unit: EpisodeRef }, step: string): Promise<
+  | { outcome: "finished"; step: string; files: ChangedFile[] }
+  | { outcome: "no-step" }
+  | Exclude<FilesChanged, { outcome: "changed" | "same" }>
+>;
+
+/** Keep contents made for files of a unit, one result's, without putting any in place (ADR-0106); the id each is kept under. */
+export declare function keepContents(history: FileHistory, files: readonly { path: string; content: Uint8Array }[]): Promise<
+  | { outcome: "kept"; files: { path: string; revision: string; id: string }[] }
+  | FileRefusal
+>;
+
 export type FolderMade =
   | { outcome: "made"; path: string; key: string }
   | { outcome: "exists"; path: string }
@@ -198,7 +247,10 @@ export declare function journalChange(
     /** Not an edit: a tool the operator ran, once it ended (ADR-0085). */
     | { type: "tool-run"; data: ToolRunData }
     /** Nor this: a run that generates an asset, as it starts (ADR-0105). */
-    | { type: "tool-run-started"; data: ToolRunStartedData },
+    | { type: "tool-run-started"; data: ToolRunStartedData }
+    /** What a step that puts files in place, or back, is (ADR-0106). */
+    | { type: "result-chosen"; data: ResultChosenData }
+    | { type: "step-undone"; data: StepUndoneData },
   options?: Pick<FileHistory, "writer" | "warn" | "correlationId">,
 ): Promise<boolean>;
 

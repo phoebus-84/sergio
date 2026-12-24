@@ -296,7 +296,7 @@ const journalSize = (dir) => fs.stat(path.join(dir, JOURNAL_RELATIVE_PATH)).then
 function saidBy(events, said) {
   for (const event of events) {
     const data = event?.type === "file-changed" ? event.data : null;
-    if (!data || typeof data.path !== "string") continue;
+    if (!data || typeof data.path !== "string" || data.change === "kept") continue; // kept, and never in the file (ADR-0106)
     const at = Date.parse(event.at);
     if (data.kind === "directory") {
       if (data.change === "deleted" || data.change === "moved") for (const file of said.keys()) if (file.startsWith(`${data.path}/`)) said.set(file, { revision: null, at });

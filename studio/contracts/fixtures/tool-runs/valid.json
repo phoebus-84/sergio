@@ -23,6 +23,7 @@
           },
           "kind": "sound",
           "readOnly": false,
+          "several": null,
           "units": [
             "episode",
             "film"

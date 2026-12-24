@@ -41,6 +41,9 @@ export function assetOfPrompt(path) {
   return isAsset(asset) ? asset : null;
 }
 
+/** The name held while a run works (`withNameHeld`): who reads that it is held knows it is at work. */
+export const runName = (id) => `the run ${id}`;
+
 /** What the record of a generation is called: beside the file under the asset's name, or under the file's own. */
 const BESIDE_ASSET = [".provenance.json", ".synthesis.json", ".sound.json"];
 const BESIDE_FILE = [".music.json", ".comfyui.json", ".clean.json"];

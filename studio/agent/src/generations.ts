@@ -60,7 +60,7 @@ type Registers = { registerTool(tool: Tool): unknown };
  * guard a tool is held by refuses (its folder, or its journal's, is a link out
  * of the library): what a tool is refused is not written for it either.
  */
-async function unitAsked(libraryRoot: string, params: Record<string, unknown>): Promise<{ ref: EpisodeRef; dir: string } | null> {
+export async function unitAsked(libraryRoot: string, params: Record<string, unknown>): Promise<{ ref: EpisodeRef; dir: string } | null> {
   if (params.source !== undefined) return null;
   const word = (value: unknown): string | null => (value === undefined ? SELF : typeof value === "string" ? value : null);
   const [channel, series, episode] = params.film === undefined
@@ -100,11 +100,16 @@ export async function sayAssets(libraryRoot: string, dir: string, asked: readonl
 /** The most of an asset's own reason that is kept. */
 const MAX_REASON = 1_000;
 
-/** Say to the run in progress what became of one of its assets that was not made, and why: a batch goes on without it. */
-export function sayNotMade(libraryRoot: string, asset: string, error: unknown, signal?: AbortSignal): void {
+/** What became of something a run was to make and did not, and why, as a line says it. */
+export function notMadeOf(libraryRoot: string, error: unknown, signal?: AbortSignal): { outcome: "failed" | "cancelled"; error: string } {
   const words = withoutLibraryPlace(error instanceof Error ? error.message : String(error), libraryRoot).trim() || "it was not made, and the tool did not say why";
   const stopped = signal !== undefined && saysStopped({ isError: true, thrown: error, content: [{ type: "text", text: words }] }, signal);
-  runContext()?.asset?.({ asset, outcome: stopped ? "cancelled" : "failed", error: words.length > MAX_REASON ? `${words.slice(0, MAX_REASON - 1)}…` : words });
+  return { outcome: stopped ? "cancelled" : "failed", error: words.length > MAX_REASON ? `${words.slice(0, MAX_REASON - 1)}…` : words };
+}
+
+/** Say to the run in progress what became of one of its assets that was not made, and why: a batch goes on without it. */
+export function sayNotMade(libraryRoot: string, asset: string, error: unknown, signal?: AbortSignal): void {
+  runContext()?.asset?.({ asset, ...notMadeOf(libraryRoot, error, signal) });
 }
 
 async function keepPrompt(libraryRoot: string, dir: string, path: string, text: string): Promise<NonNullable<RunAsset["prompt"]>> {

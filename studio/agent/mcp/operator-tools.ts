@@ -107,6 +107,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
 
   // Voice
   pva_synthesize_speech: { kind: "voice", why: "speaks a text", opaque: { "$.voiceSettings": "sent to ElevenLabs as the voice's settings" } },
+  pva_register_take: { kind: "voice", why: "makes a line of narration a take of the unit, as the agent does with the first", opaque: { "$.settings": "recorded with the take, as what the voice was given" } },
   pva_clean_voice: { kind: "voice", why: "separates a voice from what is behind it" },
 
   // Sound and music
@@ -178,7 +179,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
 export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
   pva_render_terminal: "`tapeContent` is commands typed into a real terminal, where the gateway's credentials are within reach whatever environment it is given, and which come with the request and are no file of the unit that a person can read first; `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and the tape and the recording are written at their final names, over what is there, with nothing kept",
-  pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
   pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
   pva_blender_create_scene: "runs a script with no sandbox, which can reach the gateway's credentials whatever environment it is given; and Blender writes the scene at its final place in the unit, so a run that fails or is stopped leaves half of one, and no line says what was made; made elsewhere and moved, a scene may lose the files it names by where they were",
 });

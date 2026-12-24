@@ -1,0 +1,22 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000007",
+  "episodeRef": {
+    "channel": "lighthouse",
+    "series": "010-shore",
+    "episode": "020-close"
+  },
+  "at": "2026-12-15T10:02:00.000Z",
+  "actor": "human",
+  "type": "result-chosen",
+  "data": {
+    "origin": "human",
+    "asset": "assets/images/s1",
+    "run": "run_01K6000000000000000000000A",
+    "result": 2,
+    "path": "assets/images/s1.jpg",
+    "revision": "0123456789abcdef"
+  },
+  "correlationId": "choice_01K6000000000000000000000C"
+}

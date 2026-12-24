@@ -40,6 +40,9 @@
 //                   And `<unit>/journal/turns/…`: `<turn>.json`, the whole lists a
 //                   turn's line in the journal names the first of.
 //                   The rest of `.cache` is anyone's to remove.
+//   steps           `<unit>/journal/steps/…`: what a step of several files is
+//                   about to do, there until it is made whole (step-record.mjs,
+//                   ADR-0106): a step a process was stopped in is finished from it.
 //   staging         `<unit>/.making/…`: what a tool at work has made so far,
 //                   and who is at work there (unit-outputs.mjs, withStaging):
 //                   removed by its own run, or by the next once it is dead.
@@ -78,6 +81,9 @@ export const LOCKS_DIR = ".locks";
 /** The folder of a unit's open turns (turn-files.mjs), in its cache. */
 export const TURNS_DIR = ".cache/turns";
 
+/** The folder of a unit's steps under way, or left undone (step-record.mjs). */
+export const STEPS_DIR = "journal/steps";
+
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export const STAGING_DIR = ".making";
 
@@ -89,7 +95,7 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const TURNS = [names(TURNS_DIR), ["journal", "turns"]];
+const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)]];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -131,9 +137,9 @@ export function engineRecordIn(parts, folds = false) {
   if (store >= 0) return { record: "revisions", owner: store };
   const locks = at.indexOf(LOCKS_DIR);
   if (locks >= 0) return { record: "locks", owner: locks };
-  for (const folder of TURNS) {
+  for (const [record, folder] of FOLDERS) {
     for (let i = 0; i + folder.length <= at.length; i++) {
-      if (folder.every((name, j) => at[i + j] === name)) return { record: "turns", owner: i };
+      if (folder.every((name, j) => at[i + j] === name)) return { record, owner: i };
     }
   }
   const staging = at.indexOf(STAGING_DIR);

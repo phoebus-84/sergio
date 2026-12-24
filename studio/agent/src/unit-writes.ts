@@ -19,7 +19,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { describeRescued, placeOutputs, rescueOutputs, stagedFiles, type ChangeBy, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
+import { describeRescued, keepOutputs, placeOutputs, putKept, rescueOutputs, stagedFiles, type ChangeBy, type KeptOutput, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
 import { runBy } from "./run-context.js";
 import { withStaging } from "./paid-work.js";
 import { writePlace } from "./trust-guards.js";
@@ -45,6 +45,18 @@ export async function putInUnit(libraryRoot: string, dir: string, files: readonl
   }
   return placeOutputs(dir, held, by, { remove, rescue });
 }
+
+/** Keep one of several results a tool made, each file held inside the unit, and put none in place (ADR-0106). */
+export async function keepInUnit(libraryRoot: string, dir: string, files: readonly { path: string; content: Uint8Array | string }[], by: ChangeBy = runBy()): Promise<KeptOutput[]> {
+  try {
+    for (const file of files) await writePlace(libraryRoot, dir, file.path);
+  } catch (error) {
+    throw await keptElsewhere(dir, files, by, error);
+  }
+  return keepOutputs(dir, files, by);
+}
+
+export { putKept, type KeptOutput };
 
 /** The error of files that have no place in the unit, saying where they are kept instead. */
 export async function keptElsewhere(dir: string, files: readonly Output[], by: ChangeBy, error: unknown): Promise<unknown> {

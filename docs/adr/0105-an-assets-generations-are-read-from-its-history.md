@@ -146,6 +146,6 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
 ## Left open
 
 - Choosing a result, undoing a run as one step, several results of one run, and a narration
-  that becomes a take: the next change.
+  that becomes a take: [ADR-0106](0106-a-result-is-chosen-and-a-run-is-undone-as-one-step.md).
 - A kept version is answered whole, with a credential: a clip that is not in place cannot be
   played from the middle.

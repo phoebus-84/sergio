@@ -63,7 +63,8 @@ none). `403 FORBIDDEN` for a signature that does not open the path
 (`"SIGNATURE_TOO_LONG"`), and for an address with `..`, `.`, an empty segment
 (a doubled or trailing slash) or a slash, a backslash or a NUL inside a
 segment. `404 NOT_FOUND`, once the credential holds, for no such file, a
-folder, a dot file or a file in a dot folder, a link that leads out of the
+folder, a dot file or a file in a dot folder (but for a kept version of a file it
+serves, `<unit>/.revisions/<path>/<id>`, ADR-0106), a link that leads out of the
 library or to a dot file, and a file a disk that folds case found under
 another case than the one signed. The log shows `exp` and hides `sig`.
 
@@ -531,10 +532,10 @@ a word in lower case and `_` or not, and any other is refused `400
 BAD_REQUEST` on every route), and are one step. A client
 undoes a step by asking the `undo` of each of its entries, newest first, all
 under one new `X-Correlation-Id`: the entries that makes are one step in
-turn, undone the same way, which does the first again (ADR-0084). The
-engine has no route that does it whole: each request is guarded by itself,
-one refused `409` leaves the others as they are, and a step's entries can go
-on in the page before.
+turn, undone the same way, which does the first again (ADR-0084). Each
+request is guarded by itself: one refused `409` leaves the others as they are.
+`POST {unit}/generations/undo` undoes a step whole or not at all
+([below](#choosing-a-result-and-undoing-a-step-operator-only)).
 
 Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
@@ -734,7 +735,7 @@ unit then showed in the library (#200). Opening a review thread (`POST
 | Route | |
 |---|---|
 | `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, and no revision: a client that needs one hashes the whole file's bytes, as the gateway does (below). Below the limit a `Range` is not read: the text comes whole, in JSON |
-| `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type; `404 NOT_FOUND` for an id there is not, `410 REVISION_NOT_KEPT` for one no longer kept (ADR-0094). Without `id`, the list: each with `contentAvailable`, false for one no longer kept, and then `droppedAt` when a person freed its space |
+| `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type, or the `Range` asked (`206`; `416 RANGE_NOT_SATISFIABLE` past its end); `404 NOT_FOUND` for an id there is not, `410 REVISION_NOT_KEPT` for one no longer kept (ADR-0094). Without `id`, the list: each with `contentAvailable`, false for one no longer kept, and then `droppedAt` when a person freed its space |
 | `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. A record only the engine writes (below): `403 ENGINE_RECORD`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does, refused `403 ENGINE_RECORD` as it is: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path; `403 ENGINE_RECORD` for a record only the engine writes, or a folder in one |
@@ -990,7 +991,7 @@ stages, outcomes and takes are closed: a field the runtime adds goes into
 the schema with it. The other routes' answers have no schema yet.
 
 `GET …/journal` answers `UnitJournal` of `journal-answers.schema.json`
-(#228): `{ unit, events, undo, earlier, malformed }`, a page of the unit's journal
+(#228): `{ unit, events, undo, earlier, malformed, unfinished }`, a page of the unit's journal
 in the order of its lines, oldest first; `undo[i]` is what puts back what
 `events[i]` changed, as a film's entry says it, or null. `limit` is 1 to 200, 50 when the
 query has none; `before`, a cursor, asks the events just before it;
@@ -1535,7 +1536,7 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly, units }] }` |
+| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly, units, several }] }`; `several` is `{ param, most }` for a tool that can make several results of an asset in one run (ADR-0106), else null |
 | `POST {unit}/tool-runs` (operator only) | `ToolRunRequest`: `{ tool, params? }` | `202 ToolRun`, started; `200 ToolRun`, ended, for a `readOnly` tool |
 | `GET {unit}/tool-runs` | — | `200 ToolRuns`: `{ runs }`, latest first |
 | `GET {unit}/tool-runs/:run` | — | `200 ToolRun` |
@@ -1667,9 +1668,14 @@ journal, the records and the kept versions, so it is the same after a restart.
   `paramsLeftOut` says the same of any other parameter: `at` (`$.instruct`), `bytes`, `path`, `keptId`.
 - **A result** is a file: `path`, `revision`, `inPlace` when the file holds those
   bytes now, else `keptId`, which `GET {unit}/revisions?path=&id=` answers them by;
-  `available: false` when neither has them (a person freed the space); and the
-  `record` beside it, said the same way.
-- **`assets`**: each asset of the page, and the one asked, as it stands: its `files`
+  `available: false` when neither has them (a person freed the space); `address`, where they are
+  played or shown from, with ranges, signed as any `/library/` address is; and the
+  `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
+  `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
+- **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
+  has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.
+- **`assets`**: each asset of the page, and the one asked, as it stands: its `files`, the
+  `revision` of the first (what a choice is asked at)
   (`twin` when two have one name: `s1.jpg` and `s1.png`), its `prompt` file, and
   `plan`, what the file the pipeline reads says for it, with `differs`.
 - **A prompt** is `prompts/<asset>.txt`, a file of the unit like any: written by
@@ -1680,6 +1686,35 @@ journal, the records and the kept versions, so it is the same after a restart.
   line, and are known by the records they wrote.
 - **Refused** (`GenerationsRefusal`): `400 BAD_REQUEST`, `404 UNIT_NOT_FOUND`,
   `500 JOURNAL_UNREADABLE`.
+
+### Choosing a result, and undoing a step (operator only)
+
+| | Body | Answer |
+|---|---|---|
+| `POST {unit}/generations/choose` | `{ asset, run, result?, expectedRevision }` | `GenerationChosen`: `{ asset, run, result, step, files, takes, takesLeft }` |
+| `POST {unit}/generations/undo` | `{ step }` | `StepUndone`: `{ undone, step, files }` |
+| `POST {unit}/generations/finish` | `{ step }` | `StepFinished`: `{ step, files }` |
+
+Each is one step of the history (ADR-0106): every file or none, each change with its line in the
+journal under the `step` answered, and a line that says what it was, `result-chosen` or `step-undone`.
+
+- **Choosing** puts a result in place with its record. `result` is its number in the run, 1 when it is not
+  said; `expectedRevision` the asset's `revision` as the listing said it, null for no file. What it takes the
+  place of is kept, a file of the same name in another format too. `step` is null when it was in place already.
+- **Of a line of narration**, the takes that were the line in place are this one from then on (`takes`),
+  to be aligned again; `takesLeft` says why when they could not.
+- **Undoing** takes a run's id, a choice's `step`, or an undo's, which does the first again. Every file
+  goes back to what it held before the step, or is taken away when nothing was there.
+- **A step a process was stopped in** is said by `unfinished`, in this listing and in the unit's journal:
+  `{ step, what, by, at, files: [{ path, state }], finish }`, each file `done`, `owed`, or `changed` by something else since.
+  `finish` is the request that makes it whole, under its own id; null once a file was changed. Until it is finished, another
+  step over its files is refused, `409 STEP_UNFINISHED` with `details.step`.
+- **Refused** (`GenerationsRefusal`), and no file changed: `403 OPERATOR_REQUIRED`; `404 RESULT_NOT_FOUND`,
+  `STEP_NOT_FOUND`; `409 CONFLICT` when a file is not as it was read, or as the step left it, with
+  `details.path`, `currentRevision` and `changedBy` (`{ step, origin, at }` of what changed it, null when the history does
+  not say); `409 TOOL_RUNNING` while a run makes the asset, `details.run`,
+  `retryable`; `410 REVISION_NOT_KEPT`; `409 REVISION_DAMAGED`; `409 NOTHING_TO_UNDO`; `409 NOT_UNDOABLE`
+  when something the step changed was not kept; `409 FILE_BUSY`, `retryable`; `403 ENGINE_RECORD`, `FORBIDDEN`.
 
 ## Error Responses
 
