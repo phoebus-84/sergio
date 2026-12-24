@@ -20,6 +20,7 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
+import { qwenPins } from "../src/qwen-rented.js";
 
 const REF = { channel: "chan", series: "ser", episode: "ep1" };
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
@@ -185,7 +186,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
     // Installed once: qwen-tts at packages/voice's pin, only the CustomVoice checkpoint (no clone in the batch), the runner beside.
     expect(scripts).toHaveLength(1);
     expect(scripts[0]).toContain("'qwen-tts==0.1.1'");
-    expect(scripts[0]).toContain("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice@0c0e3051f131929182e2c023b9537f8b1c68adfe");
+    expect(scripts[0]).toContain(qwenPins("1.7B").voice);
     expect(scripts[0]).not.toContain("1.7B-Base");
     expect(scripts[0]).toContain("generate_custom_voice");
     // One request with every line, speakers lowercased.
@@ -201,7 +202,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
       });
       expect(receipt).toMatchObject({
         provider: "qwen", method: "custom-voice", text: l.text, wav: `artifacts/narration/${l.sceneId}.wav`, wavSha256: sha(wav), durationSeconds: 2.5,
-        model: { repository: "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", revision: "0c0e3051f131929182e2c023b9537f8b1c68adfe", size: "1.7B" },
+        model: { repository: qwenPins("1.7B").voice.split("@")[0], revision: qwenPins("1.7B").voice.split("@")[1], size: "1.7B" },
         rented: { machine: "cloud-gpu", provider: "runpod", type: "GPU-A", lease: "pod1", pricePerHour: 0.24, ledger: "chan/ser/ep1" },
         cost: { amount: null, currency: "USD" },
       });
