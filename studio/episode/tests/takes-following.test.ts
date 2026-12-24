@@ -88,7 +88,7 @@ describe("takesFollowing", () => {
     put([take("cut", OTHER, { registeredFrom: LINE }), take("is", NEW, { registeredFrom: LINE })]);
     const left = [{ take: "cut", why: "it was registered from artifacts/narration/n1.wav, and its sound is not the one that was there" }];
     expect(await follow(RECORD)).toEqual({ takes: [], files: [], remove: [], left });
-    expect(await follow(RECORD, { replaced: null })).toMatchObject({ takes: [], left });
+    expect((await follow(RECORD, { replaced: null }))!.left).toEqual([{ take: "cut", why: "it was registered from artifacts/narration/n1.wav, and nothing was there" }]);
     writeFileSync(join(root, "to.wav"), NEW);
     expect(await takesAlongside({ dir: root, asset: "artifacts/narration/n1", file: { path: LINE, now: null, to: join(root, "to.wav") }, record: null })).toEqual({ changes: [], said: { takes: [], left: expect.stringMatching(/^cut: /) } });
   });

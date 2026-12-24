@@ -286,7 +286,7 @@ export async function takesFollowing(episodeDir: string, lines: readonly NewNarr
     if (!line) continue;
     if (take.audio?.hash === sha256(line.audio)) continue; // it is this one already
     if (from !== null && line.was !== take.audio?.hash) {
-      left.push({ take: take.id, why: `it was registered from ${from}, and its sound is not the one that was there` });
+      left.push({ take: take.id, why: line.was === null ? `it was registered from ${from}, and nothing was there` : `it was registered from ${from}, and its sound is not the one that was there` });
       continue;
     }
     const others = from === null ? othersWith(episodeDir, line.path, line.replaced!) : [];
