@@ -1,6 +1,6 @@
 // Types of ./made-assets.mjs: the assets a call of a tool is asked for (ADR-0105).
 
-import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { RunAsset, WaitsFor } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { AssetKind } from "@studio/contracts/src/generation-assets.mjs";
 
 export interface AssetAsked {
@@ -10,8 +10,11 @@ export interface AssetAsked {
   kind: AssetKind;
   /** What tells it from another asset of the tool. */
   key: string;
-  /** The text it is made from. */
+  /** Where its own parameters are in the call's: `$`, or an item of a list, `$.images[1]`. */
+  at: string;
+  /** The text it is made from, and where that is. */
   text?: string;
+  textAt?: string;
   /** The file of the unit that is its code: a piece of music's. */
   code?: string;
   /** The call's parameters for this asset alone. */
@@ -27,8 +30,8 @@ export declare function generates(tool: string): boolean;
 export declare function assetsAsked(tool: string, params: Record<string, unknown>): AssetAsked[];
 /** Whether two calls are asked for one asset, whatever their tools; null when either's assets are not known. */
 export declare function sameAsset(one: { tool: string; params: Record<string, unknown> }, other: { tool: string; params: Record<string, unknown> }): boolean | null;
-/** Why a run did not go on, when its tool answered only that a cost is to be approved first; null for any other answer. */
-export declare function waitsForApproval(details: unknown): string | null;
+/** What a run waits for, and its tool's words, when it answered only that a cost is to be approved first; null for any other answer. */
+export declare function waitsForApproval(details: unknown): { waitsFor: WaitsFor; words: string } | null;
 /** The words among a workflow's inputs, by the names the studio's own give them. */
 export declare function wordsOfInputs(inputs: unknown): string | undefined;
 /** The name held while the agent's run works (contracts `withNameHeld`). */

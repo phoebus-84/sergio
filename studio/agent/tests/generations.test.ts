@@ -220,7 +220,7 @@ describe("a run that asks for a cost to be approved", () => {
   it("made nothing, and its line says that it did not go on, and why", async () => {
     const asks = registered("pva_synthesize_speech", async () => ({ content: [{ type: "text", text: "{}" }], details: { started: false, approval: "needed", next: "Nothing was reserved or started: tell the operator" } }));
     await asks("1", { ...EPISODE, sceneId: "s1", text: "hello" });
-    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "failed", error: "Nothing was reserved or started: tell the operator" });
+    expect(lines(EPISODE, "tool-run")[0]!.data).toMatchObject({ outcome: "failed", waitsFor: "cost-approval", error: "Nothing was reserved or started: tell the operator" });
   });
 });
 
@@ -240,5 +240,48 @@ describe("the name a run holds", () => {
     }
     expect(seen.filter(([held, written]) => !held && !written)).toEqual([]);
     expect(await isNameHeld(library, runName(id))).toBe(false);
+  });
+});
+
+describe("a text of the parameters too long for a line", () => {
+  const long = "slowly, and as if to a child. ".repeat(700);
+  const read = (path: string) => readFileSync(join(dirOf(EPISODE), path), "utf-8");
+  const leftOf = (type: string) => (lines(EPISODE, type).at(-1)!.data.left ?? []) as { at: string; path?: string }[];
+
+  it("is kept beside the asset's prompt, and both lines of the run point at it, whatever becomes of the run", async () => {
+    const fails = registered("pva_synthesize_speech", async () => { throw new Error("no voice"); });
+    await expect(fails("1", { ...EPISODE, sceneId: "s1", text: "hello", instruct: long })).rejects.toThrow();
+    const path = "prompts/artifacts/narration/s1.instruct.txt";
+    for (const type of ["tool-run-started", "tool-run"]) expect(leftOf(type)).toMatchObject([{ at: "$.instruct", bytes: long.length, path }]);
+    expect(read(path)).toBe(long);
+    // The same again makes no version, and another is one.
+    await expect(fails("1", { ...EPISODE, sceneId: "s1", text: "hello", instruct: long })).rejects.toThrow();
+    expect(lines(EPISODE, "file-changed").filter((line) => line.data.path === path)).toHaveLength(1);
+  });
+
+  it("is the prompt's own file when it is the prompt, written once, as the run's", async () => {
+    await registered("pva_generate_image", draws(EPISODE))("1", { ...EPISODE, sceneId: "s1", prompt: long });
+    expect(leftOf("tool-run-started")).toMatchObject([{ at: "$.prompt", path: "prompts/assets/images/s1.txt" }]);
+    expect(lines(EPISODE, "tool-run")[0]!.data.assets).toMatchObject([{ prompt: { written: true, revision: revisionOf(long) } }]);
+  });
+
+  it("of one picture of several is that picture's; what the call says for all is the first's; and a workflow's with no folder is the run's", async () => {
+    const run = registered("pva_generate_images", async () => answer);
+    await run("1", { ...EPISODE, images: [{ sceneId: "s1", prompt: "a" }, { sceneId: "s2", prompt: long, model: long }], extra: long });
+    expect(leftOf("tool-run").map(({ at, path }) => [at, path])).toEqual([
+      ["$.extra", "prompts/assets/images/s1.extra.txt"], ["$.images[1].model", "prompts/assets/images/s2.model.txt"], ["$.images[1].prompt", "prompts/assets/images/s2.txt"],
+    ]);
+    await registered("pva_comfyui_run", async () => answer)("1", { ...EPISODE, workflow: "w", name: "a", inputs: { "a/../b": long } });
+    const [one] = leftOf("tool-run");
+    expect(one!.path).toMatch(/^prompts\/runs\/run_[0-9A-Z]{26}\.inputs\.a-\.\.-b\.txt$/);
+    expect(read(one!.path!)).toBe(long);
+  });
+
+  it("parameters whose bulk is no text are kept whole, as one file", async () => {
+    const params = { recipe: { cuts: Array.from({ length: 30_000 }, (_, i) => i) } };
+    await registered("pva_edit_audio", async () => answer)("1", { ...EPISODE, ...params });
+    const [one] = leftOf("tool-run");
+    expect(one).toMatchObject({ at: "$", path: expect.stringMatching(/^prompts\/runs\/step_[0-9a-f-]+\.params\.json$/) });
+    expect(JSON.parse(read(one!.path!))).toEqual(params);
   });
 });

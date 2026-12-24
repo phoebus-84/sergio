@@ -18,7 +18,7 @@
 import { assetOfFile, isAsset, isGivenName } from "@studio/contracts/src/generation-assets.mjs";
 import places from "./made-assets.json" with { type: "json" };
 
-/** @typedef {{ asset: string | null, kind: string, key: string, text?: string, code?: string, params: Record<string, unknown> }} Asked */
+/** @typedef {{ asset: string | null, kind: string, key: string, at: string, textAt?: string, text?: string, code?: string, params: Record<string, unknown> }} Asked */
 
 const text = (value) => (typeof value === "string" && value !== "" ? value : undefined);
 
@@ -26,13 +26,17 @@ const text = (value) => (typeof value === "string" && value !== "" ? value : und
 const named = ({ kind, folder, by, longest, text: says }) => (params) => {
   if (!isGivenName(params[by], longest)) return [];
   const asset = `${folder}/${params[by]}`;
-  return [{ asset, kind, key: asset, ...(says && text(params[says]) !== undefined ? { text: params[says] } : {}), params }];
+  return [{ asset, kind, key: asset, at: "$", ...(says && text(params[says]) !== undefined ? { text: params[says], textAt: `$.${says}` } : {}), params }];
 };
 
 /** Each of a list's items as a call of its own, with what the call says beside the list; the call itself when it has none. */
 const each = (list, one) => (params) => {
   const { [list]: items, ...rest } = params;
-  return Array.isArray(items) ? items.flatMap((item) => (item && typeof item === "object" ? one({ ...rest, ...item }) : [])) : one(params);
+  if (!Array.isArray(items)) return one(params);
+  return items.flatMap((item, i) => (item && typeof item === "object" ? one({ ...rest, ...item }) : []).map((asked) => {
+    const at = `$.${list}[${i}]`;
+    return { ...asked, at, ...(asked.textAt ? { textAt: `${at}${asked.textAt.slice(1)}` } : {}) };
+  }));
 };
 
 /** The words among a workflow's inputs: the names the studio's own give them. */
@@ -47,7 +51,7 @@ const workflow = (params) => {
   const says = wordsOfInputs(params.inputs);
   // By its name alone: a call that says the folder and one that does not may be for one file.
   // What it makes is the workflow's to say: the tool does, once it has read it.
-  return [{ asset, kind: "unknown", key: name, ...(says !== undefined ? { text: says } : {}), params }];
+  return [{ asset, kind: "unknown", key: name, at: "$", ...(says !== undefined ? { text: says, textAt: text(params.inputs.prompt) !== undefined ? "$.inputs.prompt" : "$.inputs.text" } : {}), params }];
 };
 
 /** A piece's render: where it goes unless the call says (@studio/episode's `outputPath`), made from the piece's code. */
@@ -55,7 +59,7 @@ const piece = (params) => {
   const path = text(params.path)?.replace(/\\/g, "/");
   if (path === undefined) return [];
   const asset = assetOfFile(text(params.output)?.replace(/\\/g, "/") ?? `assets/sounds/${path.split("/").at(-1).replace(/\.strudel$/, "")}.wav`);
-  return isAsset(asset) ? [{ asset, kind: "music", key: asset, ...(isAsset(assetOfFile(path)) ? { code: path } : {}), params }] : [];
+  return isAsset(asset) ? [{ asset, kind: "music", key: asset, at: "$", ...(isAsset(assetOfFile(path)) ? { code: path } : {}), params }] : [];
 };
 
 /** What each tool that generates an asset is asked for, from its parameters: where it puts what it makes and which parameter names it (made-assets.json), and two that say it otherwise. */
@@ -106,13 +110,15 @@ export function sameAsset(one, other) {
 }
 
 /**
- * Why a run did not go on, when its tool answered only that a person is to
- * approve a cost first (a rented machine's, ADR-0060): it is no failure of the
- * tool's, and it made nothing. Null for any other answer.
+ * What a run waits for, and in which words its tool says it, when it answered
+ * only that a person is to approve a cost first (a rented machine's,
+ * ADR-0060): it is no failure of the tool's, and it made nothing. Null for any
+ * other answer. The one place where a tool's answer is read for this: whoever
+ * reads the run reads `waitsFor`.
  */
 export function waitsForApproval(details) {
   return details && typeof details === "object" && details.started === false && typeof details.approval === "string"
-    ? text(details.next) ?? "It was not started: its cost is to be approved first" : null;
+    ? { waitsFor: "cost-approval", words: text(details.next) ?? "It was not started: its cost is to be approved first" } : null;
 }
 
 /** What is known of a run's assets, by their place, with what its tool says of one now: a prompt once kept stays the one it was made from. */

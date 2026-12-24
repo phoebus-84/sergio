@@ -28,6 +28,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { promptPathOf } from "@studio/contracts/src/generation-assets.mjs";
 import { assetsAsked } from "../mcp/made-assets.mjs";
+import { filesOfTexts } from "../mcp/run-texts.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
 import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
@@ -511,6 +512,21 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     ]);
     const ids = lines.map((line) => line.correlationId);
     expect([ids[0] === ids[1], ids[2] === ids[3], ids[0] === ids[2], Boolean(ids[0])]).toEqual([true, true, false, true]);
+  });
+
+  it("the agent's call with a text too long for its line leaves that text, its prompt and what it made, and no other file", async () => {
+    const { ref, dir } = unitFor("episode");
+    const { createToolHost, runHostedTool } = await import("../mcp/host.js");
+    const host = createToolHost({ mode: "mcp", cwd: library, modelRegistry: { getApiKeyForProvider: async () => undefined }, notify: () => undefined, setStatus: () => undefined, message: () => undefined });
+    (await import("../extensions/index.js")).default(host.api as never);
+    const sent = { ...CASES.pva_synthesize_speech!.params, instruct: "slowly, and as if to a child. ".repeat(700) };
+    const from = tree(dir);
+    const said = await runHostedTool(host, "pva_synthesize_speech", { ...ref, ...sent });
+    const kept = [...filesOfTexts("pva_synthesize_speech", sent, "", ["$.instruct"]).values()].map(({ path }) => path);
+    const made = said.isError ? [] : ["artifacts/narration/s1.synthesis.json", "artifacts/narration/s1.wav"];
+    expect(kept).toEqual(["prompts/artifacts/narration/s1.instruct.txt"]);
+    expect(changed(from, tree(dir)), JSON.stringify(said.content)).toEqual([...made, ...promptsOf("pva_synthesize_speech", sent), ...kept].sort());
+    expect(readFileSync(join(dir, kept[0]!), "utf-8")).toBe(sent.instruct);
   });
 
   it("pva_kept_versions says what a unit takes, per file, and pva_plan_free_space what a person would drop; neither removes any", async () => {

@@ -27,16 +27,17 @@
 
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import type { RunAsset, ToolRunData } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { RunAsset, ToolRunData, WaitsFor } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { journalChange, revisionOf } from "@studio/contracts/src/file-history.mjs";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { revisionOfFile } from "@studio/contracts/src/file-revisions.mjs";
-import { boundedParams, promptPathOf, type AssetKind } from "@studio/contracts/src/generation-assets.mjs";
+import { promptPathOf, type AssetKind } from "@studio/contracts/src/generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid, type EpisodeRef } from "@studio/contracts/src/journal.mjs";
 import { SELF, episodePath } from "@studio/contracts/src/layout.mjs";
 import { newStepId, placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 import { MAX_SIZE, shortened, withoutLibraryPlace } from "../mcp/answer-size.mjs";
 import { MAKING_TOOLS, assetsAsked, generates, noted, runName, waitsForApproval } from "../mcp/made-assets.mjs";
+import { keepTexts } from "../mcp/run-texts.mjs";
 import { wordsOf } from "./paid-work.js";
 import { runBy, runContext, withRunContext, type LostFile } from "./run-context.js";
 import { saysStopped } from "./stopped.js";
@@ -150,12 +151,12 @@ export function journalingRuns<T extends object>(api: T, libraryRoot: () => stri
       const root = libraryRoot();
       const unit = runContext() ? null : await unitAsked(root, params);
       if (!unit) return tool.execute(...args);
-      return asJournaled(root, unit.ref, tool.name!, params, (args as unknown[])[2], () => tool.execute(...args));
+      return asJournaled(root, unit, tool.name!, params, (args as unknown[])[2], () => tool.execute(...args));
     },
   }));
 }
 
-async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: Record<string, unknown>, given: unknown, call: () => unknown): Promise<unknown> {
+async function asJournaled(root: string, { ref, dir }: { ref: EpisodeRef; dir: string }, tool: string, params: Record<string, unknown>, given: unknown, call: () => unknown): Promise<unknown> {
   const asked = assetsAsked(tool, params);
   // One that generates an asset is named as a person's is: its first line, and its place among the unit's generations, are its own.
   const id = asked.length > 0 ? `run_${ulid()}` : newStepId();
@@ -172,8 +173,8 @@ async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: 
   const assets = new Map<string, RunAsset>();
   for (const { asset, kind } of asked) if (asset !== null) assets.set(asset, { asset, kind });
   const by = { writer: "pi" as const, correlationId: id, warn: (message: string) => console.warn(message) };
-  const { params: kept, left } = boundedParams(Object.fromEntries(Object.entries(params).filter(([name]) => !UNIT_WORDS.includes(name))));
-  const sent = { params: kept, ...(left.length > 0 ? { left } : {}) };
+  const named = Object.fromEntries(Object.entries(params).filter(([name]) => !UNIT_WORDS.includes(name)));
+  let sent: Awaited<ReturnType<typeof keepTexts>> = { params: {} };
 
   const said = async (failure: Failure | null, startedAt: string | undefined) => {
     signal?.removeEventListener("abort", stopAsked);
@@ -182,6 +183,7 @@ async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: 
       && saysStopped({ ...failure, isError: true, ...(failure.content ? {} : { content: [{ type: "text", text: words }] }) }, signal);
     const data: ToolRunData = {
       tool, origin: "agent", outcome: failure === null ? "completed" : stopped ? "cancelled" : "failed", correlationId: id, ...sent,
+      ...(failure?.waitsFor ? { waitsFor: failure.waitsFor } : {}),
       ...(startedAt === undefined ? {} : { startedAt }),
       ...(cancelRequestedAt === undefined ? {} : { cancelRequestedAt }),
       ...(words === null ? {} : { error: (words.length > MAX_SIZE.error ? shortened(words, MAX_SIZE.error) : words) || (stopped ? "stopped" : "the tool failed and did not say why") }),
@@ -206,6 +208,7 @@ async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: 
   };
   // The name is held from before its first line to after its last: a reader finds it at work, or its end, and never neither.
   return whileHeld(root, id, async () => {
+    sent = await keepTexts(dir, { tool, params: named, run: id }, { origin: "agent", ...by });
     let startedAt: string | undefined;
     if (asked.length > 0) {
       const at = new Date().toISOString();
@@ -220,7 +223,7 @@ async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: 
       throw thrown;
     }
     const waits = waitsForApproval(answer?.details);
-    await said(answer?.isError ? { content: answer.content ?? [], details: answer.details } : waits === null ? null : { words: waits, content: [] }, startedAt);
+    await said(answer?.isError ? { content: answer.content ?? [], details: answer.details } : waits === null ? null : { ...waits, content: [] }, startedAt);
     return answer;
   });
 }
@@ -229,6 +232,8 @@ async function asJournaled(root: string, ref: EpisodeRef, tool: string, params: 
 interface Failure {
   thrown?: unknown;
   words?: string;
+  /** What it waits for a person to do, when that is why. */
+  waitsFor?: WaitsFor;
   content?: readonly { type: string; text?: unknown }[];
   details?: unknown;
 }
