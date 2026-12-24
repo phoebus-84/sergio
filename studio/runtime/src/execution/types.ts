@@ -245,6 +245,11 @@ export interface StageOutcome {
    */
   forAgent?: true;
   durationMs: number;
+  /**
+   * On a person's approval of a stage that asks a model for work (ADR-0102):
+   * the models it has proven there, and why another proves nothing.
+   */
+  pairings?: { made: string[]; missing: string[] };
   /** True when this was a dry run: nothing was leased, dispatched or written. */
   dryRun?: boolean;
 }
