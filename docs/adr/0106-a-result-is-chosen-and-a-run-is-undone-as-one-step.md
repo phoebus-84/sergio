@@ -85,7 +85,11 @@ place is told by the file's bytes, as before.
 - One stopped less than a lock's lease ago (30 s) on another machine, or whose process id was given again, is taken for one at work until then.
 - A kept result is dropped by a person who frees space as any kept version is, and can then not be chosen: `choosable` is false.
 - **The undo of a run of narration is refused once its take was aligned**: the alignment wrote the same
-  document since. The result before is chosen instead, and the take follows it.
+  document since. The refusal names the take, says that it was aligned, and what to do instead: the result before is chosen,
+  and the take follows it.
+- **A person's run whose gateway was killed reads `running` for up to 30 s**, the lease of the name it held, and `unknown` after: before,
+  it was `unknown` as soon as a gateway was back. In that time its asset can be generated again, since the runs a new one is held
+  to are the gateway's own, and those are gone; choosing a result of it is refused, `TOOL_RUNNING`, retryable.
 - A take whose sound came from the file before this, and was replaced since, follows nothing: no file has its sound. It is registered again.
 - When the voice was given other words than the written ones (`spokenText`), new words are what it was
   given: the written text is a person's to change.
@@ -99,4 +103,7 @@ place is told by the file's bytes, as before.
   once is a decision of cost before it is one of files; and each tool places what it makes its own way.
 - **Undoing, and finishing, a step from the agent's side.** Both put back a person's work too. The agent chooses the result it wants.
 - **Aligning the take that followed its line.** A call of its own, that may be paid and may take a minute: not one to make for a choice.
+- **Telling a run whose gateway was killed from one at work, at once.** Its name's lease says neither who holds it nor that they are
+  gone; the record of a step does, by its process. The same could be asked of a run's name.
+- **The alignment of a take through the history**, so that its undo, and what a refusal says of it, are those of any step.
 - **Saying an unfinished step in a film's merged journal**, and on the event stream: each unit's own journal says it.

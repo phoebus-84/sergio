@@ -64,6 +64,8 @@ export type StepUndone =
   /** Something it changed was not kept, or is no file. */
   | { outcome: "not-undoable"; path?: string; why: string }
   | { outcome: "making"; run: string }
+  /** Takes the step made were aligned, or changed, since: the earlier result of the line is chosen instead. */
+  | (Extract<Refused, { outcome: "stale" }> & { takes?: string[]; aligned?: boolean })
   /** The step itself was stopped before it was made whole: it is finished first. */
   | { outcome: "unfinished"; path?: string; step: string }
   | Refused;

@@ -13,11 +13,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFilm, createScene, createShot } from "@studio/film";
 import type { GenerationChosen, Generations, StepFinished, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
-import { revisionOf } from "@studio/contracts/src/file-history.mjs";
+import { journalChange, revisionOf } from "@studio/contracts/src/file-history.mjs";
+import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
+import { runName } from "@studio/contracts/src/generation-assets.mjs";
 import { validateGenerations, type GenerationsDefinition } from "@studio/contracts/src/generations.mjs";
 import type { UnfinishedStep, UnitJournal } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { isJournalEvent, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
-import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, parseJournal, ulid } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { validateToolRuns } from "@studio/contracts/src/tool-runs.mjs";
@@ -291,6 +293,23 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect((await choose(ref, { ...ask, expectedRevision: read(ref, PICTURE) })).status).toBe(200);
   });
 
+  it("a person's run whose gateway was killed reads as running for its name's lease: it can be made again meanwhile, and not chosen", async () => {
+    const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
+    await person(ref, { sceneId: "s1", prompt: "a pier" });
+    const gone = `run_${ulid()}`;
+    // As the gateway before this one left it: begun, with its name held, and in no memory.
+    await journalChange(library, ref, { type: "tool-run-started", data: { tool: "pva_generate_image", origin: "human", params: { sceneId: "s1", prompt: "lost" }, assets: [{ asset: ASSET, kind: "image" }] } }, { correlationId: gone });
+    const stateOf = async () => (await list(ref)).generations.find(({ run }) => run === gone)!.state;
+    await withNameHeld(library, runName(gone), async () => {
+      expect(await stateOf()).toBe("running");
+      expect((await gateway.app.inject({ method: "GET", url: `${unit(ref)}/tool-runs/${gone}`, headers: operator })).json()).toMatchObject({ error: "RUN_NOT_FOUND" });
+      expect(await choose(ref, { asset: ASSET, run: first.id, expectedRevision: read(ref, PICTURE) })).toMatchObject({ status: 409, body: { error: "TOOL_RUNNING", retryable: true, details: { run: gone } } });
+      await person(ref, { sceneId: "s1", prompt: "again" });
+    }, () => new Error("held"));
+    expect(await stateOf()).toBe("unknown");
+    expect((await choose(ref, { asset: ASSET, run: first.id, expectedRevision: read(ref, PICTURE) })).status).toBe(200);
+  });
+
   it("what was freed cannot be chosen, and is said to be no longer kept", async () => {
     const first = await person(ref, { sceneId: "s1", prompt: "a lamp" });
     const kept = read(ref, RECORD)!;
@@ -369,6 +388,18 @@ describe.each(BOTH)("of %s", (_what, ref) => {
     expect(isTheLine().text).toBe("The lamp.");
     await undo(ref, chosen.body.step!);
     expect(isTheLine().text).toBe("The pier.");
+    // Aligned since: the undo names the take, and the way back is to choose the line before.
+    const doc = takes();
+    doc.takes[0]!.timing = { path: "artifacts/timing/title.json", hash: `sha256:${"0".repeat(64)}` };
+    const aligned = readFileSync(at(ref, TAKES));
+    writeFileSync(at(ref, TAKES), JSON.stringify(doc));
+    const refused = await undo(ref, second.id);
+    expect(refused).toMatchObject({ status: 409, body: { error: "CONFLICT", details: { path: TAKES, takes: ["title"] }, message: expect.stringMatching(/title .*was aligned since.*choose its earlier result/) } });
+    expect(isTheLine()).toMatchObject({ text: "The pier.", timing: {} });
+    const back = await choose(ref, { asset: LINE, run: first.id, expectedRevision: read(ref, `${LINE}.wav`) });
+    expect([back.body.takes, isTheLine().text, isTheLine().timing]).toEqual([["title"], "The lamp.", undefined]);
+    await undo(ref, back.body.step!);
+    writeFileSync(at(ref, TAKES), aligned);
     await undo(ref, second.id);
     expect(isTheLine().text).toBe("The lamp.");
     expect(takes().takes[1]).toEqual(untouched);

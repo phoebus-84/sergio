@@ -269,7 +269,27 @@ export async function undoStep(history, step) {
   const changes = [...files].map(([name, { before, after }]) => ({ path: name, put: before === null ? null : { id: before }, expected: after }));
   const undo = `undo_${ulid()}`;
   const changed = await changeTogether({ ...history, correlationId: undo }, changes, { what: "undo", lines: [{ type: "step-undone", data: { step } }] });
-  return changed.outcome === "changed" ? { ...changed, outcome: "undone", step: undo } : changed.outcome === "same" ? { outcome: "nothing" } : told(dir, changed);
+  return changed.outcome === "changed" ? { ...changed, outcome: "undone", step: undo } : changed.outcome === "same" ? { outcome: "nothing" } : takesInTheWay(dir, files, await told(dir, changed));
+}
+
+/** The document of a unit's takes: what aligning one writes too. */
+const TAKES = "artifacts/narration/takes.json";
+
+/**
+ * An undo refused over the unit's takes, with which of them it is about: those
+ * whose sound the step made. Aligned, or registered again, since, they are not
+ * put back; the way to the line before is to choose it, and they follow.
+ */
+async function takesInTheWay(dir, files, refused) {
+  if (refused.outcome !== "stale" || refused.path !== TAKES) return refused;
+  const made = new Set([...files.values()].map(({ after }) => after));
+  try {
+    const { takes } = JSON.parse(await fs.readFile(path.join(dir, TAKES), "utf-8"));
+    const own = takes.filter((take) => made.has(/^sha256:([0-9a-f]{16})/.exec(take?.audio?.hash)?.[1]));
+    return own.length > 0 ? { ...refused, takes: own.map(({ id }) => id), aligned: own.some(({ timing }) => timing !== undefined) } : refused;
+  } catch {
+    return refused; // no document that can be read: the refusal says the file
+  }
 }
 
 /** Finish a step a process was stopped in (`unfinishedSteps`), as it was to be made, under its own id. */
@@ -294,7 +314,8 @@ export function whyNot(refused) {
     case "nothing": return "There is nothing to undo: the step changed no file, or each is already as it was before it.";
     case "not-undoable": return `It cannot be undone as one step: ${refused.why}.`;
     case "making": return `The run ${refused.run} is at work on it: wait for it to end, or stop it.`;
-    case "stale": return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
+    case "stale": if (refused.takes) return `The take${refused.takes.length > 1 ? "s" : ""} ${refused.takes.join(", ")} (${at}) ${refused.takes.length > 1 ? "were" : "was"} ${refused.aligned ? "aligned" : "changed"} since: nothing was undone. To go back to the line before, choose its earlier result: the take follows it, and is aligned again.`;
+      return `${at} was changed since${refused.by ? `, by ${refused.by.origin === "human" ? "a person" : refused.by.origin === "agent" ? "the agent" : "somebody"}${refused.by.step ? ` (${refused.by.step})` : ""} at ${refused.by.at}` : ", outside the unit's history"}: nothing was changed, so that no work is lost. ${refused.stale.message}`;
     case "unfinished": return `The step ${refused.step} was stopped before it was made whole, and is over ${at ? "the same files" : "this one"}: finish it first. Nothing was changed.`;
     case "not-kept": case "unknown": return `${at} is no longer kept as it was${refused.droppedAt ? `: a person freed its space on ${refused.droppedAt}` : ""}. Nothing was changed.`;
     case "damaged": return `What is kept of ${at} is damaged: its bytes are not those that were kept. Nothing was changed.`;

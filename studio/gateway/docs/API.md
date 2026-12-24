@@ -1672,6 +1672,9 @@ journal, the records and the kept versions, so it is the same after a restart.
   played or shown from, with ranges, signed as any `/library/` address is; and the
   `record` beside it, said the same way. It has its number in the run, `result`, its `seed`, what was
   `reserved` and `settled` for it, and `choosable`: whether it can be put in place.
+- **After the gateway stopped with no time to end a run**, that run reads `running` until its name's lease is over (30 s at
+  most), then `unknown`. Meanwhile `{unit}/tool-runs` does not have it, a new run of the asset is taken (`202`), and
+  choosing a result of the asset is refused, `409 TOOL_RUNNING`, `retryable`.
 - **Several results of one run** (`count` of `pva_generate_image`) are one generation: `results`
   has each that was made, the first in place unless another was chosen, and `notMade` each that was not, with why.
 - **`assets`**: each asset of the page, and the one asked, as it stands: its `files`, the
@@ -1712,7 +1715,8 @@ journal under the `step` answered, and a line that says what it was, `result-cho
 - **Refused** (`GenerationsRefusal`), and no file changed: `403 OPERATOR_REQUIRED`; `404 RESULT_NOT_FOUND`,
   `STEP_NOT_FOUND`; `409 CONFLICT` when a file is not as it was read, or as the step left it, with
   `details.path`, `currentRevision` and `changedBy` (`{ step, origin, at }` of what changed it, null when the history does
-  not say); `409 TOOL_RUNNING` while a run makes the asset, `details.run`,
+  not say), and `takes` when what is in the way is the takes of a line of narration, aligned or changed since: choose the
+  earlier result instead, and they follow it; `409 TOOL_RUNNING` while a run makes the asset, `details.run`,
   `retryable`; `410 REVISION_NOT_KEPT`; `409 REVISION_DAMAGED`; `409 NOTHING_TO_UNDO`; `409 NOT_UNDOABLE`
   when something the step changed was not kept; `409 FILE_BUSY`, `retryable`; `403 ENGINE_RECORD`, `FORBIDDEN`.
 

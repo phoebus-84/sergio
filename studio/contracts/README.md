@@ -291,6 +291,15 @@ prompt's version and its own end, what of its parameters is in a file (`left`), 
 (`waitsFor`). A `ToolRun` may say `reserved`, `settled` and `waitsFor`, a tool its `units`, and a refusal
 be `TOO_MANY_RUNS`. A validator of an earlier version counts those lines as malformed.
 
+**Next** (ADR-0106; its number is given when it lands) has a result chosen and a step undone or finished as one:
+- `generations.schema.json`: `GenerationChoice`, `StepToUndo` and `StepToFinish`, with their answers; a result says its
+  number, seed, cost, `address` and whether it is `choosable`; a generation what of it was `notMade`, an asset its `revision`;
+- the listing and `UnitJournal` say the steps a process was stopped in (`unfinished`);
+- the journal has `result-chosen` and `step-undone`, a file's line may be `kept`, and a run's asset may say `notMade`;
+- a tool says whether it makes `several` results; `EngineRecord` has `steps`.
+
+The new fields of the answers are required, and a validator of an earlier version counts the new lines as malformed.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
