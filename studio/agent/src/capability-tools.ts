@@ -17,7 +17,7 @@ import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
-import { fileInput, refusedAsList, listOfFiles } from "@av/media-input";
+import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
@@ -110,7 +110,7 @@ export const MAX_IMAGE_BATCH = 8;
 /** What FFprobe says of a file of the unit: the file alone, no shell, for as long as the caller waits. */
 function probeAsset(file: string, asked: string, signal?: AbortSignal): Promise<any> {
   return new Promise((resolve, reject) => {
-    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(file)],
+    execFile(process.env.FFPROBE_PATH || "ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", ...fileInput(regularFile(file))],
       { encoding: "utf-8", windowsHide: true, timeout: 60_000, maxBuffer: 16 * 1024 * 1024, ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         if (signal?.aborted) return reject(signal.reason);

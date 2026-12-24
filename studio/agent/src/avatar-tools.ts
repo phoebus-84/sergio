@@ -30,7 +30,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { execFile } from "node:child_process";
-import { fileInput, refusedAsList } from "@av/media-input";
+import { fileInput, refusedAsList, regularFile } from "@av/media-input";
 import { createHash, randomInt } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
@@ -186,7 +186,7 @@ export function measure(file: string, signal?: AbortSignal): Promise<Measured> {
   return new Promise((resolve, reject) => {
     execFile(
       process.env.FFPROBE_PATH || "ffprobe",
-      ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(file)],
+      ["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", ...fileInput(regularFile(file))],
       { windowsHide: true, timeout: 30_000, ...(signal ? { signal } : {}) },
       (error, stdout, stderr) => {
         if (error && signal?.aborted) return reject(signal.reason);

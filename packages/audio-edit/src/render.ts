@@ -8,7 +8,7 @@
 
 import { fileInput } from "@av/media-input";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loudness, scan, silences, type Loudness } from "./analyze.js";
@@ -52,6 +52,7 @@ export function sourcePath(root: string, source: string): string {
   const base = realpathSync(root);
   const rel = relative(base, real);
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new AudioEditError("missing-source", `${source} is not inside ${root}`);
+  if (!statSync(real).isFile()) throw new AudioEditError("missing-source", `${source} is not a file`);
   return real;
 }
 

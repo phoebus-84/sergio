@@ -137,6 +137,12 @@ describe("clips and sounds joined by a tool", () => {
   }, 60_000);
 });
 
+it("a pipe is no file of the unit: the probe and a measure refuse it, and wait on nothing", async () => {
+  execFileSync("mkfifo", [join(dirOf(EPISODE), "pipe.wav")]);
+  expect(await run("pva_probe_media", { ...EPISODE, assetPath: "pipe.wav" })).toMatchObject({ isError: true, text: expect.stringMatching(/is not a file/) });
+  await expect(measure(join(dirOf(EPISODE), "pipe.wav"))).rejects.toThrow(NotAFileError);
+});
+
 it("a measure, and a probe, end when they are stopped", async () => {
   // One that never answers, in FFprobe's place.
   const slow = join(scratch, "ffprobe");

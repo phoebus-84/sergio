@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
-import { fileInput } from "@av/media-input";
+import { fileInput, regularFile } from "@av/media-input";
 import { guardPath, writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
@@ -134,6 +134,7 @@ export async function composeMultitrackVideo(options: {
   const videoPath = path.resolve(options.videoPath);
   if (videoPath !== episodeDir && !videoPath.startsWith(`${episodeDir}${path.sep}`)) throw new Error("Video path escapes the episode workspace");
   await stat(videoPath);
+  regularFile(videoPath);
   const cueSheet = parseSoundCueSheet(options.cueSheet);
   const audioCues = cueSheet.cues.filter((cue) => cue.kind !== "silence");
   const silenceCues = cueSheet.cues.filter((cue) => cue.kind === "silence");
@@ -143,7 +144,7 @@ export async function composeMultitrackVideo(options: {
     const place = await guardPath(episodeDir, cue.assetPath!, "the episode");
     if (!place.allowed) throw new Error(`Cue ${cue.id}: ${place.reason}`);
     await stat(place.resolved!);
-    cueFiles.set(cue, place.resolved!);
+    cueFiles.set(cue, regularFile(place.resolved!));
   }
 
   const label = options.label?.trim() || "wordless-short";

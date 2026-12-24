@@ -9,7 +9,7 @@
 // followed its voice is measured on the render.
 // ---------------------------------------------------------------------------
 
-import { fileInput } from "@av/media-input";
+import { fileInput, regularFile } from "@av/media-input";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -139,7 +139,7 @@ export const SPEECH_CEILING = 0.98;
  */
 export async function speechTrack(lines: { audio: string; at: number }[], seconds: number, out: string, signal?: AbortSignal): Promise<void> {
   const ffmpeg = process.env.FFMPEG_BIN ?? "ffmpeg";
-  const inputs = lines.flatMap((line) => fileInput(line.audio));
+  const inputs = lines.flatMap((line) => fileInput(regularFile(line.audio)));
   const delayed = lines.map((line, i) => `[${i}:a]adelay=${Math.round(line.at * 1000)}:all=1[a${i}]`);
   const mix = lines.length > 1
     ? `${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,alimiter=limit=${SPEECH_CEILING}:level=0:latency=1,apad[out]`

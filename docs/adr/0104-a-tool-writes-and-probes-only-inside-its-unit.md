@@ -48,7 +48,8 @@ file inside a unit could stand for one that is not.
    (a playlist, a concat script) is refused before anything it lists is looked
    at, whatever its name says it is. Formats are listed as those allowed:
    FFmpeg has no list of those refused, and one it does not know is then refused.
-   - What is named is one regular file. `%02d` and `*` in its name are part of
+   - What a caller names is one regular file: a folder, a pipe or a device is
+     refused where the tool takes the name (`regularFile`). `%02d` and `*` in its name are part of
      its name: the one format that reads a pattern there (`image2`) is told not
      to (`-pattern_type none`), or is not allowed.
    - A list Sergio writes to join files is Sergio's; its entries are the

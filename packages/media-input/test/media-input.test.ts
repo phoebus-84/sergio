@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { NotAFileError, SELF_CONTAINED_FORMATS, fileInput, listOfFiles, openedAlone, refusedAsList, withoutWhitelists } from "../src/index.js";
+import { NotAFileError, SELF_CONTAINED_FORMATS, fileInput, listOfFiles, openedAlone, refusedAsList, regularFile, withoutWhitelists } from "../src/index.js";
 
 let dir: string;
 const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-v", "error", "-y", ...args], { cwd: dir });
@@ -100,9 +100,10 @@ describe("a file somebody named", () => {
     expect(width(join(at, "d%02d/x.png"))).toBe(48);
   });
 
-  it("is a file: a folder and a pipe are not opened", () => {
+  it("is a file, for who asks: a folder and a pipe are refused", () => {
     execFileSync("mkfifo", [join(dir, "pipe.wav")]);
-    for (const name of ["pipe.wav", "elsewhere"]) expect(() => fileInput(join(dir, name)), name).toThrow(NotAFileError);
+    for (const name of ["pipe.wav", "elsewhere"]) for (const open of [regularFile, (file: string) => listOfFiles([file])]) expect(() => open(join(dir, name)), name).toThrow(NotAFileError);
+    expect(regularFile(join(dir, "whole.mp4"))).toBe(join(dir, "whole.mp4"));
   });
 
   it("is opened alone in a list a program writes, whatever its name says it is", () => {

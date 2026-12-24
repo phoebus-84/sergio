@@ -61,20 +61,27 @@ export class NotAFileError extends Error {
   }
 }
 
-function regular(file: string): void {
+/** Refuse what is there and is no regular file (NotAFileError): for a file a person or an agent names, which no program is to wait on. Gives the file back. */
+export function regularFile(file: string): string {
   const there = statSync(file, { throwIfNoEntry: false });
   if (there && !there.isFile()) throw new NotAFileError(file, "is not a file: a folder, a pipe or a device is not opened");
-  // One that is not there is the program's to say, in its own words, unless it could take the name for others'.
-  if (!there && PATTERN.test(file)) throw new NotAFileError(file, "is not there: no pattern is read in its name");
+  return file;
+}
+
+/** One that is not there is the program's to say, in its own words, unless it could take the name for others'. */
+function sameName(file: string): void {
+  if (PATTERN.test(file) && !statSync(file, { throwIfNoEntry: false })) throw new NotAFileError(file, "is not there: no pattern is read in its name");
 }
 
 /**
  * The arguments that open `file`, a file somebody named: that file, by exactly
  * that name, and nothing it lists. What else is said of the input (`-ss`,
- * `-loop`) goes before them. Throws NotAFileError.
+ * `-loop`) goes before them. Throws NotAFileError when the name has a pattern in
+ * it and no file has the name. A pipe is opened: who is to wait on none asks
+ * `regularFile` first.
  */
 export function fileInput(file: string): string[] {
-  regular(file);
+  sameName(file);
   const planes = /\.y$/i.test(file);
   if (!PATTERN.test(file) && !planes) return ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", WITH_PICTURES, "-i", file];
   if (IMAGE2_PICTURE.test(file)) return ["-protocol_whitelist", PROTOCOLS, "-format_whitelist", WITH_PICTURES, "-f", "image2", "-pattern_type", "none", "-i", file];
@@ -90,7 +97,7 @@ export function fileInput(file: string): string[] {
  */
 export function listOfFiles(files: readonly string[]): { text: string; input: (list: string) => string[] } {
   const lines = files.flatMap((file) => {
-    regular(file);
+    sameName(regularFile(file));
     if (/[\r\n]/.test(file)) throw new Error(`${JSON.stringify(file)} has a line break in its name: it cannot be in a list`);
     const formats = PATTERN.test(file) || /\.y$/i.test(file) ? WITHOUT_IMAGE2 : WITH_PICTURES;
     return [`file '${file.replace(/'/g, "'\\''")}'`, `option protocol_whitelist ${PROTOCOLS}`, `option format_whitelist ${formats}`];

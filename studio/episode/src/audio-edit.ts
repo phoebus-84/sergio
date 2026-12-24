@@ -16,7 +16,7 @@
 
 import { climbs } from "@studio/contracts/src/path-guard.mjs";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quietestPoint, renderRecipe, scan, type Clip, type Master, type Recipe, type Track } from "@av/audio-edit";
 import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -77,6 +77,7 @@ function inside(dir: string, path: string, where: string): string {
   const full = resolve(dir, path);
   if (isAbsolute(path) || !existsSync(full)) throw new EditError("bad-recipe", `${where}: ${path} is not a file of this workspace`, where);
   const real = realpathSync(full);
+  if (!statSync(real).isFile()) throw new EditError("bad-recipe", `${where}: ${path} is not a file of this workspace`, where);
   if (!real.startsWith(realpathSync(dir) + sep)) throw new EditError("bad-recipe", `${where}: ${path} leads out of this workspace`, where);
   return real;
 }
