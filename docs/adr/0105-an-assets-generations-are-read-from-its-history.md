@@ -8,7 +8,8 @@ Builds on [ADR-0084](0084-what-replaces-a-file-keeps-what-it-replaced.md) and
 kept, and a run is a step), [ADR-0086](0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)
 (a picture's record) and [ADR-0090](0090-what-the-agent-writes-by-itself-is-in-the-history.md).
 Amends [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md): the agent's
-runs leave the `tool-run` line too, and "not two at once" is of one asset.
+runs leave the `tool-run` line too, a run that generates an asset has a line when it starts,
+and "not two at once" is of one asset, whatever the tool.
 
 ## Context
 
@@ -29,17 +30,33 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
 **A generation is a run, and the listing is read from the history. Nothing is stored for it.**
 
 - **One route**, `GET {unit}/generations`, for an episode and a film's units. It walks the
-  journal back, a run at the newest of its lines, and joins what it finds by the run's id:
-  the `tool-run` line, the `file-changed` lines of what it made, the spends, the record as
-  that run left it, and each result by its revision, in the file or among what is kept.
+  journal back and joins what it finds by the run's id: its two lines, the `file-changed`
+  lines of what it made, the spends, the record as that run left it, and each result by its
+  revision, in the file or among what is kept.
+- **A run that generates an asset has a line when it starts**, `tool-run-started`: the tool,
+  who, what was sent, the assets and their kinds. So a run is known from its first moment,
+  whether or not it writes or pays, and one whose process died with money put aside is
+  listed. That line is the run's place in the listing, and does not move when it ends: a
+  page asked after another loses none and repeats none, whatever ended or began between.
+- **What is asked for is decided from that line**, before a record or a revision is opened. A
+  request looks at 3,000 lines at most, and a page holds half a mebibyte at most: past either it
+  ends, and `earlier` says where to go on. So a page asked by `asset` or `kind` can be empty
+  and have more after it.
+- **Every file it opens is one of the unit's**, found as the file routes find it: a link out of
+  the unit is not followed, for a prompt, a plan, a record or a result alike.
 - **An asset is a place**: its file's path in the unit with no extension
   (`assets/images/s1`), since the provider decides that. A scene's picture, a panel's, a
   shot's clip and a line of narration need no rule of their own.
 - **The agent's runs leave the line a person's do**, for each tool that makes files:
   `origin` `agent`, the parameters, the outcome and why. It is put round the tools where they are
   registered; the gateway goes on writing a person's.
-- **The line says its assets**, each with its prompt's file and version. One table
-  (`studio/agent/mcp/made-assets.json`) says which parameter of which tool names one.
+- **The line says its assets**, each with its kind and its prompt's file and version; and, of a
+  run of several, what became of one that was not made, and why: each asset has its own
+  state, reason and cost. One table (`studio/agent/mcp/made-assets.json`) says which
+  parameter of which tool names one, and what the tool makes; a name is one the tools take, or no
+  asset. A workflow says what it makes once it is read: until then its kind is `unknown`.
+- **What is written for a call is held to the guard of its tool.** In a unit a tool is refused,
+  a link out of the library for one, no line, no prompt and no folder is left.
 - **A prompt is `prompts/<asset>.txt`**: the text last sent, or prepared, for the asset. A
   person writes it by the file routes and the agent as it writes any text, and either is a
   version of the file with nothing generated. **A run writes there the text it was given
@@ -56,9 +73,20 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
   journal, whichever holds it. Of a run of several assets each has its own when each spend names one, else
   the whole run's, and `spendOf` says which.
 - **Running is known, not guessed.** A person's run is in the gateway's memory; the agent's
-  holds a name in `.locks/` while it works (`withNameHeld`), whose lease ends with its
-  process. A run that began, has no end and nobody at work on it is `unknown`.
-- **Two runs of one tool may work at once on different assets**, up to four on a unit
+  holds a name in `.locks/` (`withNameHeld`) from before its first line to after its last. A run
+  that began, has no end and nobody at work on it is `unknown`.
+- **A run that only asks for a cost to be approved did not go on** (a rented machine's,
+  ADR-0060): its line is `failed`, with what is to be approved as the reason. The answer to
+  who ran it is as it was, and the gateway's `ToolRun` of it is still `completed`: the tool gave
+  its answer, and a client reads it there.
+- **A long text is in its file.** A line keeps texts of up to 16 KiB, and 64 KiB of parameters;
+  of what is longer it keeps the place, the length and the hash (`left`). The listing leaves the same
+  out, and says it, with where to read it (`path`, `keptId`).
+- **One asset has one run at a time, whatever the tool.** A person's call for an asset that a
+  run of theirs is making is refused, `409 TOOL_RUNNING` with that run's id, whichever tool either
+  is; a workflow's that has not told its folder is taken for any asset of its name. The agent's
+  runs are in other processes, and are not looked at, as ADR-0085 left it.
+- **Runs work beside each other on different assets**, up to four of one tool on a unit
   (`409 TOO_MANY_RUNS`). Each reservation is made under the budget's lock and counts those
   still open, so together they never pass it. Two of a tool run apart still have a process
   at once (ADR-0093). A tool that names no asset is one at a time, as before.
@@ -79,19 +107,29 @@ beside the files, the kept versions, the ledger. Two things it did not keep:
 
 - A run that fails leaves one change in the unit, its prompt. ADR-0088's "leaves the unit as
   it was" is of what the tool makes. The prompt is not in the line's `files` nor `partial`.
-- A step has one line more. Undone line by line by a client, the prompt goes back with the
+- **A refused call costs one line at its start and one at its end, and one version of the prompt
+  for each new text.** It takes the place of a prompt a person had prepared, which stays among
+  the file's versions. So does a run that only asks for an approval: its text is what is to be approved.
+- A run has a line more when it starts, and a prompt's when the text is new. Undone line by line by a client, the prompt goes back with the
   picture; when somebody has written it since, that one undo is refused as stale, and the
   others are made.
 - A tool that asks for several assets writes their prompts together, before it works.
-- The journal's `tool-run` line has a field more in a closed schema: a reader of an older
-  contracts version counts such a line as malformed.
+- **The step is a breaking minor of the contracts.** The journal's schemas are closed: a reader at
+  0.27.0 counts as malformed, and leaves out of a history, each `tool-run` line that says its
+  `assets`, `startedAt` or `left`, and each `tool-run-started` line. A client moves to the engine's
+  contracts together with the engine.
+- **A process held by its own work for longer than a name's lease (30 s) reads as `unknown`**
+  until it goes on: nothing renews the lease meanwhile. Its end is then listed as any. One that
+  died reads as `running` for as long as its lease lasts.
 - A unit made before is listed as far as it says: the agent's runs by the record they
   wrote (`tool` when it says it, `endedAt` null), with no version of the prompt. One that failed
   left nothing to list.
 - A file made again and found the same has no line: the record says the result, and of a tool
   that writes none (a speechless cue) the generation has no result.
-- A page costs its length: of 1,000 generations it takes about what it takes of 50. A page of
-  one asset reads the lines it walks past, and takes some three times as long there.
+- A page costs its length and not the journal's: of 10,000 runs it takes about what it takes of
+  50, and less when it is asked for what there is none of. The process is not held by one for longer
+  than it takes to parse 256 lines, or to pass over the marks of 200,000: some 2 ms at 70,000 lines.
+  Whoever asks for a rare asset of a long journal asks several pages.
 - The results that are not in place are the history's: a person who frees space may drop
   them, and the listing then says `available: false`.
 
