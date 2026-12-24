@@ -172,8 +172,10 @@ describe("the built-in workflows", () => {
       "ace-step-v1-music": "music", "flux2-klein-edit": "image-edit", "wan22-ti2v-5b": "video", "z-image-turbo": "image",
     });
     // only those that ran on a real server say where
-    expect(entries.find((e) => e.name === "ace-step-v1-music")!.workflow!.verifiedOn).toBeUndefined();
-    expect(entries.find((e) => e.name === "z-image-turbo")!.workflow!.verifiedOn).toMatch(/^ComfyUI/);
+    const ran = "ComfyUI 0.45.0, RX 7900 XTX (ROCm), 2026-11-20";
+    expect(Object.fromEntries(entries.map((e) => [e.name, e.workflow!.verifiedOn ?? null]))).toMatchObject({
+      "ace-step-v1-music": null, "flux2-klein-edit": ran, "wan22-ti2v-5b": ran, "z-image-turbo": ran,
+    });
   });
 
   it("are hidden by an operator's workflow of the same name, which says what it hides", () => {
