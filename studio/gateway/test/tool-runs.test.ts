@@ -115,6 +115,24 @@ describe("what a run's line says beside how it ended", () => {
     expect([params, left]).toMatchObject([{ answers: true }, [{ at: "$.under", bytes: long.length, path: `prompts/runs/${body.id}.under.txt` }]]);
     expect(readFileSync(join(library, ...EP, left[0]!.path), "utf-8")).toBe(long);
   });
+
+  it("keeps none where a link leads out of the unit, and the run goes on (ADR-0104)", async () => {
+    const out = await mkdtemp(join(tmpdir(), "gw-texts-out-"));
+    const prompts = join(library, ...EP, "prompts");
+    await rm(prompts, { recursive: true, force: true });
+    symlinkSync(out, prompts);
+    try {
+      const { body } = await run(EPISODE, "pva_edit_audio", { under: "cut here. ".repeat(3_000), asks: true });
+      expect(await ended(EPISODE, body.id)).toMatchObject({ state: "completed" });
+      const [left] = (lineOf(body.id, ...EP)[0]!.data as { left: object[] }).left;
+      expect(left).toMatchObject({ at: "$.under" });
+      expect(left).not.toHaveProperty("path");
+      expect(readdirSync(out)).toEqual([]);
+    } finally {
+      rmSync(prompts);
+      await rm(out, { recursive: true });
+    }
+  });
 });
 
 describe("the list", () => {
