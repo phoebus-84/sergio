@@ -549,6 +549,10 @@ leads, links followed, and answers the place to read or write. The agent's
 tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
 `@studio/film` a film's.
 
+`src/write-place.mjs` (ADR-0104) is that guard as whoever writes asks it:
+`writePlace(library, unit, target)`, and `writePlaceSync` where nothing can
+wait, answer where to write, or throw `PathRefused`, before anything is made.
+
 ## The names that address a unit
 
 `src/unit-address.mjs` (ADR-0097) holds the names a unit is addressed by,
