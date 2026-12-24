@@ -50,7 +50,7 @@ async function placeOfOpen(fd) {
  */
 export async function readCheckedFile(root, resolved, options = {}) {
   const refuse = (why) => new PathRefused(`Path "${resolved}" ${why}`, PATH_LINK_ESCAPE);
-  const notRegular = () => new Error(`Path "${resolved}" is not a regular file: a folder, a FIFO or a device is not read`);
+  const notRegular = () => new Error(`Path "${resolved}" is not a regular file: a folder, a FIFO, a socket or a device is not read`);
   const before = await realPlaceWithin(root, resolved);
   if (!before.inside) throw refuse("escapes its unit through a symbolic link");
   await options.beforeOpen?.();
@@ -60,6 +60,7 @@ export async function readCheckedFile(root, resolved, options = {}) {
     handle = await open(before.real, flags);
   } catch (error) {
     if (error.code === "ELOOP") throw refuse("became a symbolic link after it was checked");
+    if (error.code === "ENXIO") throw notRegular(); // a socket, or a device with nothing behind it
     throw error;
   }
   try {

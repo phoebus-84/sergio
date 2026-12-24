@@ -63,6 +63,14 @@ describe("pva_register_take", () => {
     expect(doc.takes[1].voice).toEqual({ provider: "qwen3-tts-local", voiceId: "Ryan", direction: "warm, unhurried legato" });
   });
 
+  it("says that the line's synthesis record was not read, when what is there is no file", async () => {
+    mkdirSync(join(dir(), "artifacts", "narration", "titolo.synthesis.json"));
+    const result = await tool({ take: "titolo", audio: "artifacts/narration/titolo.wav", text: "A line.", provider: "elevenlabs" });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toMatch(/⚠️ artifacts\/narration\/titolo\.synthesis\.json is not read: .*not a regular file.*does not say how the model/);
+    expect(result.content[0].text).not.toContain(root);
+  });
+
   it("says what is wrong with its code", async () => {
     const result = await tool({ take: "titolo", audio: "../elsewhere.wav", text: "x", provider: "qwen3-tts-local" });
     expect(result.isError).toBe(true);

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { alignTake } from "../src/take-align.js";
@@ -200,9 +201,35 @@ describe("registerTake", () => {
       expect((await ask()).take.voice).toEqual({ ...QWEN, binding });
       const pipe = fedPipe(file, record);
       try {
-        expect((await ask()).take.voice).toEqual(QWEN);
+        const { take, recordNotRead } = await ask();
+        expect([take.voice, recordNotRead]).toEqual([QWEN, expect.stringMatching(/^artifacts\/narration\/n1\.synthesis\.json is not read: .*not a regular file/)]);
+        // From its own file too: the record is the line's.
+        expect((await ask({ audio: takes().takes[0].audio.path })).recordNotRead).toEqual(expect.stringContaining("n1.synthesis.json"));
       } finally {
         await pipe.stop();
+      }
+      // One of another sound, or none, says nothing.
+      rmSync(file);
+      expect(await ask()).not.toHaveProperty("recordNotRead");
+      writeFileSync(file, record.replace(/"wavSha256":"."/, '"wavSha256":"x"').replace(sha256(readFileSync(at(LINE))).slice(7), "0".repeat(64)));
+      expect(await ask()).not.toHaveProperty("recordNotRead");
+    });
+
+    it("a socket at the takes' document is told as a pipe is", async () => {
+      tone(LINE, 0.2);
+      const server = createNetServer();
+      // Its address is short, whatever the temporary folder is called: it is bound from there.
+      const here = process.cwd();
+      process.chdir(at("artifacts/narration"));
+      try {
+        await new Promise<void>((resolve) => { server.listen("takes.json", resolve); });
+      } finally {
+        process.chdir(here);
+      }
+      try {
+        await expect(ask()).rejects.toMatchObject({ code: "bad-take", message: expect.stringMatching(/^artifacts\/narration\/takes\.json is not read: .*not a regular file/) });
+      } finally {
+        await new Promise((resolve) => { server.close(resolve); });
       }
     });
 

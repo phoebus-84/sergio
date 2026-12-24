@@ -22,7 +22,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
-import { TAKES_PATH, synthesisRecordFor } from "./take-align.js";
+import { SYNTHESIS_SUFFIX, TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateModelProfile } from "@studio/contracts/src/model-profile.mjs";
 import { climbs, isEngineOnly } from "@studio/contracts/src/path-guard.mjs";
@@ -34,6 +34,15 @@ import { notWritable } from "./inside.js";
 async function spokenBy(episodeDir: string, hash: string): Promise<{ binding?: ModelBinding }> {
   const binding = (await synthesisRecordFor(episodeDir, hash))?.record.binding;
   return binding !== undefined && validateModelProfile("ModelBinding", binding).length === 0 ? { binding: binding as ModelBinding } : {};
+}
+
+/** Why the synthesis record beside a line is not read, when one is there and is no file; null when it is one, or is not there. */
+async function recordNotReadOf(episodeDir: string, line: string | undefined): Promise<string | null> {
+  if (line === undefined) return null;
+  const path = `${stemOf(line)}${SYNTHESIS_SUFFIX}`;
+  const file = join(episodeDir, path);
+  if (!existsSync(file)) return null;
+  return readCheckedFile(episodeDir, file).then(() => null, (error: Error) => `${path} is not read: ${error.message.replaceAll(file, path).replaceAll(realPathOfSync(file), path)}`);
 }
 
 /** Where a take's audio is kept: named by its content too, so no other take's file is ever overwritten. */
@@ -89,6 +98,8 @@ export interface RegisteredTake {
   sequence?: { take: string; pauseBefore?: number }[];
   /** The take was there before, timed, with other audio or text: its timing was dropped. */
   timingDropped: boolean;
+  /** Why the synthesis record beside its line was not read, when something is there that is no file: nothing of it is in the take, as the model that spoke. */
+  recordNotRead?: string;
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -246,7 +257,8 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
   ], options.by, "take");
   // A link is removed as it is, never what it leads to: it holds nothing to keep.
   for (const old of links) rmSync(join(episodeDir, old), { force: true });
-  return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped };
+  const recordNotRead = await recordNotReadOf(episodeDir, registeredFrom);
+  return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped, ...(recordNotRead ? { recordNotRead } : {}) };
 }
 
 /** A file of the episode by where it really is in it: files changed together are named so (`changeTogether`), and a folder may be a link that stays in the episode. */
