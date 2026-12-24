@@ -10,6 +10,9 @@ stage until a person has approved what it made there
 [From on trial to proven](#from-on-trial-to-proven). The words used here are in the
 [domain language](../context.md).
 
+A voice worker older than this page does not say which checkpoint it loaded: after this change
+a voice worker must be updated and restarted, or its takes prove nothing.
+
 A test does what this page says (`tools/test/add-a-model.test.mjs`): it reads the steps
 below, follows them on a copy of the code with these made-up models, then leaves each
 step out and looks for the message quoted under it. If you change a step in the code,
@@ -263,10 +266,21 @@ Its price is nothing on your own machine, and on a rented one the time that mach
 A unit does not choose a checkpoint: it chooses the worker, `local:worker`, which speaks with
 the one it holds and says which it was, by its files. That one is then proven.
 
-**Install it.** The new checkpoint goes in the folder of the one it replaces, and the worker
-speaks with whatever is there. Until it is installed over the other
+**Install it, and have it speak.** Update the worker and restart it: it reads the catalogue
+when it starts, and one that does not say what it loaded proves nothing. The new checkpoint
+goes in the folder of the one it replaces, and the worker speaks with whatever is there. Until it is installed over the other
 (`python -m qwen_tts_worker.cli 0.6B --profile custom_voice --replace`), a take is recorded as
 of files that are not the catalogue's: the answer says so, and approving it proves nothing.
+
+A line in one of the model's own voices is spoken by the `1.7B` one, unless the worker is told
+another folder. This example is the `0.6B`, so the worker is started with it, from the folder
+that holds `models/` (`QTW_MODELS_DIR`, when it is set, is that folder instead):
+
+```bash
+QTW_MODEL_PATH=models/qwen3-tts-0.6b-customvoice-torch qwen-tts-worker
+```
+
+A checkpoint that takes the place of the `1.7B` needs no `QTW_MODEL_PATH`.
 
 ## A voice model of ElevenLabs
 

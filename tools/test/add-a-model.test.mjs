@@ -10,12 +10,13 @@
 // No provider is asked and nothing of this checkout is written.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { after, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
+import { ownFolder } from "./fixtures/own-folder.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const PAGE = "docs/how-to/add-a-model.md";
@@ -33,7 +34,7 @@ const CHANGES = [
   ["In `([^`]+)`, below the line `(.+)`, add:", ([file, line, block]) => ({ file, change: (text) => at(text, line, `${line}\n${block}`) })],
   ["Make `([^`]+)`:", ([file, block]) => ({ file, made: true, change: () => `${block}\n` })],
   ["In `([^`]+)`, in the entry whose `size` is `(.+)` and `profile` is `(.+)`, write:", ([file, size, profile, block]) => ({
-    file, replaces: true, change: (text) => `${JSON.stringify(JSON.parse(text).map((one) => (one.size === size && one.profile === profile ? { ...one, ...JSON.parse(block) } : one)), null, 2)}\n`,
+    file, size, profile, replaces: true, change: (text) => `${JSON.stringify(JSON.parse(text).map((one) => (one.size === size && one.profile === profile ? { ...one, ...JSON.parse(block) } : one)), null, 2)}\n`,
   })],
   ["In `([^`]+)`, in place of the line of the checkpoint it replaces, write:", ([file, block]) => ({
     file, change: (text, { replaced }) => { const line = text.split("\n").find((one) => one.includes(`"local:${replaced}"`)); assert.ok(line, `${file} has the checkpoint replaced`); return at(text, line, block); },
@@ -69,26 +70,7 @@ const mistakes = all(page, "\\*\\*(.+?)\\*\\* In `([^`]+)`, write `(.+?)` for `(
 
 // ── A copy of the code ─────────────────────────────────────────────────────
 
-/** This test's folders in the temporary one: by the process that makes them, so that one killed outright is known by the next run, and one that is running is left alone. */
-const NAME = /^sergio-add-a-model-(\d+)-\w+$/;
-const running = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-for (const left of readdirSync(tmpdir())) {
-  const pid = Number(NAME.exec(left)?.[1]);
-  if (pid && !running(pid)) rmSync(join(tmpdir(), left), { recursive: true, force: true });
-}
-const copies = mkdtempSync(join(tmpdir(), `sergio-add-a-model-${process.pid}-`));
-/** What the commands themselves put in the temporary folder is in ours. */
-const scratch = join(copies, "tmp");
-mkdirSync(scratch);
-const children = new Set();
-/** Every command is a group of its own: what it started ends with it, and writes nothing in a folder that is gone. */
-const end = (child) => { try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* it has ended */ } };
-const clear = () => {
-  for (const child of children) end(child);
-  rmSync(copies, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-};
-after(clear);
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.once(signal, () => { clear(); process.exit(code); });
+const { path: copies, scratch, start, end } = ownFolder("sergio-add-a-model");
 const link = (target, path) => symlinkSync(target, path, process.platform === "win32" ? "junction" : undefined);
 
 /** What no step and no check of the page reads: pages, pictures, and the tests of the other workspaces. */
@@ -121,12 +103,11 @@ function copy() {
 const run = (dir, command) => new Promise((done) => {
   const env = { ...process.env, CI: "1", NO_COLOR: "1", TMPDIR: scratch, TMP: scratch, TEMP: scratch };
   for (const name of ["NODE_TEST_CONTEXT", "AVG_LIBRARY_ROOT", "AVG_BUILTIN_PIPELINES", "FORCE_COLOR"]) delete env[name];
-  const child = spawn("bash", ["-c", command], { cwd: dir, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
-  children.add(child);
+  const child = start("bash", ["-c", command], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf-8").on("data", (text) => { said += text; });
   const late = setTimeout(end, 120_000, child);
-  child.on("close", (code) => { clearTimeout(late); children.delete(child); done({ failed: code !== 0, said: stripVTControlCharacters(said) }); });
+  child.on("close", (code) => { clearTimeout(late); done({ failed: code !== 0, said: stripVTControlCharacters(said) }); });
 });
 
 /** Each quoted line is in what was said. */
@@ -190,6 +171,13 @@ describe(PAGE, { concurrency: Math.max(1, Math.min(4, availableParallelism() - 1
     assert.equal(ways.length, 4);
     for (const { title, steps } of ways) for (const step of steps) assert.ok(step.leftOut, `${title}, ${step.title}: what is said when it is left out`);
     assert.equal(mistakes.length, 3);
+  });
+
+  it("names the folder the worker reads the example's checkpoint from", () => {
+    const { size, profile } = ways.flatMap(({ steps }) => steps).find((step) => step.replaces);
+    const { backends } = JSON.parse(readFileSync(join(ROOT, "packages/voice/src/qwen_tts_worker/models/model-profiles.json"), "utf-8"));
+    const folder = backends.torch.folder.replace("{size}", size.toLowerCase()).replace("{kind}", profile.replaceAll("_", ""));
+    assert.ok(page.includes(`QTW_MODEL_PATH=models/${folder}`), folder);
   });
 
   it("counts the files and the lines right", () => {
