@@ -346,4 +346,34 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(level.integrated!).toBeLessThan(0);
     expect(level.truePeak!).toBeLessThan(0);
   }, 60_000);
+
+  it("makes a proxy a browser shows any frame of: a key frame every so many frames exactly, no B-frame, a constant rate, never enlarged, and says how far it is", async () => {
+    // What an encoder hands over: one long group of pictures, B-frames, an odd size.
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=321x181:rate=30:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv444p", "-g", "250", "-bf", "2", "-c:a", "aac", "-ac", "1", file("long-groups.mp4"));
+    const frames = (of: string) => spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=key_frame,pict_type", "-of", "csv=p=0", of], { encoding: "utf8" })
+      .stdout.trim().split("\n").map((line) => (line.startsWith("1") ? "K" : line.split(",")[1]!.trim()));
+    expect(frames(file("long-groups.mp4")).filter((type) => type === "K")).toHaveLength(1);
+    expect(frames(file("long-groups.mp4"))).toContain("B");
+
+    const said: number[] = [];
+    const proxy = await makeProxy(file("long-groups.mp4"), file("proxies/exact.mp4"), { keyFrameEvery: 12, onProgress: (seconds) => said.push(seconds) });
+    const shown = frames(proxy);
+    expect(shown).toHaveLength(60);
+    expect(shown.map((type, at) => (type === "K" ? at : -1)).filter((at) => at >= 0)).toEqual([0, 12, 24, 36, 48]);
+    expect(new Set(shown)).toEqual(new Set(["K", "P"]));
+    const info = await probeFile(proxy);
+    expect(info).toMatchObject({ width: 320, height: 180, fps: 30, videoCodec: "h264", audioCodec: "aac", audioChannels: 2 });
+    // How far, as it goes: never backwards, and to the end.
+    expect(said.length).toBeGreaterThan(0);
+    expect([...said].sort((a, b) => a - b)).toEqual(said);
+    expect(said.at(-1)!).toBeGreaterThan(1.9);
+    // The height asked is the most it is high.
+    expect((await probeFile(await makeProxy(file("long-groups.mp4"), file("proxies/low.mp4"), { keyFrameEvery: 12, height: 90 }))).height).toBe(90);
+
+    // A sound alone: its sound, no picture, whatever its container.
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=1", file("voice.aiff"));
+    expect(await probeFile(await makeProxy(file("voice.aiff"), file("proxies/voice.mp4"), { keyFrameEvery: 12 }))).toMatchObject({ kind: "audio", hasVideo: false, audioCodec: "aac", audioChannels: 2 });
+    await expect(makeProxy(file("long-groups.mp4"), file("proxies/never.mp4"), { keyFrameEvery: 0 })).rejects.toMatchObject({ code: "invalid-option" });
+  }, 60_000);
 });

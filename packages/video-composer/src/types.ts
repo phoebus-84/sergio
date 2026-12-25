@@ -69,6 +69,8 @@ export interface ProcessOptions {
   captureStderr?: boolean;
   /** Secret strings to redact from output/logs. */
   redact?: string[];
+  /** Called with each piece of stdout as it arrives, before the process ends: what a program says of how far it is. */
+  onStdout?: (chunk: string) => void;
 }
 
 /** Result from a completed child process. */

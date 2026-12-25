@@ -32,6 +32,7 @@ export function runProcess(
     signal,
     captureStderr = true,
     redact = [],
+    onStdout,
   } = options;
 
   return new Promise<ProcessResult>((resolve, reject) => {
@@ -65,6 +66,7 @@ export function runProcess(
 
     proc.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
+      onStdout?.(chunk.toString());
     });
 
     if (captureStderr) {
