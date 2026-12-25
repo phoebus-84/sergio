@@ -34,12 +34,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import {
   BUILT_IN, ComfyUiError, createComfyUiClient, describeProbe, isFileInput, probeWorkflow, requiredModels, runWorkflow, serverInfo,
   type DeclaredWorkflow, type InputDeclaration, type NodeInfoCache, type WorkflowEntry, type WorkflowFile, type WorkflowProbe, type WorkflowRun,
 } from "@av/comfyui";
+import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import {
   comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
@@ -362,7 +363,7 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
     const ours = (f: string) => f.startsWith(`${r.name}.`) || new RegExp(`^${r.name}-\\d+\\.`).test(f);
     const present = existsSync(join(r.ws.dir, folder)) ? readdirSync(join(r.ws.dir, folder)).filter(ours) : [];
     // A file half-written by a run that crashed is no take: it goes, rather than block the name.
-    for (const stale of present.filter((f) => f.endsWith(".tmp"))) rmSync(join(r.ws.dir, folder, stale), { force: true });
+    for (const stale of present.filter((f) => f.endsWith(".tmp"))) takeAway(join(r.ws.dir, folder, stale));
     const taken = present.find((f) => !f.endsWith(".tmp"));
     if (taken) throw new Error(`${folder}/${taken} already exists: generated media are not overwritten, pick another name`);
   }

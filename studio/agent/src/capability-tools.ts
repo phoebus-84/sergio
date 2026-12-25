@@ -21,6 +21,7 @@ import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-in
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
 import { runBy, runContext, runStep } from "./run-context.js";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import type { ResultNotMade } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { TakeRefusal } from "@studio/contracts/bindings/ts/narration-takes.ts";
 import { assetsAsked, severalOf } from "../mcp/made-assets.mjs";
@@ -1794,7 +1795,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           finalWavPath: findFinalWav(dir, params.finalWavPath),
           ...silenceFromLegacyManifest(existing),
         });
-        const written = writeNarrationManifest(dir, document);
+        const written = await inOneGo(LIBRARY_ROOT, () => writeNarrationManifest(dir, document));
 
         const entries = document.entries as Array<{ wav: { durationSeconds: number } }>;
         const captions = (document.captions as unknown[] | undefined)?.length ?? 0;
@@ -1958,7 +1959,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const dir = episodeDir(params.channel, params.series, params.episode);
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       const result = await inTurn(join(dir, "output", "current.json"), `the proposal of ${unitName(params)} as a reference`, async () =>
-        proposeReference(dir, { episodeRef, referenceId: params.referenceId }));
+        inOneGo(LIBRARY_ROOT, () => proposeReference(dir, { episodeRef, referenceId: params.referenceId })));
       if (!result.ok) {
         return {
           content: [{ type: "text" as const, text: ["❌ Nothing proposed", ...result.problems.map((p) => `  - ${p.code} at ${p.path}: ${p.message}`)].join("\n") }],
@@ -1994,7 +1995,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
         // Queued with pva_compose_video, which may rebuild the same file.
         const { timeline, warnings, backup, compiledBy, validation } = await inTurn(join(dir, "output", "current.json"), `the timeline of ${unitName(params)}`, async () =>
-          writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) }));
+          inOneGo(LIBRARY_ROOT, () => writeEditTimeline(dir, { episodeRef, ...(params.profile ? { profile: params.profile } : {}) })));
         const count = (id: string) => timeline.tracks.find((t) => t.id === id)?.items.length ?? 0;
         // The picture track is the lowest visual one: "scenes" from the legacy builder, "panels" from a compiler.
         const picture = timeline.tracks.filter((t) => t.type === "visual").sort((a, b) => Number(a.z) - Number(b.z))[0];
@@ -2321,7 +2322,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
       try {
         const read = await inTurn(join(dir, "output", "current.json"), `the reading of ${unitName(params)}'s layout sheet`, async () =>
-          recordSheetReading(dir, { episodeRef }, { problems: params.problems }));
+          inOneGo(LIBRARY_ROOT, () => recordSheetReading(dir, { episodeRef }, { problems: params.problems })));
         const text = read.decision === "approved"
           ? `✅ sheet approved by policy (${read.policy.from}): the render may use it\nreview: ${read.path}`
           : `⛔ sheet rejected: ${params.problems.length} problem(s) recorded; the render refuses it. Stop and tell the operator what you found, and what you propose to change.\nreview: ${read.path}`;
@@ -2411,6 +2412,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         let alignedOn: string | undefined;
         const result = await alignTake(dir, {
           take: params.take,
+          by: runBy(),
           provider: provider as AlignProvider,
           ...(binding ? { binding: alignedWith(binding) } : {}),
           ...(params.language ? { language: params.language } : {}),

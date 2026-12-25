@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { synthesizeNonverbalBuzz } from "../src/nonverbal-audio.js";
@@ -19,12 +19,14 @@ describe("nonverbal audio", () => {
       emotion: "idea",
       durationSeconds: 0.25,
       outputPath: first,
+      write: (wav) => writeFile(first, wav),
       seed: "same",
     });
     await synthesizeNonverbalBuzz({
       emotion: "idea",
       durationSeconds: 0.25,
       outputPath: second,
+      write: (wav) => writeFile(second, wav),
       seed: "same",
     });
     const firstBytes = await readFile(first);
@@ -40,6 +42,7 @@ describe("nonverbal audio", () => {
       emotion: "defeat",
       durationSeconds: 9,
       outputPath: "/tmp/should-not-write.wav",
+      write: () => Promise.reject(new Error("nothing is written")),
     })).rejects.toThrow(/0.1 to 8/);
   });
 });

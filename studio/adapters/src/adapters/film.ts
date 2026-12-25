@@ -7,11 +7,11 @@
 // only renders it.
 // ---------------------------------------------------------------------------
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { CUT_RENDER_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { libraryRootOf, renderUnit, unitLabel } from "@studio/film";
 import type { StageAdapter } from "../descriptor.js";
 
@@ -28,6 +28,7 @@ export const cutRender: StageAdapter = {
     if (projectKind(root, ctx.ref.channel) !== "film") {
       throw new Error("this stage renders a film's cut, and this unit is not in a film");
     }
+    const here = folderNow(ctx.episodeDir);
     let phase = "";
     let render;
     try {
@@ -52,8 +53,7 @@ export const cutRender: StageAdapter = {
       `${count(render) > (render.reused ? 0 : 1) ? ` (${count(render)} units rendered in all)` : ""}`);
     for (const warning of render.warnings) ctx.log(`    ⚠️ ${warning.message}`);
     const record = join(ctx.episodeDir, CUT_RENDER_PATH);
-    mkdirSync(dirname(record), { recursive: true });
-    reportWrite(record, () => writeFileSync(record, `${JSON.stringify({
+    await here(() => putFile(record, `${JSON.stringify({
       apiVersion: "studio.video/v1alpha1",
       kind: "CutRenderRecord",
       unit: ctx.ref,

@@ -8,11 +8,15 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
 import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
-import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
+import { EPISODE_SKELETON, type ExecutionError, type Result, type StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { EVERY_STAGE, workStarted } from "../requests/keys.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { placeAsked } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { besideUnreported } from "@studio/contracts/src/turn-files.mjs";
 import { originOf } from "../journal/edits.js";
@@ -927,6 +931,9 @@ export function registerProductionRoutes(
     // the series of any names it was asked (#200).
     refuseMissing(await workspace.missing({ channel: ref.channel, series: ref.series }));
     const { pipeline } = request.body as { pipeline?: string };
+    // Another process makes it: what it makes is asked for here, before (contracts doors.mjs).
+    const dir = episodePath(options.libraryRoot, ref.channel, ref.series, ref.episode);
+    if (!existsSync(dir)) await inOneGo(options.libraryRoot, () => EPISODE_SKELETON.forEach((file) => placeAsked(join(dir, file), file.startsWith("journal/") ? { own: "journal" } : {})));
     const result = await runtime.init(ref, pipeline);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
     return { ok: true, data: result.data };

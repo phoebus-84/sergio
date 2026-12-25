@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMapillary, type MapillaryImage } from "@av/archive-media";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 
 /** Pi's Mapillary tool (avg-lvb), on a faked Mapillary API. */
@@ -59,5 +60,18 @@ describe("mapillary tool", () => {
     const run = tools();
     expect((await run({ action: "detections" })).isError).toBe(true);
     expect((await run({ action: "hyperlapse", channel: "sample", series: "poetry", episode: "morning" })).isError).toBe(true);
+  });
+
+
+  it("writes no path where a person's settings would be, for the agent", async () => {
+    const file = join(root, "sample/series/poetry/episodes/morning/artifacts/mapillary-s2-path.geojson");
+    mkdirSync(join(root, "sample/series/poetry/episodes/morning"), { recursive: true });
+    symlinkSync(file, join(root, "sample/settings.yaml"));
+    const ask = (by: "agent" | "human") => askedThrough({ by, entry: "a test" }, () => atTheDoors(root, () => tools()({ action: "sequence", seq: "s2", channel: "sample", series: "poetry", episode: "morning", geojson: true })));
+    const refused = await ask("agent");
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringMatching(/a person's/)]);
+    expect(existsSync(file)).toBe(false);
+    await ask("human");
+    expect(existsSync(file)).toBe(true);
   });
 });

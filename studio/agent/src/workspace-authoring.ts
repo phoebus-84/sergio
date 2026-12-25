@@ -14,9 +14,10 @@
 // helpers below and the two cannot drift again.
 // ---------------------------------------------------------------------------
 
-import { mkdir, readFile } from "node:fs/promises";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { existsSync, mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
@@ -103,7 +104,7 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 /**
- * How often a file's create is asked. The gateway's route gives a unit its
+ * How often the making is asked for. The gateway's route gives a unit its
  * name by a rename onto its folder, when that is empty (ADR-0098): a create
  * under way in the folder replaced is answered ENOENT, though the unit is
  * there (#353). Asked again it finds the route's file. One more is for a unit
@@ -111,28 +112,46 @@ async function pathExists(target: string): Promise<boolean> {
  */
 const CREATES = 3;
 
-/** Write a file where there is none; one that is there is kept, and said. */
-async function writeExclusive(
-  root: string,
-  target: string,
-  content: string,
-  result: WorkspaceCreateResult,
-): Promise<void> {
-  assertContained(root, target);
+/** An episode's journal, and a settings file that says nothing, are made with their unit. */
+const ownOf = (file: string, content: string) => (content === "" && file.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {});
+
+/**
+ * Make what a unit is made with, whole or not at all: what is there is kept,
+ * said and not asked for; every other file is asked for before anything is
+ * made, and all is made in the same go (contracts doors.mjs `inOneGo`), so that
+ * no part of one holds its name. `foldersFirst`: its folders come before its
+ * files, and no other maker finds it empty and takes its place; else one that
+ * does is found whole, asked again.
+ */
+async function makeWhole(root: string, dir: string, files: readonly [relative: string, content: string][], folders: readonly string[], result: WorkspaceCreateResult, { foldersFirst = false } = {}): Promise<void> {
+  for (const [relative] of files) assertContained(root, path.join(dir, relative));
   for (let left = CREATES; ; left -= 1) {
     try {
-      const place = await writePlace(root, root, target);
-      // An episode's journal, and a settings file that says nothing, are made with their unit.
-      await atTheDoors(root, () => putFile(place, content, { fresh: true, ...(content === "" && target.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {}) }));
-      result.createdFiles.push(path.relative(root, target));
+      const places: [target: string, place: string, content: string][] = [];
+      for (const [relative, content] of files) places.push([path.join(dir, relative), await writePlace(root, root, path.join(dir, relative)), content]);
+      const made: string[] = [await writePlace(root, root, dir)];
+      for (const relative of folders) made.push(await writePlace(root, root, path.join(dir, relative)));
+      const there = await inOneGo(root, () => {
+        const already = new Set(places.filter(([, place]) => existsSync(place)).map(([target]) => target));
+        const missing = places.filter(([target]) => !already.has(target));
+        for (const [target, place, content] of missing) placeAsked(place, { ...ownOf(target, content), content });
+        const makeFolders = () => made.forEach((folder) => mkdirSync(folder, { recursive: true }));
+        if (foldersFirst) makeFolders();
+        for (const [target, place, content] of missing) {
+          try {
+            putFile(place, content, { fresh: true, ...ownOf(target, content) });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            already.add(target);
+          }
+        }
+        makeFolders();
+        return already;
+      });
+      for (const [target] of places) (there.has(target) ? result.existingFiles : result.createdFiles).push(path.relative(root, target));
       return;
     } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
-      if (code === "EEXIST") {
-        result.existingFiles.push(path.relative(root, target));
-        return;
-      }
-      if (code !== "ENOENT" || left <= 1) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || left <= 1) throw error;
     }
   }
 }
@@ -145,28 +164,12 @@ function jsonDocument(value: Record<string, unknown>): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-async function createWorkspaceContract(
-  root: string,
-  dir: string,
-  kind: "channel" | "series" | "episode",
-  title: string,
-  description: string,
-  result: WorkspaceCreateResult,
-): Promise<void> {
+function workspaceContract(kind: "channel" | "series", title: string, description: string): [relative: string, content: string][] {
   const now = new Date().toISOString();
-  await writeExclusive(root, path.join(dir, ".workspace", "contract.json"), jsonDocument({
-    schema: "video-workspace-contracts/workspace-v1",
-    version: "0.1.0",
-    type: kind,
-    createdAt: now,
-    updatedAt: now,
-  }), result);
-  await writeExclusive(root, path.join(dir, ".workspace", "metadata.json"), jsonDocument({
-    title: title.trim(),
-    description: description.trim(),
-    createdAt: now,
-    updatedAt: now,
-  }), result);
+  return [
+    [path.join(".workspace", "contract.json"), jsonDocument({ schema: "video-workspace-contracts/workspace-v1", version: "0.1.0", type: kind, createdAt: now, updatedAt: now })],
+    [path.join(".workspace", "metadata.json"), jsonDocument({ title: title.trim(), description: description.trim(), createdAt: now, updatedAt: now })],
+  ];
 }
 
 export async function createChannelWorkspace(input: CreateChannelInput, libraryRoot?: string): Promise<WorkspaceCreateResult> {
@@ -178,7 +181,6 @@ export async function createChannelWorkspace(input: CreateChannelInput, libraryR
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const dir = channelPath(root, input.slug);
   assertContained(root, dir);
-  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "channel",
@@ -188,26 +190,18 @@ export async function createChannelWorkspace(input: CreateChannelInput, libraryR
     existingFiles: [],
   };
 
-  await writeExclusive(root, path.join(dir, "channel.json"), jsonDocument({
-    version: 1,
-    slug: input.slug,
-    title: input.title.trim(),
-    description: input.description.trim(),
-  }), result);
-  await writeExclusive(root, path.join(dir, "README.md"), markdownDocument(input.title, input.description), result);
-  await createWorkspaceContract(root, dir, "channel", input.title, input.description, result);
   const now = new Date().toISOString();
-  await writeExclusive(root, path.join(dir, "channel.md"), `---\nchannelId: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n---\n`, result);
-  await writeExclusive(root, path.join(dir, "settings.yaml"), `# Channel settings for ${input.slug}\n`, result);
   // The channel's own knowledge folders, plus the container its series live in.
   // `series/` is created up front so an empty channel still looks like Layout 2
   // rather than like a channel whose series happen to be missing.
-  for (const relative of [...CHANNEL_KNOWLEDGE, SERIES_CONTAINER]) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
-  if (input.pipelineYaml !== undefined) {
-    await writeExclusive(root, path.join(dir, "pipeline.yaml"), `${input.pipelineYaml.trim()}\n`, result);
-  }
+  await makeWhole(root, dir, [
+    ["channel.json", jsonDocument({ version: 1, slug: input.slug, title: input.title.trim(), description: input.description.trim() })],
+    ["README.md", markdownDocument(input.title, input.description)],
+    ...workspaceContract("channel", input.title, input.description),
+    ["channel.md", `---\nchannelId: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n---\n`],
+    ["settings.yaml", `# Channel settings for ${input.slug}\n`],
+    ...(input.pipelineYaml !== undefined ? [["pipeline.yaml", `${input.pipelineYaml.trim()}\n`] as [string, string]] : []),
+  ], [...CHANNEL_KNOWLEDGE, SERIES_CONTAINER], result);
 
   return result;
 }
@@ -229,7 +223,6 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   // channel's own knowledge folders.
   const dir = seriesPath(root, input.channel, input.slug);
   assertContained(root, dir);
-  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "series",
@@ -239,26 +232,17 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
     existingFiles: [],
   };
 
-  await writeExclusive(root, path.join(dir, "series.json"), jsonDocument({
-    version: 1,
-    channel: input.channel,
-    slug: input.slug,
-    title: input.title.trim(),
-    description: input.description.trim(),
-  }), result);
-  await writeExclusive(root, path.join(dir, "README.md"), markdownDocument(input.title, input.description), result);
-  await createWorkspaceContract(root, dir, "series", input.title, input.description, result);
   const now = new Date().toISOString();
-  await writeExclusive(root, path.join(dir, "series.md"), `---\nseriesId: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n---\n`, result);
-  await writeExclusive(root, path.join(dir, "settings.yaml"), `# Series settings for ${input.slug}\n`, result);
-  await writeExclusive(root, path.join(dir, "visual-bible.md"), `# Visual Bible for ${input.title.trim()}\n`, result);
   // Series knowledge folders, plus the container its episodes live in.
-  for (const relative of [...SERIES_KNOWLEDGE, EPISODES_CONTAINER]) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
-  if (input.pipelineYaml !== undefined) {
-    await writeExclusive(root, path.join(dir, "pipeline.yaml"), `${input.pipelineYaml.trim()}\n`, result);
-  }
+  await makeWhole(root, dir, [
+    ["series.json", jsonDocument({ version: 1, channel: input.channel, slug: input.slug, title: input.title.trim(), description: input.description.trim() })],
+    ["README.md", markdownDocument(input.title, input.description)],
+    ...workspaceContract("series", input.title, input.description),
+    ["series.md", `---\nseriesId: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n---\n`],
+    ["settings.yaml", `# Series settings for ${input.slug}\n`],
+    ["visual-bible.md", `# Visual Bible for ${input.title.trim()}\n`],
+    ...(input.pipelineYaml !== undefined ? [["pipeline.yaml", `${input.pipelineYaml.trim()}\n`] as [string, string]] : []),
+  ], [...SERIES_KNOWLEDGE, EPISODES_CONTAINER], result);
 
   return result;
 }
@@ -285,10 +269,6 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     channel: input.channel, series: input.series, slug: input.slug, title: input.title, description: input.description,
     request: input.episodeRequest, pipeline: input.pipelineYaml,
   });
-  for (const relative of folders) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
-
   const result: WorkspaceCreateResult = {
     kind: "episode",
     slug: `${input.channel}/${input.series}/${input.slug}`,
@@ -297,7 +277,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     existingFiles: [],
   };
 
-  for (const [relative, content] of files) await writeExclusive(root, path.join(dir, relative), content, result);
+  await makeWhole(root, dir, files, folders, result, { foldersFirst: true });
 
   return result;
 }

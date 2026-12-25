@@ -20,9 +20,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { FORMS_DIR, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { putMade, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CastError, findCharacter, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
 import { FACINGS, readGlb, type Facing } from "./glb.js";
@@ -196,21 +198,17 @@ async function releaseFace(
     const faced = keepFace(face, keep);
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
-    renameSync(work, await writePlace(libraryRoot, found.dir, folder));
-    let recorded;
-    try {
+    const put = await writePlace(libraryRoot, found.dir, folder);
+    const recorded = await inOneGo(libraryRoot, () => recordedRelease(work, put, () => {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
-      recorded = releaseForm(libraryRoot, found.owner, id, {
+      return releaseForm(libraryRoot, found.owner, id, {
         form: formId, release: releaseId, entry: source.entry ?? "rig.glb",
         madeWith: [...(source.madeWith ?? []), { tool: "pva_make_face", note: `a face added to ${source.id}` }],
         ...(params.licence ? { licence: params.licence as unknown as FormLicence } : source.licence ? { licence: source.licence } : {}),
         note: params.note ?? `${source.id} with a face`,
         ...(params.current === false ? { current: false } : {}),
       });
-    } catch (error) {
-      rmSync(folder, { recursive: true, force: true });
-      throw error instanceof CastError ? new Error(`${error.code}: ${error.message}`) : error;
-    }
+    }));
     const tree = recorded.release.tree;
     const lines = [
       `✅ ${found.manifest.name} (${ownerLabel(found.owner)}/${id}): "${formId}" ${releaseId} released from ${source.id} with a face — ${tree.files} files, tree ${tree.sha256.slice(0, 12)}…`,
@@ -223,6 +221,18 @@ async function releaseFace(
     };
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** Give a release made aside its folder, and put it on record: both, or neither. */
+function recordedRelease(work: string, folder: string, record: () => ReturnType<typeof releaseForm>): ReturnType<typeof releaseForm> {
+  putMade(work, folder);
+  try {
+    return record();
+  } catch (error) {
+    // Nothing is on record: what was put there is taken away again.
+    takeFolder(folder);
+    throw error instanceof CastError ? new Error(`${error.code}: ${error.message}`) : error;
   }
 }
 
@@ -474,23 +484,18 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         };
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
-        renameSync(work, await writePlace(LIBRARY_ROOT, found.dir, folder));
-        let recorded;
-        try {
+        const put = await writePlace(LIBRARY_ROOT, found.dir, folder);
+        const recorded = await inOneGo(LIBRARY_ROOT, () => recordedRelease(work, put, () => {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
           if (plainCan.actions.length === 0) delete (plainCan as { actions?: string[] }).actions;
           const can = face ? canWithFace(plainCan, face) : plainCan;
           updateCharacter(LIBRARY_ROOT, owner, id, { form: { id: formId, ...(existing ? {} : { medium }), can } });
-          recorded = releaseForm(LIBRARY_ROOT, owner, id, {
+          return releaseForm(LIBRARY_ROOT, owner, id, {
             form: formId, release: releaseId, entry, madeWith: makers,
             ...(params.licence ? { licence: params.licence as FormLicence } : {}), ...(params.note ? { note: params.note } : {}),
             ...(params.current === false ? { current: false } : {}),
           });
-        } catch (error) {
-          // Nothing is on record: what was put there is taken away again.
-          rmSync(folder, { recursive: true, force: true });
-          throw error instanceof CastError ? new Error(`${error.code}: ${error.message}`) : error;
-        }
+        }));
 
         const tree = recorded.release.tree;
         const lines = [
@@ -517,9 +522,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         // Folders made for a release that did not happen are not left behind empty.
         for (const made of [formDir, dirname(formDir)]) {
           try {
-            rmdirSync(made);
+            await inOneGo(LIBRARY_ROOT, () => takeFolder(made, { empty: true }));
           } catch {
-            // It holds a release: as it should.
+            // It holds a release, as it should; or it may not go now.
             break;
           }
         }

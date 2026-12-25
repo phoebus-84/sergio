@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { placeAsked, putFile, putFiles, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { builtinModules, createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -276,14 +277,10 @@ export async function sealTemplateCode(seriesDir: string, id: string, version: s
     code: Object.fromEntries(Object.keys(built).map((role) => [role, manifest[role].bundle])),
   };
   if (options.dryRun) return result;
-  for (const [role, text] of Object.entries(built)) {
-    const target = join(releaseDir, bundlePath(role as Role));
-    writeFileSync(`${target}.tmp`, text);
-    renameSync(`${target}.tmp`, target);
-  }
-  const manifestFile = join(releaseDir, SERIES_TEMPLATE_MANIFEST);
-  writeFileSync(`${manifestFile}.tmp`, manifestText);
-  renameSync(`${manifestFile}.tmp`, manifestFile);
+  putFiles([
+    ...Object.entries(built).map(([role, text]) => ({ file: join(releaseDir, bundlePath(role as Role)), content: text })),
+    { file: join(releaseDir, SERIES_TEMPLATE_MANIFEST), content: manifestText },
+  ]);
   return result;
 }
 
@@ -389,7 +386,7 @@ export async function verifyTemplateCode(seriesDir: string, id: string, version:
     const text = `${JSON.stringify(result.timeline, null, 2)}\n`;
     const golden = join(dir, "expected-timeline.json");
     if (options.update && !(pinned && existsSync(golden))) {
-      if (!options.dryRun) writeFileSync(golden, text);
+      if (!options.dryRun) putFile(golden, text);
       fixtures.push({ name, ok: true, message: options.dryRun ? "golden would be written" : "golden written" });
     } else if (!existsSync(golden)) {
       fixtures.push({ name, ok: false, message: "no expected-timeline.json: verify --update writes it" });
@@ -427,10 +424,11 @@ export function captureFixture(
   if (!options.dryRun) {
     // Written aside and moved in whole: a failed write leaves no half fixture behind.
     const staging = `${dir}.tmp-${process.pid}`;
+    placeAsked(join(dir, "input.json"));
     mkdirSync(staging, { recursive: true });
     try {
       writeFileSync(join(staging, "input.json"), `${JSON.stringify(input, null, 2)}\n`);
-      renameSync(staging, dir);
+      putMade(staging, dir);
     } catch (error) {
       rmSync(staging, { recursive: true, force: true });
       throw error;

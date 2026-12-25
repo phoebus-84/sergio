@@ -12,7 +12,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { existsSync } from "node:fs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
 import { channelPath, sourcePath } from "@studio/contracts/src/layout.mjs";
@@ -85,7 +85,7 @@ export function registerSourceTools(pi: ExtensionAPI): void {
         const readme = join(dir, SOURCE_README);
         if (existsSync(readme)) throw new Error(`${params.channel}/sources/${params.name} already exists: use it, or choose another name`);
         const place = await writePlace(libraryRoot(), libraryRoot(), readme);
-        await atTheDoors(libraryRoot(), () => putFile(place, sourceReadme({ title: params.title, ...(params.procedure ? { procedure: params.procedure } : {}), ...(params.description ? { description: params.description } : {}) }), { fresh: true }));
+        await inOneGo(libraryRoot(), () => putFile(place, sourceReadme({ title: params.title, ...(params.procedure ? { procedure: params.procedure } : {}), ...(params.description ? { description: params.description } : {}) }), { fresh: true }));
         return {
           content: [{ type: "text" as const, text: `✅ ${params.channel}/sources/${params.name} (draft): fill its README.md as you make it; tools take source: "${params.name}"` }],
           details: { path: `sources/${params.name}`, readme: `sources/${params.name}/${SOURCE_README}` } as Record<string, unknown>,

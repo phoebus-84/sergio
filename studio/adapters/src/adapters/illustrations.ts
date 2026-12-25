@@ -1,8 +1,8 @@
-import { renameSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
-import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { putCopy } from "@studio/contracts/src/guarded-write.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { StageAdapter } from "../descriptor.js";
 
 /**
@@ -34,19 +34,13 @@ export const illustrationsFromAssets: StageAdapter = {
         const dst = path.join(framesDir, jpg.replace(/\.jpg$/, ".png"));
         if (!(await exists(dst))) {
           // Copied beside it and named once whole: a copy in place would be half a picture meanwhile.
-          const temporary = temporaryFor(dst);
-          try {
-            await fs.copyFile(src, temporary);
-            reportWrite(dst, () => renameSync(temporary, dst));
-          } catch (error) {
-            await fs.rm(temporary, { force: true });
-            throw error;
-          }
+          await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putCopy(src, dst));
         }
         outputs.push(dst);
       }
       ctx.log(`  illustrations: ${jpgs.length} images ready`);
-    } catch {
+    } catch (error) {
+      if (isRefusal(error)) throw error;
       ctx.log(`  illustrations: no images found (skipped)`);
     }
     return outputs;

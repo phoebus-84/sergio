@@ -16,7 +16,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { refuse } from "../errors/index.js";
@@ -69,7 +69,7 @@ async function readManifest(file: string): Promise<AssetManifest | null> {
  * the old one.
  */
 const writeManifest = (root: string, file: string, manifest: AssetManifest): Promise<void> =>
-  atTheDoors(root, () => putFile(file, JSON.stringify(manifest, null, 2) + "\n"));
+  inOneGo(root, () => putFile(file, JSON.stringify(manifest, null, 2) + "\n"));
 
 export function registerAssetRoutes(app: FastifyInstance, root: string): void {
   const prefix = "/api/channels/:channel/series/:series/episodes/:episode";

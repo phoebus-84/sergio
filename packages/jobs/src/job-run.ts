@@ -330,6 +330,13 @@ export interface RunJobOptions {
   onReady?: () => void;
   /** Called as each unit's results and exit code are here. */
   onUnit?: (unit: UnitResult) => void;
+  /**
+   * Gives a result, whole at `made` in the staging, the name `file`, where
+   * nothing is, and answers where it is then: elsewhere, when it may not be
+   * there. Its folder may not be there yet. Default: it is made beside its
+   * place, and renamed.
+   */
+  place?: (made: string, file: string, unit: string) => string | Promise<string>;
   /** Seconds between the pull's looks. Default 2. */
   pollSeconds?: number;
   /** Leave the run's folder on the machine (to look at it). */
@@ -444,6 +451,12 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       if (!p) pending.set(id, (p = { outputs: [], staged: [], log: "" }));
       return p;
     };
+    // What is given its name may take a moment to be: one after the other, and a unit is told of once its results are.
+    let line: Promise<unknown> = Promise.resolve();
+    const inLine = (work: () => unknown) => {
+      line = line.then(work);
+      line.catch((e: unknown) => controller.abort(e));
+    };
     reader = new TarReader(({ name }): TarSink | null => {
       const status = /^\.sergio\/([^/]+)\.(log|code)$/.exec(name);
       if (status) {
@@ -453,10 +466,12 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
           const p = entry(id!);
           if (kind === "log") return void (p.log = tailOf(data.toString("utf-8")));
           const [code = "255", seconds = "0"] = data.toString("utf-8").trim().split(/\s+/);
-          const result: UnitResult = { id: id!, ok: Number(code) === 0, code: Number(code), seconds: Number(seconds), outputs: p.outputs, staged: p.staged, log: p.log };
-          results.set(id!, result);
-          log(`${target.name}: ${id} ${result.ok ? "done" : `failed (exit ${result.code})`} in ${result.seconds} s, ${p.outputs.length} result(s)${result.ok ? "" : `: ${tailOf(p.log, 3)}`}`);
-          options.onUnit?.(result);
+          inLine(() => {
+            const result: UnitResult = { id: id!, ok: Number(code) === 0, code: Number(code), seconds: Number(seconds), outputs: p.outputs, staged: p.staged, log: p.log };
+            results.set(id!, result);
+            log(`${target.name}: ${id} ${result.ok ? "done" : `failed (exit ${result.code})`} in ${result.seconds} s, ${p.outputs.length} result(s)${result.ok ? "" : `: ${tailOf(p.log, 3)}`}`);
+            options.onUnit?.(result);
+          });
         }, 64 * 1024);
       }
       const slash = name.indexOf("/");
@@ -468,16 +483,18 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       // a file no output glob declares (the machine's shell matched it more loosely) never lands in the library
       const keep = spec?.keep ?? false;
       if (!spec) log(`${target.name}: ${id}: ${rel} matches no output glob: staged, not kept`);
-      const desired = keep ? path.join(unit.outputDir, ...rel.split("/")) : path.join(options.staging, id, ...rel.split("/"));
-      mkdirSync(path.dirname(desired), { recursive: true });
-      const partial = `${desired}.part-${process.pid}`;
-      return fileSink(partial, () => {
-        const final = keep ? uniquePath(desired) : desired;
-        if (!keep) rmSync(final, { force: true });
-        renameSync(partial, final);
+      const desired = path.join(keep ? unit.outputDir : path.join(options.staging, id), ...rel.split("/"));
+      const partial = `${keep && options.place ? path.join(options.staging, id, ...rel.split("/")) : desired}.part-${process.pid}`;
+      mkdirSync(path.dirname(partial), { recursive: true });
+      return fileSink(partial, () => inLine(async () => {
+        const named = keep ? uniquePath(desired) : desired;
+        if (!keep) rmSync(named, { force: true });
+        let final = named;
+        if (keep && options.place) final = await options.place(partial, named, id);
+        else renameSync(partial, named);
         (keep ? entry(id).outputs : entry(id).staged).push(final);
         if (keep) log(`${target.name}: ${id}: ${rel} → ${final}`);
-      });
+      }));
     });
     const pulled = exec(`bash ${run}/pull.sh`, { stdout: reader as Writable });
     const ran = exec(`bash ${run}/run.sh`, { onStderrLine: (l) => l.startsWith("SJ ") && log(`${target.name}: ${l.slice(3)}`) }).then((r) => {
@@ -492,7 +509,7 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       throw e;
     }))).then(([, pull]) => {
       if ((pull as ExecResult).code !== 0) throw failed("bringing the results back failed", pull as ExecResult);
-    });
+    }).finally(() => line);
     const done = now();
     const ordered = batch.units.map((u) => results.get(u.id) ?? {
       id: u.id, ok: false, code: 255, seconds: 0, outputs: entry(u.id).outputs, staged: entry(u.id).staged, log: "its exit code never came back",

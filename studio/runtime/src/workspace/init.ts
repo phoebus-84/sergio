@@ -438,6 +438,11 @@ async function makeDirs(opts: InitOptions, wsPath: string, names: readonly strin
   }
 }
 
+/** The files a new episode is made with, below its folder: what whoever has it made asks for first. */
+export const EPISODE_SKELETON: readonly string[] = [
+  `${WORKSPACE_DIR}/${CONTRACT_FILE}`, `${WORKSPACE_DIR}/${METADATA_FILE}`, "episode.yaml", "assets/manifest.json", "reviews/threads.jsonl", "journal/events.jsonl", "output/current.json",
+];
+
 async function createEpisodeSkeleton(
   wsPath: string,
   slug: string,

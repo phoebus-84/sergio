@@ -18,6 +18,7 @@
 
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { relative, resolve, sep } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { cutPath, noteCutWritten, type UnitRef } from "@studio/film";
@@ -40,17 +41,18 @@ export function cutUnitAt(root: string, absolute: string): UnitRef | null {
 
 /**
  * Tell the film package that a file route wrote these paths, by the
- * request's credential. Never throws: the write stands either way, and a
+ * request's credential. The record is asked for by a look of its own, in one
+ * go (contracts doors.mjs): the write was judged under its lock. Never throws: the write stands either way, and a
  * cut that cannot be read is said by its own status.
  */
-export function noteCutWrites(
+export async function noteCutWrites(
   root: string, request: Pick<FastifyRequest, "principal">, absolutes: readonly string[], log?: Pick<FastifyBaseLogger, "warn">,
-): void {
+): Promise<void> {
   for (const absolute of absolutes) {
     const ref = cutUnitAt(root, absolute);
     if (!ref) continue;
     try {
-      noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent");
+      await inOneGo(root, () => noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent"));
     } catch (error) {
       log?.warn(`the record of the cut at ${absolute} was not written: ${error instanceof Error ? error.message : String(error)}`);
     }

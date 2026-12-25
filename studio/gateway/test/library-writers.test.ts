@@ -6,7 +6,9 @@
 // workspaces and of the integrations, finds each use of node:fs that writes, by
 // whatever local name it was imported, and each source that runs a program; and
 // fails on one that is in no list below, or does more or less than is said
-// there. `NEXT` only shrinks.
+// there. What moves something of a library, takes it away or links it, tells
+// the other processes of the engine (move-at-once.mjs): so does each source
+// that does it by its own call, or it says that it moves nothing of a level.
 //
 // The libraries under packages/ know no library: they write where they are told,
 // and who tells them is here. What is handed on as a value, a module of the file
@@ -29,13 +31,17 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/mcp/state.ts": ["the harness's own state, outside the library", "appendFileSync renameSync writeFileSync"],
   "agent/src/capability-tools.ts": ["in a run's staging", "writeFileSync×2"],
   "agent/src/comfyui-speech.ts": ["in a temporary folder", "rmSync writeFileSync"],
+  "agent/src/comfyui-workflows.ts": ["in a run's staging", "writeFileSync"],
   "agent/src/issue-report.ts": ["a draft beside the studio's folder, not in a level", "writeFileSync"],
+  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyFile renameSync×2 rmSync×2 writeFileSync"],
+  "agent/src/location-tools.ts": ["in a run's staging", "writeFile"],
   "agent/src/long-extend-tools.ts": ["in a run's staging", "writeFileSync×3"],
   "agent/src/media-meaning.ts": ["the cache of an index", "renameSync rmSync"],
   "agent/src/motion-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/paid-work.ts": ["a run's staging", "rm"],
   "agent/src/qwen-rented.ts": ["in a run's staging", "createWriteStream"],
   "agent/src/rented-ledger.ts": ["the library's own .render", "renameSync rmSync×2 writeFileSync"],
+  "agent/src/release-tools.ts": ["a release's own hidden folder, until it is whole and is asked for (putMade)", "copyFileSync×2 rmSync×4 writeFileSync×3"],
   "agent/src/resolve-handoff.mjs": ["a file the person who runs it names", "link rm writeFile"],
   "agent/src/rig-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
@@ -43,19 +49,28 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 rename×10 rm×15 rmdir symlink×2 writeFile×2"],
   "contracts/src/file-place.mjs": ["the probe of whether a disk folds case, removed as it is made", "….writeFile"],
   "contracts/src/file-revisions.mjs": ["the history function's store", "copyFile×2 rename×3 rm×5 writeFile×4"],
-  "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×5 rmSync×4 writeFileSync×3"],
+  "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×5 rmSync×6 rmdirSync writeFileSync×3"],
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
+  "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
   "contracts/src/lock-file.mjs": ["locks", "open unlink×4 writeFile×2"],
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
+  "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
   "contracts/src/step-record.mjs": ["the engine's record of a step", "copyFile rename rm×2 writeFile"],
   "contracts/src/turn-files.mjs": ["the engine's record of a turn", "appendFileSync rename×6 rm×5 rmdir×2 unlink writeFile×9"],
   "contracts/src/unit-outputs.mjs": ["a tool's staging, and the cache; what is put in place goes through the history function", "rename rm×5 rmdir writeFile"],
   "contracts/src/unit-space.mjs": ["the engine's record of the space freed", "rename rm×5 writeFile"],
+  "episode/src/archive-media.ts": ["a fetch's own hidden folder, and the empty ones it made again for a unit that was moved meanwhile", "rmSync×2 rmdirSync"],
+  "episode/src/episode-render.ts": ["in a run's staging", "rmSync"],
   "episode/src/local-media.ts": ["in a temporary folder", "writeFileSync"],
+  "episode/src/mapillary-produce.ts": ["in a making's own hidden folder", "writeFileSync"],
   "episode/src/media-derivatives.ts": ["in a temporary folder", "writeFileSync"],
+  "episode/src/media-output.ts": ["a making's own hidden folder", "rmSync"],
+  "episode/src/take-register.ts": ["in a run's staging", "writeFileSync×2"],
+  "episode/src/template-code.ts": ["a fixture's own folder, until it is whole and is asked for (putMade)", "rmSync writeFileSync"],
   "episode/src/testing.ts": ["what tests make their libraries with", "appendFileSync cpSync×2 renameSync×2 writeFileSync×6"],
+  "episode/src/version-compare.ts": ["a comparison's own hidden folders, until it is whole and is asked for; and the one before it, put back", "renameSync×2 rmSync×5 writeFileSync×2"],
   "film/src/cut-lock.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
   "film/src/footage.ts": ["a link the person's own file is brought in by, asked for before (placeAsked), and what a stopped making leaves", "rmSync symlinkSync"],
   "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
@@ -68,51 +83,67 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
   "gateway/src/workspace/media-measures.ts": ["the cache of measures", "rename×3 rm×4 writeFile×2"],
+  "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
   "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
-  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line", "rm rmSync writeFileSync"],
+  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×2 writeFileSync"],
   "runtime/src/references.ts": ["the command line's: a signed reference", "writeFileSync×2"],
   "runtime/src/sheet-review.ts": ["the engine's record of a person's review", "renameSync writeFileSync"],
   "runtime/src/theme-release.ts": ["the command line's: a theme's release", "cpSync renameSync×2 rmSync×2 writeFileSync×2"],
 };
 
-/** The names here are ones the code fixes: moved in the next change. */
-const NEXT: Record<string, string> = {
-  "gateway/src/routes/library-units.ts": "rmdir unlink",
-  "gateway/src/workspace/create-units.ts": "rename rm×2 rmdir unlink writeFile",
-  "agent/src/comfyui-workflows.ts": "rmSync writeFileSync",
-  "agent/src/job-tools.ts": "renameSync rmSync writeFileSync",
-  "agent/src/location-tools.ts": "rmSync×2 writeFile writeFileSync",
-  "agent/src/mapillary-tools.ts": "writeFileSync",
-  "agent/src/nonverbal-audio.ts": "writeFile",
-  "agent/src/release-tools.ts": "copyFileSync×2 renameSync×2 rmSync×6 rmdirSync writeFileSync×3",
-  "episode/src/archive-media.ts": "renameSync×2 rmSync×3 writeFileSync×3",
-  "episode/src/episode-render.ts": "copyFileSync renameSync rmSync writeFileSync",
-  "episode/src/kit-code.ts": "renameSync×2 writeFileSync×2",
-  "episode/src/layout-sheet.ts": "rmSync",
-  "episode/src/mapillary-produce.ts": "writeFileSync",
-  "episode/src/media-output.ts": "linkSync×3 rmSync×3 writeFileSync×2",
-  "episode/src/narration-manifest.ts": "renameSync writeFileSync",
-  "episode/src/references.ts": "copyFileSync×2 rmSync writeFileSync",
-  "episode/src/sheet-review.ts": "renameSync writeFileSync",
-  "episode/src/take-align.ts": "renameSync writeFileSync",
-  "episode/src/take-register.ts": "rmSync writeFileSync×2",
-  "episode/src/take-verify.ts": "renameSync writeFileSync",
-  "episode/src/template-code.ts": "renameSync×3 rmSync writeFileSync×4",
-  "episode/src/version-compare.ts": "renameSync×4 rmSync×5 writeFileSync×2",
-  "film/src/cut-render.ts": "rmSync",
-  "cast/src/characters.ts": "renameSync writeFileSync×2",
-  "adapters/src/adapters/captions.ts": "writeFileSync",
-  "adapters/src/adapters/film.ts": "writeFileSync",
-  "adapters/src/adapters/illustrations.ts": "copyFile renameSync rm",
-  "adapters/src/adapters/render-qa.ts": "writeFileSync×2",
-  "adapters/src/adapters/series.ts": "renameSync writeFileSync",
-  "adapters/src/adapters/timing.ts": "writeFileSync",
-};
+/** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
+const TELLING = [
+  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/footage.ts",
+  "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
+];
+/** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
+const QUIET = [
+  "agent/claude/inbox-hook.mjs",
+  "agent/cli/engine.mjs",
+  "agent/cli/init.mjs",
+  "agent/mcp/state.ts",
+  "agent/src/comfyui-speech.ts",
+  "agent/src/job-tools.ts",
+  "agent/src/media-meaning.ts",
+  "agent/src/motion-tools.ts",
+  "agent/src/paid-work.ts",
+  "agent/src/release-tools.ts",
+  "agent/src/rented-ledger.ts",
+  "agent/src/resolve-handoff.mjs",
+  "agent/src/rig-tools.ts",
+  "agent/src/vector-animation.ts",
+  "contracts/src/file-revisions.mjs",
+  "contracts/src/lock-file.mjs",
+  "contracts/src/model-pairings.mjs",
+  "contracts/src/recovered.mjs",
+  "contracts/src/step-record.mjs",
+  "contracts/src/turn-files.mjs",
+  "contracts/src/unit-outputs.mjs",
+  "contracts/src/unit-space.mjs",
+  "episode/src/archive-media.ts",
+  "episode/src/episode-render.ts",
+  "episode/src/media-output.ts",
+  "episode/src/template-code.ts",
+  "episode/src/testing.ts",
+  "film/src/cut-lock.ts",
+  "film/src/render-lease.ts",
+  "gateway/src/previews/previews.ts",
+  "gateway/src/requests/keys.ts",
+  "gateway/src/rpc/claude-manager.ts",
+  "gateway/src/rpc/codex-manager.ts",
+  "gateway/src/rpc/run-choice.ts",
+  "gateway/src/server.ts",
+  "gateway/src/workspace/create-units.ts",
+  "gateway/src/workspace/media-measures.ts",
+  "runtime/src/execution/takes.ts",
+  "runtime/src/ports/file-lock.ts",
+  "runtime/src/sheet-review.ts",
+];
 
 /** Those that run a program, and what it does with files. */
 const PROGRAMS: Record<string, string> = {
@@ -129,6 +160,8 @@ const PROGRAMS: Record<string, string> = {
   "agent/src/comfyui-workflows.ts": "ffprobe, which reads",
   "agent/src/face-shots.ts": "FFmpeg, into the staging its caller gives",
   "agent/src/issue-report.ts": "git and gh: the engine's commit, and an issue",
+  "agent/src/job-references.ts": "none: it reads what a declared job names",
+  "agent/src/job-tools.ts": "a declared job's commands: each result it names, and the file its final step names, is asked for; what a program writes under other names is not",
   "agent/src/location-tools.ts": "FFmpeg, in the folder a set of views is being made in",
   "agent/src/long-extend-tools.ts": "FFmpeg, into a run's staging",
   "agent/src/multitrack-compose.ts": "FFmpeg, into a run's staging",
@@ -144,10 +177,13 @@ const PROGRAMS: Record<string, string> = {
   "gateway/src/rpc/agent-choice.ts": "asks an agent its version",
   "gateway/src/rpc/client.ts": "the agent itself, which has its own hands (ADR-0073)",
   "gateway/src/rpc/codex-client.ts": "the agent itself, which has its own hands (ADR-0073)",
-  "gateway/src/runtime/client.ts": "the runtime's command line, for a snapshot",
+  "gateway/src/runtime/client.ts": "the runtime's command line: a snapshot, and a new episode, each of whose files the route asks for before",
   "runtime/src/channel-repo.ts": "git, from the command line: a channel's repository",
   "integrations/graphics/src/index.ts": "FFmpeg, into a run's staging",
 };
+
+const MOVES = /\b(rename|rm|rmdir|unlink|symlink|link|cp)(Sync)?\b/;
+const TELLS = /\b(movingIn|movedHere|movedLater)\(/;
 
 // ── What a source does ──────────────────────────────────────────────────────
 
@@ -157,7 +193,7 @@ const OPENS = new Set(["open", "openSync"]);
 const OF_A_VALUE = new Set(["writeFile", "appendFile", "truncate", "createWriteStream"]);
 /** The disk's own, and the wrapper of it that the history function asks by. */
 const FILES = /^(node:)?fs(\/promises)?$|^fs-extra$|\/disk\.mjs$/;
-const RUNS = /^(node:)?child_process$|^execa$|^cross-spawn$/;
+const RUNS = /^(node:)?child_process$|^execa$|^cross-spawn$|^@av\/jobs$/;
 
 function usesOf(text: string, name = "a.ts"): { writes: string; runs: boolean } {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
@@ -241,6 +277,17 @@ function usesOf(text: string, name = "a.ts"): { writes: string; runs: boolean } 
   return { writes: [...found].sort(([a], [b]) => (a < b ? -1 : 1)).map(([what, n]) => (n > 1 ? `${what}×${n}` : what)).join(" "), runs };
 }
 
+function librariesTold(text: string, name: string): string[] {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const told: string[] = [];
+  const walk = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.expression.getText() === "movingIn") told.push(node.arguments[2]?.getText() ?? "none");
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return told;
+}
+
 const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const at = path.join(dir, entry.name);
   // A developer's own scripts and benches, tests, and what is built, run in no library.
@@ -251,21 +298,38 @@ const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: tru
 it("every source of studio/ and integrations/ that writes files, or runs a program, is in a list, with each use it makes", { timeout: 60_000 }, () => {
   const writes: Record<string, string> = {};
   const programs: string[] = [];
+  const moves = { telling: [] as string[], quiet: [] as string[] };
+  /** What each call of movingIn says of the library it moves something in: its third argument. */
+  const told: string[] = [];
   let read = 0;
   for (const tree of ["studio", "integrations"]) {
     for (const file of sources(path.join(REPO, tree))) {
-      const { writes: does, runs } = usesOf(readFileSync(file, "utf-8"), file);
+      const text = readFileSync(file, "utf-8");
+      const { writes: does, runs } = usesOf(text, file);
       const named = path.relative(REPO, file).split(path.sep).join("/").replace(/^studio\//, "");
       read += 1;
       if (does) writes[named] = does;
       if (runs) programs.push(named);
+      if (TELLS.test(text)) told.push(...librariesTold(text, file).map((root) => `${named}: ${root}`));
+      if (MOVES.test(does)) moves[TELLS.test(text) ? "telling" : "quiet"].push(named);
     }
   }
   expect(read).toBeGreaterThan(400);
   expect(writes, "write it by putFile, putCopy, takeAway or the others of guarded-write.mjs, inside atTheDoors")
-    .toEqual({ ...Object.fromEntries(Object.entries(APART).map(([file, [, does]]) => [file, does])), ...NEXT });
+    .toEqual(Object.fromEntries(Object.entries(APART).map(([file, [, does]]) => [file, does])));
+  expect(moves.telling.sort(), "what moves something of a level tells of it: movingIn, or the helper").toEqual([...TELLING].sort());
+  expect(moves.quiet.filter((file) => !(file in APART))).toEqual([]);
+  expect(moves.quiet.sort(), "it moves nothing of a level, or it tells of it (movingIn)").toEqual([...QUIET].sort());
+  expect(told.sort(), "each says which library it is in, and none is looked for: given none, movingIn refuses").toEqual([
+    // With no look taken nothing says it, and the helper moves nothing.
+    "contracts/src/doors.mjs: undefined",
+    "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
+    "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
+    "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
+    "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
+    "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",
+  ]);
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
-  expect(Object.keys(APART).filter((file) => file in NEXT)).toEqual([]);
 });
 
 it.each([

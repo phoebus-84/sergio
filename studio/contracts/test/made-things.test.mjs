@@ -149,15 +149,17 @@ const WRITERS = {
   "put by the helper": { sync: true, go: (root, target) => putFile(at(root, target), FREE) },
   "put with another": { sync: true, go: (root, target) => putFiles([{ file: at(root, `${levelOf(target)}/beside.md`), content: "x" }, { file: at(root, target), content: FREE }]) },
   "copied": { sync: true, go: (root, target) => putCopy(beside(root, FREE), at(root, target)) },
-  "given its name": { sync: true, go: (root, target) => {
-    const made = beside(root, FREE);
-    try {
-      putMade(made, at(root, target));
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error; // asked for, and its folder is the caller's to make
-      mkdirSync(dirname(at(root, target)), { recursive: true });
-      putMade(made, at(root, target));
-    }
+  "given its name": { sync: true, go: (root, target) => putMade(beside(root, FREE), at(root, target)) },
+  "given its name, where nothing is": { sync: true, go: (root, target) => putMade(beside(root, FREE), at(root, target), { fresh: true }) },
+  "in a folder given its name": { sync: true, go: (root, target) => {
+    // The first of its folders that is not there is made aside, whole: a unit, a release, a comparison.
+    const names = target.split("/");
+    const n = names.findIndex((_name, i) => i > 0 && !isThere(at(root, names.slice(0, i + 1).join("/"))));
+    const made = join(dirname(root), "building");
+    const inside = join(made, ...names.slice(n + 1));
+    mkdirSync(dirname(inside), { recursive: true });
+    writeFileSync(inside, FREE);
+    putMade(made, at(root, names.slice(0, n + 1).join("/")));
   } },
   "its place asked for": { sync: true, go: (root, target) => { const place = placeAsked(at(root, target)); mkdirSync(dirname(place), { recursive: true }); writeFileSync(place, FREE); } },
 };
