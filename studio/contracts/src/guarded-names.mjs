@@ -27,7 +27,7 @@ import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
 import { PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
-import { Lost, Silent, askOf, isSilent } from "./look-threads.mjs";
+import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
 
 /** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
 const CUT_RECORD = ["artifacts", "cut-record.json"];
@@ -268,13 +268,19 @@ class Disk {
  * change does not touch.
  *
  * It is taken in parts, a project each, and one whose disk does not answer is
- * `unknown`: what was last seen of it stands in, if anything was.
+ * `unknown`: what was last seen of it stands in, if anything was. With
+ * `touches`, the places a person's change is of, so does one that these are not in
+ * and that takes long: a slow disk holds nobody who changes nothing there. The
+ * agent's change is judged by the whole, and waits for it.
  */
-export async function guardedNames(root, op = null, before = null) {
-  // What goes through the gate (disk.mjs) is asked there, and nothing of it is kept.
-  if (!op && !before && !fs.gated()) return lookedAgain(root);
+export async function guardedNames(root, op = null, before = null, { touches: places } = {}) {
   const base = await realPathOf(path.resolve(root));
-  return lookOf(base, await foldsCaseAt(base, true), op, { before });
+  const own = path.resolve(root);
+  // As the library's real folder has them; and where they really are, as they are given.
+  const touches = places?.flatMap((place) => (place === own || place.startsWith(own + path.sep) ? [place, path.join(base, path.relative(own, place))] : [place]));
+  // What goes through the gate (disk.mjs) is asked there, and nothing of it is kept.
+  if (!op && !before && !fs.gated()) return lookedAgain(root, touches);
+  return lookAfter(base, await foldsCaseAt(base, true), op, before, touches);
 }
 
 /** What of a library one part of a look says: the library's own folder (`project` is null), or a project in it. */
@@ -487,61 +493,84 @@ function together(root, folds, op, own, parts, unknown) {
 }
 
 /**
- * A look at the library at `base`: each part by `partOf(project, linked, was)`,
- * `was` that part of `before` or of the look that was `kept`, whichever is
- * given. The kept one itself, when every part of it is as it was.
+ * A look at the library at `base`. Each part is asked by `partOf(project, linked)`,
+ * which answers `{ part, silent }`: what is there, or, of one that does not
+ * answer, what was last seen (or undefined). `touches`, for a person's change:
+ * what places it is of. The projects these are in are waited for; the others for a short time, and what was
+ * last seen of one that takes longer stands in: it is `unknown` too. One whose
+ * last look took longer (`slow`) is not waited for at all: it would be in vain.
  */
-async function lookOf(base, folds, op, { before = null, kept = null }) {
-  const was = before ?? kept;
-  const taken = async (project, linked, part) => {
-    if (fs.gated()) return walked(base, project, new Disk(folds, op, { ask: askGate, seen: part?.disk }));
-    const at = project === null ? base : path.join(base, project);
-    const lane = { key: at, leads: linked ? await fs.readlink(at).catch(() => "") : "" };
-    if (await isSilent(lane.key, () => lane.leads)) throw new Silent();
-    return op || before ? walked(base, project, new Disk(folds, op, { ask: askThread(lane), seen: part?.disk })) : partAgain(base, project, folds, lane, part);
-  };
-  let own;
-  try {
-    own = await taken(null, false, was?.own);
-  } catch (error) {
-    if (error instanceof Silent) throw new NotAnsweringYet("The library", "");
-    throw error;
-  }
+async function lookOf(base, folds, op, { partOf, standIn, touches }) {
+  const { part: own, silent } = await partOf(null, false);
+  if (silent) throw new NotAnsweringYet(["The library"], []);
   const parts = new Map();
   const unknown = [];
+  let clock;
+  const soon = new Promise((resolve) => { if (touches) clock = setTimeout(resolve, threads.othersMs); });
   const ofProject = async ({ name, linked }) => {
-    const part = was?.parts.get(name);
-    // One that did not answer before a change is not asked again after it: the change is not judged by it.
-    if (before?.unknown.includes(name)) return void (unknown.push(name), part && parts.set(name, standingIn(part, own.disk)));
+    const known = standIn(name, own);
+    const asked = known.now ? { part: known.part, silent: true } : partOf(name, linked);
+    const isWaitedFor = !touches || known.now || touches.some((place) => own.disk.holds(path.join(base, name), place) || (known.real !== undefined && own.disk.holds(known.real, place)));
+    // One not waited for goes on being asked, for the next look; whatever it ends in is that one's to tell.
+    if (!isWaitedFor) asked.catch(() => undefined);
+    const said = await (isWaitedFor ? asked : known.slow && known.part ? undefined : Promise.race([asked, soon]));
+    const { part, silent: isUnknown } = said ?? { part: standIn(name, own).part, silent: true };
+    if (isUnknown) unknown.push(name);
+    if (part) parts.set(name, part);
+  };
+  try {
+    // After a change little is asked, and most is told by what is known: one part after another, so that together they hold the process no longer than one does. Else side by side: several may be on a disk that does not answer.
+    if (op) for (const one of own.projects) await ofProject(one);
+    else await Promise.all(own.projects.map(ofProject));
+  } finally {
+    clearTimeout(clock);
+  }
+  unknown.sort();
+  return { own, parts, unknown };
+}
+
+/** The look after a change, or without one kept (a plan of freeing space): every part asked for it alone, spared what `before` has seen. */
+async function lookAfter(base, folds, op, before, touches) {
+  const askedBy = async (project, linked) => {
+    const at = project === null ? base : path.join(base, project);
+    const seen = (project === null ? before?.own : before?.parts.get(project))?.disk;
+    if (fs.gated()) return { part: await walked(base, project, new Disk(folds, op, { ask: askGate, seen })) };
+    const lane = { key: at, leads: await leadsOf(at, linked) };
+    if (await isSilent(lane.key, () => lane.leads)) return { silent: true };
     try {
-      parts.set(name, await taken(name, linked, part));
+      return { part: await walked(base, project, new Disk(folds, op, { ask: askThread(lane), seen })) };
     } catch (error) {
       if (!(error instanceof Silent)) throw error;
-      unknown.push(name);
-      if (part) parts.set(name, before ? standingIn(part, own.disk) : part);
+      const part = before?.parts.get(project);
+      return { silent: true, part: part && standingIn(part, new Disk(folds, op, { ask: askThread(lane) })) };
     }
   };
-  // After a change little is asked, and most is told by what is known: one part after another, so that together they hold the process no longer than one does. Else side by side: several may be on a disk that does not answer.
-  if (before) for (const one of own.projects) await ofProject(one);
-  else await Promise.all(own.projects.map(ofProject));
-  unknown.sort();
-  const same = kept && own === kept.own && parts.size === kept.parts.size && [...parts].every(([name, part]) => kept.parts.get(name) === part) && unknown.join("/") === kept.unknown.join("/");
-  return same ? kept : together(base, folds, op, own, parts, unknown);
+  const standIn = (project, own) => {
+    const part = before?.parts.get(project);
+    // One that was not known before a change is not asked after it: the change is not judged by it.
+    return { now: before?.unknown.includes(project) ?? false, part: part && op ? standingIn(part, own.disk) : part, real: part?.levels.get(path.join(base, project))?.real };
+  };
+  const { own, parts, unknown } = await lookOf(base, folds, op, { partOf: askedBy, standIn, touches });
+  return together(base, folds, op, own, parts, unknown);
 }
+
+/** Where the link of a project leads, as it is written; nothing for one that is none. */
+const leadsOf = async (at, linked) => (linked ? await fs.readlink(at).catch(() => "") : "");
 
 /** A project of the library, or the library itself, is on a disk that does not answer: nothing is changed until it is known what it keeps, and where. */
 export class NotAnsweringYet extends FilesBusyError {
-  constructor(what, named) {
-    super(`${what} does not answer: the disk it is on is asleep, busy or no longer connected. What it keeps elsewhere in the library is not known until it does, so the agent changes nothing meanwhile. Nothing was changed. Wake or connect that disk, or take the project's link out of the library, and try again`);
+  constructor(names, projects) {
+    const several = names.length > 1;
+    super(`${names.join(", ")} ${several ? "do" : "does"} not answer: the disk ${several ? "they are" : "it is"} on is asleep, busy or no longer connected. What ${several ? "they keep" : "it keeps"} elsewhere in the library is not known until ${several ? "they do" : "it does"}, so the agent changes nothing meanwhile. Nothing was changed. Wake or connect that disk, or take the ${several ? "projects' links" : "project's link"} out of the library, and try again`);
     this.name = "NotAnsweringYet";
     this.why = this.message;
-    this.projects = named;
+    this.projects = projects;
   }
 }
 
 /** Refuse the agent a change while a project of the library does not answer: throws NotAnsweringYet. A person's goes on, by what was last seen of it. */
 export function refuseWhileUnknown(look) {
-  if (look.unknown.length > 0) throw new NotAnsweringYet(look.unknown.join(", "), look.unknown);
+  if (look.unknown.length > 0) throw new NotAnsweringYet(look.unknown, look.unknown);
 }
 
 // ── A look, and the next ────────────────────────────────────────────────────
@@ -553,25 +582,32 @@ export function refuseWhileUnknown(look) {
 // is walked again, over what was just asked. So nothing is taken for as
 // it was because it was so lately, whoever changed it: this process, another, a hand.
 
-/** Libraries whose last look is kept. */
+/** Libraries of which what was last seen is kept. */
 const MOST_KEPT = 4;
 
-/** The last look at each library, by the path it is asked by. */
-const last = new Map();
-/** The look being taken of each, and the one that is to follow it. */
-const turns = new Map();
+/** What was last seen of each library, by the path it is asked by: `{ base, folds, parts, turns, slow, look }`, its parts by their projects (null, the library's own); `slow`, those whose last look took longer than a person waits for one. */
+const libraries = new Map();
 let memories = 0;
 
-/** A look begun after it is asked for: one at a time, and those who ask while one is taken share the next. */
-function lookedAgain(root) {
-  const turn = turns.get(root) ?? { now: null, next: null };
-  turns.set(root, turn);
+function keptOf(root, base, folds) {
+  let kept = libraries.get(root);
+  if (!kept || kept.base !== base || kept.folds !== folds) kept = { base, folds, parts: new Map(), turns: new Map(), slow: new Set(), look: null };
+  libraries.delete(root);
+  libraries.set(root, kept);
+  if (libraries.size > MOST_KEPT) libraries.delete(libraries.keys().next().value);
+  return kept;
+}
+
+/** Ask one part of a library again, begun after it is asked for: once at a time, and those who ask while it is asked share the next. */
+function partNow(kept, project, linked) {
+  const turn = kept.turns.get(project) ?? { now: null, next: null };
+  kept.turns.set(project, turn);
   const begin = () => {
-    const look = take(root).finally(() => {
-      if (turn.now === look && !turn.next) turns.delete(root);
+    const asked = askedPart(kept, project, linked).finally(() => {
+      if (turn.now === asked && !turn.next) kept.turns.delete(project);
     });
-    turn.now = look;
-    return look;
+    turn.now = asked;
+    return asked;
   };
   if (!turn.now) return begin();
   return (turn.next ??= turn.now.catch(() => undefined).then(() => {
@@ -580,15 +616,39 @@ function lookedAgain(root) {
   }));
 }
 
-async function take(root) {
+async function askedPart(kept, project, linked) {
+  const { base, folds, parts, slow } = kept;
+  const at = project === null ? base : path.join(base, project);
+  const lane = { key: at, leads: await leadsOf(at, linked) };
+  if (await isSilent(lane.key, () => lane.leads)) return { silent: true, part: parts.get(project) };
+  let isLong = false;
+  const clock = setTimeout(() => { isLong = true; slow.add(project); }, threads.othersMs);
+  try {
+    const part = await partAgain(base, project, folds, lane, parts.get(project));
+    parts.set(project, part);
+    if (!isLong) slow.delete(project);
+    return { part };
+  } catch (error) {
+    if (!(error instanceof Silent)) throw error;
+    return { silent: true, part: parts.get(project) };
+  } finally {
+    clearTimeout(clock);
+  }
+}
+
+async function lookedAgain(root, touches) {
   const base = await realPathOf(path.resolve(root));
   const folds = await foldsCaseAt(base, true);
-  const kept = last.get(root);
-  const look = await lookOf(base, folds, null, { kept: kept?.root === base && kept.folds === folds ? kept : null });
-  last.delete(root);
-  last.set(root, look);
-  if (last.size > MOST_KEPT) last.delete(last.keys().next().value);
-  return look;
+  const kept = keptOf(root, base, folds);
+  const { own, parts, unknown } = await lookOf(base, folds, null, {
+    touches,
+    partOf: (project, linked) => partNow(kept, project, linked),
+    standIn: (project) => ({ slow: kept.slow.has(project), part: kept.parts.get(project), real: kept.parts.get(project)?.levels.get(path.join(base, project))?.real }),
+  });
+  for (const project of kept.parts.keys()) if (project !== null && !own.projects.some(({ name }) => name === project)) for (const of of [kept.parts, kept.slow]) of.delete(project);
+  const { look } = kept;
+  const same = look && own === look.own && parts.size === look.parts.size && [...parts].every(([name, part]) => look.parts.get(name) === part) && unknown.join("/") === look.unknown.join("/");
+  return same ? look : (kept.look = together(base, folds, null, own, parts, unknown));
 }
 
 /** How often a part is asked anew when the thread that kept it is lost: to other disks, one after another, or since none can be begun. */

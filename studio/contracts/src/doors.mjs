@@ -43,9 +43,9 @@ export function agentsProcess() {
   shared.by = "agent";
 }
 
-/** Run `work` as asked by `by`, through `entry` (a route, a tool); what writes finds the look that `atTheDoors` took. */
-export function askedThrough({ by, entry }, work) {
-  return shared.here.run({ by, entry, look: null }, work);
+/** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
+export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
+  return shared.here.run({ by, entry, touches, look: null }, work);
 }
 
 /**
@@ -57,10 +57,10 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const seen = madeSoFar(await realPathOf(path.resolve(root))).alone;
-  const look = await guardedNames(root);
+  const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen });
-  return shared.here.run({ by, entry: here?.entry, look, seen }, work);
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen }, work);
 }
 
 /** What a name is, to a person who reads a refusal. */

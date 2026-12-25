@@ -145,13 +145,22 @@ Rules that follow:
     time was older than the coarsest tick of a disk's clock; a link, an entry and a
     reference by what is there now. Nothing is taken for as it was because it was so
     lately. On Windows, where a folder's times were not tried, each look reads all.
-  - **A disk that does not answer stops nothing else.** A look is taken in parts, a project
-    each, by a thread of its own (`look-thread.mjs`, `look-threads.mjs`). When one call is
-    not answered in 3 seconds, its project is **unknown**: it is not asked again until that
-    call returns or its link leads elsewhere, and what was last seen of it stands in for it. A
-    person's change goes on by that. The agent's is refused, in the whole library, naming the project
-    and what to do (`409 FILE_BUSY`): what it keeps elsewhere, and where, is not known. A disk that
-    is slow, and answers each call, is waited for. When it answers, the next look is whole.
+  - **A disk that is slow, or does not answer, stops nobody who changes nothing there.** A look is
+    taken in parts, a project each, by threads of its own (`look-thread.mjs`,
+    `look-threads.mjs`). A **person's** change waits for the projects it is of. For another it
+    waits half a second at most, and not at all for one whose last look took longer; then what was
+    last seen of that project stands in, while the look of it goes on and serves the next. The
+    **agent's** waits for the whole library.
+  - When one call is not answered in 3 seconds, its project is **unknown**: it is not asked
+    again until that call returns or its link leads elsewhere. The agent's change is then
+    refused, in the whole library, naming the project and what to do (`409 FILE_BUSY`): what it
+    keeps elsewhere, and where, is not known. When it answers, the next look is whole.
+  - What was last seen holds if it was seen: of a project whose disk has been silent, or slow,
+    since the process began, a person's change is judged by the names of its own path alone. The
+    gateway looks at the library as it begins.
+  - Such a disk was tried on Linux, as a FUSE mount that stops answering; no real network share,
+    macOS or Windows was. A process, the gateway or a tool's, does not end while a thread of its
+    waits for a disk that does not answer: Node waits for its threads.
   - A turn in the library is waited for 10 seconds at most, and holds only the name given to
     what was made ready before it: a long copy holds nobody. One that never ends, on such a
     disk, has what comes after it told to ask again.
@@ -159,6 +168,9 @@ Rules that follow:
     in 100 where it was 28; the first write of a process in some 350. With four writers at
     once the median write is 129 ms where it was 36. A look holds the process for no more
     than some 11 ms at once.
+  - A project of 100 episodes on a disk that takes 1 ms a call adds about a second to each of the
+    agent's changes and to each call of its tools, and two to three to a move; at 5 ms a call, about 5
+    and 9 to 14 seconds. A person's change elsewhere costs what it did.
 
 ## Consequences
 

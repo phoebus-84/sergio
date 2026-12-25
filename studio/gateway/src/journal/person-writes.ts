@@ -21,6 +21,7 @@
 // in none, and asks each during a turn.
 // ---------------------------------------------------------------------------
 
+import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requestLedger } from "@studio/contracts/src/turn-files.mjs";
 import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
@@ -159,7 +160,10 @@ export function registerPersonWrites(app: FastifyInstance, root: string): void {
       return;
     }
     const entry = `${request.method} ${request.routeOptions.url ?? ""}`;
-    askedThrough({ by: originOf(request), entry }, () => {
+    // The project a request is of, by its address: a person's waits for no other (contracts guarded-names.mjs). One that names none makes a new one, or a style.
+    const { channel, film, project } = (request.params ?? {}) as Record<string, string | undefined>;
+    const touches = [channel, film, project].flatMap((name) => (name ? [path.join(root, name)] : []));
+    askedThrough({ by: originOf(request), entry, touches }, () => {
       if (!LOOKED_FOR.has(entry)) done();
       else atTheDoors(root, done).catch(done);
     });

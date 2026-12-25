@@ -176,11 +176,13 @@ export async function rendersNamedIn(series, folds) {
 
 /** The record a change would touch by a name of the library that a link is on the way to; null when none. */
 async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own, real: asked }, target, named) {
-  const library = await (names.library ??= guardedNames(root));
+  const real = asked ?? await realPathOf(target);
+  // A person's change waits for the projects it is of; the agent's for them all.
+  const touches = origin === "human" ? [target, real, ...(to ? [to.target] : [])] : undefined;
+  const library = await (names.library ??= guardedNames(root, null, null, { touches }));
   if (origin !== "human") refuseWhileUnknown(library);
   /** The unit that reads the record there, as the library names it. */
   const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
-  const real = asked ?? await realPathOf(target);
   if (persons) askForPerson(library, target, real, own);
   if (!tree) {
     // What makes a film of a channel takes its episodes from where they are read, with what they keep elsewhere.
@@ -188,7 +190,7 @@ async function recordThroughLinks({ root, names = {}, tree, to, origin, persons 
     const hit = guardedAt(library, real).find(({ record }) => !isPersons(record)) ?? (mark === undefined ? undefined : keptThroughLinks(library, mark)[0]);
     return hit ? { record: hit.record, path: named, reader: reader(hit) } : null;
   }
-  const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library));
+  const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library, { touches }));
   const change = (await changedNames(library, after)).find(({ before, after: now, left }) => !isPersons((before ?? now).record)
     // The link of a unit kept elsewhere is a person's to take away: nothing brings the unit back but their own hand.
     && !(left !== undefined && !to && origin === "human"));

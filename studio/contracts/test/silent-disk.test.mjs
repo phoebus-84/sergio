@@ -49,6 +49,7 @@ async function heard(root) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 }
+const several = /^far, x0, x1, x10.* do not answer: the disk they are on .*the agent changes nothing/s;
 const words = /^far does not answer: .*(asleep|connected).*the agent changes nothing.*Nothing was changed.*try again$/s;
 
 test("on a disk that does not answer, a person's changes elsewhere are made and the agent's refused, saying what to do; when it is back, all is known again", async (t) => {
@@ -124,6 +125,7 @@ test("several projects on it are not waited for one after another, nor the rest 
   one.silent();
   assert.equal((await one.write("human")).outcome, "written");
   assert.deepEqual((await guardedNames(one.root)).unknown, all.sort());
+  assert.match((await one.write("agent")).why, several);
   one.back();
   const whole = await heard(one.root);
   assert.equal(whole.levels.get(join(one.root, "x10"))?.kind, "channel");

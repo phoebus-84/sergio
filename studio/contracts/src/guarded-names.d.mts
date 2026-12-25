@@ -35,7 +35,7 @@ export interface TreeChange {
 }
 
 export interface GuardedLibrary {
-  /** The projects whose disk does not answer: what was last seen of them stands in, if anything was. */
+  /** The projects whose disk does not answer, or not in time for a person's change elsewhere: what was last seen of them stands in, if anything was. */
   unknown: string[];
   /** The library's root, where it really is. */
   root: string;
@@ -57,7 +57,10 @@ export interface Looks {
   after?: Promise<GuardedLibrary>;
 }
 /** Every level of the library, its settings, and the guarded names of each level where a link is on the way to one, as it is or, with `op`, as it would be after it. */
-export declare function guardedNames(root: string, op?: TreeChange | null, before?: GuardedLibrary | null): Promise<GuardedLibrary>;
+export declare function guardedNames(root: string, op?: TreeChange | null, before?: GuardedLibrary | null, options?: {
+  /** The places a person's change is of: a project they are not in is not waited for when it takes long, and is `unknown` then. */
+  touches?: readonly string[] | undefined;
+}): Promise<GuardedLibrary>;
 /** A project of the library is on a disk that does not answer: the agent changes nothing meanwhile. */
 export declare class NotAnsweringYet extends FilesBusyError {
   /** In words to show. */
