@@ -59,8 +59,8 @@ import {
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
   type MeshTexture, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
 } from "@av/worldlabs-atlas";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
-import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
@@ -201,7 +201,8 @@ export interface LocationSetRecord {
 interface PendingJob {
   step: string;
   task: AtlasTask;
-  operationId: string;
+  /** Null until Atlas has answered: the request is asked for again, the same, and Atlas answers with the job it has. */
+  operationId: string | null;
   /** What was asked, as its hash: a call for something else must not collect this job as its own. */
   asked: string;
   /** Its reservation on the film's ledger: closed by the call that made it, or by whoever collects the job if that call never returned. */
@@ -269,10 +270,13 @@ async function keepStep(ctx: StepContext, files: readonly Output[], started: Loc
 }
 const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
 
+/** What a job is called at Atlas. */
+const operationOf = (job: PendingJob) => (job.operationId === null ? "no operation known yet" : `Atlas operation ${job.operationId}`);
+
 /** A job that is over, one way or another: its note goes, and the folder with the last of them. False when it cannot go now, and stays: taken up again, the job costs nothing more. */
 async function forgetJob(place: SetPlace, step: string): Promise<boolean> {
   try {
-    await atTheDoors(place.libraryRoot, () => {
+    await inOneGo(place.libraryRoot, () => {
       takeAway(jobPath(place, step));
       const dir = join(place.dir, "jobs");
       if (existsSync(dir) && readdirSync(dir).length === 0) takeFolder(dir, { empty: true });
@@ -384,30 +388,52 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
   /** A job that ended there, or that Atlas was asked to stop, is not one to take up again. */
   const over = (e: unknown) => e instanceof AtlasOperationError || (e instanceof AtlasCancelledError && e.cancelledThere);
 
+  /** What is written once Atlas has a job, as far as it may be: the job is waited for either way, and what was not written is said. */
+  const written = async (write: () => Promise<unknown>, operationId: string, what: string) => {
+    try {
+      await write();
+    } catch (error) {
+      if (!isRefusal(error) && !(error instanceof OutputRefused)) throw error;
+      ctx.say(`Atlas has the job (operation ${operationId}), but ${what}: ${(error as Error).message}`);
+    }
+  };
   const asked = sha256(JSON.stringify(step.asked));
+  const idempotencyKey = `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`;
   if (existsSync(pending)) {
     const job = JSON.parse(readFileSync(pending, "utf-8")) as PendingJob;
     if (job.asked !== asked) {
       throw new Error(
-        `${ctx.place.shown} already has a job for this step (${step.step}, Atlas operation ${job.operationId}, submitted ${job.submittedAt}), and it was asked for something else. ` +
+        `${ctx.place.shown} already has a job for this step (${step.step}, ${operationOf(job)}, submitted ${job.submittedAt}), and it was asked for something else. ` +
           `Call this tool with the arguments it was started with to collect it, or stop it with ${LOCATION_SETS_TOOL} { cancel }: nothing was submitted now`,
       );
     }
-    ctx.say(`Taking up Atlas operation ${job.operationId} again (${step.step}, submitted ${job.submittedAt}): nothing is submitted, nothing more is reserved`);
+    ctx.say(job.operationId === null
+      ? `Asking Atlas again for ${step.step}, submitted ${job.submittedAt}, with the same request: it answers with the job it has, and nothing more is reserved`
+      : `Taking up Atlas operation ${job.operationId} again (${step.step}, submitted ${job.submittedAt}): nothing is submitted, nothing more is reserved`);
     // The call that made the job closed its reservation when its wait ended. One that never returned
     // (its session ended) left it open: it is closed here. Closed already: nothing changes.
+    let operationId = job.operationId;
     const close = async (failed: boolean) => {
       if (!job.reserveId) return;
       const cost = failed && freeWhenFailed ? { currency: "USD", micros: 0 } : { currency: "USD", micros: toMicros(job.price.usd) };
-      await settleLeftOpen(target, job.reserveId, cost, failed && freeWhenFailed ? "provider" : "estimate", job.operationId, ctx.chosen.binding).catch(() => false);
+      await settleLeftOpen(target, job.reserveId, cost, failed && freeWhenFailed ? "provider" : "estimate", operationId ?? undefined, ctx.chosen.binding).catch(() => false);
     };
     try {
-      const run = await ctx.client().resume(job.task, job.operationId, wait);
+      const run = operationId !== null ? await ctx.client().resume(job.task, operationId, wait) : await ctx.client().run(job.task, job.request, {
+        ...wait, idempotencyKey,
+        onSubmitted: async (operation) => {
+          operationId = operation.id;
+          await written(() => here(() => putFile(pending, json({ ...job, operationId }))), operation.id, "its note was not written");
+        },
+      });
       await close(false);
+      if (!existsSync(recordPath(ctx.place))) await step.accepted?.();
       return { run, request: job.request, resumed: true, collected };
     } catch (e) {
       if (e instanceof AtlasOperationError) await close(e.state === "failed");
-      if (over(e)) await forgetJob(ctx.place, step.step);
+      // Turned away as it arrived: there is no such job.
+      const none = operationId === null && (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted));
+      if (over(e) || none) await forgetJob(ctx.place, step.step);
       throw e;
     }
   }
@@ -426,26 +452,22 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           request = await step.prepare(ctx.client());
           // Said here, after the reservation: a step the budget refuses was never submitted.
           ctx.say(`Submitting ${step.purpose} to Atlas (tasks:${step.task}, ${priceText(step.price)})…`);
-          // Its note is written once Atlas has the job: that it may be is asked for before.
-          await atTheDoors(ctx.libraryRoot, () => placeAsked(pending));
+          // The job's note: the engine's own, gone once the job is collected, so not said in the history (ADR-0088). It is
+          // written before anything is sent, with the whole request: whatever becomes of the answer, the job can be asked for again.
+          const note = (operationId: string | null) => json({ step: step.step, task: step.task, operationId, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob);
+          await here(() => putFile(pending, note(null)));
           // The last moment nothing has been sent: from here the request is seen through, and the job has an id.
-          if (ctx.signal?.aborted) throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+          if (ctx.signal?.aborted) {
+            await forgetJob(ctx.place, step.step);
+            throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
+          }
           spend.sending();
           const done = await ctx.client().run(step.task, request, {
-            ...wait,
-            idempotencyKey: `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
+            ...wait, idempotencyKey,
             onSubmitted: async (operation) => {
               accepted = true;
-              await step.accepted?.();
-              // The job's note: the engine's own, gone once the job is collected, so not said in the history (ADR-0088).
-              const note = json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob);
-              try {
-                await here(() => putFile(jobPath(ctx.place, step.step), note));
-              } catch (error) {
-                // The job is there, and is waited for: asked for again with the same arguments, Atlas answers with it.
-                if (!isRefusal(error)) throw error;
-                ctx.say(`Atlas has the job (operation ${operation.id}), but its note was not written: ${(error as Error).message}`);
-              }
+              await written(() => here(() => putFile(pending, note(operation.id))), operation.id, "its note was not written");
+              if (step.accepted) await written(step.accepted, operation.id, "the set's record was not written yet");
             },
           });
           // An operation does not say what it was charged: the price it was asked at stands.
@@ -453,7 +475,10 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           return { value: done, made: done.operation.response, sent: request, cost: null, providerRequestId: done.operation.id };
         } catch (e) {
           // Refused before it left, or turned away by Atlas when it arrived (a refusal, no credits, too many requests): nothing ran.
-          if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && !accepted)) spend.refused();
+          if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && !accepted)) {
+            spend.refused();
+            await forgetJob(ctx.place, step.step);
+          }
           // It ran and failed, where Atlas says a failed run is free.
           if (e instanceof AtlasOperationError && e.state === "failed" && freeWhenFailed) spend.refused();
           if (over(e)) await forgetJob(ctx.place, step.step);
@@ -1088,6 +1113,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         const file = jobPath(place, params.cancel.step);
         if (!/^[a-z0-9][a-z0-9_-]{0,80}$/.test(params.cancel.step) || !existsSync(file)) throw new Error(`${place.shown} has no job named ${params.cancel.step}: its jobs are ${pendingJobs(place).map((job) => job.step).join(", ") || "none"}`);
         const job = JSON.parse(readFileSync(file, "utf-8")) as PendingJob;
+        if (job.operationId === null) throw new Error(`Atlas's answer for ${job.step} of ${place.shown} was never written: call the step's tool again with the arguments it was started with, which finds the job or sends it, and cancel it then`);
         try {
           const after = await atlas().cancelOperation(job.operationId, { reason: "stopped from the studio" }, signal);
           lines.push(after.state === "succeeded"
@@ -1125,7 +1151,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           const jobs = pendingJobs(place);
           for (const job of jobs) {
             let state = keyed ? "" : ` (${API_KEY_ENV} is not set: its state cannot be asked)`;
-            if (keyed) {
+            if (keyed && job.operationId !== null) {
               try {
                 const operation = await atlas().getOperation(job.operationId, signal);
                 state = `: ${operation.state} at Atlas${operation.done ? " — call the step's tool again to collect it" : ""}`;
@@ -1133,7 +1159,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
                 state = ` (its state could not be asked: ${e instanceof Error ? e.message.slice(0, 120) : String(e)})`;
               }
             }
-            lines.push(`   ⏳ job ${job.step}: Atlas operation ${job.operationId}, submitted ${job.submittedAt}, reserved at ${priceText(job.price)}${state}`);
+            lines.push(`   ⏳ job ${job.step}: ${operationOf(job)}, submitted ${job.submittedAt}, reserved at ${priceText(job.price)}${state}`);
           }
           const licence = existsSync(join(place.dir, "licence.json")) ? JSON.parse(readFileSync(join(place.dir, "licence.json"), "utf-8")) as { plan?: string; commercialUse?: boolean } : null;
           lines.push(`   licence: plan ${licence?.plan ?? "unstated"}, ${licence?.commercialUse ? "yours to use, commercially too" : "personal, non-commercial use only"}`);

@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, WIRE, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
 import { createHash } from "node:crypto";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { beginThread, threads } from "@studio/contracts/src/look-threads.mjs";
 import { reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
@@ -745,6 +746,48 @@ describe("a location's set", () => {
     expect(submissions()).toHaveLength(1);
     expect(record().posed).toMatchObject({ frames: 3 });
     expect(settled()).toHaveLength(1);
-    expect(existsSync(join(filmDir, "settings.yaml"))).toBe(false);
+    // The note that was there before it was sent is what is a person's now, and stays as it was.
+    expect(JSON.parse(readFileSync(join(setDir, "jobs", "pose.json"), "utf-8"))).toMatchObject({ step: "pose", operationId: null });
+  });
+
+  it("a disk of another project goes silent as Atlas takes the job: it is asked for once, and its result is had by the next call, with nothing more reserved", async () => {
+    account();
+    const top = mkdtempSync(join(tmpdir(), "pva-location-far-"));
+    const was = { ...threads };
+    Object.assign(threads, { silentMs: 300, begin: () => beginThread(["--import", new URL("../../contracts/scripts/lib/silent-disk.mjs", import.meta.url).href]) });
+    mkdirSync(join(top, "silent-disk", "far", "series"), { recursive: true });
+    symlinkSync(join(top, "silent-disk", "far"), join(root, "far"));
+    const { transport } = fake;
+    let once = true;
+    Object.defineProperty(fake, "transport", { value: { request: async (...asked: Parameters<typeof transport.request>) => {
+      const answer = await transport.request(...asked);
+      if (once && asked[0].url.includes("/tasks:")) {
+        once = false;
+        writeFileSync(join(top, "silent"), "");
+      }
+      return answer;
+    } } });
+    atlasWith(fake);
+    const ask = (updates: string[] = []) => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => pose({}, (u) => updates.push((u as { content: { text: string }[] }).content[0]!.text))));
+    try {
+      const updates: string[] = [];
+      expect((await failed(ask(updates))).message).toMatch(/far does not answer/);
+      expect(updates.filter((line) => /has the job .* but its note was not written/.test(line))).toHaveLength(1);
+      rmSync(join(top, "silent"));
+      const uploaded = fake.assets.size;
+      // As soon as that disk is told to answer again.
+      const answered = async (): Promise<unknown> => ask().catch((error: Error) => (/far does not answer/.test(error.message) ? answered() : Promise.reject(error)));
+      await answered();
+      expect(fake.operations.size).toBe(1);
+      expect(fake.assets.size).toBe(uploaded);
+      expect([reserved().length, settled().length]).toEqual([1, 1]);
+      expect(record().posed).toMatchObject({ operationId: only("images2PosedRGBD").id, frames: 3 });
+      expect(existsSync(join(setDir, "licence.json"))).toBe(true);
+      expect(existsSync(join(setDir, "jobs"))).toBe(false);
+    } finally {
+      rmSync(join(top, "silent"), { force: true });
+      Object.assign(threads, was);
+      rmSync(top, { recursive: true, force: true });
+    }
   });
 });

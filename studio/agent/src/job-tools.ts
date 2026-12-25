@@ -54,7 +54,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -69,8 +69,8 @@ import {
   findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readLeases, readMeasurements, recordMeasurement,
   type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
-import { placeAsked, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
@@ -409,7 +409,7 @@ async function finalStep(libraryRoot: string, job: JobDeclaration, unit: Prepare
   // The output folder was placed in the library by batchUnits; the final file, and any folder it names, must stay in it.
   const file = writePlaceSync(unit.outputDir, unit.outputDir, uniquePath(join(unit.outputDir, ...wanted.split("/"))));
   // The program writes it itself: it is asked for before (contracts doors.mjs).
-  await atTheDoors(libraryRoot, () => placeAsked(file));
+  await inOneGo(libraryRoot, () => placeAsked(file));
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
@@ -597,17 +597,19 @@ function recordFile(libraryRoot: string, runId: string): string {
   return join(libraryRoot, JOB_RUNS_RELATIVE, runId, "run.json");
 }
 
-/** Change the record and write it as it is then, at once: what a status asked here says is on the disk. Answers whether it was written: it is a convenience, and the run itself goes on. */
-async function save(libraryRoot: string, record: JobRunRecord, changes: Partial<JobRunRecord> = {}): Promise<boolean> {
+/**
+ * Write the run's record: the engine's own, in the library's `.render` under
+ * the run's id, as the leases are. It is written whatever can be told of the
+ * library: a run that ended is never left as one that runs.
+ */
+function save(libraryRoot: string, record: JobRunRecord): void {
+  const file = recordFile(libraryRoot, record.runId);
   try {
-    await atTheDoors(libraryRoot, () => {
-      Object.assign(record, changes);
-      putFile(recordFile(libraryRoot, record.runId), `${JSON.stringify(record, null, 2)}\n`);
-    });
-    return true;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}\n`);
+    renameSync(`${file}.tmp`, file);
   } catch {
-    Object.assign(record, changes);
-    return false;
+    // the record is a convenience: the run itself goes on
   }
 }
 
@@ -656,7 +658,7 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const reservation = record.reservation ? `its reservation ${record.reservation.id} in the ${record.reservation.ledger} ledger` : "its reservation";
   // The lease names the reservation (meta.spend, as runRented writes it): stopping the machine settles its real cost there.
   const note = !rented
-    ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
+    ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, or, where one could not be put there, in ${posix(join(JOB_RUNS_RELATIVE, runId, "kept"))}/, and the run's folder may be left on that machine.`
     : leases.length > 0
       ? `unknown — machine may be running: ${stopped}. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
         `ask the operator to run \`sergio machines\`, which says whether the provider still runs it, and ${stopCommand(leases[0]!.id)}, which deletes it and settles what it really cost against ` +
@@ -835,14 +837,12 @@ export function registerJobTools(pi: ExtensionAPI): void {
         if (record.log.length > 60) record.log.shift();
         onUpdate?.({ content: text({ status: "running", runId, log: line }), details: {} });
       };
-      // One after the other: what is written last is what the run came to.
-      let saved: Promise<boolean> = Promise.resolve(true);
-      const keep = (changes?: Partial<JobRunRecord>) => (saved = saved.then(() => save(libraryRoot, record, changes)));
       // runRented says the estimate itself; the record keeps it
-      await keep();
+      save(libraryRoot, record);
       // the heartbeat: a status asked from another process tells a run still held from one whose process is gone
       const beat = setInterval(() => {
-        void keep({ heartbeat: new Date().toISOString() });
+        record.heartbeat = new Date().toISOString();
+        save(libraryRoot, record);
       }, (jobDeps.heartbeatSeconds ?? HEARTBEAT_SECONDS) * 1000);
       beat.unref();
       const background = params.wait !== true && executor.kind === "rented";
@@ -853,23 +853,27 @@ export function registerJobTools(pi: ExtensionAPI): void {
         libraryRoot, found, batch, executor, runId, ...(unit ? { unit } : {}), ...(estimate ? { estimate } : {}),
         ...(estimate && params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
         signal: runSignal, onLog: say,
-        onReserved: (id, ledger) => void keep({ reservation: { id, ledger } }),
-        onLease: (lease) => void keep({ lease: { id: lease.id, machine: lease.machine, provider: lease.provider } }),
-      }).then(async (outcome) => {
-        await saved;
+        onReserved: (id, ledger) => {
+          record.reservation = { id, ledger };
+          save(libraryRoot, record);
+        },
+        onLease: (lease) => {
+          record.lease = { id: lease.id, machine: lease.machine, provider: lease.provider };
+          save(libraryRoot, record);
+        },
+      }).then((outcome) => {
         // a cancel after the executor's work (in a final step) still ends the run cancelled
         const state = outcome.cancelled || runSignal.aborted ? "cancelled" : outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done";
         Object.assign(record, { state, finished: new Date().toISOString(), outcome });
         return record;
-      }, async (e: unknown) => {
-        await saved;
+      }, (e: unknown) => {
         const said = e instanceof Error ? e.message : String(e);
         Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
         return record;
-      }).finally(async () => {
+      }).finally(() => {
         clearInterval(beat);
-        // One whose end could not be written is still answered for from here.
-        if (await keep()) active.delete(runId);
+        save(libraryRoot, record);
+        active.delete(runId);
       });
       active.set(runId, { record, done, cancel: () => cancel.abort(new Error(`${runId} cancelled`)) });
       if (background) {
