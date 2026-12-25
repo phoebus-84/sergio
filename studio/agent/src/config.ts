@@ -114,6 +114,19 @@ const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
  */
 export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
 
+/** The file the studio's keys are read from beside the environment: `envFile`, else the .env of the folder the studio runs in. */
+export const envFilePath = (envFile = process.env.SERGIO_ENV_FILE): string => (envFile ? path.resolve(envFile) : path.resolve(process.cwd(), ".env"));
+
+/** What that file gives the names in `names`; nothing without one. Never log it. */
+export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+  try {
+    return parseEnvFile(await fs.readFile(envFilePath(envFile), "utf-8"), names);
+  } catch {
+    // A project-local .env is optional. Environment variables remain primary.
+    return new Map();
+  }
+}
+
 /**
  * Read environment overrides (never logs values): the environment first,
  * then the .env of the folder the studio runs in, or the file
@@ -121,25 +134,16 @@ export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
  * it starts in the library), or `envFile`.
  */
 export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<EnvOverrides> {
-  const fromFile: EnvOverrides = {};
-  try {
-    const file = envFile ? path.resolve(envFile) : path.resolve(process.cwd(), ".env");
-    const raw = await fs.readFile(file, "utf-8");
-    // The keys read from the file are the contracts' ENV_FILE_KEY_NAMES, which
-    // the gateway's GET /api/keys reads the same file for (#238).
-    const allowed = new Set<keyof EnvOverrides>([
-      "AVG_LIBRARY_ROOT",
-      "AVG_GATEWAY_URL",
-      "AVG_GATEWAY_TOKEN",
-      "AVG_TTS_WORKER_URL",
-      "WLT_API_BASE_URL",
-      ...(ENV_FILE_KEY_NAMES as readonly (keyof EnvOverrides)[]),
-    ]);
-    // Read as the gateway reads it to say which keys the agent has (#238).
-    for (const [name, value] of parseEnvFile(raw, allowed)) fromFile[name as keyof EnvOverrides] = value;
-  } catch {
-    // A project-local .env is optional. Environment variables remain primary.
-  }
+  // The keys read from the file are the contracts' ENV_FILE_KEY_NAMES, which
+  // the gateway's GET /api/keys reads the same file for, in the same way (#238).
+  const fromFile: EnvOverrides = Object.fromEntries(await readEnvFile([
+    "AVG_LIBRARY_ROOT",
+    "AVG_GATEWAY_URL",
+    "AVG_GATEWAY_TOKEN",
+    "AVG_TTS_WORKER_URL",
+    "WLT_API_BASE_URL",
+    ...ENV_FILE_KEY_NAMES,
+  ], envFile));
 
   return {
     AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT ?? fromFile.AVG_LIBRARY_ROOT,

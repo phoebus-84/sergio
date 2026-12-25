@@ -52,7 +52,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
-  API_KEY_ENV, ATLAS_TARGET_SIZES, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
+  API_KEY_ENV, ATLAS_TARGET_SIZES, BASE_URL_ENV, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
   MESH_TEXTURES, POSED_PICTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
   placed, posedFrame, posedImages2SplatsBody, modelProfiles as atlasModels, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
@@ -62,7 +62,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
-import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
+import { ATLAS_ENV_KEYS, envFilePath, readEnv, readEnvFile } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
@@ -502,6 +502,23 @@ export async function atlasEnv(): Promise<NodeJS.ProcessEnv> {
 }
 
 /**
+ * What an Atlas client is made from: `atlasEnv`, with the key held to its own
+ * place (ADR-0114). A key of the environment is sent to Atlas, or to the root
+ * the environment names; a root named in the .env is for the key of that .env.
+ */
+export async function atlasClientEnv(): Promise<NodeJS.ProcessEnv> {
+  const key = process.env[API_KEY_ENV];
+  if (key && process.env[BASE_URL_ENV] === undefined) {
+    const file = await readEnvFile(ATLAS_ENV_KEYS);
+    if (file.get(BASE_URL_ENV) && file.get(API_KEY_ENV) !== key) {
+      throw new Error(`${envFilePath()} names ${BASE_URL_ENV}, and ${API_KEY_ENV} is in the environment: a key of the environment is sent only to Atlas or to the root the environment names, so Atlas was not asked. ` +
+        `Set ${BASE_URL_ENV} in the environment too, or take it out of that file`);
+    }
+  }
+  return atlasEnv();
+}
+
+/**
  * What a place's mesh says of the place, that its whole box does not. A mesh
  * made from a splat also holds stray pieces where no camera looked closely
  * (through a door, a window): its box can be twice the room. Its points are
@@ -574,7 +591,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       say(`Atlas operation ${event.operationId}: ${event.state}${event.progress !== null && event.progress !== undefined ? ` ${Math.round(event.progress * 100)}%` : ""}, ${Math.round((event.waitedMs ?? 0) / 1000)}s`);
     };
     let client: AtlasClient | undefined;
-    const env = deps.client ? {} : await atlasEnv();
+    const env = deps.client ? {} : await atlasClientEnv();
     const chosen = placeModel(LIBRARY_ROOT, tool, params.film, call);
     return {
       libraryRoot: LIBRARY_ROOT, chosen, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
@@ -1057,7 +1074,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     async execute(_toolCallId, params, signal) {
       if (!NAME.test(params.film) || projectKind(LIBRARY_ROOT, params.film) !== "film") throw new Error(`${params.film} is not a film`);
       const settings = readAtlasSettings(LIBRARY_ROOT);
-      const env = deps.client ? {} : await atlasEnv();
+      const env = deps.client ? {} : await atlasClientEnv();
       const keyed = Boolean(env[API_KEY_ENV]) || Boolean(deps.client);
       let client: AtlasClient | undefined;
       const atlas = () => (client ??= deps.client ? deps.client({}) : createAtlasClient({ env }));

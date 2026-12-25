@@ -12,7 +12,7 @@
 // file written here: the tools hold none of their own.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -206,6 +206,27 @@ describe("a location's set", () => {
     await expect(pose({ pictures: [PICTURES[0]], refinePoses: true })).rejects.toThrow("it needs two or more pictures");
     expect(fake.requests).toEqual([]);
     expect(existsSync(setDir)).toBe(false);
+  });
+
+  it("asks nothing with a key of the environment and an address of the .env", async () => {
+    const asked = vi.fn(async () => new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", asked);
+    vi.stubEnv("SERGIO_ENV_FILE", join(root, "keys.env"));
+    vi.stubEnv("WLT_API_KEY", "wl_live_made_up");
+    vi.stubEnv("WLT_API_BASE_URL", undefined);
+    writeFileSync(join(root, "keys.env"), "WLT_API_BASE_URL=https://elsewhere.example/api/v2\n");
+    try {
+      const registered: Tool[] = [];
+      registerLocationTools({ registerTool: (tool: Tool) => registered.push(tool) } as never); // the client the environment gives
+      tools = Object.fromEntries(registered.map((tool) => [tool.name, tool]));
+      account();
+      for (const call of [pose(), run(LOCATION_SETS_TOOL)]) await expect(call).rejects.toThrow(join(root, "keys.env"));
+      expect(asked).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("refuses a step nobody priced when the film has a budget, and says where the price goes", async () => {
