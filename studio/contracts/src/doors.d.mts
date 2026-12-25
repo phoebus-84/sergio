@@ -30,8 +30,8 @@ export declare const looks: { most: number };
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
 /** The engine's records that are a folder it keeps for itself, and no person's: what `enginesOwn` may write. */
 export type OwnStore = Extract<EngineRecord, "media-copies" | "cut-history">;
-/** Throw (DoorRefused) when `file` is not in the store that the engine's own work (`enginesOwn`) writes; nothing for any other work. */
-export declare function askWhereFrom(file: string): void;
+/** Throw (DoorRefused) when `file`, which is at `real`, is not in the store that the engine's own work (`enginesOwn`) writes; nothing for any other work. */
+export declare function askWhereFrom(file: string, real: string): void;
 /** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own` said by where it is on the disk, and is refused (DoorRefused) anywhere else, and through any link; what it moves there comes from there. In the agent's own process it is the agent's all the same. */
 export declare function enginesOwn<T>(root: string, store: { own: OwnStore; store: string }, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */

@@ -21,7 +21,6 @@ import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
-import { realPathOfSync } from "./write-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
@@ -162,15 +161,15 @@ function askForStore(look, said, asked, real, named) {
 }
 
 /**
- * Throw when what is moved or copied from `file` may not be put where it is
+ * Throw when what is moved or copied from `file`, which is at `real`, may not be put where it is
  * asked for: what the engine does for itself (`enginesOwn`) puts in its store
  * only what is there already. Asks nothing of any other work.
  */
-export function askWhereFrom(file) {
+export function askWhereFrom(file, real) {
   const { store, look } = shared.here.getStore() ?? {};
   if (!store) return;
   if (!look) throw outOfStore(path.basename(file), store.own);
-  askForStore(look, store, file, realPathOfSync(path.resolve(file)), path.relative(look.root, path.resolve(file)).split(path.sep).join("/"));
+  askForStore(look, store, file, real, path.relative(look.root, path.resolve(file)).split(path.sep).join("/"));
 }
 const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), or is a link: that store is all it writes for itself, and through no link. Nothing was written`, { path: named, record: own });
 

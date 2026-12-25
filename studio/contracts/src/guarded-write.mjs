@@ -109,7 +109,7 @@ export function putFiles(files) {
 /** Copy the file at `from` as the one at `file`; `own` as putFile's. */
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askWhereFrom(from);
+  askWhereFrom(from, realPathOfSync(path.resolve(from)));
   askTheDoors(file, real, { own: ownAt(real, own) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
@@ -135,7 +135,7 @@ const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.ya
  */
 export function putMade(temporary, file, { fresh = false, own } = {}) {
   const entry = entryOf(file);
-  askWhereFrom(temporary);
+  askWhereFrom(temporary, realPathOfSync(path.resolve(temporary)));
   askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh });
   for (const each of filesIn(temporary)) {
     const put = path.join(entry, each);
