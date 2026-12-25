@@ -146,6 +146,9 @@ cut:
 - An undo takes back the whole of the last write. An edit of many operations
   is one step; a ripple a client composes of several operations in one
   request is one step.
+- What the agent writes in a cut's file through a file route, or by choosing a
+  generation there, it cannot take back itself: a person can. An agent that
+  wants its step back edits the cut by operations, or through the cut's route.
 - Up to 201 copies of a cut are kept beside it: 38 kB each for a cut of 300
   clips and 256 kB for one of 2,000, so up to 8 and 53 MB a unit. A unit's
   space counts them (`cutHistory`), as what nothing makes again; no request

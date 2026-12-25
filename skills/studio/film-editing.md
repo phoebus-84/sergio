@@ -202,7 +202,8 @@ cut impossible (it overlaps what must go there), stop and say so, with the
 clip's id and what is in the way.
 
 Change a cut with `pva_edit_cut` and `pva_assemble_cut`, not by writing
-`artifacts/cut.json`. The studio keeps a record of the cut it last stored
+`artifacts/cut.json`: a cut whose file you wrote is no step of yours, and only
+a person can take it back. The studio keeps a record of the cut it last stored
 (`artifacts/cut-record.json`) and notices a cut that was changed some other
 way: `pva_check_cut` says so. When such a change goes against a lock — a
 locked clip changed, moved, removed or unlocked, or a lock set — the cut is
