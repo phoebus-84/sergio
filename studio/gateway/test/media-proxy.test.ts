@@ -572,6 +572,16 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     }
   }, 120_000);
 
+  it("keeps no measure whose place was refused, by that way or another, and measures again when asked", async () => {
+    const file = film("take.mp4");
+    // The folder it is made in is asked for first, then its place.
+    doors.refused = 1;
+    await expect(measures.measure(file, store())).rejects.toMatchObject({ code: "FILE_BUSY" });
+    expect(await readdir(store())).toEqual([]);
+    doors.refused = null;
+    expect((await measures.measure(file, store())).measure.kind).toBe("film");
+  }, 60_000);
+
   it("makes nothing again of a project that went between the look at its store and the measure", async () => {
     film("take.mp4");
     for (const part of ["", "?part=sheet", "?part=proxy"]) {

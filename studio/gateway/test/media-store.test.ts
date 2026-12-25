@@ -3,7 +3,7 @@
 // part of; and none made again where the project was, once it went.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
@@ -52,6 +52,28 @@ describe("the store of a project's measures and proxies", () => {
       expect(readdirSync(join(store, "h")).sort(), String(by)).toEqual(["measure.json", "proxy.json", "proxy.mp4"]);
       expect([readFileSync(join(store, "h", "measure.json"), "utf-8"), readFileSync(join(store, "h", "proxy.json"), "utf-8")], String(by)).toEqual(["2", "of film"]);
       rmSync(join(store, "h"), { recursive: true });
+    }
+  });
+
+  it("gives FFmpeg a place where nothing is: what stands there is taken away, and what a link leads to stays as it is", async () => {
+    const beside = mkdtempSync(join(tmpdir(), "gw-media-beside-"));
+    try {
+      const targets = [join(root, "acme", "settings.yaml"), join(root, "acme", "not-there.yaml"), join(beside, "file"), join(beside, "not-there")];
+      const seen = () => targets.map((file) => (existsSync(file) ? readFileSync(file, "utf-8") : null));
+      writeFileSync(targets[0]!, "agent: {}\n");
+      writeFileSync(targets[2]!, "outside");
+      const was = seen();
+      for (const by of ["agent", "human"] as const) {
+        for (const target of targets) {
+          const place = join(store, "part.mp4");
+          symlinkSync(target, place);
+          await askedThrough({ by, entry: "GET /media" }, () => placeForFfmpeg(root, store, place));
+          expect(lstatSync(place, { throwIfNoEntry: false }), target).toBeUndefined();
+          expect(seen(), target).toEqual(was);
+        }
+      }
+    } finally {
+      rmSync(beside, { recursive: true, force: true });
     }
   });
 
