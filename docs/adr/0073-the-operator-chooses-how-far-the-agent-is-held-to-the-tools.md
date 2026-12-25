@@ -241,6 +241,14 @@ Rules that follow:
     library's channels are folded once for the look. The agent and a person are asked the same,
     but for what only the agent is refused. What takes a look of its own before it writes, as a stage's
     report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
+  - Every writer of a level's files looks, whoever asks: a fetch into a unit does so too, where it took
+    no look before. A look asks about every project of the library, three or four calls on the disk each,
+    since any of them may keep a file through a link: some 6 ms beside 10 projects, 0.1 s beside
+    1,000, 0.35 beside 5,000 and 1.4 beside 20,000, the first two to three times that. What lies beside
+    the library's root is asked nothing. A folder a channel is in is its library, whatever else it holds;
+    no command of the engine writes for a unit whose library was not named. A library of thousands of
+    channels is not one the engine is made for. One message to the look's thread for many projects, and
+    one look where a tool that makes a unit takes two, would lower it further.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.
     A person's change elsewhere costs what it did. Measured with a project of 100 episodes on
