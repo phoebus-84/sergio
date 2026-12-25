@@ -145,10 +145,22 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   if (fresh) rmSync(temporary, { force: true });
 }
 
-/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's. */
-export function placeAsked(file, { own } = {}) {
+/**
+ * Make the folder at `dir`, only where nothing is (EEXIST, as the disk says
+ * it), and those on the way to it. For a work done in one go (doors.mjs
+ * `inOneGo`) it is written, as a file is: what goes in it goes by the same look.
+ */
+export function makeFolder(dir, { own } = {}) {
+  const real = realPathOfSync(path.resolve(dir));
+  askTheDoors(dir, real, { own: ownAt(real, own) });
+  mkdirSync(path.dirname(real), { recursive: true });
+  mkdirSync(real);
+}
+
+/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known. */
+export function placeAsked(file, { own, content } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), only: true });
+  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: saysNothing(content) && !statSync(real, { throwIfNoEntry: false }) });
   return real;
 }
 

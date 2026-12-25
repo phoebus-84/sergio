@@ -16,17 +16,28 @@ const io = vi.hoisted(() => ({
   afterFolder: null as null | ((dir: string) => void),
 }));
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  // What another writer does meanwhile, in a hook, is not the code under test's.
+  let inHook = false;
+  const hook = (run: () => void) => {
+    if (inHook) return;
+    inHook = true;
+    try {
+      run();
+    } finally {
+      inHook = false;
+    }
+  };
   return {
     ...actual,
-    writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
-      io.beforeFile?.(String(args[0]));
-      return actual.writeFile(...args);
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      hook(() => io.beforeFile?.(String(args[0])));
+      return actual.writeFileSync(...args);
     },
-    mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
-      const made = await actual.mkdir(...args);
-      io.afterFolder?.(String(args[0]));
+    mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
+      const made = actual.mkdirSync(...args);
+      hook(() => io.afterFolder?.(String(args[0])));
       return made;
     },
   };
@@ -249,7 +260,8 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     // Nothing of this one was ever in the other's folder: there is nothing to say of what stayed.
     expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide" }]);
     expect(error.message).not.toContain(root);
-    expect(snapshot(root)).toEqual({ "tide/": "", "tide/brand/": "", "tide/brand/logo-notes.md": "someone else's\n", "tide/channel.md": "---\ntitle: init\n---\n" });
+    const { ".locks/": _folder, ".locks/moves": _moves, ...there } = snapshot(root); // the engine's own, which tells of a move
+    expect(there).toEqual({ "tide/": "", "tide/brand/": "", "tide/brand/logo-notes.md": "someone else's\n", "tide/channel.md": "---\ntitle: init\n---\n" });
   });
 
   it("keeps another writer's series made in a channel's new series/ while its own series failed", async () => {

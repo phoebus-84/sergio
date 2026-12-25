@@ -17,7 +17,7 @@ import { slugFromTitle } from "@studio/contracts/src/unit-title.mjs";
 import { isName } from "../agent/session-record.js";
 import { builtinPipelinesPath } from "../runtime/client.js";
 import {
-  UNIT_LIMITS, UnitCreationError, Written, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withLeft, withoutPlaces,
+  UNIT_LIMITS, UnitCreationError, makeUnit, pathTaken, pipelineText, refuseOutside, refuseTaken, slug, text, withoutPlaces,
   type NameHolder,
 } from "./create-units.js";
 import { listedEpisode, listedProject, listedSeries } from "./listed.js";
@@ -97,21 +97,12 @@ async function make(root: string, channel: string, series: string, input: Episod
   if (taken) refuseTaken("episode", taken, unit);
   await refuseOutside(root, seriesPath(root, channel, series));
   const container = episodesContainerPath(root, channel, series);
-  if (existsSync(container)) await refuseOutside(root, container);
   await refuseUnknownPipeline(root, { channel, series, episode: name }, pipeline);
 
-  // A series with no `episodes/` yet (git keeps no empty folder) gets it; it is taken back with the episode only when empty.
-  const begun = new Written(root);
-  if (!existsSync(container)) await begun.folder(container);
   const { files, folders } = newEpisodeLayout({ channel, series, slug: name, title, description, request, pipeline });
-  let written: Written;
-  try {
-    await refuseOutside(root, container);
-    written = await makeUnit(root, dir, "episode", unit, () => holder() ?? "folder", files, folders);
-  } catch (error) {
-    throw withLeft(error, await begun.undo());
-  }
-  written.folders.unshift(...begun.folders);
+  if (existsSync(container)) await refuseOutside(root, container);
+  // A series with no `episodes/` yet (git keeps no empty folder) gets it; it is taken back with the episode only when empty.
+  const written = await makeUnit(root, dir, "episode", unit, () => holder() ?? "folder", files, folders, container);
   return {
     channel, series, slug: name, title,
     createdFiles: written.files.map((file) => path.relative(root, file)),

@@ -57,6 +57,6 @@ for (const [kind, { file, dir, route, tool }] of Object.entries(KINDS)) {
     // Both ends were met, or the offsets try nothing.
     expect(ended.route, JSON.stringify(ended)).toBeGreaterThan(0);
     expect(ended.tool, JSON.stringify(ended)).toBeGreaterThan(0);
-    expect(readdirSync(join(root, ...dir("x").slice(0, -1))).filter((name) => name.startsWith("."))).toEqual([]);
+    expect(readdirSync(join(root, ...dir("x").slice(0, -1))).filter((name) => name.startsWith(".") && name !== ".locks")).toEqual([]);
   });
 }

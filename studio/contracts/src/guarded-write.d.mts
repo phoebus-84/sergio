@@ -17,8 +17,13 @@ export declare function putFiles(files: readonly { file: string; content: string
 export declare function putCopy(from: string, file: string, options?: Pick<PutOptions, "own">): void;
 /** Give a file, or a folder with all that is in it, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. `fresh` is for a file. */
 export declare function putMade(temporary: string, file: string, options?: PutOptions): void;
+/** Make the folder at `dir`, only where nothing is, else the disk's EEXIST; asked for before, as a file is. */
+export declare function makeFolder(dir: string, options?: Pick<PutOptions, "own">): void;
 /** Ask for a place that something else is about to make a file or a folder at. Answers where it is. */
-export declare function placeAsked(file: string, options?: Pick<PutOptions, "own">): string;
+export declare function placeAsked(file: string, options?: Pick<PutOptions, "own"> & {
+  /** What is to be written there, where it is known: a settings file that sets nothing is made with its unit. */
+  content?: string | Uint8Array;
+}): string;
 /** Take away the file or the link at `file`; nothing when none is there. */
 export declare function takeAway(file: string, options?: Pick<PutOptions, "own"> & {
   /** What a call takes back of a unit it made: a settings file goes too, while it sets nothing. */

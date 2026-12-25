@@ -3,10 +3,11 @@
 // agent's to write, and one where the engine keeps a record is nobody's.
 
 import { afterAll, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { everyPlace } from "../../contracts/scripts/lib/every-place.mjs";
+import { askedThrough, inOneGo, looks } from "@studio/contracts/src/doors.mjs";
 import { castRole, createCharacter, updateCharacter } from "../src/index.js";
 
 const roots: string[] = [];
@@ -29,5 +30,23 @@ it.each([
 ])("%s", async (_what, make, run, places) => {
   const answers = await everyPlace({ make, project: "jokes", run });
   expect([...new Set(answers.map(({ file }) => file))].sort()).toEqual([...places].sort());
-  for (const { file, by, code, whole } of answers) expect({ file, by, code, whole }).toEqual({ file, by, code: by === "agent" ? "operator" : "ENGINE_RECORD", whole: true });
+  for (const { file, by, code, whole, beside } of answers) expect({ file, by, code, whole, beside }).toEqual({ file, by, code: by === "agent" ? "operator" : "ENGINE_RECORD", whole: true, beside: [] });
+});
+
+it("a character that is not made leaves no folder of its name, and is made when it is asked for again", async () => {
+  const root = library()();
+  const make = (moved: number) => {
+    let gone = 0;
+    return askedThrough({ by: "agent", entry: "a test" }, () => inOneGo(root, () => {
+      if ((gone += 1) <= moved) {
+        // As another process tells of a move.
+        mkdirSync(join(root, ".locks"), { recursive: true });
+        appendFileSync(join(root, ".locks/moves"), ".");
+      }
+      return createCharacter(root, OWNER, HALE);
+    }));
+  };
+  await expect(make(looks.most)).rejects.toMatchObject({ code: "FILE_BUSY" });
+  expect(existsSync(join(root, "jokes/characters"))).toBe(false);
+  expect((await make(3)).createdFiles).toHaveLength(4);
 });

@@ -13,7 +13,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { putFile, putFiles, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { placeAsked, putFile, putFiles, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { builtinModules, createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -424,6 +424,7 @@ export function captureFixture(
   if (!options.dryRun) {
     // Written aside and moved in whole: a failed write leaves no half fixture behind.
     const staging = `${dir}.tmp-${process.pid}`;
+    placeAsked(join(dir, "input.json"));
     mkdirSync(staging, { recursive: true });
     try {
       writeFileSync(join(staging, "input.json"), `${JSON.stringify(input, null, 2)}\n`);

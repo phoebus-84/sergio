@@ -4,12 +4,13 @@
 // found by letting each writer write (contracts scripts/lib/every-place.mjs).
 
 import { describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { everyPlace } from "../../contracts/scripts/lib/every-place.mjs";
-import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { askedThrough, atTheDoors, inOneGo, looks } from "@studio/contracts/src/doors.mjs";
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { alignTake } from "../src/take-align.js";
+import { proposeReference } from "../src/references.js";
 import { registerTake } from "../src/take-register.js";
 import { specEpisode } from "../src/testing.js";
 import { WRITERS, REF, dir, fetched, heard, library, put, series, spoken, tone, voice } from "./writers.js";
@@ -51,6 +52,28 @@ describe("what works for a while before it writes", () => {
         await run(root);
       }).catch((error) => { throw new Error(`${what}: ${error.message}`); });
     }
+  });
+
+  it("a reference proposed as something is moved is whole, or is not there: its id is never taken by a folder of nothing", async () => {
+    const root = await WRITERS["a reference's proposal"]!.make();
+    const kept = join(dir(root), "reviews/references");
+    /** As another process tells of a move. */
+    const other = () => {
+      mkdirSync(join(root, ".locks"), { recursive: true });
+      appendFileSync(join(root, ".locks/moves"), ".");
+    };
+    const propose = (referenceId: string, moved: number) => {
+      let gone = 0;
+      return askedThrough({ by: "agent", entry: "a test" }, () => inOneGo(root, () => {
+        if ((gone += 1) <= moved) other();
+        return proposeReference(dir(root), { episodeRef: REF, referenceId });
+      }));
+    };
+    for (let n = 1; n <= 10; n += 1) expect(await propose(`morning-v${n}`, n % 4)).toMatchObject({ ok: true });
+    await expect(propose("evening", looks.most)).rejects.toMatchObject({ code: "FILE_BUSY" });
+    expect(readdirSync(kept)).not.toContain("evening");
+    expect(await propose("evening", 0)).toMatchObject({ ok: true });
+    for (const id of readdirSync(kept)) expect(readdirSync(join(kept, id)).sort()).toEqual(["edit-timeline.json", "episode-spec.json", "proposal.json"]);
   });
 
   it("is told to try again when its own place was moved, and makes no other where it was", async () => {

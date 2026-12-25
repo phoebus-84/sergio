@@ -8,9 +8,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { putCopy, putFile, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
+import { makeFolder, placeAsked, putCopy, putFile, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
 import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contracts/src/series-references.mjs";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
@@ -105,13 +105,14 @@ export function proposeReference(
     return { ok: false, problems: errors.map((f) => ({ code: "series-rules", path: f.path, message: `${f.code}: ${f.message}` })) };
   }
 
-  // Freeze. The directory is created exclusively: a concurrent proposal of the same id fails.
+  // Freeze. Its places are asked for before anything is made, and its folder is made only where nothing is: a concurrent proposal of the same id fails.
   const refused = notWritable(episodeDir, join(episodeDir, snapshotDir));
   if (refused) return fail("outside", snapshotDir, refused);
-  mkdirSync(join(episodeDir, REFERENCE_SNAPSHOT_DIR), { recursive: true });
+  for (const name of ["episode-spec.json", "edit-timeline.json", "proposal.json"]) placeAsked(join(episodeDir, snapshotDir, name), { own: "reference-snapshot" });
   try {
-    mkdirSync(join(episodeDir, snapshotDir));
-  } catch {
+    makeFolder(join(episodeDir, snapshotDir), { own: "reference-snapshot" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     return fail("reference-exists", snapshotDir, `the reference id "${referenceId}" was just proposed by someone else`);
   }
   // Freezing fails whole or not at all: a half-made snapshot would block the id.

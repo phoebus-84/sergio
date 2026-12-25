@@ -83,7 +83,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
   "gateway/src/workspace/media-measures.ts": ["the cache of measures", "rename×3 rm×4 writeFile×2"],
-  "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm×2 writeFile"],
+  "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],

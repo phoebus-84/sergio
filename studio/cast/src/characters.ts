@@ -7,8 +7,8 @@
 // can read.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import {
@@ -130,7 +130,6 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   const dir = characterDir(root, owner, input.id);
   const result: CreateResult = { dir, manifest: null as unknown as CharacterManifest, createdFiles: [], existingFiles: [] };
   castWritePlace(root, owner, dir);
-  mkdirSync(dir, { recursive: true });
 
   const write = (name: string, content: string): void => {
     try {
@@ -160,6 +159,8 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   const problems = validateCharacter(manifest);
   if (problems.length > 0) throw new CastError(`the character was not made: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "bad-input", problems);
 
+  // Every one is asked for before the first is written, and its folder is made with it.
+  for (const name of [CHARACTER_MANIFEST, ...DOCUMENTS.map(([, name]) => name)]) if (!existsSync(join(dir, name))) placeAsked(join(dir, name));
   write(CHARACTER_MANIFEST, serializeYaml(manifest));
   for (const [key, name, prompt] of DOCUMENTS) {
     const text = input[key]?.trim();
