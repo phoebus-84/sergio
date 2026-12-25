@@ -4,12 +4,14 @@
 
 import { agentsProcess } from "@studio/contracts/src/doors.mjs";
 import { stepPerCall } from "../../../agent/src/run-context.js";
+import { registerFilmTools } from "../../../agent/src/film-tools.js";
 import { registerWorkspaceTools } from "../../../agent/src/workspace-tools.js";
 
 type Tool = { name: string; execute: (...asked: unknown[]) => Promise<{ details: unknown; isError?: boolean; content: { text: string }[] }> };
 const tools = new Map<string, Tool>();
 agentsProcess();
-registerWorkspaceTools(stepPerCall({ registerTool: (tool: Tool) => tools.set(tool.name, tool) } as never, () => process.env.AVG_LIBRARY_ROOT!) as never);
+const api = stepPerCall({ registerTool: (tool: Tool) => tools.set(tool.name, tool) } as never, () => process.env.AVG_LIBRARY_ROOT!) as never;
+for (const register of [registerWorkspaceTools, registerFilmTools]) register(api);
 
 process.on("message", ({ tool, params }: { tool: string; params: object }) => {
   tools.get(tool)!.execute("1", params, undefined, undefined, {}).then(

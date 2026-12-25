@@ -158,7 +158,8 @@ Rules that follow:
   - A library that was there as it was looked at, and is not there, or is another folder, as something
     would be written in it, is not made again: refused, `409 FILE_BUSY`, for whoever asks. One that
     was not there yet is made by the first thing made in it.
-  - An empty folder of the library is no channel: a film may be made in it, for whoever asks.
+  - A folder that stands in the library is a channel, empty or not: a film asked for by its name is
+    refused, `name-taken`, for whoever asks. What is being written in it was judged as a channel's.
   - A unit made is no reason to judge a move again: whoever writes says where (guarded-write.mjs), and
     a move is judged again only where that counts for it: settings that say something, a cut's
     record, a place a link leads to, a film made of a channel, or a thing moved, replaced or
