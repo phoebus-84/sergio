@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -175,6 +175,11 @@ describe("sergio init", () => {
     const named = init([studio]);
     expect(named.stdout).toContain(`Warning: ${join(studio, ".env")} names AVG_TTS_WORKER_URL`);
     expect(named.stdout).not.toContain("made-up");
+    rmSync(join(studio, ".env"));
+    symlinkSync("keys-elsewhere", join(studio, ".env"));
+    const linked = init([studio]);
+    expect(linked.stdout).toContain(`Warning: ${join(studio, ".env")} is a link, `);
+    expect(linked.stdout).not.toContain("keys-elsewhere");
     writeFileSync(join(studio, "bunfig.toml"), "");
     const settings = init([studio]);
     expect(settings.stdout).toContain(`Warning: ${join(studio, "bunfig.toml")} is there`);

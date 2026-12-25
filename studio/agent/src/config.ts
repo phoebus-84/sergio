@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { holdStart, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
+import { holdStart, isHeld, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, ENV_FILE_KEY_NAMES, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -124,6 +124,8 @@ export const envFilePath = (envFile = process.env.SERGIO_ENV_FILE): string => (e
 
 /** What that file gives the names in `names`; nothing without one. Never log it. */
 export async function readEnvFile(names: Iterable<string>, envFile = process.env.SERGIO_ENV_FILE): Promise<Map<string, string>> {
+  // Nothing is asked with what a start folder that is held gives, and what is there may not be a file to read at all.
+  if (!envFile && isHeld()) return new Map();
   try {
     return parseEnvFile(await fs.readFile(envFilePath(envFile), "utf-8"), names);
   } catch {

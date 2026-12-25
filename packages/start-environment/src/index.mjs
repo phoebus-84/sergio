@@ -10,7 +10,7 @@
 //
 // No dependencies, and plain JavaScript: it is loaded before anything else.
 
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 /** The files bun loads by itself, for every NODE_ENV: which it was at the start can no longer be told. */
@@ -106,34 +106,87 @@ export function foreignIn(text) {
   return at < 0 ? undefined : { sign: SIGNS[text[at]], line: text.slice(0, at).split(/\r\n|\r|\n/).length };
 }
 
-/** What `foreignIn` says of the first .env file of `folder` that has any, with the file; null when none has. What cannot be read is not loaded either. */
+/** The most a .env may hold: many times what every key and setting take. */
+const MOST = 64 * 1024;
+const TOO_LARGE = "is larger than 64 KB";
+const codeOf = (/** @type {unknown} */ error) => /** @type {NodeJS.ErrnoException} */ (error).code ?? "no code";
+
+/** What is at `path`, not followed: undefined when there is nothing, or a folder, and only then. An error of the look throws. */
+function entryAt(path) {
+  try {
+    const entry = lstatSync(path);
+    return entry.isDirectory() ? undefined : entry;
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The text of the .env at `path`, or what `is` wrong with it; undefined when
+ * there is none. A runtime reads what it finds there in its own way and at its
+ * own moment, so that what cannot be read here, whole and as the plain file it
+ * is, is never taken for nothing. A link is not followed (where it leads is not
+ * the same for every process), what is not a file is not opened to be read (a
+ * pipe would hold the start), and what is judged is what was read, from the one
+ * handle that was looked at.
+ */
+function textAt(path) {
+  let handle;
+  try {
+    const entry = entryAt(path);
+    if (!entry) return undefined;
+    if (entry.isSymbolicLink()) return { is: "is a link" };
+    if (!entry.isFile()) return { is: "is not a plain file" };
+    if (entry.size > MOST) return { is: TOO_LARGE };
+    handle = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(handle);
+    if (!opened.isFile()) return { is: "is not a plain file" };
+    if (opened.size > MOST) return { is: TOO_LARGE };
+    const bytes = Buffer.alloc(MOST + 1);
+    let length = 0;
+    for (let read = 1; read > 0 && length < bytes.length; length += read) read = readSync(handle, bytes, length, bytes.length - length, null);
+    if (length > MOST) return { is: TOO_LARGE };
+    try {
+      return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, length)) };
+    } catch {
+      return { is: "is not plain text (UTF-8)" };
+    }
+  } catch (error) {
+    return { is: codeOf(error) === "ELOOP" ? "is a link" : `could not be read (${codeOf(error)})` };
+  } finally {
+    if (handle !== undefined) closeSync(handle);
+  }
+}
+
+/** What the first .env file of `folder` that holds what it may not, or cannot be judged, is refused for, with the file; null when there is none. */
 function foreignOf(folder) {
   for (const file of ENV_FILES) {
-    try {
-      if (!statSync(join(folder, file)).isFile()) continue;
-      const foreign = foreignIn(readFileSync(join(folder, file), "utf-8"));
-      if (foreign) return { ...foreign, file };
-    } catch {
-      // not there, or not to be read
-    }
+    const found = textAt(join(folder, file));
+    const foreign = found && (found.is ? { is: found.is } : foreignIn(found.text));
+    if (foreign) return { ...foreign, file };
   }
   return null;
 }
 
-/** Why such a file is not taken, after its name. Never a word of what is written there but the variable's name. */
-const whyNot = ({ name, sign, line }) => (name
-  ? `names ${name}, and what is not a key or one of a few settings is taken only from the environment`
-  : `has ${sign} on line ${line}, and one program reads such a sign as it is written and another does not (one in a comment counts too)`);
+/** Why such a file is not taken, after its name. Never a word of what is written there but the variable's name, nor where a link leads. */
+const whyNot = ({ name, sign, line, is }) => (is
+  ? `${is}, and a .env is read there only as a plain file of at most 64 KB`
+  : name
+    ? `names ${name}, and what is not a key or one of a few settings is taken only from the environment`
+    : `has ${sign} on line ${line}, and one program reads such a sign as it is written and another does not (one in a comment counts too)`);
 /** What a person does then, before whatever they were doing. */
-const remedy = ({ name, line }) => (name
-  ? `Open that file and read the line, since an agent can write it; take ${name} out of it`
-  : `Open that file and read line ${line}, since an agent can write it; take the sign out of it`);
-/** What it is set in, when it is the person's. */
-const elsewhere = ({ name }, from) => `If it is yours, set ${name ?? "the key it is part of"} in the environment you start ${from}from (docs/running.md, "Moving a setting out of .env")`;
+const remedy = ({ name, line, is }) => (is
+  ? "Make it a plain, small file of NAME=value lines"
+  : name
+    ? `Open that file and read the line, since an agent can write it; take ${name} out of it`
+    : `Open that file and read line ${line}, since an agent can write it; take the sign out of it`);
+/** Where it is set else, when it is the person's. */
+const elsewhere = ({ name, is }, from) => `${is ? "Or set the keys" : name ? `If it is yours, set ${name}` : "If it is part of a key, set that key"} in the environment you start ${from}from (docs/running.md, "Moving a setting out of .env")`;
 
-/** A file of the start folder holds what it may not (`foreignIn`): nothing was asked. */
+/** A file of the start folder holds what it may not (`foreignIn`), or cannot be judged (`is`): nothing was asked. */
 export class StartFolderError extends Error {
-  /** @param {{ name?: string, sign?: string, line?: number }} foreign @param {string} file */
+  /** @param {{ name?: string, sign?: string, line?: number, is?: string }} foreign @param {string} file */
   constructor(foreign, file) {
     super(`${file} ${whyNot(foreign)}: nothing was asked. ${remedy(foreign)}, and start again. ${elsewhere(foreign, "")}`);
     this.name = "StartFolderError";
@@ -164,7 +217,7 @@ export function alsoStartsIn(/** @type {string} */ folder) {
 
 /**
  * Refuses when a .env of the start folder names what it may not, or is not
- * plain text (`foreignIn`), whatever it is by now, on any runtime: one that loads
+ * plain text in a plain file (`foreignIn`, `textAt`), whatever it is by now, on any runtime: one that loads
  * the file has put it in the environment, and a rule that differed by runtime
  * could not be told to a person. Before anything is sent with a credential or
  * with the gateway's token, and before a program is run that may send one: what
@@ -175,18 +228,21 @@ export function holdStart() {
   if (start.foreign) throw new StartFolderError(start.foreign, start.foreign.file);
 }
 
+/** Whether `holdStart` refuses. */
+export const isHeld = () => start.foreign !== null;
+
 /** The address `name` holds in `env`, for a credential or a token to be sent to: undefined when it is not set, or empty. Holds `holdStart`. */
 export function ownAddress(name, env = process.env) {
   holdStart();
   return env[name]?.trim() || undefined;
 }
 
-/** Whether there is anything at `path` that is not a folder: a link to nothing yet counts. */
+/** Whether there is anything at `path` that is not a folder: a link, wherever it leads, and what cannot be looked at count. */
 const isThere = (/** @type {string} */ path) => {
   try {
-    return !lstatSync(path).isDirectory() && !(lstatSync(path).isSymbolicLink() && existsSync(path) && statSync(path).isDirectory());
+    return entryAt(path) !== undefined;
   } catch {
-    return false;
+    return true;
   }
 };
 

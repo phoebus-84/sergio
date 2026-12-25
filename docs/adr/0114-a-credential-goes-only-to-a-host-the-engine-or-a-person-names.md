@@ -34,7 +34,10 @@ say by itself that a person put it there.
    the variable, never the value, and where to set it. Such a file is plain text: with a `$`,
    a backtick or a `\` anywhere in it, in a comment too, it is refused in the same way, with
    the line. Programs do not agree on what those signs do, nor on where a value and a comment
-   end, so no line is exempt. It is one rule on every runtime, one that loads such files or
+   end, so no line is exempt. And it is a plain file of at most 64 KB, of UTF-8 text: a
+   link, wherever it leads, what is no file, a larger one, and one that cannot be read are
+   refused as well, with what it is. Another process may read there what this one cannot, so
+   that only no entry at all, or a folder, is nothing. It is one rule on every runtime, one that loads such files or
    not, since a person cannot be told a rule that depends on it.
    The tools that read only what is on this machine still answer: they are listed by name,
    and any other tool is held. What is asked at the start of a session, and not by a tool, is
@@ -70,7 +73,7 @@ say by itself that a person put it there.
 9. **The gateway starts an agent only where no file decides what the agent runs or where its
    login goes.** It looks each time, before it starts one: a folder with a `bunfig.toml`, or
    with a `.env` that names what point 2 does not let it, is refused as `AGENT_START_FOLDER`,
-   with the file's name. A link counts. The agent is handed the gateway's own word on the
+   with the file's name. What cannot be judged is such a file, a link among them. The agent is handed the gateway's own word on the
    addresses of point 4 and on what a program loads or whom it believes, also that there is
    none: what is in an agent's environment no file replaces. Its proxies are the gateway's own, and
    this machine is asked without one. Pi is started with
@@ -126,6 +129,8 @@ the studio folder. They warn, and hold nothing.
 - A comment in a studio's `.env` that holds one of the three signs, such as "it costs $5",
   stops those tools as well, until the sign is taken out: the refusal says the line. A key
   that has one goes in the environment.
+- Whoever keeps a studio's `.env` as a link to a file elsewhere (a folder of dotfiles, a
+  secrets tool) makes it a plain file, or sets the keys in the environment.
 - An engine setting added later is in the table, or in the test's list of those that are the
   environment's alone, with the reason.
 - In the gateway's Pi a unit's or a studio's `.pi/` (settings, extensions, skills, prompts,

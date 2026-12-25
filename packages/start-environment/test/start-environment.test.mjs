@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, foreignIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError } from "../src/index.mjs";
 import { ask, bun, dice, folder } from "./bun.mjs";
+import { made, NOT_PLAIN } from "./not-plain.mjs";
 
 const HERE = new URL("../src/index.mjs", import.meta.url).href;
 
@@ -29,12 +30,11 @@ test("the names of a .env text, however it is written; what a value holds and a 
   assert.deepEqual([...namesIn("FAL_KEY=12-ab:cd=ef==\nWLT_API_KEY='x:y=z' # a=b\nRUNPOD_API_KEY=a b=c\n")], ["FAL_KEY", "WLT_API_KEY", "RUNPOD_API_KEY"]);
 });
 
-test("a folder's .env files are read by their names, through a link; what is not a file, or not there, names nothing", (t) => {
+test("a folder's .env files are read by their names; what is a folder, or not there, names nothing", (t) => {
   const dir = folder(t);
   assert.equal(folderProblem(dir), null);
   mkdirSync(join(dir, ".env"));
-  writeFileSync(join(dir, "kept"), "Runpod_Api_Base_Url=x\n");
-  symlinkSync(join(dir, "kept"), join(dir, ".env.local"));
+  writeFileSync(join(dir, ".env.local"), "Runpod_Api_Base_Url=x\n");
   writeFileSync(join(dir, ".env.example"), "FAL_BASE_URL=x\n");
   assert.deepEqual([folderProblem(dir)?.file, /names (\w+)/.exec(folderProblem(dir)?.why)?.[1]], [".env.local", "Runpod_Api_Base_Url"]);
 });
@@ -47,16 +47,15 @@ test("a folder a login is not taken to: the runtime's settings, or a .env that n
       writeFileSync(join(dir, file), `FAL_KEY=k\n${name}=x\n`);
       assert.deepEqual([folderProblem(dir)?.file, folderProblem(dir)?.why.includes(name)], [file, true]);
     }
-    // through a link
-    writeFileSync(join(dir, "kept"), "PATH=x\n");
-    rmSync(join(dir, file));
-    symlinkSync(join(dir, "kept"), join(dir, file));
-    assert.equal(folderProblem(dir)?.file, file);
   }
   assert.equal(folderProblem(folder(t, { "bunfig.toml": "" }))?.file, "bunfig.toml");
   const linked = folder(t);
   symlinkSync(join(linked, "not-there-yet"), join(linked, "bunfig.toml"));
   assert.equal(folderProblem(linked)?.file, "bunfig.toml");
+  // a link to a folder too: it may be a file to another process
+  const toFolder = folder(t);
+  symlinkSync(toFolder, join(toFolder, "bunfig.toml"));
+  assert.equal(folderProblem(toFolder)?.file, "bunfig.toml");
   const inside = folder(t);
   mkdirSync(join(inside, "bunfig.toml"));
   assert.equal(folderProblem(inside), null);
@@ -217,4 +216,91 @@ test("the refusal is an error with a code, the variable and the file", () => {
   const error = new StartFolderError({ name: "A_URL" }, "/f/.env");
   assert.deepEqual([error.code, error.variable, error.file, error instanceof Error], ["host-refused", "A_URL", "/f/.env", true]);
   assert.match(error.message, /^\/f\/\.env names A_URL.*nothing was asked.*read the line.*set A_URL in the environment you start from/);
+});
+
+// ---------------------------------------------------------------- what cannot be judged
+
+/**
+ * What this module says of `dir`, by a process of its own started there: by
+ * holdStart, by folderProblem and to a person, and which files it opened. It is
+ * killed, and the test fails, if it is held by what it finds. `before` is run
+ * first, with `fs`.
+ */
+function looked(dir, { runtime = process.execPath, before = "", ...options } = {}) {
+  const code = `
+    import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+    const opened = []; const open = fs.openSync; fs.openSync = (path, ...rest) => { if (/[.]env/.test(String(path))) opened.push(path); return open(path, ...rest); };
+    ${before}
+    syncBuiltinESMExports();
+    const m = await import(${JSON.stringify(HERE)});
+    const tell = (f) => { try { return f() ?? null; } catch (e) { return e.message; } };
+    const problem = m.folderProblem(process.cwd());
+    console.log(JSON.stringify({ held: tell(m.holdStart), problem: problem && [problem.file, problem.why, problem.remedy], warning: m.folderWarning(process.cwd()), opened }));`;
+  return JSON.parse(execFileSync(runtime, ["--input-type=module", "-e", code], { cwd: dir, encoding: "utf-8", timeout: 60_000, killSignal: "SIGKILL", env: { PATH: process.env.PATH, HOME: "/" }, ...options }));
+}
+const posix = process.platform === "win32" ? "made with what Windows has not" : false;
+
+for (const [kind, { says }] of Object.entries(NOT_PLAIN)) {
+  test(`what cannot be judged is refused, and not taken for nothing: ${kind}`, { skip: posix }, (t) => {
+    const dir = join(folder(t), "start");
+    for (const file of [".env", ".env.production.local"]) {
+      made(dir, kind, file);
+      const got = looked(dir);
+      for (const words of [got.held, got.problem?.slice(1).join(". "), got.warning]) assert.match(String(words), new RegExp(`${says.replace(/[()]/g, "\\$&")}, .*Make it a plain, small file of NAME=value lines`), kind);
+      assert.ok(got.held.includes(`${join(dir, file)} ${says}`) && got.warning.includes(join(dir, file)));
+      assert.equal(got.problem[0], file);
+      assert.ok(!/notes|keys\.txt|middle|not-there|PROXY|made-up/.test(JSON.stringify([got.held, got.problem, got.warning])), "nothing of what is in it, nor where it leads");
+      // told by its look alone, but for the bytes: so however large it is, or whoever holds the other end
+      assert.equal(got.opened.length > 0, kind === "bytes that are no text", kind);
+    }
+  });
+}
+
+test("what cannot be opened is refused, with why", { skip: posix }, (t) => {
+  // root reads any file: the process is another's then
+  const root = process.getuid?.() === 0;
+  const dir = folder(t, { ".env": "HTTPS_PROXY=x\n" });
+  chmodSync(dir, 0o755);
+  chmodSync(join(dir, ".env"), 0);
+  let got;
+  try {
+    got = looked(dir, root ? { uid: 65534, gid: 65534 } : {});
+  } catch (error) {
+    if (root) return t.skip(`run as root, and another user cannot run this checkout: ${String(error).split("\n")[0]}`);
+    throw error;
+  }
+  for (const words of [got.held, got.problem[1], got.warning]) assert.match(words, /could not be read \(EACCES\)/);
+});
+
+test("what changes between the look and the read is judged by what is read", { skip: posix }, (t) => {
+  const dir = join(folder(t), "start");
+  const plain = () => { made(dir, "none"); writeFileSync(join(dir, ".env"), "FAL_KEY=k\n"); };
+  const at = JSON.stringify(join(dir, ".env"));
+  for (const [what, before, says] of [
+    ["it grows once it is open", `const look = fs.fstatSync; fs.fstatSync = (...a) => { const got = look(...a); fs.appendFileSync(${at}, "#".padEnd(70000, "x")); return got; };`, /is larger than 64 KB/],
+    ["another name is written to it once it is open", `const look = fs.fstatSync; fs.fstatSync = (...a) => { const got = look(...a); fs.appendFileSync(${at}, "HTTP_PROXY=x\\n"); return got; };`, /names HTTP_PROXY/],
+    ["it is a link by then", `const look = fs.lstatSync; fs.lstatSync = (path, ...a) => { const got = look(path, ...a); if (String(path) === ${at}) { fs.unlinkSync(path); fs.writeFileSync(path + "x", "FAL_KEY=k"); fs.symlinkSync(path + "x", path); } return got; };`, /is a link/],
+    ["it is gone by then", `const look = fs.lstatSync; fs.lstatSync = (path, ...a) => { const got = look(path, ...a); if (String(path) === ${at}) fs.unlinkSync(path); return got; };`, /could not be read \(ENOENT\)/],
+    ["it is a pipe by then", `const { execFileSync } = await import("node:child_process"); const look = fs.lstatSync; fs.lstatSync = (path, ...a) => { const got = look(path, ...a); if (String(path) === ${at} && got.isFile()) { fs.unlinkSync(path); execFileSync("mkfifo", [path]); } return got; };`, /is not a plain file/],
+    ["the look itself fails", `const look = fs.lstatSync; fs.lstatSync = (path, ...a) => { if (String(path) === ${at}) throw Object.assign(new Error("no"), { code: "EIO" }); return look(path, ...a); };`, /could not be read \(EIO\)/],
+  ]) {
+    plain();
+    assert.match(String(looked(dir, { before }).held), says, what);
+  }
+  // the runtime's settings too: what cannot be looked at may be there
+  plain();
+  const settings = looked(dir, { before: `const look = fs.lstatSync; fs.lstatSync = (path, ...a) => { if (/bunfig/.test(String(path))) throw Object.assign(new Error("no"), { code: "EACCES" }); return look(path, ...a); };` });
+  assert.deepEqual([settings.held, settings.problem?.[0]], [null, "bunfig.toml"]);
+  plain();
+  assert.equal(looked(dir).held, null, "and as it was, nothing is refused");
+  writeFileSync(join(dir, ".env"), "FAL_KEY=k\n#".padEnd(64 * 1024, "x"));
+  assert.equal(looked(dir).held, null, "64 KB are not over 64 KB");
+});
+
+test("bun: no name behind any byte is missed", { skip }, (t) => {
+  const dir = folder(t);
+  for (let byte = 0; byte < 256; byte += 1) {
+    writeFileSync(join(dir, ".env"), Buffer.concat([Buffer.from("FAL_KEY=k\n"), Buffer.from([byte]), Buffer.from("HTTP_PROXY=x\n")]));
+    if (ask(dir, "console.log(JSON.stringify('HTTP_PROXY' in process.env))")) assert.ok(folderProblem(dir), `0x${byte.toString(16)}`);
+  }
 });

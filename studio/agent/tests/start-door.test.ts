@@ -141,8 +141,10 @@ function counted(code: string): unknown {
     import { syncBuiltinESMExports } from "node:module";
     let read = 0;
     const count = (path) => { if (/[.]env$/.test(String(path))) read += 1; };
-    const sync = fs.readFileSync;
-    fs.readFileSync = (path, ...rest) => { count(path); return sync(path, ...rest); };
+    for (const name of ["readFileSync", "openSync"]) {
+      const real = fs[name];
+      fs[name] = (path, ...rest) => { count(path); return real(path, ...rest); };
+    }
     const later = fs.promises.readFile;
     fs.promises.readFile = (path, ...rest) => { count(path); return later(path, ...rest); };
     syncBuiltinESMExports();

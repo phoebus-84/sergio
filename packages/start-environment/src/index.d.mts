@@ -15,7 +15,7 @@ export function isAddress(name: string): boolean;
 /** The names a .env text gives a value. */
 export function namesIn(text: string): Set<string>;
 /** What a .env text holds that it may not: a name, or a sign (a `$`, a backtick, a `\`) and its line, wherever it is. */
-export interface Foreign { name?: string; sign?: string; line?: number }
+export interface Foreign { name?: string; sign?: string; line?: number; /** What is wrong with the file itself: "is a link", "is larger than 64 KB"… */ is?: string }
 /** The first of them; undefined when there is none. */
 export function foreignIn(text: string): Foreign | undefined;
 /** A file of the start folder holds what it may not: nothing was asked. */
@@ -32,6 +32,8 @@ export const startFolder: string;
 export function alsoStartsIn(folder: string): void;
 /** Refuses when a .env of the start folder holds what it may not. */
 export function holdStart(): void;
+/** Whether `holdStart` refuses. */
+export function isHeld(): boolean;
 /** The address `name` holds, for a credential or a token to be sent to; undefined when it is not set. Holds `holdStart`. */
 export function ownAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
 /** What in `folder` decides what a program started there runs, or where it sends its login; null when nothing does. */

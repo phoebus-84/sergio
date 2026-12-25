@@ -6,8 +6,8 @@
  * anything came. Nothing else is asked: what is not on this machine is only
  * written down.
  */
-import { execFile, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
@@ -54,14 +54,16 @@ afterAll(async () => {
 
 let folders = 0;
 /** What the engine's calls came to, by `runtime`, started in a folder with this .env, and how many reached this machine's server. */
-async function ask(runtime: "bun" | "node", dotenv: string | null, env: Record<string, string> = {}, file = ".env") {
+async function ask(runtime: "bun" | "node", dotenv: string | ((file: string) => void) | null, env: Record<string, string> = {}, file = ".env") {
   const cwd = join(root, `folder-${++folders}`);
   mkdirSync(cwd);
-  if (dotenv !== null) writeFileSync(join(cwd, file), dotenv);
+  if (typeof dotenv === "function") dotenv(join(cwd, file));
+  else if (dotenv !== null) writeFileSync(join(cwd, file), dotenv);
   const before = came;
   const [command, args] = runtime === "bun" ? [bun!, [FIXTURE]] : [process.execPath, ["--import", tsx, FIXTURE]];
   const { stdout } = await promisify(execFile)(command, args, {
-    cwd, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024,
+    // one held by what it finds is killed, and fails here
+    cwd, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024, timeout: LONG / 2, killSignal: "SIGKILL",
     env: {
       PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`, HOME: cwd, TMPDIR: root, AVG_LIBRARY_ROOT: cwd, TEST_AWS_RAN: join(cwd, "aws-ran"), TEST_OWN_ADDRESS: `http://127.0.0.1:${port}/`,
       Runpod_Api_Key: "made-up", WLT_API_KEY: "made-up", AVG_GATEWAY_TOKEN: "made-up", AWS_ACCESS_KEY_ID: "made-up", AWS_SECRET_ACCESS_KEY: "made-up", ...env,
@@ -162,12 +164,15 @@ describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => 
         ["FAL_KEY=$Runpod_Api_Key\n", own],
         // a comment to one reader, a part of the value to another
         [`AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`, noToken],
+        // what is no plain file: a pipe nobody writes to does not hold the start either
+        [(at: string) => symlinkSync("/proc/self/cwd/notes.txt", at), own],
+        [(at: string) => void execFileSync("mkfifo", [at]), own],
         [`JAMENDO_CLIENT_ID='"'"\n#$Runpod_Api_Key'\n`, own],
       ] as const).map(async ([dotenv, env]) => {
         const got = await ask(runtime, dotenv, { ...env, AVG_GATEWAY_TOKEN: "AVG_GATEWAY_TOKEN" in env ? env.AVG_GATEWAY_TOKEN : undefined } as Record<string, string>);
-        expect(heard, dotenv).toEqual([]);
-        expect(got.said["a session's start"], dotenv).toBe("answered");
-        for (const name of ["pva_channels", "pva_journal"]) expect(got.said[name], dotenv).toContain(got.file);
+        expect(heard, String(dotenv)).toEqual([]);
+        expect(got.said["a session's start"], String(dotenv)).toBe("answered");
+        for (const name of ["pva_channels", "pva_journal"]) expect(got.said[name], String(dotenv)).toContain(got.file);
         expect(JSON.stringify(got.said)).not.toContain("made-up-runpod");
       }));
       const got = await ask(runtime, "FAL_KEY=made-up\n", own);

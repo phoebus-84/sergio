@@ -6,7 +6,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -15,9 +15,13 @@ import { PiRpcClient, piSpawnEnv } from "../src/rpc/client.js";
 import { ENGINE_ADDRESSES } from "../src/rpc/start-folder.js";
 import { PI_MODELS_ARGUMENTS } from "../src/rpc/process-manager.js";
 import { CodexClient } from "../src/rpc/codex-client.js";
+// plain JavaScript, with its types in its comments
+// @ts-expect-error a test's own module, which declares none
+import { made, NOT_PLAIN as KINDS } from "../../../packages/start-environment/test/not-plain.mjs";
 import { ClaudeSessionManager } from "../src/rpc/claude-manager.js";
 import { EventBus, createEvent, type GatewayEvent } from "../src/events/bus.js";
 
+const NOT_PLAIN = KINDS as Record<string, { says: string }>;
 let folder: string;
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), "agent-start-")); });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
@@ -25,9 +29,9 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 /** Each agent, started in `folder` as the gateway does: a program that says it ran. */
 const said = () => join(folder, "ran");
 const program = ["-e", `require("node:fs").writeFileSync(${JSON.stringify("ran")}, "")`];
-const starts: Record<string, () => Promise<unknown>> = {
-  pi: async () => {
-    const client = new PiRpcClient({ piCommand: process.execPath, piArgs: program, cwd: folder });
+const starts: Record<string, (runtime?: string) => Promise<unknown>> = {
+  pi: async (runtime = process.execPath) => {
+    const client = new PiRpcClient({ piCommand: runtime, piArgs: program, cwd: folder });
     await client.connect();
     await client.shutdown();
   },
@@ -63,6 +67,18 @@ it.each(Object.keys(starts))("%s is not started where a file decides what it run
   mkdirSync(join(folder, "bunfig.toml"));
   await starts[agent]!();
 });
+
+it.each(Object.keys(NOT_PLAIN))("no agent is started where a .env cannot be judged: %s", async (kind) => {
+  if (process.platform === "win32") return;
+  for (const [agent, runtime] of [...Object.keys(starts).map((name) => [name, undefined] as const), ...(bun.status === 0 ? [["pi", bun.stdout.trim()] as const] : [])]) {
+    made(folder, kind);
+    const error = await starts[agent]!(runtime).then(() => null, (e: Error & { code?: string }) => e);
+    expect(error, agent).toMatchObject({ code: "AGENT_START_FOLDER", statusCode: 409 });
+    expect(error!.message).toContain(`${basename(folder)}/.env is in the folder it starts in, and it ${NOT_PLAIN[kind]!.says}, `);
+    expect(error!.message).toContain("Make it a plain, small file of NAME=value lines, then send the message again. Or set the keys in the environment you start the gateway from");
+    expect(existsSync(said())).toBe(false);
+  }
+}, 30_000);
 
 const HANDED = [...ENGINE_ADDRESSES, ...EMPTY_WHEN_UNSET];
 

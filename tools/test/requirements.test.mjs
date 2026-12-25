@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, copyFile, chmod, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, copyFile, chmod, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -72,6 +72,9 @@ test("doctor warns of a file in the studio folder that names what is not a key, 
     assert.ok(named.stdout.includes(`! ${join(studio, ".env")} names AVG_TTS_WORKER_URL`), named.stdout);
     assert.equal(named.status, plain.status);
   }
+  await rm(join(studio, ".env"));
+  await symlink("keys-elsewhere", join(studio, ".env"));
+  assert.ok(ask([studio]).stdout.includes(`! ${join(studio, ".env")} is a link, `));
   // with none named, the folder install.sh makes
   await mkdir(join(studio, "sergio-studio"));
   await writeFile(join(studio, "sergio-studio", "bunfig.toml"), "");

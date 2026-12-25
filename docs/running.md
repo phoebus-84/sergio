@@ -2328,9 +2328,12 @@ untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
 else; an address, a folder or a program goes in the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
-counts), since programs do not read them alike. With another name or one of those
-signs in it, nothing is sent, to a provider or to the gateway, and no program is
-run: the tools say the file, the name or the line, and what to do. Those that read
+counts), since programs do not read them alike. And it is a plain file of at most
+64 KB, never a link: if yours is a link to a file kept elsewhere (dotfiles, a
+secrets tool), copy the keys into a plain file, or set them in the environment.
+With another name or one of those signs in it, or where it is no such file,
+nothing is sent, to a provider or to the gateway, and no program is
+run: the tools say the file, what is wrong and what to do. Those that read
 only what is on this machine still answer. The gateway starts no agent in a folder
 that holds a `bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.

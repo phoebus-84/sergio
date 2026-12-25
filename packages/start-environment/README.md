@@ -19,8 +19,11 @@ holdStart(); // before a request with a credential, or a program that may send o
 
 Such a file may name a key or one of these settings, and is plain text: no `$`, no
 backtick and no `\` anywhere in it, in a comment neither. Programs do not agree on
-what those signs do, nor on where a comment begins, so no line is exempt. With
-anything else in it nothing is sent and no program is run: `StartFolderError`
+what those signs do, nor on where a comment begins, so no line is exempt. It is a
+plain file of at most 64 KB, of UTF-8 text: a link, what is no file, a larger one
+and one that cannot be read are never taken for nothing, since another process may
+read there what this one cannot. With
+anything else nothing is sent and no program is run: `StartFolderError`
 (`code: "host-refused"`) names the file, the variable or the line, and what to do,
 never what is written there. It is so even if the person set the same variable:
 which of the two is there can no longer be told.
@@ -68,6 +71,7 @@ travels. Everything else goes in the environment.
 | `ownAddress(name, env?)` | An address a credential or the gateway's token is sent to, or undefined when it is not set. Holds `holdStart`. |
 | `holdStart()` | Refuses when a file of the start folder holds what it may not. |
 | `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
+| `isHeld()` | Whether `holdStart` refuses. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
 | `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person. It holds nothing. |
 | `EMPTY_WHEN_UNSET` | Names to hand a program empty, where the person set none, so that nothing found where it starts takes their place. |
