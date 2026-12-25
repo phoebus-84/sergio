@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { checkRequirements, resolveBinary } from "./requirements.mjs";
@@ -123,6 +124,12 @@ for (const c of composed.components) for (const key of config.components[c.name]
 for (const key of envKeys) {
   console.log(`  ${process.env[key] ? "✓" : "!"} ${key.padEnd(10)} ${process.env[key] ? "set" : "not set"}`);
 }
+
+// The studio folder agents are started in: the one named here (npm run doctor -- <folder>), the harness's, or the one install.sh makes.
+const studio = process.argv[2] ?? process.env.SERGIO_STUDIO_DIR ?? join(homedir(), "sergio-studio");
+const { folderWarning } = await import("../packages/start-environment/src/index.mjs").catch(() => ({ folderWarning: () => null })); // an engine that is not whole
+const warning = folderWarning(resolve(studio));
+if (warning) console.log(`\nStudio folder:\n  ! ${warning}`);
 
 console.log("\nCapabilities:");
 for (const [cap, info] of Object.entries(composed.capabilities)) {

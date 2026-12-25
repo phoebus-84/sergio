@@ -160,12 +160,13 @@ export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<En
 /**
  * The address `name` (of ENVIRONMENT_ONLY) as the environment gives it, or
  * undefined when nothing names it. Refused when only a .env the studio reads
- * names it, or a file of the folder the process started in does.
+ * names it, or a file of the folder the process started in does. `file` is what
+ * that .env names, when it was read already.
  */
-export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number]): Promise<string | undefined> {
+export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number], file?: Map<string, string>): Promise<string | undefined> {
   // the gateway's token is the agent's own; Atlas's key is the person's
   const own = name === "AVG_GATEWAY_URL" ? openAddress(name) : ownAddress(name);
-  if (own === undefined && (await readEnvFile([name])).get(name)) {
+  if (own === undefined && (file ?? (await readEnvFile([name]))).get(name)) {
     throw new Error(`${envFilePath()} names ${name}, which says where a key or a token is sent: it is taken only from the environment the process is started with, so nothing was asked. ` +
       `Take ${name} out of that file, and if it is yours set it in the environment before you start`);
   }
@@ -205,8 +206,10 @@ export async function resolveConfig(): Promise<StudioConfig> {
   }
 
   // Named in the file of the keys, and not taken from it: said, never passed over in silence.
-  for (const name of ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"]) {
-    if (process.env[name] === undefined && (await readEnvFile([name])).get(name)) {
+  const passedOver = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"].filter((name) => process.env[name] === undefined);
+  const inFile = await readEnvFile([...passedOver, "AVG_GATEWAY_URL"]);
+  for (const name of passedOver) {
+    if (inFile.get(name)) {
       diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. \`export ${name}=…\` in the shell you start from, and take it out of that file` });
     }
   }
@@ -215,7 +218,7 @@ export async function resolveConfig(): Promise<StudioConfig> {
   let gatewayUrl = DEFAULT_GATEWAY_URL;
   let gatewayRefused: string | undefined;
   try {
-    gatewayUrl = (await environmentAddress("AVG_GATEWAY_URL")) ?? DEFAULT_GATEWAY_URL;
+    gatewayUrl = (await environmentAddress("AVG_GATEWAY_URL", inFile)) ?? DEFAULT_GATEWAY_URL;
   } catch (e) {
     gatewayRefused = e instanceof Error ? e.message : String(e);
     diagnostics.push({ level: "error", key: "gatewayUrl", message: gatewayRefused });

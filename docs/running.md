@@ -2331,6 +2331,10 @@ the name and what to do; those that only read (status, listings, the journal, th
 budget) still answer. The gateway starts no agent in a folder that holds a
 `bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.
+`sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
+a folder, `doctor` looks at `$SERGIO_STUDIO_DIR`, else `~/sergio-studio`). A
+program compiled by bun 1.2.0 also looks for packages in the `node_modules` of
+the folder it starts in and of those above; bun 1.4.5 does not.
 
 ### Moving a setting out of `.env`
 

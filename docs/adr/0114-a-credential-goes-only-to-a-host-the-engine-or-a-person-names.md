@@ -90,6 +90,22 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
+Two limits, both where a harness is started by hand on bun:
+
+- **The gateway's token and a proxy.** The tools that only read still ask the gateway where a
+  `.env` of the start folder names something else than a key, and bun sends a plain request
+  through a proxy it found there; it has no option to say otherwise of one request. Such a
+  proxy could read the gateway's token, which is the agent's own, and answer in the gateway's
+  place. It gets no provider's key, since no tool that has one runs then, and from another
+  machine it cannot reach a gateway on loopback. The gateway starts no agent in such a folder,
+  and on Node a request does not go through a proxy a `.env` names.
+- **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
+  does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
+  does not. The gateway does not look for that folder, which a channel may well have.
+
+`sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
+the studio folder. They warn, and hold nothing.
+
 ## Consequences
 
 - Whoever named an API of their own for RunPod in the machines file names it in

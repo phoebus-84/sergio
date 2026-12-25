@@ -51,3 +51,31 @@ test("doctor rechecks snapshot readiness without rewriting composition", async t
   assert.match(missing.stdout, /needs system blender/);
   assert.deepEqual(JSON.parse(await readFile(join(root, "composed.json"), "utf8")), composed);
 });
+
+test("doctor warns of a file in the studio folder that names what is not a key, or that decides what runs there, and exits as before", async t => {
+  const studio = await mkdtemp(join(tmpdir(), "doctor-studio-"));
+  t.after(() => rm(studio, { recursive: true, force: true }));
+  const { root } = await fixture(t);
+  await mkdir(join(root, "tools"));
+  await mkdir(join(root, "packages", "start-environment", "src"), { recursive: true });
+  for (const name of ["tools/doctor.mjs", "tools/requirements.mjs", "packages/start-environment/src/index.mjs"]) await copyFile(new URL(`../../${name}`, import.meta.url), join(root, name));
+  await writeFile(join(root, "composed.json"), JSON.stringify({ profile: "test", components: [], capabilities: {} }));
+  await writeFile(join(root, "compose.config.json"), JSON.stringify({ components: {} }));
+  const env = { ...process.env, HOME: studio };
+  delete env.SERGIO_STUDIO_DIR;
+  const ask = (args, more = {}) => spawnSync(process.execPath, [join(root, "tools", "doctor.mjs"), ...args], { encoding: "utf8", cwd: root, env: { ...env, ...more } });
+  await writeFile(join(studio, ".env"), "FAL_KEY=made-up\n");
+  const plain = ask([studio]);
+  assert.doesNotMatch(plain.stdout, /Studio folder/);
+  await writeFile(join(studio, ".env"), "FAL_KEY=made-up\nAVG_TTS_WORKER_URL=http://voice.example\n");
+  for (const named of [ask([studio]), ask([], { SERGIO_STUDIO_DIR: studio })]) {
+    assert.ok(named.stdout.includes(`! ${join(studio, ".env")} names AVG_TTS_WORKER_URL`), named.stdout);
+    assert.equal(named.status, plain.status);
+  }
+  // with none named, the folder install.sh makes
+  await mkdir(join(studio, "sergio-studio"));
+  await writeFile(join(studio, "sergio-studio", "bunfig.toml"), "");
+  const settings = ask([]);
+  assert.ok(settings.stdout.includes(`! ${join(studio, "sergio-studio", "bunfig.toml")} is there`), settings.stdout);
+  assert.equal(settings.status, plain.status);
+});

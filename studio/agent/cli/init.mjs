@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { codeDenials, recordDenials } from "./code-denials.mjs";
 import { engineRoot } from "./engine.mjs";
 
@@ -406,6 +407,10 @@ export async function init(args, out = process.stdout) {
     // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
     `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
   ];
+  // Asked for here, so that the version and the usage are said also where the engine is not whole.
+  const { folderWarning } = await import(pathToFileURL(join(root, "packages", "start-environment", "src", "index.mjs")).href);
+  const warning = folderWarning(studio);
+  if (warning) lines.push(`  Warning: ${warning}`);
   if (inside(realpathOr(library), root)) {
     lines.push(
       "  Note: this library lives inside Sergio's code. An agent started there (the gateway starts",

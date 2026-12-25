@@ -166,6 +166,21 @@ describe("sergio init", () => {
     expect(out.stdout).toContain(`Keys: ${join(dir, "studio", ".env")}`);
   });
 
+  it("warns of a file in the studio that names what is not a key, or that decides what runs there: the file, the name; and does as ever", () => {
+    const studio = join(dir, "studio");
+    expect(init([studio]).stdout).not.toContain("Warning:");
+    writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\n");
+    expect(init([studio]).stdout).not.toContain("Warning:");
+    writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\nAVG_TTS_WORKER_URL=http://voice.example\n");
+    const named = init([studio]);
+    expect(named.stdout).toContain(`Warning: ${join(studio, ".env")} names AVG_TTS_WORKER_URL`);
+    expect(named.stdout).not.toContain("made-up");
+    writeFileSync(join(studio, "bunfig.toml"), "");
+    const settings = init([studio]);
+    expect(settings.stdout).toContain(`Warning: ${join(studio, "bunfig.toml")} is there`);
+    expect([named.status, settings.status]).toEqual([0, 0]);
+  });
+
   it("refuses a studio inside Sergio's own code", () => {
     const out = init([join(ROOT, "studio-here")]);
     expect(out.status).toBe(1);

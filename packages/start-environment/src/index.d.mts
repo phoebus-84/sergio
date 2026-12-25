@@ -37,6 +37,8 @@ export function ownAddress(name: string, env?: Record<string, string | undefined
 export function openAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
 /** What in `folder` decides what a program started there runs, or where it sends its login; null when nothing does. */
 export function folderProblem(folder: string): { file: string; name?: string; why: string } | null;
+/** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. */
+export function folderWarning(folder: string): string | null;
 /** An address as it may be shown: without the user and the password it may carry. */
 export function shownAddress(address: unknown): string;
 /** A text, with each address in it as it may be shown. */

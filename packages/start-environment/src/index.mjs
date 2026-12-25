@@ -185,6 +185,17 @@ export function folderProblem(folder) {
   return null;
 }
 
+/** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. It warns, and holds nothing. */
+export function folderWarning(folder) {
+  const problem = folderProblem(folder);
+  if (!problem) return null;
+  const path = join(folder, problem.file);
+  return problem.name
+    ? `${path} names ${problem.name}, which is taken only from the environment: the tools that send a key or run a program refuse while it is there, and the gateway starts no agent in that folder. ` +
+      `Take ${problem.name} out of that file; if it is yours, \`export ${problem.name}=…\` in the shell you start from`
+    : `${path} is there, and ${problem.why}: the gateway starts no agent in that folder. Look at it before you start one there by hand, or move it out`;
+}
+
 /**
  * The names that decide what a program loads or whom it believes, and that mean
  * nothing when they are empty (each was tried): handed on empty where the person

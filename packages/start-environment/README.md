@@ -67,6 +67,7 @@ travels. Everything else goes in the environment.
 | `holdStart()` | Refuses when a file of the start folder named what it may not. |
 | `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
+| `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person. It holds nothing. |
 | `EMPTY_WHEN_UNSET` | Names to hand a program empty, where the person set none, so that nothing found where it starts takes their place. |
 | `shownAddress(address)`, `shownIn(text)` | An address, or each in a text, as it may be shown: without a user or a password. |
 

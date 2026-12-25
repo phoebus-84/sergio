@@ -4,9 +4,12 @@
  * every key set and nobody to ask but the gateway: none runs a program, and
  * none sends a provider's key.
  */
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PROVIDER_KEY_NAMES } from "@studio/contracts/src/provider-keys.mjs";
 import { holdingStart, READS_ALONE } from "../src/start-door.js";
@@ -72,3 +75,25 @@ it("those pass the door, and every other is held at it", async () => {
   const got = await Promise.all(held.map((tool) => tool.execute().catch((e: Error) => e.message)));
   expect(got).toEqual(["answered", "answered", "held", "held", "held"]);
 });
+
+it("the start folder's files are read once in a process, however many tools are called", () => {
+  writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
+  const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "start-door.ts");
+  const code = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    let read = 0;
+    for (const name of ["readFileSync"]) {
+      const real = fs[name];
+      fs[name] = (path, ...rest) => { if (/[.]env([.]|$)/.test(String(path))) read += 1; return real(path, ...rest); };
+    }
+    syncBuiltinESMExports();
+    const { holdingStart } = await import(${JSON.stringify(pathToFileURL(src).href)});
+    let tool;
+    holdingStart({ registerTool: (one) => void (tool = one) }).registerTool({ name: "pva_probe_media", execute: async () => "answered" });
+    const said = new Set();
+    for (let i = 0; i < 100; i++) said.add(await tool.execute());
+    console.log(JSON.stringify({ read, said: [...said] }));`;
+  const out = execFileSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, "--input-type=module", "-e", code], { cwd: root, encoding: "utf-8" });
+  expect(JSON.parse(out)).toEqual({ read: 1, said: ["answered"] });
+}, 60_000);
