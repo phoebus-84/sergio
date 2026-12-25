@@ -81,6 +81,49 @@ export function beginThread(execArgv = []) {
   };
 }
 
+/**
+ * What waits for a thread, first come first asked. A look of a library asks of
+ * each of its projects at once: the rest is not moved as each is taken, or a
+ * look would cost by the square of them. `moved` counts what was, for its test.
+ */
+export class Line {
+  #waiting = [];
+  #first = 0;
+  moved = 0;
+
+  get length() {
+    return this.#waiting.length - this.#first;
+  }
+
+  push(one) {
+    this.#waiting.push(one);
+  }
+
+  /** The first, taken; undefined where none waits. */
+  shift() {
+    if (this.length === 0) return undefined;
+    const one = this.#waiting[this.#first];
+    this.#waiting[this.#first] = undefined;
+    this.#first += 1;
+    if (this.#first * 2 >= this.#waiting.length) this.#keep(this.#waiting.slice(this.#first));
+    return one;
+  }
+
+  /** Take all those that `is` says, or all; answers them in their order. */
+  take(is = () => true) {
+    const [taken, left] = [[], []];
+    for (const one of this.#waiting.slice(this.#first)) (is(one) ? taken : left).push(one);
+    this.#keep(left);
+    return taken;
+  }
+
+  #keep(left) {
+    this.moved += left.length;
+    this.#waiting = left;
+    this.#first = 0;
+  }
+}
+
 /** The threads that answer: `{ thread, line, at }`, `at` the question under way. */
 const pool = new Set();
 /** The parts that are silent, by their key: where their link led, and the thread that waits. */
@@ -95,7 +138,7 @@ export async function isSilent(key, leads) {
 }
 
 function begunFor(far) {
-  const host = { thread: threads.begin(), line: [], at: null, far, slow: false };
+  const host = { thread: threads.begin(), line: new Line(), at: null, far, slow: false };
   pool.add(host);
   return host;
 }
@@ -160,9 +203,7 @@ function next(host) {
     if (host.at !== asked) return;
     host.slow = true;
     if (!canBegin(host)) return;
-    const others = host.line.filter(({ lane }) => lane.key !== asked.lane.key);
-    host.line = host.line.filter(({ lane }) => lane.key === asked.lane.key);
-    for (const one of others) one.reject(new Lost("the thread that kept it is held up"));
+    for (const one of host.line.take(({ lane }) => lane.key !== asked.lane.key)) one.reject(new Lost("the thread that kept it is held up"));
   }, threads.slowMs);
   let clock;
   let beats = host.thread.beats();
@@ -186,7 +227,7 @@ function next(host) {
     if (asked.given) return asked.given();
     if (error instanceof Lost) {
       pool.delete(host);
-      for (const one of [asked, ...host.line.splice(0)]) one.reject(error);
+      for (const one of [asked, ...host.line.take()]) one.reject(error);
       return;
     }
     if (error) asked.reject(error);
@@ -209,6 +250,6 @@ function isGivenUp(host, asked) {
     host.thread.end();
   };
   asked.reject(new Silent());
-  for (const one of host.line.splice(0)) one.reject(one.lane.key === key ? new Silent() : new Lost("another disk holds the thread that kept it"));
+  for (const one of host.line.take()) one.reject(one.lane.key === key ? new Silent() : new Lost("another disk holds the thread that kept it"));
 }
 

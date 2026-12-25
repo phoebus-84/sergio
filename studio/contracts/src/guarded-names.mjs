@@ -640,6 +640,12 @@ async function askedPart(kept, project, linked) {
   }
 }
 
+/** Those of the projects `kept` that are no more among `projects`; each is read once, for a library has many. */
+export function goneFrom(projects, kept) {
+  const there = new Set(projects.map(({ name }) => name));
+  return [...kept].filter((project) => project !== null && !there.has(project));
+}
+
 async function lookedAgain(root, touches) {
   const base = await realPathOf(path.resolve(root));
   const folds = await foldsCaseAt(base, true);
@@ -649,7 +655,7 @@ async function lookedAgain(root, touches) {
     partOf: (project, linked) => partNow(kept, project, linked),
     standIn: (project) => ({ slow: kept.slow.has(project), part: kept.parts.get(project), real: kept.parts.get(project)?.levels.get(path.join(base, project))?.real }),
   });
-  for (const project of kept.parts.keys()) if (project !== null && !own.projects.some(({ name }) => name === project)) for (const of of [kept.parts, kept.slow]) of.delete(project);
+  for (const project of goneFrom(own.projects, kept.parts.keys())) for (const of of [kept.parts, kept.slow]) of.delete(project);
   const { look } = kept;
   const same = look && own === look.own && parts.size === look.parts.size && [...parts].every(([name, part]) => look.parts.get(name) === part) && unknown.join("/") === look.unknown.join("/");
   return same ? look : (kept.look = together(base, folds, null, own, parts, unknown));
