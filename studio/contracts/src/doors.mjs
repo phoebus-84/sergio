@@ -1,0 +1,155 @@
+// ---------------------------------------------------------------------------
+// Whether a file may be written where it would be, asked wherever one is
+// ---------------------------------------------------------------------------
+// The file routes ask two doors before they change a file: the engine's, for
+// the records it alone writes, and a person's, for the files the agent may
+// not change (ADR-0073). Other code writes in the library too: a style, a
+// film's documents, a review, a take put in place. It asks here, by the same
+// look at the library (guarded-names.mjs).
+//
+// Who is asking, and the look, are carried by the asynchronous context of what
+// is being served, as the ledger of ADR-0090 is: a request of the gateway, a
+// call of a tool. The look is taken once, before the work (`atTheDoors`), since
+// much of what writes cannot wait for one. A write for the agent that finds no
+// look is refused, and names what was to take it: nothing is written unasked.
+//
+// guarded-write.mjs writes; this only says whether it may.
+// ---------------------------------------------------------------------------
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import * as path from "node:path";
+import { CONTAINERS } from "./layout.mjs";
+import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
+import { realPathOf } from "./file-place.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
+import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
+import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
+
+/** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
+const shared = (globalThis[Symbol.for("@studio/contracts/doors")] ??= { here: new AsyncLocalStorage(), by: undefined, said: new Set() });
+
+/** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
+export class DoorRefused extends Error {
+  constructor(code, message, details) {
+    super(message);
+    this.name = "DoorRefused";
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** Say that this process is the agent's own: what writes in it with no context is the agent's. */
+export function agentsProcess() {
+  shared.by = "agent";
+}
+
+/** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
+export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
+  return shared.here.run({ by, entry, touches, look: null }, work);
+}
+
+/**
+ * Take a look at the library and do `work` with it: what `work` writes, at
+ * once or later, is asked for by it, but for what comes here again.
+ */
+export async function atTheDoors(root, work) {
+  const here = shared.here.getStore();
+  const by = here?.by ?? shared.by;
+  // Counted before: what is moved while it is taken is not in it for sure.
+  const seen = madeSoFar(await realPathOf(path.resolve(root))).alone;
+  const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
+  // What is served goes on with it too.
+  if (here) Object.assign(here, { look, seen });
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen }, work);
+}
+
+/** What a name is, to a person who reads a refusal. */
+const PERSONS = {
+  settings: "where a person's settings are read",
+  "cut-record": "the record a cut is held to",
+  "reference-picture": "the record of a reference picture, which says whether it may be used",
+};
+
+const refusal = (record, named) => (isPersons(record)
+  ? new DoorRefused("operator", `${named} is ${PERSONS[record]} (ADR-0073): it is a person's to change, not the agent's. Nothing was written`, { path: named })
+  : new DoorRefused("ENGINE_RECORD", `${named} is, or leads to, a record only the engine writes (${record}): it can be read, not changed. Nothing was written`, { path: named, record }));
+
+/** What makes a level what it is, said to the agent that would make it. */
+export const MARK_REFUSED = "would make a film of a channel, where nothing in it is read as it was (ADR-0073): that is not the agent's to do. A film is made with the tool, or the page, that makes one. Nothing was written";
+const LOST_REFUSED = "is where a link of the library leads, and would be a person's file there (ADR-0073): it is a person's to make, not the agent's. Nothing was written";
+
+/** Why the agent may not make what is not there yet at `real`, beside its being a guarded name; null when it may. */
+export function refusedToMake(look, real) {
+  const made = madeAt(look, real);
+  return made === null ? null : made.mark === undefined ? LOST_REFUSED : MARK_REFUSED;
+}
+
+/** Throw when the agent may not change the file at `real`, a person's by its own name or by one that leads to it: for the history function, whose engine's door is its own. `own`, the record its writer keeps. */
+export function askForPerson(look, asked, real, own) {
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const name = byName(look, real);
+  if (name !== null && name !== own && isPersons(name)) throw refusal(name, named);
+  for (const each of guardedAt(look, real)) if (each.record !== own && isPersons(each.record)) throw refusal(each.record, named);
+  const why = refusedToMake(look, real);
+  if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
+}
+
+/** What `real` is by its own name in the library: a record, a person's file, or null. */
+function byName(look, real) {
+  const { disk, root } = look;
+  if (!disk.holds(root, real) || disk.key(root) === disk.key(real)) return null;
+  const parts = real.split(path.sep).slice(root.split(path.sep).length);
+  const record = engineRecordAt(parts, disk.folds);
+  if (record) return record;
+  const names = parts.map(guardedName);
+  const film = look.levels.get(path.join(root, parts[0]))?.kind === "film";
+  if (parts.length > 2 && names.at(-1).endsWith(REFERENCE_SUFFIX) && names.at(-2) === REFERENCES_DIR) return "reference-picture";
+  if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (!film && parts.length === 4 && parts[1] === CONTAINERS.channel[0]))) return "settings";
+  if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
+  return null;
+}
+
+/**
+ * Throw when what is being served may not change the file at `real`: a path
+ * no link is on the way of, asked as `asked`. `own`, the record it is that the
+ * writer keeps for the engine, at its own name; `quiet`, what it writes sets
+ * nothing and nothing is there yet: a settings file made with its unit.
+ * `gone`: the entry itself is taken away or replaced, so a link there counts,
+ * and whatever is in it, or is reached through it.
+ */
+export function askTheDoors(asked, real, { own, quiet = false, gone = false } = {}) {
+  const here = shared.here.getStore();
+  const by = here?.by ?? shared.by;
+  if (!here?.look) {
+    const entry = here?.entry ?? "what asked for it";
+    if (by === "agent") {
+      throw new DoorRefused("operator", `${path.basename(asked)} was not written: whether the agent may write it was not looked at, which ${entry} does before (atTheDoors). It is a fault of the engine's, to be reported`, { path: path.basename(asked) });
+    }
+    if (by !== undefined && !shared.said.has(entry)) {
+      shared.said.add(entry);
+      console.warn(`[doors] ${entry} writes in the library with no look at it first (atTheDoors)`);
+    }
+    return;
+  }
+  const { look } = here;
+  const { disk } = look;
+  // Moved since, by a request beside this one: where paths lead is not what was looked at. Asked again, it is.
+  if (by === "agent") refuseWhileUnknown(look);
+  if (by === "agent" && madeSoFar(look.root).alone !== here.seen) throw new FilesBusyError("Something was moved in the library while this request was served: nothing more was changed, try again");
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
+  const name = byName(look, real);
+  if (held(name)) throw refusal(name, named);
+  for (const each of guardedAt(look, real)) if (held(each.record)) throw refusal(each.record, named);
+  const why = by === "agent" ? refusedToMake(look, real) : null;
+  if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
+  const mark = madeAt(look, real)?.mark;
+  const [kept] = mark === undefined ? [] : keptThroughLinks(look, mark);
+  if (kept) throw refusal(kept.record, named);
+  if (gone) for (const each of look.names.values()) {
+    if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
+  }
+  // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
+  madeAtOnce(look.root, { alone: gone });
+  here.seen = madeSoFar(look.root).alone;
+}

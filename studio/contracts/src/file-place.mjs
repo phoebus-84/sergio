@@ -13,7 +13,10 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./layout.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
-import { engineRecordAt, engineRecordIn, foldName } from "./engine-records.mjs";
+import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
+import { askForPerson } from "./doors.mjs";
+import { namedBy, standing } from "./named-renders.mjs";
+import { changedNames, guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -125,8 +128,8 @@ export function namesIn(level, file) {
   return at.slice(base.length + 1).split(path.sep);
 }
 
-async function recordAtPath(level, target, entryOnly = false) {
-  const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), await realPathOf(target)];
+async function recordAtPath(level, target, entryOnly = false, real = undefined) {
+  const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), real ?? await realPathOf(target)];
   for (const where of new Set(places)) {
     const names = namesIn(level, where);
     const record = names && engineRecordAt(names, level.folds);
@@ -147,30 +150,51 @@ async function recordAtPath(level, target, entryOnly = false) {
 export async function namedByReference(file, folds) {
   const parts = file.split(path.sep);
   const n = parts.length;
-  const fold = (name) => foldName(name, folds);
+  const fold = (name) => (folds ? guardedName(name) : name);
   if (n < 6 || fold(parts[n - 2]) !== "output" || fold(parts[n - 4]) !== fold(EPISODES_CONTAINER)) return false;
   const name = fold(parts[n - 1]);
   if (!name.endsWith(".mp4") && !name.endsWith(".report.json")) return false;
-  const episode = fold(parts[n - 3]);
-  const relative = fold(`output/${parts[n - 1]}`);
-  const templates = path.join(parts.slice(0, n - 4).join(path.sep), "templates");
+  return (await rendersNamed(path.dirname(path.dirname(file)), folds)).includes(name);
+}
+
+/** The names, in the output folder of the episode at `place`, of the renders and reports that a reference of its series names and that is not withdrawn: compared as `namedByReference` does, and there or not. */
+export async function rendersNamed(place, folds) {
+  const episode = path.basename(place);
+  return (await rendersNamedIn(path.dirname(path.dirname(place)), folds)).get(folds ? guardedName(episode) : episode) ?? [];
+}
+
+/** The same of every episode of the series at `series`, by its name. */
+export async function rendersNamedIn(series, folds) {
+  const texts = [];
+  const templates = path.join(series, "templates");
   for (const template of await fs.readdir(templates).catch(() => [])) {
     const dir = path.join(templates, template, "references");
-    const entries = await fs.readdir(dir).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.endsWith(".json") || entry.endsWith(".withdrawal.json")) continue;
-      if (entries.includes(entry.replace(/\.json$/, ".withdrawal.json"))) continue;
-      let reference;
-      try {
-        reference = JSON.parse(await fs.readFile(path.join(dir, entry), "utf-8"));
-      } catch {
-        continue;
-      }
-      if (typeof reference?.episodeRef?.episode !== "string" || fold(reference.episodeRef.episode) !== episode) continue;
-      if ([reference.render?.path, reference.report?.path].some((named) => typeof named === "string" && fold(named) === relative)) return true;
-    }
+    for (const entry of standing(await fs.readdir(dir).catch(() => []))) texts.push(await fs.readFile(path.join(dir, entry), "utf-8").catch(() => ""));
   }
-  return false;
+  return namedBy(texts, folds);
+}
+
+/** The record a change would touch by a name of the library that a link is on the way to; null when none. */
+async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own, real: asked }, target, named) {
+  const real = asked ?? await realPathOf(target);
+  // A person's change waits for the projects it is of; the agent's for them all.
+  const touches = origin === "human" ? [target, real, ...(to ? [to.target] : [])] : undefined;
+  const library = await (names.library ??= guardedNames(root, null, null, { touches }));
+  if (origin !== "human") refuseWhileUnknown(library);
+  /** The unit that reads the record there, as the library names it. */
+  const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
+  if (persons) askForPerson(library, target, real, own);
+  if (!tree) {
+    // What makes a film of a channel takes its episodes from where they are read, with what they keep elsewhere.
+    const mark = madeAt(library, real)?.mark;
+    const hit = guardedAt(library, real).find(({ record }) => !isPersons(record)) ?? (mark === undefined ? undefined : keptThroughLinks(library, mark)[0]);
+    return hit ? { record: hit.record, path: named, reader: reader(hit) } : null;
+  }
+  const after = await (names.after ??= guardedNames(root, { taken: await entryPathOf(target), put: to ? await entryPathOf(to.target) : null }, library, { touches }));
+  const change = (await changedNames(library, after)).find(({ before, after: now, left }) => !isPersons((before ?? now).record)
+    // The link of a unit kept elsewhere is a person's to take away: nothing brings the unit back but their own hand.
+    && !(left !== undefined && !to && origin === "human"));
+  return change ? { record: (change.before ?? change.after).record, path: change.before ? named : to?.named ?? named, reader: reader(change.before ?? change.after) } : null;
 }
 
 /** The files and folders under `dir`, by their names below it; links are not followed. */
@@ -201,6 +225,12 @@ async function treeUnder(dir) {
  * in the folder too (a unit deleted or renamed whole keeps its journal as it
  * was, with it); with `to`, the same at the place a move takes it, and every
  * file under it there. Null when none would.
+ *
+ * With `root`, the library's, also the records a person keeps elsewhere through
+ * links, at whatever level (guarded-names.mjs). `names` holds the library's
+ * guarded names between the calls of one step, which is judged by one look.
+ * `real`, where the caller has found the target to be, and writes: that place
+ * is what is judged.
  */
 export async function recordTouched(
   levelDir,
@@ -214,13 +244,15 @@ export async function recordTouched(
   // A link deleted or moved is the link, never what it leads to: judged by
   // its own place, and nothing under it is taken.
   const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
-  const own = await recordAtPath(level, target, isLink);
+  const own = await recordAtPath(level, target, isLink, options.real);
   if (own) return { record: own, path: named };
   const to = options.to;
   if (to) {
     const record = await recordAtPath(level, to.target);
     if (record) return { record, path: to.named };
   }
+  const linked = options.root === undefined ? null : await recordThroughLinks(options, target, named);
+  if (linked) return linked;
   if (!options.tree || isLink) return null;
   const real = await realPathOf(target);
   const isFolder = await fs.lstat(real).then((stat) => stat.isDirectory(), () => false);

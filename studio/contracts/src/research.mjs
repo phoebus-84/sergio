@@ -27,13 +27,12 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/research.schema.json" with { type: "json" };
-import { REVISIONS_DIR } from "./engine-records.mjs";
+import { REFERENCES_DIR, REFERENCE_SUFFIX, REVISIONS_DIR } from "./engine-records.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
 import { CONTAINERS, SELF, episodesContainerPath, projectKind, seriesContainerPath, workspacePath } from "./layout.mjs";
 
 export const RESEARCH_SOURCES_DIR = "research/sources";
-export const REFERENCES_DIR = "references";
-export const REFERENCE_SUFFIX = ".reference.json";
+export { REFERENCES_DIR, REFERENCE_SUFFIX };
 export const SOURCE_TYPES = Object.freeze([...schema.$defs.SourceType.enum]);
 export const REFERENCE_USES = Object.freeze([...schema.$defs.ReferenceUse.enum]);
 

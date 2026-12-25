@@ -114,7 +114,7 @@ function record(root: string, ref: UnitRef, cut: CutTimeline, text: string, by: 
     revision: revisionOf(cut), hash: sha256(text), by, at: new Date().toISOString(), cut,
     ...(outside.length > 0 ? { outside: outside.slice(-20) } : {}),
   };
-  writeAtomically(recordPath(root, ref), serialize(next));
+  writeAtomically(recordPath(root, ref), serialize(next), "cut-record");
 }
 
 /** The format a film's cuts are made in: its manifest's. */

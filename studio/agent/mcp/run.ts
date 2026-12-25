@@ -14,9 +14,11 @@
 // ---------------------------------------------------------------------------
 
 import { readFileSync } from "node:fs";
+import { agentsProcess } from "@studio/contracts/src/doors.mjs";
 import { runHostedTool, updateText } from "./host.js";
 import { createPvaServer } from "./server.js";
 
+agentsProcess();
 const [name, json] = process.argv.slice(2);
 if (!name || !name.startsWith("pva_")) {
   process.stderr.write("usage: npm run studio:tool -- <pva_tool> ['<json params>' | @params.json]\n");

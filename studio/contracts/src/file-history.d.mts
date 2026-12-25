@@ -1,6 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
+import { type Guarded, type Looks } from "./guarded-names.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
 import type { EpisodeRef, JournalActor } from "./journal.mjs";
@@ -23,6 +24,8 @@ export interface FileHistory {
   correlationId?: string;
   /** How long to wait for a file another change holds, in milliseconds; longer than a lock left by a crash lasts, by default. */
   waitMs?: number;
+  /** A person's files were asked for already, as the file routes do; else the agent's change of one throws DoorRefused (doors.mjs). */
+  asked?: boolean;
   /** Stops that wait (`busy`); never a change that has begun. */
   signal?: AbortSignal | undefined;
   /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
@@ -54,9 +57,10 @@ export type FileRefusal =
   | { outcome: "not-a-file"; path: string; temporary?: string; written?: WrittenFile[] }
   /**
    * Another process is changing the file, or a folder of it, and it did not come free, or took it while this one
-   * changed it: the same change may pass later.
+   * changed it: the same change may pass later. With `why`, it is something else that is waited for, in words to show:
+   * another change of the library, or a project on a disk that does not answer.
    */
-  | { outcome: "busy"; path: string; written?: WrittenFile[] }
+  | { outcome: "busy"; path: string; why?: string; written?: WrittenFile[] }
   /** Two paths of the call are one file, or `other` is a folder `path` is in: nothing was written. */
   | { outcome: "overlap"; path: string; other: string }
   /** The file is not at the state expected. */
@@ -78,6 +82,8 @@ export interface FileToWrite {
   limit?: number;
   /** What the line calls it, unless it is made with `create` (`created`); `written` by default. */
   change?: "written" | "uploaded";
+  /** The person's record that the writer keeps for them (doors.mjs): a tool saving a reference picture. */
+  own?: Guarded;
 }
 
 export interface WrittenFile {
@@ -92,10 +98,11 @@ export interface WrittenFile {
   mtime: Date;
 }
 
-export type FilesWritten =
+export type FilesWritten<R = never> =
   | { outcome: "written"; files: WrittenFile[] }
   | { outcome: "exists"; path: string }
   | { outcome: "too-large"; path: string; size: number; limit: number }
+  | { outcome: "refused"; path: string; refusal: R }
   | FileRefusal;
 
 /** On an error `writeFiles` throws once it writes (a full disk): the file it was at, and those written, and journaled, before it. */
@@ -108,7 +115,13 @@ export interface StepStopped {
  * written: what each replaces is kept, it is put in place whole, and the
  * unit's journal says it.
  */
-export declare function writeFiles(history: FileHistory, files: readonly FileToWrite[]): Promise<FilesWritten>;
+export declare function writeFiles<R = never>(history: FileHistory, files: readonly FileToWrite[], options?: {
+  /** Asked under the locks before any is written, and again when the library was changed meanwhile, with the look at it and where each file is written; what it answers stops them all, unless null. */
+  allow?: ((at: { looks: Looks; files: { named: string; real: string }[] }) => R | null | Promise<R | null>) | undefined;
+}): Promise<FilesWritten<R>>;
+
+/** How often a change is judged before it is made: after that it is refused as busy, since others change the library each time. A test may give its own. */
+export declare const judgements: { most: number };
 
 /** Why files, each by its one key (FilePlace.lock), cannot all be written in one step; null when they can. */
 export declare function overlapOf(files: readonly { named: string; lock: string }[]): { outcome: "overlap"; path: string; other: string } | null;
@@ -131,8 +144,8 @@ export declare function restoreFile<R = never>(history: FileHistory, change: {
   /** The kept content's id. */
   id: string;
   expected?: Expected;
-  /** Asked under the lock with where the kept content is; what it answers stops the restore, unless null. */
-  allow?: (at: { kept: string; real: string }) => R | null | Promise<R | null>;
+  /** Asked under the lock with where the kept content is, and the look at the library; what it answers stops the restore, unless null. */
+  allow?: (at: { kept: string; real: string; looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileRestored<R>>;
 
 export type FileDeleted<R = never> =
@@ -153,8 +166,8 @@ export declare function deleteFile<R = never>(history: FileHistory, change: {
   expected?: string;
   /** A folder that is not empty goes with everything in it. */
   recursive?: boolean;
-  /** Asked before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
-  allow?: (at: { real: string }) => R | null | Promise<R | null>;
+  /** Asked under the lock before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
+  allow?: (at: { real: string; looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileDeleted<R>>;
 
 /** What a file is to hold: one of its kept contents, these bytes, or null, no file. `as`: it is not changed, and must be at that revision still. */
@@ -218,13 +231,19 @@ export declare function keepContents(history: FileHistory, files: readonly { pat
   | FileRefusal
 >;
 
-export type FolderMade =
+export type FolderMade<R = never> =
   | { outcome: "made"; path: string; key: string }
+  | { outcome: "refused"; path: string; refusal: R }
   | { outcome: "exists"; path: string }
   | FileRefusal;
 
 /** Make a folder where nothing is, and say it in the unit's journal. */
-export declare function makeFolder(history: FileHistory, folder: { path: string; named?: string }): Promise<FolderMade>;
+export declare function makeFolder<R = never>(history: FileHistory, folder: {
+  path: string;
+  named?: string;
+  /** Asked under the lock, with where the folder is made; what it answers stops it, unless null. */
+  allow?: (at: { looks: Looks; real: string }) => R | null | Promise<R | null>;
+}): Promise<FolderMade<R>>;
 
 export type FileMovedTo<R = never> =
   | { outcome: "moved"; path: string; directory: boolean }
@@ -241,7 +260,7 @@ export declare function moveFile<R = never>(history: FileHistory, move: {
   namedFrom?: string;
   namedTo?: string;
   /** Asked under the lock before anything is moved; what it answers stops the move, unless null. */
-  allow?: () => R | null | Promise<R | null>;
+  allow?: (at: { looks: Looks }) => R | null | Promise<R | null>;
 }): Promise<FileMovedTo<R>>;
 
 /** Put back what a delete killed midway left at `hidden` (a `.sergio-removing` name); false, never waiting, while a change of it is under way, or when its name does not say whose it is. */

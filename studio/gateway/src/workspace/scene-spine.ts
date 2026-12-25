@@ -20,11 +20,12 @@
 // agent chose, which nothing else on disk knows.
 // ---------------------------------------------------------------------------
 
-import { renameSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { loadNarrationManifest, naturalSceneOrder } from "@studio/adapters";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 
 /** A scene as the studio consumes it, before narration/asset enrichment. */
 export interface SpineScene {
@@ -320,9 +321,6 @@ export async function materializeSceneSpine(episodeDir: string): Promise<SpineSc
   // Written through a temporary file: a reader that catches this mid-write
   // would otherwise parse a truncated document and see no scenes at all,
   // which is the very failure this repairs.
-  const temporary = `${target}.${process.pid}.tmp`;
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, "utf-8");
-  reportWrite(target, () => renameSync(temporary, target));
+  await atTheDoors(whereUnitIs(episodeDir).root, () => putFile(target, `${JSON.stringify(document, null, 2)}\n`));
   return scenes;
 }

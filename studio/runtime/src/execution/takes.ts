@@ -11,13 +11,15 @@
 // checked to stay inside the episode before it is read or written.
 // ---------------------------------------------------------------------------
 
-import { createReadStream, renameSync, rmSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, rename, rm, stat, constants } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
 /** The absolute path of `relative`, or a throw if it is not inside the episode. */
@@ -146,15 +148,15 @@ export async function materialize(
   for (const { path: relative } of outputs) {
     const destination = insideToWrite(episodeDir, relative);
     const source = inside(episodeDir, candidatePath(stageId, attemptNumber, relative));
-    await mkdir(path.dirname(destination), { recursive: true });
     const temporary = `${destination}.${randomUUID()}.tmp`;
+    // Copied before it is asked for and put in place: a render is long to copy, and nothing waits for it at once.
     try {
+      await mkdir(path.dirname(destination), { recursive: true });
       await copyFile(source, temporary, constants.COPYFILE_FICLONE);
       await chmod(temporary, 0o644);
-      reportWrite(destination, () => renameSync(temporary, destination));
-    } catch (e) {
+      await atTheDoors(whereUnitIs(episodeDir).root, () => putMade(temporary, destination));
+    } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
-      throw e;
     }
   }
   await removeDisplaced(episodeDir, outputs.map((o) => o.path), displaced);
@@ -173,7 +175,7 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
   for (const relative of displaced) {
     if (keep.has(path.normalize(relative))) continue;
     const file = insideToWrite(episodeDir, relative);
-    reportWrite(file, () => rmSync(file, { force: true }));
+    await atTheDoors(whereUnitIs(episodeDir).root, () => takeAway(file));
   }
 }
 

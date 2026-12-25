@@ -16,12 +16,14 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putCopy } from "@studio/contracts/src/guarded-write.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
@@ -298,8 +300,12 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
   const id = `${slugOf(basename(source, extname(source)))}-${hash.slice(0, 8)}`;
   const relative = `${FOOTAGE_DIR}/media/${id}${extension}`;
   const target = place(relative);
-  mkdirSync(dirname(target), { recursive: true });
-  reportWrite(target, () => (options.link ? symlinkSync(source, target) : copyFileSync(source, target)));
+  await atTheDoors(root, () => {
+    if (!options.link) return putCopy(source, target);
+    const at = placeAsked(target);
+    mkdirSync(dirname(at), { recursive: true });
+    reportWrite(at, () => symlinkSync(source, at));
+  });
 
   const clip: FootageClip = {
     id,

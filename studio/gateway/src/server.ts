@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { guardedNames } from "@studio/contracts/src/guarded-names.mjs";
 import fastifyWebsocket from "@fastify/websocket";
 import fastifyCors from "@fastify/cors";
 import type { Config } from "./config/schema.js";
@@ -613,6 +614,8 @@ export async function createGateway(
         port: config.port,
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
+      // The library is looked at before anyone changes it: the first change does not wait for all of it, and what a project keeps elsewhere is known should its disk stop answering (contracts guarded-names.mjs).
+      void guardedNames(libraryRoot).catch((error: Error) => app.log.warn(`The library could not be looked at as the gateway began: ${error.message}`));
       // The agents are given the port the gateway bound, which port 0 leaves
       // to the system: they were told port 0 (#203). The managers hold this
       // object, and read it when they start an agent.

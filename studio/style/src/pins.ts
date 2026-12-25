@@ -18,11 +18,11 @@
 // it read is not what it would read now.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { PINS_DIR, inventory, validateSourcePin, type SourcePin, type SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { STYLE_BINDING, STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
   nearestStyledTarget, sameTarget, styleDirOf, styleWritePlace, unitDirOf, unitLevel, unitsUnder,
   type StyleTarget, type UnitLevel, type UnitRef,
@@ -72,13 +72,7 @@ export function styleReadPaths(styleDir: string): string[] {
   return readdirSync(styleDir).filter((name) => name !== STYLE_BINDING && !name.startsWith(".") && !name.startsWith("_")).sort();
 }
 
-let temporaries = 0;
-function writeAtomically(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
-  writeFileSync(temporary, content, "utf-8");
-  reportWrite(target, () => renameSync(temporary, target));
-}
+const writeAtomically = (target: string, content: string): void => putFile(target, content);
 
 export type PinOutcome = "pinned" | "kept" | "moved" | "unstyled";
 

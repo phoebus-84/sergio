@@ -22,6 +22,19 @@ export declare function isUnread(parts: readonly string[]): boolean;
 /** The case a name is compared in: folded where the file system folds it. */
 export declare const foldName: (name: string, folds: boolean) => string;
 /**
+ * A name as the widest of the disks that do not tell names apart takes it: what a
+ * name is compared by where the question is whether a change is held, and never
+ * whether a path is inside a folder, or two files are one.
+ */
+export declare const guardedName: (name: string) => string;
+/** Where a level keeps the pictures it is made after, and how the record of one is named (research.mjs). */
+export declare const REFERENCES_DIR = "references";
+export declare const REFERENCE_SUFFIX = ".reference.json";
+/** Those that are a folder of a level, with all it holds, by their place in it. */
+export declare const RECORD_FOLDERS: readonly (readonly [EngineRecord, string])[];
+/** The records that are one file of a unit, by their place in it. */
+export declare const RECORD_FILES: Readonly<Record<"journal" | "agent-session" | "sheet-review", string>>;
+/**
  * The record a path is, by its names (a level's path, or a whole one): null
  * when it is none. With `folds`, names are compared as a file system that
  * folds case compares them, so `Journal/Events.jsonl` is the journal there and

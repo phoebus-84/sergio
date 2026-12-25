@@ -79,6 +79,124 @@ Rules that follow:
   person's: the gateway refuses the agent's credential a write, a move, a delete or a
   restore of a cut's record, and of a `settings.yaml` that would change `agent.mode`
   (403 `operator`), as it refuses it keeping a held cut. A shell is still not held.
+  *Amended, 24 December 2026:* a change is judged by the real places it touches, never by
+  how they are spelled. A person may keep one of these files, its folder or its unit
+  elsewhere, through links, one after another; so may be kept the records only the engine
+  writes, which the same rule holds for every credential.
+  - The library is looked at for the names that these files are read by, and for where each
+    leads (`guardedNames`, `studio/contracts/src/guarded-names.mjs`). A **write**, or a
+    folder made, is refused where one of them leads, or would be made, by whatever name it
+    is asked.
+  - A **move** or a **delete** is judged by the library as it would be after it. Refused is
+    one by which such a name would be read from another file, from none, or from one where
+    there was none: whether it takes the file, a folder that holds it or a link on the way
+    to it, or puts something in the place of one. A link that none of these names goes
+    through is anyone's to move or to take away, also when it leads to such a file.
+  - **A level that holds one of these files moves only to a place of the same kind**: a shot
+    to where a shot is read, a scene to where a scene is. This is for a cut's record, held
+    from the agent, and for whatever is kept through a link. What makes it a level does
+    not leave from over it: its film's `film.yaml`, the folder its kind is in. A record of
+    the engine's that is in its unit is known wherever the unit is. A level deleted whole
+    is gone; the link of a unit kept elsewhere is a person's to take away.
+  - **For the agent, a level that travels whole to a place of its kind is all that brings one
+    of these files to where it is read.** A folder that would become a level with one
+    already in it is refused, whoever put it there: a person brings back a unit that was
+    set aside. A project that is there is made a film, or a film no more, by no agent:
+    `film.yaml` is what tells it, as a file or a folder. An episode, a series, a scene or a
+    shot is one by its folder's place.
+  - A write replaces no folder and brings no link, so it is judged by the look alone: by the
+    names there are; by what a file so placed would be, in a folder kept through a link,
+    whether or not it is there (a template's signed reference, a render one names, a file of
+    a level not made yet); by whether it makes a film of a channel; and by the links that
+    lead to nothing yet. A test holds this against the library as each write leaves it
+    (`studio/contracts/test/made-things.test.mjs`), one write at a time.
+  - **The place that is judged is the place that is written.** A path is followed once, and
+    judged under its lock, by its names and by the look; just before the change is made it
+    is asked whether the path leads there still. The gateway makes a move or a delete with
+    nothing beside it (`studio/contracts/src/one-at-a-time.mjs`): so two requests at once are
+    answered as if one came after the other. **Nothing is judged in that turn**: it is only
+    told, from memory, whether anything a change was judged by is not so any more: something
+    moved, settings written, or a file written that would be a guarded one before the change or after
+    it. Then the turn is left and the change is judged again. It is judged three times at most,
+    and is then refused as busy, a person's as the agent's: the library was changed by others each
+    time, and it can be asked again (`409 FILE_BUSY`).
+  - **What writes a level's files beside the history asks the same doors**, by one helper
+    (`studio/contracts/src/guarded-write.mjs`): the styles, a film's documents and
+    footage, an episode's record and spec, its pins and takes, reviews, assets, a channel's
+    source, and the agent's making of a unit; so does what a tool puts in a unit through the
+    history. A folder it moves is asked for by all it holds. Who asks, and the look, are
+    carried by the context of the request or of the tool's call (`doors.mjs`); a write for
+    the agent that finds no look is refused. The other writers follow in the next change.
+    A test lists what writes files in `studio/` and `integrations/`. It does not read the
+    libraries under `packages/`, which write where they are told, nor follow a module of the
+    file system handed on as a value, nor count a folder made.
+  - What this does not hold: a change made by hand on the disk, or by another process, while
+    a request is served may come between its look and its write, and is then not seen.
+  - Names are compared as the widest of the disks that do not tell names apart may take
+    them (`guardedName`): the case of every letter, one that folds to another's or to two, a
+    mark in one character or two, a character that shows nothing, a space before the name, a
+    dot or a space after it, what follows a colon. A disk cannot be asked what it would do
+    with the name of a file that is not there without making it, so the agent is refused a
+    spelling too many. The engine's records are compared so only on a disk that says it
+    folds case; a folder only the engine reads, on any. How macOS and Windows take names
+    was read, not run: no such disk was tried, and a short name Windows makes (`SETTIN~1`)
+    is not among them.
+  - A hard link is no name of the file: the file routes, and the writers above, put a new
+    file in its place, and the other name keeps what it had.
+  - A request takes one look for a write and two for a move or a delete, a person's as the
+    agent's. A look has the disk asked again for all that the one before it read, whoever may
+    have changed it: a folder by its times, and by its list unless that was read after its
+    time was older than the coarsest tick of a disk's clock; a link, an entry and a
+    reference by what is there now. Nothing is taken for as it was because it was so
+    lately. On Windows, where a folder's times were not tried, each look reads all.
+  - **A disk that is slow, or does not answer, stops nobody who changes nothing there.** A look is
+    taken in parts, a project each, by threads of its own (`look-thread.mjs`,
+    `look-threads.mjs`). A **person's** change waits for the projects it is of. For another it
+    waits half a second at most, and not at all for one whose last look took longer; then what was
+    last seen of that project stands in, while the look of it goes on and serves the next. The
+    **agent's** waits for the whole library.
+  - When one call is not answered in 3 seconds, its project is **unknown**: it is not asked
+    again until that call returns or its link leads elsewhere. The agent's change is then
+    refused, in the whole library, naming the project and what to do (`409 FILE_BUSY`): what it
+    keeps elsewhere, and where, is not known. When it answers, the next look is whole.
+  - What was last seen holds if it was seen: of a project whose disk has been silent, or slow,
+    since the process began, a person's change is judged by the names of its own path alone. The
+    gateway looks at the library as it begins. And it holds as it was seen: a link made by
+    hand there may go unseen by a person's next changes until the look under way ends. The agent's
+    never go by it.
+  - Such a disk was tried on Linux, as a FUSE mount that stops answering; no real network share,
+    macOS or Windows was. A process, the gateway or a tool's, does not end while a thread of its
+    waits for a disk that does not answer: Node waits for its threads.
+  - A turn in the library is waited for 10 seconds at most, and holds only the name given to
+    what was made ready before it: a long copy holds nobody. One that never ends, on such a
+    disk, has what comes after it told to ask again.
+  - In a library of 2,000 units a write is answered in some 50 ms where it was 22, and a move
+    in 100 where it was 28; the first write of a process in some 350. A look holds the process
+    for no more than some 11 ms at once. With four writers at once and a mover beside them, all
+    without pause, the median write was 143 to 165 ms measured in process, and through the
+    gateway on another machine of four cores 295, and the move 328; at an ordinary pace there, 65 and 106, and
+    none was refused.
+  - One judgement of the agent's waits for two looks at most of a slow project: the one under
+    way, and its own. So a change of its is answered within six, whatever others do meanwhile.
+    A person's change elsewhere costs what it did. Measured with a project of 100 episodes on
+    such a disk, a person writing in another channel, in seconds:
+
+    | The agent's move / delete / write | 1 ms a call | 5 ms a call |
+    |---|---|---|
+    | Through a FUSE mount, alone | 2.0 / 1.9 / 1.9 | 7.4 / 7.4 / 7.3 |
+    | with a write every 0.2 s | 3.8 / 3.7 / 3.9 | 14.7 / 14.5 / 14.6 |
+    | with writes without pause | 2.4 / 3.8 / 3.7 | 27.3 / 28.6 / 14.2 |
+    | In process, each call delayed, alone | 1.1 / – / 1.05 | 4.8 / – / 4.8 |
+    | with a write every 0.2 s | 1.6 to 1.9 / 1.6 / – | 9.1 to 9.4 / 9.0 to 9.1 / – |
+
+    All were made. A look there is about 2 and 7 seconds through the mount, which has a cost
+    of its own, and 1 and 5 in process. The person's longest write beside them took 49 to 179 ms
+    through the mount, and 18 in process; none was refused.
+  - **Judging no more than three times has a cost.** Beside a slow project, while a person moves
+    things without pause (one every 0.4 s), the agent's move and its write are refused, after
+    some 16 seconds at 1 ms a call; the person's moves are all made. In a healthy library, three
+    movers without pause and two writers had 6 of 60 moves refused, three of them a person's, and 5 of 66
+    writes, each to be asked again, where such a change would else wait in its turn; two movers never brought it about.
 
 ## Consequences
 
