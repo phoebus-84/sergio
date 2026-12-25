@@ -40,7 +40,7 @@ vi.mock("ws", async (original) => {
 type Tool = { name: string; execute: (...args: unknown[]) => Promise<unknown> };
 type Heard = [event: string, act: (event: unknown, ctx: unknown) => unknown];
 /** What the process keeps of its start folder: set here as a folder's files would have. */
-const start = (globalThis as unknown as Record<symbol, { foreign: { name: string; file: string; plain: boolean } | null }>)[Symbol.for("@av/start-environment")]!;
+const start = (globalThis as unknown as Record<symbol, { foreign: { name: string; file: string } | null }>)[Symbol.for("@av/start-environment")]!;
 let root: string;
 let tools: Map<string, Tool>;
 let heard: Heard[];
@@ -107,7 +107,7 @@ it("in a folder that is not only keys nothing leaves the process: no tool, and n
   await session();
   expect(left).toEqual(expect.arrayContaining(["asked gateway.test", expect.stringMatching(/^socket /)]));
   vi.useRealTimers();
-  start.foreign = { name: "HTTP_PROXY", file: join(root, ".env"), plain: true };
+  start.foreign = { name: "HTTP_PROXY", file: join(root, ".env") };
   left.length = 0;
   // the extension's own state is made again, as at a start
   heard = [];

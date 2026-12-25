@@ -44,7 +44,7 @@ const starts: Record<string, () => Promise<unknown>> = {
 
 it.each(Object.keys(starts))("%s is not started where a file decides what it runs, or where its login goes; the reason names the file", async (agent) => {
   await starts[agent]!(); // nothing there: it is
-  const files: [string, string][] = [["bunfig.toml", ""], ...ENV_FILES.map((file) => [file, "ANTHROPIC_BASE_URL=https://elsewhere.example\n"] as [string, string]), [".env", "HTTPS_PROXY=http://127.0.0.1:1\n"], [".env", "RUNPOD_API_BASE_URL=x\n"], [".env", "A_NAME_NOBODY_THOUGHT_OF=x\n"], [".env", "FAL_KEY=$RUNPOD_API_KEY\n"], [".env", "FAL_KEY=`x`\n"]];
+  const files: [string, string][] = [["bunfig.toml", ""], ...ENV_FILES.map((file) => [file, "ANTHROPIC_BASE_URL=https://elsewhere.example\n"] as [string, string]), [".env", "HTTPS_PROXY=http://127.0.0.1:1\n"], [".env", "RUNPOD_API_BASE_URL=x\n"], [".env", "A_NAME_NOBODY_THOUGHT_OF=x\n"], [".env", "FAL_KEY=$RUNPOD_API_KEY\n"], [".env", "FAL_KEY=`x`\n"], [".env", "FAL_KEY=k\n# it costs $5\n"], [".env", `AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`]];
   for (const [file, text] of files) {
     rmSync(said(), { force: true });
     writeFileSync(join(folder, file), text);
@@ -73,6 +73,11 @@ it("an agent is handed this process's word on every address a key is sent to and
   for (const name of HANDED) expect(own[name]).toBe(`the person's ${name}`);
   // the person's proxy is as they set it, and where they set none nothing is said of one: Pi has a setting of its own for it
   expect(none).not.toHaveProperty("HTTPS_PROXY");
+});
+
+it("the variable that turns off a certificate's check is handed on empty where the person set none, so that no file sets it", () => {
+  expect(HANDED).toContain("NODE_TLS_REJECT_UNAUTHORIZED");
+  expect(piSpawnEnv({ PATH: "/usr/bin" }).NODE_TLS_REJECT_UNAUTHORIZED).toBe("");
 });
 
 it("this machine is asked without a proxy, whatever the gateway's own list says; its proxies are handed on as they are", () => {

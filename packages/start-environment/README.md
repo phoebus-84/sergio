@@ -17,11 +17,13 @@ const base = ownAddress("EXAMPLE_API_URL") ?? "https://api.example.com";
 holdStart(); // before a request with a credential, or a program that may send one
 ```
 
-Such a file may name a key or one of these settings, with a plain value: no `$`,
-no backtick and no `\`, which one program reads as written and another does not.
-With any other name or value in it, nothing is sent and no program is run: `StartFolderError` (`code: "host-refused"`)
-names the file, the variable and what to do, never the value. It is so even if the person set the
-same variable: which of the two is there can no longer be told.
+Such a file may name a key or one of these settings, and is plain text: no `$`, no
+backtick and no `\` anywhere in it, in a comment neither. Programs do not agree on
+what those signs do, nor on where a comment begins, so no line is exempt. With
+anything else in it nothing is sent and no program is run: `StartFolderError`
+(`code: "host-refused"`) names the file, the variable or the line, and what to do,
+never what is written there. It is so even if the person set the same variable:
+which of the two is there can no longer be told.
 
 ## What a .env of the start folder may name
 
@@ -64,7 +66,7 @@ travels. Everything else goes in the environment.
 | Name | |
 |---|---|
 | `ownAddress(name, env?)` | An address a credential or the gateway's token is sent to, or undefined when it is not set. Holds `holdStart`. |
-| `holdStart()` | Refuses when a file of the start folder named what it may not. |
+| `holdStart()` | Refuses when a file of the start folder holds what it may not. |
 | `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
 | `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person. It holds nothing. |

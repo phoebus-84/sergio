@@ -28,7 +28,7 @@ import { answeringFor } from "../src/paid-work.js";
 import { putInUnit } from "../src/unit-writes.js";
 import { placeBlender, rentedBlenderEstimate, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
 // imported here, not in a test: its first load takes seconds
-import { listRented, stopLease } from "../src/rented-admin.js";
+import { closeGone, listRented, stopLease } from "../src/rented-admin.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
@@ -325,6 +325,29 @@ describe("every rented run goes through one door: budget before, real cost after
     expect((await ledger()).spentMicros).toBe(15_000);
     expect((await ledger(OTHER)).spentMicros).toBe(5_000);
     expect((await ledger(OTHER)).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { share: 0.25, batchCost: 0.02, stoppedAfterRun: true } });
+  });
+
+  it("a batch's machine seen gone is settled when each payer's own share is under what is reserved for it, and not when one is over", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    const started = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started);
+    // $0.39 is reserved by share: $0.2925 and $0.0975. At $0.42 three quarters are $0.315
+    clock = started + 2_100_000;
+    await expect(closeGone(root, pod)).rejects.toThrow(/would be settled at \$0\.315 for chan\/ser\/ep1, .*\$0\.29\d* is reserved for it: nothing was settled.*--cost-usd=/);
+    expect([(await ledger()).counts.open, (await ledger(OTHER)).counts.open]).toEqual([1, 1]);
+    // $0.20 is more than one payer's reservation, and no payer's share of it is
+    clock = started + 1_000_000;
+    expect((await closeGone(root, pod)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([150_000, 50_000]);
   });
 
   it("a stopped machine's payer whose settlement fails is kept to settle: listed, and settled by stopping it again, the others never twice", async () => {

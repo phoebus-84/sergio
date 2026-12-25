@@ -160,6 +160,9 @@ describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => 
         [`HTTP_PROXY=${here}\n`, own],
         ["AVG_GATEWAY_TOKEN=$Runpod_Api_Key\n", noToken],
         ["FAL_KEY=$Runpod_Api_Key\n", own],
+        // a comment to one reader, a part of the value to another
+        [`AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`, noToken],
+        [`JAMENDO_CLIENT_ID='"'"\n#$Runpod_Api_Key'\n`, own],
       ] as const).map(async ([dotenv, env]) => {
         const got = await ask(runtime, dotenv, { ...env, AVG_GATEWAY_TOKEN: "AVG_GATEWAY_TOKEN" in env ? env.AVG_GATEWAY_TOKEN : undefined } as Record<string, string>);
         expect(heard, dotenv).toEqual([]);

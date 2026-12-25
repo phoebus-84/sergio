@@ -2326,11 +2326,13 @@ the same absolute path for every process that needs to be the operator.
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
 untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
-else, each with a plain value; an address, a folder or a program goes in the
-environment. With another name in it, nothing is sent, to a provider or to the
-gateway, and no program is run: the tools say the file, the name and what to do.
-Those that read only what is on this machine still answer. The gateway starts no agent in a folder that holds a
-`bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
+else; an address, a folder or a program goes in the environment. It is plain text:
+no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
+counts), since programs do not read them alike. With another name or one of those
+signs in it, nothing is sent, to a provider or to the gateway, and no program is
+run: the tools say the file, the name or the line, and what to do. Those that read
+only what is on this machine still answer. The gateway starts no agent in a folder
+that holds a `bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.
 `sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
 a folder, `doctor` looks at `$SERGIO_STUDIO_DIR`, else `~/sergio-studio`). A
@@ -2356,7 +2358,7 @@ yourself. For `AVG_TTS_WORKER_URL`, where your voice worker is on another machin
    ```
 
 Then open a new shell and start again. It is the same for any other name, and for
-a key whose value has a `$`, a backtick or a `\` in it: a `.env` holds plain values.
+a key that has a `$`, a backtick or a `\` in it.
 
 ## If something is wrong
 

@@ -4,8 +4,8 @@
 // the environment, where nothing tells them from what the person set. What
 // decides where a credential goes, or how, must be the person's: so what those
 // files name is found once, when this module is first loaded, and kept as long
-// as the process lives. They may name keys and a few settings, with plain
-// values; with any other name or value, nothing is sent and no program is run,
+// as the process lives. They may name keys and a few settings, in plain text;
+// with anything else there, nothing is sent and no program is run,
 // whatever it is by then, and whatever the runtime.
 //
 // No dependencies, and plain JavaScript: it is loaded before anything else.
@@ -88,38 +88,22 @@ function* naming(text) {
 export const namesIn = (/** @type {string} */ text) => new Set([...naming(text)].map(({ name }) => name));
 
 /**
- * Where, from `first` on, a .env text holds a sign that makes a value something else than what is
- * written, by one reader or another: a `$`, a backtick or a `\`. (Each was tried
- * on the runtimes and on the engine's own reader.) Not in a commented line, but
- * where a quote is left open above it, so that the line may be inside a value.
+ * The signs that one reader or another makes something else of than what is
+ * written. (Each was tried on the runtimes and on the engine's own reader.)
  */
-function unplain(text, first) {
-  let open = false;
-  let at = 0;
-  for (const line of text.split(/(?<=[\r\n])/)) {
-    const comment = /^\s*#/.test(line);
-    if (!comment || open) {
-      for (const { index } of line.matchAll(/[$`\\]/g)) if (at + index >= first) return at + index;
-      if (line.split('"').length % 2 === 0 || line.split("'").length % 2 === 0) open = true;
-    }
-    at += line.length;
-  }
-  return -1;
-}
+const SIGNS = { "$": "a `$`", "`": "a backtick", "\\": "a `\\`" };
 
 /**
- * What a .env text names that it may not, or gives a value that is not plain:
- * the first name; undefined when there is none.
+ * What a .env text holds that it may not: a name that is not listed, else one of
+ * the SIGNS, with its line; undefined when there is none. A sign counts wherever
+ * it is, in a comment and before the first name too: where a comment and a value
+ * begin and end is what readers do not agree on, so nothing here goes by it.
  */
 export function foreignIn(text) {
-  const names = [...naming(text)];
-  const other = names.find(({ name }) => !mayBeInAFile(name));
-  if (other) return { name: other.name, plain: true };
-  if (names.length === 0) return undefined;
-  // what stands before the first name is no value
-  const sign = unplain(text, names[0].index);
-  const holder = sign < 0 ? undefined : names.findLast(({ index }) => index < sign);
-  return holder && { name: holder.name, plain: false };
+  const other = [...naming(text)].find(({ name }) => !mayBeInAFile(name));
+  if (other) return { name: other.name };
+  const at = text.search(/[$`\\]/);
+  return at < 0 ? undefined : { sign: SIGNS[text[at]], line: text.slice(0, at).split(/\r\n|\r|\n/).length };
 }
 
 /** What `foreignIn` says of the first .env file of `folder` that has any, with the file; null when none has. What cannot be read is not loaded either. */
@@ -136,20 +120,26 @@ function foreignOf(folder) {
   return null;
 }
 
-/** Why such a file is not taken, after its name. Never the value. */
-const whyNot = ({ name, plain }) => (plain
+/** Why such a file is not taken, after its name. Never a word of what is written there but the variable's name. */
+const whyNot = ({ name, sign, line }) => (name
   ? `names ${name}, and what is not a key or one of a few settings is taken only from the environment`
-  : `gives ${name} a value with a \`$\`, a backtick or a \`\\\` in it, which one program reads as it is written and another does not`);
+  : `has ${sign} on line ${line}, and one program reads such a sign as it is written and another does not (one in a comment counts too)`);
+/** What a person does then, before whatever they were doing. */
+const remedy = ({ name, line }) => (name
+  ? `Open that file and read the line, since an agent can write it; take ${name} out of it`
+  : `Open that file and read line ${line}, since an agent can write it; take the sign out of it`);
+/** What it is set in, when it is the person's. */
+const elsewhere = ({ name }, from) => `If it is yours, set ${name ?? "the key it is part of"} in the environment you start ${from}from (docs/running.md, "Moving a setting out of .env")`;
 
-/** A file of the start folder names what it may not, or gives a value that is not plain: nothing was asked. */
+/** A file of the start folder holds what it may not (`foreignIn`): nothing was asked. */
 export class StartFolderError extends Error {
-  /** @param {string} name @param {string} file @param {boolean} [plain] */
-  constructor(name, file, plain = true) {
-    super(`${file} ${whyNot({ name, plain })}: nothing was asked. ` +
-      `Open that file and read the line, since an agent can write it; then take ${name} out of it and start again. If it is yours, set ${name} in the environment you start from (docs/running.md, "Moving a setting out of .env")`);
+  /** @param {{ name?: string, sign?: string, line?: number }} foreign @param {string} file */
+  constructor(foreign, file) {
+    super(`${file} ${whyNot(foreign)}: nothing was asked. ${remedy(foreign)}, and start again. ${elsewhere(foreign, "")}`);
     this.name = "StartFolderError";
     this.code = "host-refused";
-    this.variable = name;
+    this.variable = foreign.name;
+    this.line = foreign.line;
     this.file = file;
   }
 }
@@ -173,8 +163,8 @@ export function alsoStartsIn(/** @type {string} */ folder) {
 }
 
 /**
- * Refuses when a .env of the start folder names what it may not, or gives a
- * value that is not plain, whatever it is by now, on any runtime: one that loads
+ * Refuses when a .env of the start folder names what it may not, or is not
+ * plain text (`foreignIn`), whatever it is by now, on any runtime: one that loads
  * the file has put it in the environment, and a rule that differed by runtime
  * could not be told to a person. Before anything is sent with a credential or
  * with the gateway's token, and before a program is run that may send one: what
@@ -182,7 +172,7 @@ export function alsoStartsIn(/** @type {string} */ folder) {
  * program is run, where it reads its settings, whose key is under a name).
  */
 export function holdStart() {
-  if (start.foreign) throw new StartFolderError(start.foreign.name, start.foreign.file, start.foreign.plain);
+  if (start.foreign) throw new StartFolderError(start.foreign, start.foreign.file);
 }
 
 /** The address `name` holds in `env`, for a credential or a token to be sent to: undefined when it is not set, or empty. Holds `holdStart`. */
@@ -203,13 +193,16 @@ const isThere = (/** @type {string} */ path) => {
 /**
  * What in `folder` decides what a program started there runs, or where it sends
  * its login: the runtime's own settings, or a .env that names what it may not.
- * The file's name, the variable's where it is one, and why; or null. Whatever the program runs on, which cannot
+ * The file's name, why, and what to do where a line of it is enough; or null. Whatever the program runs on, which cannot
  * be told.
  */
 export function folderProblem(folder) {
   if (isThere(join(folder, RUNTIME_SETTINGS))) return { file: RUNTIME_SETTINGS, why: "it can decide what a program started in that folder runs" };
   const foreign = foreignOf(folder);
-  return foreign && { file: foreign.file, name: foreign.name, why: `it ${whyNot(foreign)}` };
+  return foreign && {
+    file: foreign.file, why: `it ${whyNot(foreign)}`, remedy: remedy(foreign),
+    elsewhere: (/** @type {string} */ what) => elsewhere(foreign, `${what} `),
+  };
 }
 
 /** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. It warns, and holds nothing. */
@@ -217,9 +210,9 @@ export function folderWarning(folder) {
   const problem = folderProblem(folder);
   if (!problem) return null;
   const path = join(folder, problem.file);
-  return problem.name
+  return problem.remedy
     ? `${path} ${problem.why.replace(/^it /, "")}. The tools that ask anyone or run a program refuse while it is there, and the gateway starts no agent in that folder. ` +
-      `Read the line, then take ${problem.name} out of that file; if it is yours, set it in the environment you start from (docs/running.md, "Moving a setting out of .env")`
+      `${problem.remedy}. ${problem.elsewhere("them")}`
     : `${path} is there, and ${problem.why}: the gateway starts no agent in that folder. Look at it before you start one there by hand, or move it out`;
 }
 

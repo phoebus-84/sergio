@@ -26,14 +26,16 @@ say by itself that a person put it there.
    none. A file named by the environment, as by `AVG_MACHINES`, is a file all the same.
 2. **What a file of the start folder names is not the person's, but for a short list.**
    `@av/start-environment` finds what the `.env` files there name, once, as the process
-   starts, and keeps it as long as the process lives. They may name a provider's key, or one of a few settings that name no
-   address, change nothing of how a request travels, and choose no program and no folder.
-   A value there is plain: one with a `$`, a backtick or a `\` in it is not read alike by
-   every program, and is refused as another name is. With any other name there, whatever it
-   is, nothing leaves the process, to a provider, the gateway or the voice worker, and no
-   program is run (`host-refused`), even if the person set the same variable: the refusal
-   names the file and the variable, never the value, and where to set it. It is one rule on every runtime, one
-   that loads such files or not, since a person cannot be told a rule that depends on it.
+   starts, and keeps it as long as the process lives. They may name a provider's key, or one
+   of a few settings that name no address, change nothing of how a request travels, and
+   choose no program and no folder. With any other name there, whatever it is, nothing leaves
+   the process, to a provider, the gateway or the voice worker, and no program is run
+   (`host-refused`), even if the person set the same variable: the refusal names the file and
+   the variable, never the value, and where to set it. Such a file is plain text: with a `$`,
+   a backtick or a `\` anywhere in it, in a comment too, it is refused in the same way, with
+   the line. Programs do not agree on what those signs do, nor on where a value and a comment
+   end, so no line is exempt. It is one rule on every runtime, one that loads such files or
+   not, since a person cannot be told a rule that depends on it.
    The tools that read only what is on this machine still answer: they are listed by name,
    and any other tool is held. What is asked at the start of a session, and not by a tool, is
    held where the gateway's address and its token are taken. It is a list of what may be there
@@ -102,8 +104,9 @@ Two limits:
   what a program loads or whom it believes, the keys and the proxies the gateway has, and that
   this machine is asked without a proxy. Where the gateway has no proxy, one named in that
   moment would be used by the agent's harness: it would see the name of each host asked for,
-  not what is sent there, since the certificates believed are not the file's to say. Sergio's
-  own tools look at the folder again as they start, and refuse.
+  not what is sent there, since the certificates believed are not the file's to say. A plain
+  `http://` address on another machine (a voice worker, a ComfyUI) it would see whole.
+  Sergio's own tools look at the folder again as they start, and refuse.
 - **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
   does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
   does not. The gateway does not look for that folder, which a channel may well have.
@@ -120,6 +123,9 @@ the studio folder. They warn, and hold nothing.
   `WLT_API_BASE_URL`, `AVG_GATEWAY_URL` or any other setting not in the table in a studio's
   `.env` moves it to the environment; [running](../running.md#moving-a-setting-out-of-env)
   says how. Until then no tool that asks anyone or runs a program works, and each says why.
+- A comment in a studio's `.env` that holds one of the three signs, such as "it costs $5",
+  stops those tools as well, until the sign is taken out: the refusal says the line. A key
+  that has one goes in the environment.
 - An engine setting added later is in the table, or in the test's list of those that are the
   environment's alone, with the reason.
 - In the gateway's Pi a unit's or a studio's `.pi/` (settings, extensions, skills, prompts,

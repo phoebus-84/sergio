@@ -19,3 +19,14 @@ export function folder(t, files = {}) {
 
 /** What `code` prints as JSON, run by bun in `dir`. */
 export const ask = (dir, code, { env = {} } = {}) => JSON.parse(execFileSync(bun, ["-e", code], { cwd: dir, encoding: "utf-8", env: { PATH: process.env.PATH, HOME: dir, ...env } }));
+
+/** Numbers under `n`, the same each time for a seed, that do not come round again in a test. */
+export function dice(seed) {
+  let at = seed;
+  return (n) => {
+    at = (at + 0x6D2B79F5) | 0;
+    let mixed = Math.imul(at ^ (at >>> 15), 1 | at);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % n;
+  };
+}

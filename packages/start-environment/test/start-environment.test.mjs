@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { test } from "node:test";
 import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, foreignIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError } from "../src/index.mjs";
-import { ask, bun, folder } from "./bun.mjs";
+import { ask, bun, dice, folder } from "./bun.mjs";
 
 const HERE = new URL("../src/index.mjs", import.meta.url).href;
 
@@ -36,7 +36,7 @@ test("a folder's .env files are read by their names, through a link; what is not
   writeFileSync(join(dir, "kept"), "Runpod_Api_Base_Url=x\n");
   symlinkSync(join(dir, "kept"), join(dir, ".env.local"));
   writeFileSync(join(dir, ".env.example"), "FAL_BASE_URL=x\n");
-  assert.deepEqual([folderProblem(dir)?.file, folderProblem(dir)?.name], [".env.local", "Runpod_Api_Base_Url"]);
+  assert.deepEqual([folderProblem(dir)?.file, /names (\w+)/.exec(folderProblem(dir)?.why)?.[1]], [".env.local", "Runpod_Api_Base_Url"]);
 });
 
 test("a folder a login is not taken to: the runtime's settings, or a .env that names what it may not", (t) => {
@@ -90,7 +90,7 @@ test("on Node, which loads no such file, the rule is the same one: at the start,
   assert.deepEqual(node(clean, both), ["https://own.example", null]);
   assert.deepEqual(node(clean, `m.alsoStartsIn(${JSON.stringify(planted)}); ${both}`), [refused, refused]);
   const odd = folder(t, { ".env": "FAL_KEY=a$B\n" });
-  assert.deepEqual(node(odd, both), [["host-refused", "FAL_KEY", join(odd, ".env")], ["host-refused", "FAL_KEY", join(odd, ".env")]]);
+  assert.deepEqual(node(odd, both), [["host-refused", null, join(odd, ".env")], ["host-refused", null, join(odd, ".env")]]);
 });
 
 // ---------------------------------------------------------------- with bun itself
@@ -148,9 +148,8 @@ test("bun: any name that may not be there refuses every address, whatever it is"
 
 test("bun: no name it loads from a file is missed, however the file is written", { skip }, (t) => {
   // made from the same seed each time
-  let seed = 20261225;
-  const next = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-  const parts = ["N", "export ", "=", ":", " ", "\t", "\n", "\r", "\r\n", "\"", "'", "`", "\\", "#", "v", "$", "{", "}", ";", "\f", "\v", "\uFEFF", ".", "-", "="];
+  const next = dice(20261225);
+  const parts = ["N", "export ", "=", ":", " ", "\t", "\n", "\r", "\r\n", "\"", "'", "`", "\\", "#", "v", "$", "{", "}", ";", "\f", "\v", "\uFEFF", ".", "-", "=", "'\"'\"", "\"'\"'", "''", "\"\"", "\n#"];
   const texts = Array.from({ length: 100 }, () => Array.from({ length: 4 + next(24) }, () => {
     const part = parts[next(parts.length)];
     return part === "N" ? `ZZ${next(1000)}` : part;
@@ -170,19 +169,33 @@ test("bun: no name it loads from a file is missed, however the file is written",
   }
 });
 
-test("a value that is not plain is told, with its name; a commented line, and what no name holds, is not one", () => {
-  for (const text of ["FAL_KEY=$X", "FAL_KEY=${X}", "FAL_KEY='$X'", "FAL_KEY=\\$X", "FAL_KEY=`x`", 'FAL_KEY="a\\nb"', "PEXELS_API_KEY=p\nFAL_KEY=a$", 'FAL_KEY="a\n# $X"', "FAL_KEY=\n$X", "FAL_KEY: $X", "$\nFAL_KEY=$X", "`x`\\ FAL\nFAL_KEY=$X", "\"\n# $\nFAL_KEY=k\n# $X"]) {
-    assert.deepEqual(foreignIn(text), { name: "FAL_KEY", plain: false }, text);
-  }
-  for (const text of ["", "FAL_KEY=k", "# it costs $5\nFAL_KEY='k'\n  # `x` \\ $Y\nPEXELS_API_KEY=\"p\"", "# $X", "$X", "$X\nFAL_KEY=k", "FAL_KEY=k\n# $X", "FAL_KEY=a#b=c:d/e+f%g~h!i&j;k"]) assert.equal(foreignIn(text), undefined, text);
+test("a `$`, a backtick or a `\\` is told with its line, wherever it is: in a value, in a comment, before the first name, between any quotes", () => {
+  const two = `AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`;
+  for (const [text, sign, line] of [
+    ["FAL_KEY=$X", "a `$`", 1], ["FAL_KEY='${X}'", "a `$`", 1], ["FAL_KEY=`x`", "a backtick", 1], ['FAL_KEY="a\\nb"', "a `\\`", 1], ["PEXELS_API_KEY=p\nFAL_KEY=a$", "a `$`", 2],
+    [two, "a `$`", 2], ["FAL_KEY=k\r\n\r\n# it costs $5\r\n", "a `$`", 3], ["# `x`\nFAL_KEY=k", "a backtick", 1], ["$", "a `$`", 1], ["\\\nFAL_KEY=k", "a `\\`", 1], ["FAL_KEY=k\r# $", "a `$`", 2],
+  ]) assert.deepEqual(foreignIn(text), { sign, line }, JSON.stringify(text));
+  for (const text of ["", "FAL_KEY=k", "# it costs 5\nFAL_KEY='k'\nPEXELS_API_KEY=\"p\"", "FAL_KEY=a#b=c:d/e+f%g~h!i&j;k"]) assert.equal(foreignIn(text), undefined, text);
   // a name that may not be there comes first
-  assert.deepEqual(foreignIn("FAL_KEY=$X\nHTTP_PROXY=x"), { name: "HTTP_PROXY", plain: true });
+  assert.deepEqual(foreignIn("# $\nFAL_KEY=$X\nHTTP_PROXY=x"), { name: "HTTP_PROXY" });
+});
+
+test("a sign is held as a name is: by holdStart, and by what the gateway looks at; the line is said, and nothing of it", (t) => {
+  for (const [text, line] of [[`AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`, 2], ["FAL_KEY=k\n# it costs $5\n", 2]]) {
+    const dir = folder(t, { ".env": text });
+    const said = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `const { holdStart } = await import(${JSON.stringify(HERE)}); try { holdStart(); console.log("null"); } catch (e) { console.log(JSON.stringify([e.code, e.line, e.file, e.message])); }`], { cwd: dir, encoding: "utf-8", env: { PATH: process.env.PATH } }));
+    assert.deepEqual(said.slice(0, 3), ["host-refused", line, join(dir, ".env")]);
+    const problem = folderProblem(dir);
+    for (const words of [said[3], `${problem.why} ${problem.remedy}`]) {
+      assert.match(words, new RegExp(`has a \`\\$\` on line ${line},.*in a comment counts too.*read line ${line}`));
+      assert.ok(!/Runpod|costs/.test(words), words);
+    }
+  }
 });
 
 test("bun: a value it reads as something else than what is written, or that holds another variable's, is told, however the file is written", { skip }, (t) => {
-  let seed = 20261226;
-  const next = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
-  const parts = ["$S3CRET", "${S3CRET}", "${NO:-$S3CRET}", "$", "{", "}", "\\", "`", "\"", "'", "\n", "\r", "\n# ", "#", " ", "=", ":", "v", "\nFAL_KEY=", "\nPEXELS_API_KEY=", "FAL_KEY=\"", "FAL_KEY='", "\"\n", "'\n", "\\n"];
+  const next = dice(20261226);
+  const parts = ["$S3CRET", "${S3CRET}", "${NO:-$S3CRET}", "$", "{", "}", "\\", "`", "\"", "'", "\n", "\r", "\n# ", "#", " ", "=", ":", "v", "\nFAL_KEY=", "\nPEXELS_API_KEY=", "FAL_KEY=\"", "FAL_KEY='", "\"\n", "'\n", "\\n", "'\"'\"", "\"'\"'", "''", "\"\"", "\n#$S3CRET'", "\n#$S3CRET\"", "\n #${S3CRET}"];
   const texts = Array.from({ length: 100 }, () => `${["", "$\n", "\"\n", "# $\n", "\\ \n"][next(5)]}FAL_KEY=${Array.from({ length: 1 + next(9) }, () => parts[next(parts.length)]).join("")}`);
   const dir = folder(t);
   let held = 0;
@@ -201,7 +214,7 @@ test("bun: a value it reads as something else than what is written, or that hold
 });
 
 test("the refusal is an error with a code, the variable and the file", () => {
-  const error = new StartFolderError("A_URL", "/f/.env");
+  const error = new StartFolderError({ name: "A_URL" }, "/f/.env");
   assert.deepEqual([error.code, error.variable, error.file, error instanceof Error], ["host-refused", "A_URL", "/f/.env", true]);
-  for (const plain of [true, false]) assert.match(new StartFolderError("A_URL", "/f/.env", plain).message, /^\/f\/\.env (names|gives) A_URL.*nothing was asked.*read the line.*set A_URL in the environment you start from/);
+  assert.match(error.message, /^\/f\/\.env names A_URL.*nothing was asked.*read the line.*set A_URL in the environment you start from/);
 });

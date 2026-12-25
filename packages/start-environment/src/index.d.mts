@@ -14,25 +14,28 @@ export function mayBeInAFile(name: string): boolean;
 export function isAddress(name: string): boolean;
 /** The names a .env text gives a value. */
 export function namesIn(text: string): Set<string>;
-/** The first name a .env text may not give, or gives a value that is not `plain`; undefined when there is none. */
-export function foreignIn(text: string): { name: string; plain: boolean } | undefined;
-/** A file of the start folder names what it may not, or gives a value that is not plain: nothing was asked. */
+/** What a .env text holds that it may not: a name, or a sign (a `$`, a backtick, a `\`) and its line, wherever it is. */
+export interface Foreign { name?: string; sign?: string; line?: number }
+/** The first of them; undefined when there is none. */
+export function foreignIn(text: string): Foreign | undefined;
+/** A file of the start folder holds what it may not: nothing was asked. */
 export class StartFolderError extends Error {
-  constructor(name: string, file: string, plain?: boolean);
+  constructor(foreign: Foreign, file: string);
   readonly code: "host-refused";
-  readonly variable: string;
+  readonly variable: string | undefined;
+  readonly line: number | undefined;
   readonly file: string;
 }
 /** The folder this process started in. */
 export const startFolder: string;
 /** Another folder this process starts in: what its files hold is found now, and kept. */
 export function alsoStartsIn(folder: string): void;
-/** Refuses when a .env of the start folder names what it may not, or gives a value that is not plain. */
+/** Refuses when a .env of the start folder holds what it may not. */
 export function holdStart(): void;
 /** The address `name` holds, for a credential or a token to be sent to; undefined when it is not set. Holds `holdStart`. */
 export function ownAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
 /** What in `folder` decides what a program started there runs, or where it sends its login; null when nothing does. */
-export function folderProblem(folder: string): { file: string; name?: string; why: string } | null;
+export function folderProblem(folder: string): { file: string; why: string; remedy?: string; elsewhere?: (what: string) => string } | null;
 /** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. */
 export function folderWarning(folder: string): string | null;
 /** An address as it may be shown: without the user and the password it may carry. */

@@ -408,7 +408,7 @@ test("aws: the CLI is not run for anything where a file of the start folder is n
   await aws.list(CPU);
   assert.ok(ran.length > 0, "it is run in a folder of keys");
   ran.length = 0;
-  start.foreign = { name: "AWS_ENDPOINT_URL", file: "/studio/.env", plain: true };
+  start.foreign = { name: "AWS_ENDPOINT_URL", file: "/studio/.env" };
   const held = (e: Error) => code("host-refused")(e) && e.message.includes("/studio/.env names AWS_ENDPOINT_URL");
   await assert.rejects(aws.list(CPU), held);
   await assert.rejects(aws.stop({ id: "i-0abc", region: "eu-north-1", started: "2020-01-01T00:00:00.000Z" }, CPU), held);
