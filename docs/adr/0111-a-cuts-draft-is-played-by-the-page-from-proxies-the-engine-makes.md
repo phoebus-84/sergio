@@ -69,19 +69,33 @@ child unit's render had none.
    another hash and gets another; the same bytes anywhere in the project have
    one. Never beside the file. Written under a name of its own in the store
    and renamed into place whole; a file that changed while its proxy was made
-   keeps none under the old hash.
+   keeps none under the old hash. Beside it `proxy.json` says what was made, by
+   its hash: a proxy is said `ready` only while the file at its name is that
+   one, and another is made in the place of any other. The folder is one of
+   the engine's records (`media-copies`): no route of files writes, moves or
+   deletes what is in it, whoever asks.
 4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
-   asks for it and answers at once where it stands (`MediaProxy`: `absent`,
+   asks for it and answers where it stands, waiting for no proxy (`MediaProxy`: `absent`,
    `queued`, `making` with how far, `ready`, `failed` with why, or `none`
    with why), `202` while it waits or is made. The file's measure
    (`MediaMeasure.proxy`) says the same and starts nothing, so a grid of a
    thousand files starts no FFmpeg. The route is the measure's: its
-   credential, its place checks, its refusals.
+   credential, its place checks, its refusals. And its wait: a proxy is known
+   by the file's hash and made by its measure, so the first ask of a file
+   never measured is answered when it has been read and measured, behind the
+   others that are (two at once). Measured on 4 cores with clips of 10
+   seconds at 1080p: 0.5 s for one alone; for 39 asked together, 6.9 s in the
+   median and 12.9 s at worst; and 0.1 s at worst for 40 asked together once
+   they were measured.
 5. **One at a time, in the background.** One FFmpeg makes proxies for the
    whole gateway; the others wait in a queue. No request waits for one. Each
    has a time-out (10 minutes and 4 seconds for each second of the film). The
-   gateway's stop ends the one being made and leaves nothing half-made; what a
-   gateway that died left is removed the next time its store is used.
+   gateway's stop ends the one being made and leaves nothing half-made. A
+   gateway that is killed takes its FFmpeg with it where there is `/bin/sh`
+   (macOS, Linux): FFmpeg is run by a watcher whose input closes with the
+   gateway. On Windows FFmpeg may run on to its end. What was left half-made
+   is removed when a gateway starts, of every project, but for what a live
+   process is making.
 6. **Said on the event stream**: `workspace` `proxy-ready` and
    `proxy-failed`, with the project and the file's hash. A client that does
    not follow the stream asks the measure again, which costs a read of what
@@ -93,22 +107,33 @@ child unit's render had none.
    and nothing else of that folder. It gives no credential anything it could
    not read: who can ask for a file's measure can read the file.
 8. **A film FFmpeg cannot decode has none**, said `failed` with FFmpeg's last
-   words, by the file's name. It is not tried again while the gateway runs: the
-   same bytes fail the same way. A failure of the moment (a time-out, the file
-   changed meanwhile) is tried again at the next ask.
+   words, by the file's name and no place on the machine. It is not tried again
+   while the gateway runs: the same bytes fail the same way. That is said only
+   when FFmpeg ended by itself with an error, the file is still the one asked
+   about, and the disk had room. Any other failure is of the moment, says which
+   it was, and is tried again at the next ask: a time-out, the file moved or
+   changed meanwhile, FFmpeg ended by another, a full disk, another change of
+   the library at work, an FFmpeg that is not there or wrote nothing.
 
 9. **A file of the library, the engine's own.** A proxy is under a folder
    whose name begins with a dot: no listing of a level's files shows it, and
    no cut names it. A clip's source is the file; a client plays the proxy in
    its place and the cut's document does not change. A cut that comes to
    name a file of one of the engine's own folders is refused when it is
-   written.
+   written (400 `bad-edit`), and so is one that comes to name any file whose
+   path has a name beginning with a dot. It is wider than the engine's
+   folders on purpose: no route lists, serves, measures or makes a proxy of a
+   file so named, so no editor could show the clip, and the engine may make
+   another folder of its own by such a name. Only what an edit adds is
+   refused: a cut that names such a file already is read, checked, rendered
+   and edited as before, and a step of its history may lead back to it.
 10. **Its space is counted, and freed by a person.** A unit's space
     (`GET {unit}/space`) has `proxies`: those of its channel's or its film's
     files, one count for all the units, since a proxy is kept by a file's
     bytes and not by where the file is. `POST {unit}/space/free` with
     `proxies: true` drops them, a person's act as every drop is; each is made
-    again when it is next asked for.
+    again when it is next asked for. `halfMade` beside it counts those being
+    made and those left by a gateway that was killed; freeing takes neither.
 11. **No provider, no money.** A proxy is made by FFmpeg on the engine's
     machine, when a client asks. No tool that pays a provider makes one, and
     making one calls none.

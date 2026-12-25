@@ -68,7 +68,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
   "gateway/src/workspace/media-measures.ts": ["the cache of measures", "rename×3 rm×4 writeFile×2"],
-  "gateway/src/workspace/media-proxies.ts": ["what FFmpeg leaves half-made of a proxy in the cache of measures, its own or a dead gateway's; the proxy is given its name by the helper (putMade)", "rm×3"],
+  "gateway/src/workspace/media-proxies.ts": ["what FFmpeg leaves half-made of a proxy in the cache of measures, its own or a dead gateway's; the proxy is given its name by the helper (putMade)", "rm"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],

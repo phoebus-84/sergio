@@ -513,6 +513,8 @@ export async function createGateway(
     },
   });
   registerMediaRoutes(app, { root: libraryRoot, measures, proxies });
+  // What a gateway that was killed left half-made; nothing waits for it.
+  void proxies.sweepAll(libraryRoot).catch((error: unknown) => app.log.warn(`half-made proxies were not looked for: ${error instanceof Error ? error.message : String(error)}`));
 
   // ── Workspace file API ───────────────────────────────────────────────────
   // One implementation per level: list, create, upload, move, delete. This is

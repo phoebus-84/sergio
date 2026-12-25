@@ -12,7 +12,8 @@
 // It says too where the file's proxy stands, the light copy a page scrubs
 // and plays a cut's draft from (ADR-0111), and where it is: a path under
 // /library/, since a media element sends no header. `?part=proxy` asks for
-// it and answers at once; it is made in the background (media-proxies.ts).
+// it and waits for none: it is made in the background (media-proxies.ts). A
+// file never measured is measured first, as for any other ask.
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -147,7 +148,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
   for (const [level, prefix] of LEVELS) {
     app.get(`${prefix}/media/*`, {
       schema: {
-        description: `What a client needs to draw a file of the ${level} small: its kind, length, size, rate, sound and bytes, and the addresses of its poster, sheet and peaks (MediaMeasure); ?part=poster|sheet|peaks is one of those. Measured at the first ask and kept by the file's hash. It says where the file's proxy stands, the light copy a page scrubs (MediaProxy, ADR-0111); ?part=proxy asks for it, answers at once (202 while it waits or is made), and it is made in the background.`,
+        description: `What a client needs to draw a file of the ${level} small: its kind, length, size, rate, sound and bytes, and the addresses of its poster, sheet and peaks (MediaMeasure); ?part=poster|sheet|peaks is one of those. Measured at the first ask and kept by the file's hash. It says where the file's proxy stands, the light copy a page scrubs (MediaProxy, ADR-0111); ?part=proxy asks for it and is answered without waiting for it, once the file is measured (202 while it waits or is made); it is made in the background.`,
         tags: ["editor"],
         querystring: {
           type: "object",

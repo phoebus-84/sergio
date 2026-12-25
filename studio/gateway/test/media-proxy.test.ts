@@ -5,10 +5,10 @@
 // waiting, being made, ready, failed, or none for what a page shows as it is.
 // No ask waits for FFmpeg; the tests wait for the queue to be empty.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,14 @@ import { registerEditorRoutes } from "../src/routes/editor.js";
 import { registerMediaRoutes } from "../src/routes/media.js";
 import { MediaMeasures } from "../src/workspace/media-measures.js";
 import { MediaProxies, type MediaProxiesOptions, type ProxySettled } from "../src/workspace/media-proxies.js";
+
+/** Whether the doors answer that another change is at work, as they do while something is moved. */
+const doors = vi.hoisted(() => ({ busy: false }));
+vi.mock("@studio/contracts/src/doors.mjs", async (original) => {
+  const real = await original<typeof import("@studio/contracts/src/doors.mjs")>();
+  const { FilesBusyError } = await import("@studio/contracts/src/file-locks.mjs");
+  return { ...real, atTheDoors: (root: string, work: () => unknown) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${root} now: try again`)) : real.atTheDoors(root, work)) };
+});
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
 const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
@@ -103,6 +111,14 @@ const streams = (file: string): { codec_type: string; codec_name: string; width?
 async function gated(gate: string): Promise<string> {
   const file = join(scratch, "gated-ffmpeg");
   await writeFile(file, `#!/bin/sh\nwhile [ ! -e '${gate}' ]; do sleep 0.02; done\nexec ffmpeg "$@"\n`);
+  await chmod(file, 0o755);
+  return file;
+}
+
+/** An FFmpeg that does `first`, a piece of shell, until `mended` is there; then it is FFmpeg. Its last argument, what it is to write, is `$out`. */
+async function untilMended(mended: string, first: string): Promise<string> {
+  const file = join(scratch, "failing-ffmpeg");
+  await writeFile(file, `#!/bin/sh\nif [ ! -e '${mended}' ]; then\nfor out; do :; done\n${first}\nfi\nexec ffmpeg "$@"\n`);
   await chmod(file, 0o755);
   return file;
 }
@@ -407,5 +423,187 @@ describe.skipIf(!hasFfmpeg)("a proxy of a file of a level", () => {
     expect((await asked("assets/take.mp4", 200)).state).toBe("ready");
     expect(await readFile(join(outside, "secret.mp4"), "utf8")).toBe("outside");
     expect(streams(onDisk(before.proxy.url))[0]).toMatchObject({ codec_name: "h264" });
+  }, 120_000);
+
+  it("makes one of a file asked for twice at once", async () => {
+    film("take.mp4");
+    await measured("assets/take.mp4");
+    const answers = await Promise.all([1, 2, 3, 4].map(() => asked("assets/take.mp4", 202)));
+    expect(new Set(answers.map((answer) => answer.url)).size).toBe(1);
+    await proxies.idle();
+    expect(proxies.started).toBe(1);
+    expect(settled).toHaveLength(1);
+  }, 120_000);
+});
+
+describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", () => {
+  afterEach(() => { doors.busy = false; });
+
+  /** Fails for `reason`, says it nowhere on the machine, leaves nothing, and is made at the next ask once `mend` was done. */
+  async function passes(reason: RegExp | string, mend: () => Promise<unknown>, again = "assets/take.mp4"): Promise<void> {
+    await proxies.idle();
+    expect(settled).toEqual([{ project: "acme", hash: expect.any(String), state: "failed", reason: typeof reason === "string" ? reason : expect.stringMatching(reason) }]);
+    expect(JSON.stringify(settled)).not.toContain(scratch);
+    expect(await partials()).toEqual([]);
+    await mend();
+    // Asked again, by whoever asks next, and with no gateway started anew.
+    expect(["queued", "making"]).toContain((await asked(again, 202)).state);
+    await proxies.idle();
+    expect((await asked(again, 200)).state).toBe("ready");
+  }
+
+  it("is made of a file moved while its proxy waited, by the name it has now", async () => {
+    const gate = join(scratch, "go");
+    await serve({ ffmpegPath: await gated(gate) });
+    film("other.mp4", { rate: 24 });
+    const file = film("take.mp4");
+    await asked("assets/other.mp4", 202);
+    expect((await asked("assets/take.mp4", 202)).state).toBe("queued");
+    await rename(file, join(unit(), "assets", "moved.mp4"));
+    await writeFile(gate, "");
+    await proxies.idle();
+    expect(settled.shift()).toMatchObject({ state: "ready" });
+    await passes("take.mp4 is not there any more: it was moved or taken away while its proxy waited or was made. Ask again, by the name it has now", async () => undefined, "assets/moved.mp4");
+  }, 120_000);
+
+  it("is made again after FFmpeg was killed, which is said", async () => {
+    const mended = join(scratch, "mended");
+    await serve({ ffmpegPath: await untilMended(mended, "kill -9 $$") });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    await passes("FFmpeg was ended by another before it was done (SIGKILL), as a machine short of memory does: ask again", () => writeFile(mended, ""));
+  }, 120_000);
+
+  it("is made again after FFmpeg was told to stop, which it says itself", async () => {
+    const mended = join(scratch, "mended");
+    await serve({ ffmpegPath: await untilMended(mended, "echo 'Exiting normally, received signal 15.' >&2; exit 255") });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    await passes(/^FFmpeg was ended by another before it was done \(signal 15\)/, () => writeFile(mended, ""));
+  }, 120_000);
+
+  it("is made once there is room on a disk that was full, which is said however late FFmpeg's word of it was", async () => {
+    const mended = join(scratch, "mended");
+    // As FFmpeg says it: once, and then lines of the encoder's.
+    await serve({ ffmpegPath: await untilMended(mended, `printf half > "$out"; echo 'av_interleaved_write_frame(): No space left on device' >&2; for n in 1 2 3 4 5 6 7 8; do echo "[libx264] line $n" >&2; done; exit 228`) });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    await passes("the disk is full: make room on it, and ask again", () => writeFile(mended, ""));
+  }, 120_000);
+
+  it("is made once there is room on a disk that was full, though FFmpeg said nothing of it", async () => {
+    const mended = join(scratch, "mended");
+    await serve({ ffmpegPath: await untilMended(mended, "echo 'Conversion failed!' >&2; exit 1"), roomAt: async () => (existsSync(mended) ? 1e9 : 4096) });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    await passes("the disk is full: make room on it, and ask again", () => writeFile(mended, ""));
+  }, 120_000);
+
+  it("is made after the doors were busy with another change", async () => {
+    film("take.mp4");
+    await measured("assets/take.mp4");
+    doors.busy = true;
+    await asked("assets/take.mp4", 202);
+    await passes("Something is moved in the library now: try again", async () => { doors.busy = false; });
+  }, 120_000);
+
+  it("keeps nothing of an FFmpeg that ended well and wrote nothing", async () => {
+    const mended = join(scratch, "mended");
+    await serve({ ffmpegPath: await untilMended(mended, `: > "$out"; exit 0`) });
+    film("take.mp4");
+    const { url } = await asked("assets/take.mp4", 202);
+    await proxies.idle();
+    expect(existsSync(onDisk(url))).toBe(false);
+    await passes("FFmpeg ended well and wrote nothing: ask again", () => writeFile(mended, ""));
+  }, 120_000);
+
+  it("puts none through a link that took the place of the measure's folder meanwhile", async () => {
+    const gate = join(scratch, "go");
+    await serve({ ffmpegPath: await gated(gate) });
+    film("take.mp4");
+    const { url } = await asked("assets/take.mp4", 202);
+    const dir = join(onDisk(url), "..");
+    await rename(dir, join(scratch, "aside"));
+    await symlink(outside, dir);
+    await writeFile(gate, "");
+    await proxies.idle();
+    expect(await readdir(outside)).toEqual([]);
+    await passes("its measure was cleaned away while its proxy was made: ask again", async () => { await rm(dir); await rename(join(scratch, "aside"), dir); });
+  }, 120_000);
+
+  it("is not tried again when FFmpeg read the file and gave it up, and its reason names no place on the machine", async () => {
+    await serve({ ffmpegPath: await untilMended(join(scratch, "never"), `echo "Error writing $out" >&2; exit 183`) });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    await proxies.idle();
+    const failed = await asked("assets/take.mp4", 200);
+    expect(failed.reason).toMatch(/^FFmpeg could not make it: .*Error writing the cache\/\.[0-9a-f]{64}\./);
+    expect(failed.reason).toContain("take.mp4");
+    expect(JSON.stringify([failed, settled])).not.toContain(scratch);
+    expect(proxies.started).toBe(1);
+  }, 60_000);
+});
+
+describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
+  it("is ready only while the file at its name is the one that was made; another is made in its place", async () => {
+    film("take.mp4");
+    const { url } = await asked("assets/take.mp4", 202);
+    await proxies.idle();
+    const file = onDisk(url);
+    const made = await readFile(file);
+    const state = async () => (await measured("assets/take.mp4")).proxy.state;
+    expect(await state()).toBe("ready");
+    // As long, or not, and to a gateway that knew it as to one that did not.
+    for (const other of [Buffer.from("not a film"), Buffer.alloc(made.length, 7)]) {
+      await writeFile(file, other);
+      expect(await state()).toBe("absent");
+      await serve();
+      expect(await state()).toBe("absent");
+      await asked("assets/take.mp4", 202);
+      await proxies.idle();
+      expect(await state()).toBe("ready");
+      expect(streams(file)[0]).toMatchObject({ codec_name: "h264" });
+    }
+    // The same bytes in another file, as in a library copied to another disk, are it.
+    await copyFile(file, `${file}.copy`);
+    await rename(`${file}.copy`, file);
+    await serve();
+    expect(await state()).toBe("ready");
+    // With nothing that says what was made, it is not known to be it.
+    await rm(join(file, "..", "proxy.json"));
+    await serve();
+    expect(await state()).toBe("absent");
+  }, 120_000);
+
+  it("holds nothing half-made that a gateway which is gone left, and leaves what a live one is making", async () => {
+    const hex = "ab".repeat(32);
+    const [dead, live, mine] = [spawnSync("true").pid!, process.ppid, process.pid].map((pid) => `.${hex}.${pid}.3.proxy.partial.mp4`);
+    const other = join(root, "other", ".cache", "media");
+    for (const at of [store(), other]) {
+      await mkdir(at, { recursive: true });
+      for (const name of [dead!, live!, mine!, `.${hex}.partial`]) await writeFile(join(at, name), "half a film");
+    }
+    // A store that leads out of its project is not this library's to clean.
+    await mkdir(join(root, "third", ".cache"), { recursive: true });
+    await writeFile(join(outside, dead!), "half a film");
+    await symlink(outside, join(root, "third", ".cache", "media"));
+    await proxies.sweepAll(root);
+    for (const at of [store(), other]) expect((await readdir(at)).sort()).toEqual([live!, `.${hex}.partial`].sort());
+    expect(await readdir(outside)).toEqual([dead]);
+  });
+
+  it("takes no making of its own for one left, whenever it sweeps", async () => {
+    const gate = join(scratch, "go");
+    await serve({ ffmpegPath: await untilMended(gate, `printf half > "$out"; while [ ! -e '${gate}' ]; do sleep 0.02; done`) });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    expect(await until(async () => (await partials()).length === 1)).toBe(true);
+    // As a sweep that began before it was there, and lists the folder now.
+    (proxies as unknown as { swept: Set<string> }).swept.clear();
+    await proxies.sweepAll(root);
+    expect(await partials()).toHaveLength(1);
+    await writeFile(gate, "");
+    await proxies.idle();
+    expect((await asked("assets/take.mp4", 200)).state).toBe("ready");
   }, 120_000);
 });

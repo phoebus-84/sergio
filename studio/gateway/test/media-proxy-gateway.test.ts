@@ -50,6 +50,7 @@ beforeAll(async () => {
   library = join(dir, "library");
   await mkdir(join(dir, "keys"), { recursive: true });
   await mkdir(join(unit(), "assets"), { recursive: true });
+  await writeFile(join(library, "acme", "secret.txt"), "not a film");
   vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
   const config = loadConfig();
@@ -164,8 +165,56 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect((await readFile(proxy)).length).toBe(bytes);
   }, 120_000);
 
+  it("is the engine's own to write: no route of files changes what the measures' folder holds, by either key", async () => {
+    const { hash, proxy } = (await get(`${EPISODE}/media/assets/take.mp4`)).json();
+    expect(proxy.state).toBe("ready");
+    const dir = join(library, "acme", ".cache", "media", hash.slice(7));
+    const before = await Promise.all(["proxy.mp4", "proxy.json", "measure.json"].map((name) => readFile(join(dir, name))));
+    const at = `.cache/media/${hash.slice(7)}`;
+    const other = `.cache/media/${"cd".repeat(32)}`;
+    for (const key of [gateway.token, operator]) {
+      const ask = (method: "PUT" | "POST" | "DELETE", url: string, payload?: object) => gateway.app.inject({ method, url: `/api/channels/acme${url}`, headers: { authorization: `Bearer ${key}` }, ...(payload ? { payload } : {}) });
+      for (const [what, res] of [
+        ["written", await ask("PUT", `/file/${at}/proxy.mp4`, { content: "not a film" })],
+        ["said to be what was made", await ask("PUT", `/file/${at}/proxy.json`, { content: "{}" })],
+        ["made", await ask("POST", "/files", { path: `${other}/proxy.mp4`, content: "not a film" })],
+        ["moved in", await ask("POST", "/move", { from: "secret.txt", to: `${other}/proxy.mp4` })],
+        ["moved away", await ask("POST", "/move", { from: `${at}/proxy.mp4`, to: "mine.mp4" })],
+        ["deleted", await ask("DELETE", `/files?path=${at}/proxy.mp4`)],
+        ["its folder deleted", await ask("DELETE", `/files?path=.cache/media&recursive=true`)],
+      ] as const) {
+        expect([res.statusCode, res.json().error, res.json().details?.record], `${what}: ${res.body}`).toEqual([403, "ENGINE_RECORD", "media-copies"]);
+      }
+    }
+    expect(await Promise.all(["proxy.mp4", "proxy.json", "measure.json"].map((name) => readFile(join(dir, name))))).toEqual(before);
+    expect(existsSync(join(library, "acme", other))).toBe(false);
+  }, 60_000);
+
+  it("counts in the space what is being made or was left half-made, and a gateway that starts removes what was left", async () => {
+    const store = join(library, "acme", ".cache", "media");
+    const left = join(store, `.${"ef".repeat(32)}.${spawnSync("true").pid}.1.proxy.partial.mp4`);
+    const space = async () => (await get(`${EPISODE}/space`)).json();
+    const before = await space();
+    expect(before.proxies.halfMade).toEqual({ files: 0, bytes: 0 });
+    await writeFile(left, "half a film");
+    const now = await space();
+    expect(validateUnitSpace("UnitSpace", now)).toEqual([]);
+    expect(now.proxies).toEqual({ ...before.proxies, halfMade: { files: 1, bytes: 11 } });
+    expect(now.bytes).toBe(before.bytes + 11);
+    const config = loadConfig();
+    Object.assign(config, { port: 0, host: "127.0.0.1", agentChoiceFile: join(dir, "keys", "agent-choice.json"), libraryRoots: [library] });
+    config.token.file = join(dir, "keys", "token");
+    config.operatorKey.file = join(dir, "keys", "operator-key");
+    const next = await createGateway(config, resolveToken(config.token));
+    try {
+      expect(await until(() => !existsSync(left))).toBe(true);
+    } finally {
+      await next.stop();
+    }
+    expect((await space()).proxies).toEqual(before.proxies);
+  }, 120_000);
+
   it("serves no proxy that is a link, nor one through a linked folder", async () => {
-    await writeFile(join(library, "acme", "secret.txt"), "not a film");
     const planted = "ab".repeat(32);
     await mkdir(join(library, "acme", ".cache", "media", planted), { recursive: true });
     await symlink(join(library, "acme", "secret.txt"), join(library, "acme", ".cache", "media", planted, "proxy.mp4"));

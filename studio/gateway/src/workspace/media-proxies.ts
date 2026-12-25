@@ -16,21 +16,38 @@
 // Making one takes as long as the film is long, more or less, so no request
 // waits for it: an ask puts it in a queue and answers where it stands. One
 // FFmpeg at a time makes proxies, for the whole gateway. What it writes is a
-// file of its own in the store, renamed into place whole; one a gateway that
-// died left there is removed the next time the store is used. Where FFmpeg
-// writes, and the name the proxy is given, are asked for as every writer of
-// a library's files asks (contracts guarded-write.mjs).
+// file of its own in the store, renamed into place whole. FFmpeg ends with the
+// gateway, killed or not, where the platform lets it; what a gateway that was
+// killed left half-made is removed when one starts.
+//
+// Beside a proxy, `proxy.json` says what was made: its hash. A file at the
+// proxy's name that is not that one is no proxy, and one is made in its place.
+//
+// The store is one of the engine's records (contracts engine-records.mjs): no
+// route of files writes in it. All this module writes or takes away is under
+// "What is written", in the engine's own name, whoever asked; where FFmpeg
+// writes, and the names given, are asked for as every writer of a library's
+// files asks (contracts guarded-write.mjs).
+//
+// A failure is for good only when FFmpeg read the file and gave it up. What
+// passes (the file moved, FFmpeg killed, the disk full, another change at
+// work) is said, and tried again at the next ask.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { fileIdentity, makeProxy } from "@av/video-composer";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { placeAsked, putMade } from "@studio/contracts/src/guarded-write.mjs";
-import type { KeptMeasure } from "./media-measures.js";
+import { MediaError, fileIdentity, makeProxy } from "@av/video-composer";
+import { DoorRefused, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
+import { placeAsked, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { MEASURES_DIR, type KeptMeasure } from "./media-measures.js";
 
 /** The proxy's name in its hash's folder. */
 export const PROXY_FILE = "proxy.mp4";
+/** What says which file the proxy is, beside it. */
+export const PROOF_FILE = "proxy.json";
 /** The most a proxy is high, pixels: a smaller film keeps its size. */
 export const PROXY_HEIGHT = 540;
 /** A key frame every this many frames, exactly. */
@@ -77,6 +94,8 @@ export interface MediaProxiesOptions {
   ffprobePath?: string;
   /** How long one proxy may take, ms, whatever the film's length: PROXY_TIMEOUT_MS and PROXY_TIMEOUT_PER_SECOND_MS by default. */
   timeoutMs?: number;
+  /** How many bytes the disk of a folder has left, or null when it cannot be told: what the disk says by default. */
+  roomAt?: (folder: string) => Promise<number | null>;
   /** Told when a proxy is ready or failed, after its state says so. */
   onSettled?: (settled: ProxySettled) => void;
 }
@@ -104,7 +123,7 @@ interface Job {
 
 interface Failure {
   reason: string;
-  /** Whether another ask tries again: not for a film FFmpeg could not read, whose bytes are the same at the next ask. */
+  /** Whether another ask tries again: not for a file FFmpeg read and gave up, whose bytes are the same at the next ask. */
   again: boolean;
 }
 
@@ -113,6 +132,17 @@ class Ended extends Error {
     super(message);
   }
 }
+
+/** What was made of a file: its proxy's hash and size, and which file on the disk it was then. */
+interface Proof {
+  sha256: string;
+  bytes: number;
+  identity: string;
+}
+
+/** Less than this left on the disk is none: what FFmpeg writes at once is about as much. */
+const NO_ROOM = 1024 * 1024;
+const SAYS_FULL = /No space left on device|Disk quota exceeded/i;
 
 const PARTIAL = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.proxy\.partial\.mp4$/;
 
@@ -133,6 +163,48 @@ async function madeFile(file: string): Promise<boolean> {
   return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
 }
 
+// ── What is written ─────────────────────────────────────────────────────────
+// In the engine's own name, `media-copies`, for whoever asked. FFmpeg writes
+// at the place `placeForFfmpeg` was given; nothing else here writes.
+
+const OWN = { own: "media-copies" } as const;
+/** The place FFmpeg is given. It writes through a link: one planted there is removed first, never its target. */
+const placeForFfmpeg = async (root: string, partial: string): Promise<void> => {
+  await dropPartial(partial);
+  await atTheDoors(root, () => placeAsked(partial, OWN));
+};
+/** Give the proxy its name, a link there replaced and never followed; and say beside it which file it is. */
+const putProxy = async (root: string, partial: string, dir: string): Promise<void> => {
+  const file = path.join(dir, PROXY_FILE);
+  const [sha256, { size }] = await Promise.all([hashOf(partial), fs.stat(partial)]);
+  await atTheDoors(root, () => putMade(partial, file, OWN));
+  const proof: Proof = { sha256, bytes: size, identity: await fileIdentity(file) };
+  await atTheDoors(root, () => putFile(path.join(dir, PROOF_FILE), `${JSON.stringify(proof)}\n`, OWN));
+};
+const dropPartial = (partial: string): Promise<void> => fs.rm(partial, { force: true });
+
+async function hashOf(file: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+async function readProof(dir: string): Promise<Proof | null> {
+  try {
+    const opened = await fs.open(path.join(dir, PROOF_FILE), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      const proof = JSON.parse(await opened.readFile("utf-8")) as Partial<Proof> | null;
+      return typeof proof?.sha256 === "string" && typeof proof.bytes === "number" && typeof proof.identity === "string" ? proof as Proof : null;
+    } finally {
+      await opened.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+const roomAt = (folder: string): Promise<number | null> => fs.statfs(folder).then(({ bavail, bsize }) => bavail * bsize, () => null);
+
 export class MediaProxies {
   private readonly tools: { ffmpegPath?: string; ffprobePath?: string };
   private readonly timeoutMs: number | undefined;
@@ -142,6 +214,11 @@ export class MediaProxies {
   private readonly failures = new Map<string, Failure>();
   /** The stores whose abandoned partials were looked for. */
   private readonly swept = new Set<string>();
+  /** What this gateway is making now: no sweep takes it. */
+  private readonly partials = new Set<string>();
+  /** The proxies found to be what was made, by which file each then was. */
+  private readonly proved = new Map<string, string>();
+  private readonly roomAt: (folder: string) => Promise<number | null>;
   private working: Promise<void> | null = null;
   private stopped = false;
   /** Proxies started: what a test counts to see that a kept one is not made again. */
@@ -157,6 +234,7 @@ export class MediaProxies {
     };
     this.timeoutMs = options.timeoutMs;
     this.onSettled = options.onSettled;
+    this.roomAt = options.roomAt ?? roomAt;
   }
 
   /** Why no proxy is made of a file, or null when one is. */
@@ -174,10 +252,31 @@ export class MediaProxies {
     const key = keyOf(ask);
     const job = this.jobs.get(key);
     if (job) return { state: job.state, progress: job.state === "making" ? job.progress : null };
-    if (await madeFile(proxyFile(ask.store, ask.hex))) return { state: "ready" };
+    if (await this.isReady(key, path.join(ask.store, ask.hex))) return { state: "ready" };
     const failure = this.failures.get(key);
     if (failure) return { state: "failed", reason: failure.reason };
     return { state: "absent" };
+  }
+
+  /**
+   * Whether the proxy kept in `dir` is there and is the one that was made. Its
+   * hash is read again only when the file is not the one it was: a library
+   * copied to another disk keeps its proxies.
+   */
+  private async isReady(key: string, dir: string): Promise<boolean> {
+    const file = path.join(dir, PROXY_FILE);
+    if (!(await madeFile(file))) return false;
+    try {
+      const [identity, { size }] = await Promise.all([fileIdentity(file), fs.stat(file)]);
+      if (this.proved.get(key) === identity) return true;
+      const proof = await readProof(dir);
+      if (!proof || proof.bytes !== size || (proof.identity !== identity && (await hashOf(file)) !== proof.sha256)) return false;
+      if (this.proved.size >= 4096) this.proved.delete(this.proved.keys().next().value!);
+      this.proved.set(key, identity);
+      return true;
+    } catch {
+      return false; // taken away meanwhile
+    }
   }
 
   /**
@@ -245,23 +344,46 @@ export class MediaProxies {
   }
 
   /** Why a proxy failed, in words that name no place on the machine; undefined when the gateway's stop ended it, which is said to no one. */
-  private failureOf(job: Job, error: unknown): Failure | undefined {
+  private async failureOf(job: Job, error: unknown): Promise<Failure | undefined> {
     const ended: unknown = job.controller.signal.aborted ? job.controller.signal.reason : error;
     if (ended instanceof Ended) return ended.code === "stopping" ? undefined : { reason: ended.message, again: true };
+    if (error instanceof Again) return { reason: error.message, again: true };
+    // Another change of the library at work, or a place that is not to be written: nothing about the film.
+    if (error instanceof FilesBusyError || error instanceof DoorRefused) return { reason: this.placeless(job, error.message), again: true };
     const e = error as NodeJS.ErrnoException | undefined;
+    if (e?.code === "ENOSPC" || e?.code === "EDQUOT") return { reason: FULL, again: true };
+    // Looked at again now: what FFmpeg says of a file that went, or that changed under it, is not said of the file.
+    const moved = await this.movedSince(job);
+    if (moved) return { reason: moved, again: true };
     if (e?.code === "ENOENT" && typeof e.syscall === "string" && e.syscall.startsWith("spawn")) {
       return { reason: "FFmpeg or FFprobe is not on the gateway's PATH", again: true };
     }
-    if (error instanceof Again) return { reason: error.message, again: true };
-    const { file, store } = job.ask;
-    const said = error instanceof Error ? error.message : String(error);
-    // Said by the file's name: where it is on the machine is no client's business.
-    const words = said.split(file).join(path.basename(job.ask.name)).split(store).join("the cache").replace(/\s+/g, " ").trim();
-    return { reason: `FFmpeg could not make it: ${words.slice(-600)}`, again: false };
+    if (!(error instanceof MediaError)) return { reason: `it could not be made: ${e?.code ?? "an error of the engine's"}`, again: true };
+    const how = error.ended;
+    if (how && SAYS_FULL.test(how.stderr)) return { reason: FULL, again: true };
+    // Killed, or told to stop, by what is not this gateway: a machine short of memory does it.
+    const signal = how?.signal ?? (/received signal (\d+)/.exec(how?.stderr ?? "")?.[1]);
+    if (signal) return { reason: `FFmpeg was ended by another before it was done (${/^\d/.test(signal) ? `signal ${signal}` : signal}), as a machine short of memory does: ask again`, again: true };
+    const words = this.placeless(job, error.message);
+    // It read the file and gave it up by itself: the same bytes fail the same way.
+    return { reason: `FFmpeg could not make it: ${words}`, again: !how || how.exitCode === null };
+  }
+
+  /** What an error says, by the file's name: where anything is on the machine is no client's business. */
+  private placeless({ ask }: Job, said: string): string {
+    return said.split(ask.file).join(path.basename(ask.name)).split(ask.store).join("the cache").split(ask.root).join("the library").replace(/\s+/g, " ").trim().slice(-600);
+  }
+
+  /** Why the file is not the one that was asked about any more, or null when it is. */
+  private async movedSince({ ask, identity }: Job): Promise<string | null> {
+    const now = await fileIdentity(ask.file).catch(() => null);
+    const name = path.basename(ask.name);
+    if (now === null) return `${name} is not there any more: it was moved or taken away while its proxy waited or was made. Ask again, by the name it has now`;
+    return now === identity ? null : `${name} changed while its proxy was made: ask again`;
   }
 
   private async make(job: Job): Promise<void> {
-    const { root, file, store, hex, measure, name } = job.ask;
+    const { root, file, store, hex, measure } = job.ask;
     const signal = job.controller.signal;
     this.started += 1;
     this.atOnce += 1;
@@ -269,31 +391,51 @@ export class MediaProxies {
     const limit = this.timeoutMs ?? PROXY_TIMEOUT_MS + (measure.durationSeconds ?? 0) * PROXY_TIMEOUT_PER_SECOND_MS;
     const timer = setTimeout(() => job.controller.abort(new Ended("timed-out", `it took more than ${Math.round(limit / 100) / 10} s`)), limit);
     const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.proxy.partial.mp4`);
+    this.partials.add(partial);
     try {
       await this.sweep(store);
-      // FFmpeg writes through a link: one planted at the partial's name is removed first, never its target.
-      await fs.rm(partial, { force: true });
-      await atTheDoors(root, () => placeAsked(partial));
+      // It may have waited long.
+      const moved = await this.movedSince(job);
+      if (moved) throw new Again(moved);
+      await placeForFfmpeg(root, partial);
       if (signal.aborted) throw signal.reason;
       const length = measure.durationSeconds;
       await makeProxy(file, partial, {
-        ...this.tools, signal, height: PROXY_HEIGHT, keyFrameEvery: PROXY_KEY_FRAME_EVERY,
+        ...this.tools, signal, height: PROXY_HEIGHT, keyFrameEvery: PROXY_KEY_FRAME_EVERY, endsWithParent: true,
         onProgress: (seconds) => {
           if (length) job.progress = Math.max(0, Math.min(1, Math.round((seconds / length) * 100) / 100));
         },
       });
       if (signal.aborted) throw signal.reason;
-      if (!(await madeFile(partial))) throw new Error("FFmpeg wrote nothing");
-      if ((await fileIdentity(file).catch(() => "")) !== job.identity) throw new Again(`${path.basename(name)} changed while its proxy was made: ask again`);
+      if (!(await madeFile(partial))) throw new Again("FFmpeg ended well and wrote nothing: ask again");
+      const since = await this.movedSince(job);
+      if (since) throw new Again(since);
       const dir = path.join(store, hex);
       // The measure's folder, made by the measure: one cleaned away meanwhile, or a link planted there, takes no proxy.
       if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) throw new Again("its measure was cleaned away while its proxy was made: ask again");
-      // Given its name by the helper: a link planted there is replaced, never followed.
-      await atTheDoors(root, () => putMade(partial, path.join(dir, PROXY_FILE)));
+      await putProxy(root, partial, dir);
+    } catch (error) {
+      // Asked before what was written is taken away, which makes room again.
+      const room = signal.aborted || error instanceof Again ? null : await this.roomAt(store).catch(() => null);
+      throw room !== null && room < NO_ROOM ? new Again(FULL) : error;
     } finally {
       clearTimeout(timer);
       this.atOnce -= 1;
-      await fs.rm(partial, { force: true }).catch(() => undefined);
+      await dropPartial(partial).catch(() => undefined);
+      this.partials.delete(partial);
+    }
+  }
+
+  /**
+   * Remove what gateways that are gone left half-made in the library's
+   * projects: when a gateway starts. A project whose store leads out of it is
+   * left, as its media are refused.
+   */
+  async sweepAll(root: string): Promise<void> {
+    for (const project of await fs.readdir(root).catch(() => [] as string[])) {
+      if (project.startsWith(".")) continue;
+      const [folder, store] = await Promise.all([path.join(root, project), path.join(root, project, MEASURES_DIR)].map((at) => fs.realpath(at).catch(() => null)));
+      if (folder && store?.startsWith(folder + path.sep)) await this.sweep(store);
     }
   }
 
@@ -305,16 +447,14 @@ export class MediaProxies {
     for (const name of names) {
       const pid = Number(PARTIAL.exec(name)?.[1] ?? Number.NaN);
       // Another gateway on the same library may be making its own: left alone while its process runs.
-      if (!Number.isInteger(pid) || (pid !== process.pid && alive(pid))) continue;
-      await fs.rm(path.join(store, name), { force: true }).catch(() => undefined);
+      if (!Number.isInteger(pid) || this.partials.has(path.join(store, name)) || (pid !== process.pid && alive(pid))) continue;
+      await dropPartial(path.join(store, name)).catch(() => undefined);
     }
   }
 }
 
 /** A failure that another ask may mend. */
 class Again extends Error {}
+const FULL = "the disk is full: make room on it, and ask again";
 
 const keyOf = (ask: Pick<ProxyAsk, "store" | "hex">): string => `${ask.store}\0${ask.hex}`;
-
-/** Where the proxy of a hash is kept in a store. */
-export const proxyFile = (store: string, hex: string): string => path.join(store, hex, PROXY_FILE);
