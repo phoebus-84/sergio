@@ -37,6 +37,12 @@ export const TOLD = Object.freeze({ flag: fs.constants.O_WRONLY | fs.constants.O
 /** What a look at the file says of the count, to be compared with itself: null where it is no file. */
 export const countOf = (stat) => (stat.isFile() ? `${stat.dev} ${stat.ino} ${stat.size} ${stat.ctimeNs}` : null);
 
+/** Which folder a look at a place found, by what no other folder there is has. */
+export const folderOf = (stat) => (stat ? `${stat.dev} ${stat.ino}` : null);
+
+/** Which folder the library at `root` is now; null where it is not there yet. */
+export const whichLibrary = (root) => fs.stat(root, { bigint: true }).then(folderOf, () => null);
+
 let asked = 0;
 /** A count that cannot be told: never the same as another, nor as itself read again. */
 export const uncounted = () => `unknown ${(asked += 1)}`;

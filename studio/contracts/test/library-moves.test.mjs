@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DoorRefused, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks } from "../src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
-import { moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { makeFolder, moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 import { movedLater, movesRead } from "../src/library-moves.mjs";
 import { movedAt, movesOf, movingIn } from "../src/move-at-once.mjs";
 
@@ -238,6 +238,45 @@ test("a library that is not there yet is made by the first thing the agent makes
   await as("agent", root, () => putFile(join(root, "c/README.md"), "the first"));
   assert.equal(readFileSync(join(root, "c/README.md"), "utf-8"), "the first");
 });
+
+for (const counted of [true, false]) {
+  test(`a library that was there at the look and is not there at the write is not made again, ${counted ? "with" : "without"} a count of moves: by no way of writing, for no one`, async (t) => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "library-gone-")));
+    t.after(() => rmSync(top, { recursive: true, force: true }));
+    const root = join(top, "library");
+    const begin = () => {
+      rmSync(root, { recursive: true, force: true });
+      mkdirSync(join(root, "c"), { recursive: true });
+      if (counted) movingIn(join(root, "c"), () => undefined, root);
+      assert.equal(existsSync(join(root, ".locks/moves")), counted);
+    };
+    const goes = [["it is gone", () => rmSync(root, { recursive: true }), () => existsSync(root)],
+      // As a disk taken out leaves the folder it was mounted on.
+      ["another folder has its name", () => { renameSync(root, join(top, "away")); mkdirSync(root); }, () => existsSync(join(root, "c"))]];
+    for (const [how, go, isMade] of goes) {
+      for (const by of ["agent", "human"]) {
+        const ways = {
+          "a look, then a write": () => as(by, root, () => { go(); putFile(join(root, "c/a.md"), "x"); }),
+          "in one go, begun again": () => as(by, root, () => inOneGo(root, () => { if (existsSync(join(root, "c"))) go(); placeAsked(join(root, "c/a.md")); putFile(join(root, "c/a.md"), "x"); })),
+          "a folder": () => as(by, root, () => { go(); makeFolder(join(root, "c/new")); }),
+        };
+        for (const [what, write] of Object.entries(ways)) {
+          begin();
+          await assert.rejects(write(), { code: "FILE_BUSY", message: /library is not where it was/ }, `${how}, ${by}, ${what}`);
+          assert.equal(isMade(), false, `${how}, ${by}, ${what}`);
+          rmSync(join(top, "away"), { recursive: true, force: true });
+        }
+      }
+    }
+    // By the history, in a process of its own.
+    begin();
+    const beside = await tool(t, root);
+    assert.equal(await beside.write("history", "c/a.md"), "looked");
+    rmSync(root, { recursive: true });
+    assert.notEqual(await beside.go(), "written");
+    assert.equal(existsSync(join(root, "c")), false);
+  });
+}
 
 test("a library that is, or is under, a link that leads nowhere is made for a person, and never for the agent", async (t) => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "library-link-")));

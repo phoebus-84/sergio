@@ -5,9 +5,9 @@
 // (guarded-write.mjs), and what moves something beside it.
 // ---------------------------------------------------------------------------
 
-import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
-import { NONE, TOLD, countOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
+import { NONE, TOLD, countOf, folderOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
 
 /** The count of the library at `root` (its real path) as it is now, to be compared with itself. */
 export function movesOf(root) {
@@ -21,6 +21,15 @@ export function movesOf(root) {
     return count ?? uncounted();
   } catch {
     return uncounted();
+  }
+}
+
+/** Which folder is at a place, whatever it is called: null when none is, or it cannot be told. */
+export function whichFolder(dir) {
+  try {
+    return folderOf(statSync(dir, { bigint: true, throwIfNoEntry: false }));
+  } catch {
+    return null;
   }
 }
 

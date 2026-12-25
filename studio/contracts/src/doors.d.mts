@@ -29,6 +29,8 @@ export declare const looks: { most: number };
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;
+/** The library was there as what is served looked at it, and is not as it would write: nothing makes it again. */
+export declare class LibraryGone extends FilesBusyError {}
 /** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
 export declare function reasonOf(message: string): string;
 /** Move, take away or link what was asked for, at `file`, by `work`, at once, telling the library's other processes. */

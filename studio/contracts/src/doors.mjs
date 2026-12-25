@@ -22,8 +22,8 @@ import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
-import { holdsNothing, movedAt, movesOf, movingIn } from "./move-at-once.mjs";
+import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
+import { holdsNothing, movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -46,6 +46,22 @@ export class MovedMeanwhile extends FilesBusyError {
     super("Something was moved in the library while this request was served: nothing more was changed, try again");
     this.name = "MovedMeanwhile";
   }
+}
+
+const GONE = "The library is not where it was when this was asked: its folder is gone, or another has its name. Nothing more was changed, and it is not made again: put it back, or connect the disk it is on";
+
+/** The library was there as what is served looked at it, and is not there, or is another folder, as it would write: nothing makes it again. */
+export class LibraryGone extends FilesBusyError {
+  constructor() {
+    super(GONE);
+    this.name = "LibraryGone";
+    this.why = GONE;
+  }
+}
+
+/** Refuse where the library at `root` was the folder `was`, and is not now; `was` null, it was not there yet, and what is made first in it makes it. */
+export function refuseWhereGone(root, was) {
+  if (was !== null && was !== undefined && whichFolder(root) !== was) throw new LibraryGone();
 }
 
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). It is said as it is, whatever was being made. */
@@ -79,11 +95,13 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const real = await realPathOf(path.resolve(root));
+  // Once it was there, it is that one for all that is served: a look taken again does not go by another in its place.
+  const folder = here?.look?.root === real && here.folder ? here.folder : await whichLibrary(real);
   const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real, path.resolve(root)) : "a person's"];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
-  if (here) Object.assign(here, { look, seen, moves });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, outer: here }, work);
+  if (here) Object.assign(here, { look, seen, moves, folder });
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, folder, outer: here }, work);
 }
 
 /** How often the library is looked at for a work done in one go; a test may give its own. */
@@ -189,6 +207,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   const { look } = here;
   const { disk } = look;
+  refuseWhereGone(look.root, here.folder);
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
   if (by === "agent" && !here.oneGo?.begun) {

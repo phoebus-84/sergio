@@ -145,6 +145,9 @@ Rules that follow:
     itself is not made again where it was, and whoever asked is told to try again.
   - What says nothing is a settings file by its own name, of blank lines and comments only. A README
     or a visual bible that is only a heading is a text, also where a link has it read as settings.
+  - A library that was there as it was looked at, and is not there, or is another folder, as something
+    would be written in it, is not made again: refused, `409 FILE_BUSY`, for whoever asks. One that
+    was not there yet is made by the first thing made in it.
   - An empty folder of the library is no channel: a film may be made in it, for whoever asks.
   - A unit that is there whole is never answered as refused. A film, a channel or a series made
     while its style could not be applied, and a scene, a shot or an episode whose pin could not

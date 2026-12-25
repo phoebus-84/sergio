@@ -50,7 +50,8 @@ import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { UNCOUNTED, isCounted, movedLater, movesRead } from "./library-moves.mjs";
+import { refuseWhereGone } from "./doors.mjs";
+import { UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
 import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
@@ -496,7 +497,10 @@ async function judged(history, { alone = false, still = async () => true, looks 
     const places = madeSince(root, at.beside);
     return places !== null && taken.length === 2 && places.every((place) => taken.every((look) => isUntouchedBy(look, place)));
   };
+  let folder = null;
   const ask = async () => {
+    folder ??= await whichLibrary(root);
+    refuseWhereGone(root, folder);
     if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
     so.times += 1;
     at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root, path.resolve(history.root)) : "a person's" };
@@ -509,7 +513,9 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const make = async (work, how = {}) => {
     for (;;) {
       let done;
+      refuseWhereGone(root, folder);
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
+        refuseWhereGone(root, folder);
         if (!isAsJudged() || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
         done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();
         return true;
