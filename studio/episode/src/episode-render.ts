@@ -12,14 +12,14 @@
 
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
 import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
   buildEditTimeline,
   DEFAULT_PROFILE,
@@ -96,16 +96,6 @@ function hintFor(errors: SeriesFinding[], storedAsItStands: boolean): string {
 const sha256 = (text: string | Buffer) => createHash("sha256").update(text).digest("hex");
 const serialize = (timeline: unknown) => `${JSON.stringify(timeline, null, 2)}\n`;
 
-let temporaries = 0;
-
-/** Write through a temporary file, so no reader ever sees half a document. */
-function writeAtomically(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.${temporaries++}.tmp`;
-  writeFileSync(temp, text, "utf-8");
-  reportWrite(path, () => renameSync(temp, path));
-}
-
 /**
  * Write a new timeline. A different one already there — possibly a person's
  * edit — is kept first as artifacts/edit-timeline.<hash8>.bak.json, whose path
@@ -116,15 +106,16 @@ function replaceTimeline(episodeDir: string, text: string): string | null {
   const refused = notWritable(episodeDir, path);
   if (refused) throw new TimelineBuildError([{ code: "outside", path: EDIT_TIMELINE_PATH, message: refused }]);
   let backup: string | null = null;
+  // Asked for before the one there is kept: refused, neither is written.
+  placeAsked(path);
   if (existsSync(path)) {
     const previous = readFileSync(path);
     if (!previous.equals(Buffer.from(text, "utf-8"))) {
       backup = EDIT_TIMELINE_PATH.replace(/\.json$/, `.${sha256(previous).slice(0, 8)}.bak.json`);
-      const kept = join(episodeDir, backup);
-      reportWrite(kept, () => copyFileSync(path, kept));
+      putCopy(path, join(episodeDir, backup));
     }
   }
-  writeAtomically(path, text);
+  putFile(path, text);
   return backup;
 }
 

@@ -7,8 +7,9 @@
 // can read.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import {
   CHARACTER_API_VERSION, CHARACTER_MANIFEST, validateCharacter,
@@ -18,15 +19,8 @@ import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, ass
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 
-let temporaries = 0;
-
-/** Write through a temporary file, so no reader ever sees half a document. */
-export function writeAtomically(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
-  writeFileSync(temporary, content, "utf-8");
-  renameSync(temporary, target);
-}
+/** Write a document whole: no reader ever sees half of it. */
+export const writeAtomically = (target: string, content: string): void => putFile(target, content);
 
 export const serializeYaml = (doc: unknown): string => stringify(doc, { lineWidth: 0 });
 
@@ -136,11 +130,10 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   const dir = characterDir(root, owner, input.id);
   const result: CreateResult = { dir, manifest: null as unknown as CharacterManifest, createdFiles: [], existingFiles: [] };
   castWritePlace(root, owner, dir);
-  mkdirSync(dir, { recursive: true });
 
   const write = (name: string, content: string): void => {
     try {
-      writeFileSync(join(dir, name), content, { encoding: "utf-8", flag: "wx" });
+      putFile(join(dir, name), content, { fresh: true });
       result.createdFiles.push(name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -166,6 +159,8 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
   const problems = validateCharacter(manifest);
   if (problems.length > 0) throw new CastError(`the character was not made: ${problems.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "bad-input", problems);
 
+  // Every one is asked for before the first is written, and its folder is made with it.
+  for (const name of [CHARACTER_MANIFEST, ...DOCUMENTS.map(([, name]) => name)]) if (!existsSync(join(dir, name))) placeAsked(join(dir, name));
   write(CHARACTER_MANIFEST, serializeYaml(manifest));
   for (const [key, name, prompt] of DOCUMENTS) {
     const text = input[key]?.trim();

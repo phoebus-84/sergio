@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeMultitrackVideo, parseSoundCueSheet } from "../src/multitrack-compose.js";
@@ -25,6 +25,10 @@ describe("multitrack composition", () => {
       emotion: "idea",
       durationSeconds: 0.25,
       outputPath: join(episodeDir, "assets", "audio", "idea.wav"),
+      write: async (wav) => {
+        await mkdir(join(episodeDir, "assets", "audio"), { recursive: true });
+        await writeFile(join(episodeDir, "assets", "audio", "idea.wav"), wav);
+      },
       seed: "compose-test",
     });
     const cueSheet = parseSoundCueSheet({

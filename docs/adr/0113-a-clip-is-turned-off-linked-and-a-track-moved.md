@@ -71,7 +71,7 @@ see them, and a render does not read them.
 ## Consequences
 
 - A cut with a clip turned off, or a link, is refused by a reader of the
-  contracts before 0.38.0: the schema is closed.
+  contracts before 0.37.0: the schema is closed.
 - A render is not stale for what became of the source of a clip turned off.
 - The web studio's own editor shows neither a clip turned off nor a link: it
   draws the clip as any other, and keeps both as they are when it saves the

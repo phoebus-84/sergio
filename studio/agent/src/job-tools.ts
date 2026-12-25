@@ -54,9 +54,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writePlaceSync } from "./trust-guards.js";
 import { load as loadYaml } from "js-yaml";
@@ -68,6 +69,10 @@ import {
   findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readLeases, readMeasurements, recordMeasurement,
   type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
@@ -361,6 +366,29 @@ export interface JobOutcome {
   cancelled?: true;
 }
 
+/** A result that could not be put in its place, and where in the library it is kept. */
+export interface KeptResult {
+  unit: string;
+  /** Where it was to be, in the library. */
+  file: string;
+  at: string;
+  why: string;
+}
+
+/** How many units a note names; the outcome has them all. */
+const NAMED = 10;
+
+/** Of a run that ended: what was done of it though it is not where it was to be, and where that is; undefined when there is nothing to say. */
+function doneAllTheSame(libraryRoot: string, kept: readonly KeptResult[], outcome?: JobOutcome): string | undefined {
+  const units = (outcome?.units ?? []).filter((unit) => unit.ok && (unit.final?.ok === false || kept.some((each) => each.unit === unit.id)));
+  const inLibrary = (file: string) => posix(isAbsolute(file) ? relative(libraryRoot, file) : file);
+  const at = [...new Set([...kept.map((each) => each.at), ...units.flatMap((unit) => unit.outputs.map(inLibrary))])];
+  if (at.length === 0) return undefined;
+  const some = (all: string[]) => `${all.slice(0, NAMED).join(", ")}${all.length > NAMED ? `, and ${all.length - NAMED} more` : ""}`;
+  const unfinished = units.filter((unit) => unit.final?.ok === false).map((unit) => `the final step of ${unit.id} was not done: ${unit.final!.error}`);
+  return [`the work was done: the results are at ${some(at)}`, ...(unfinished.length > 0 ? [some(unfinished)] : [])].join("; ");
+}
+
 /** A rented machine's estimate for a batch: this installation's runs of the job, else the shipped estimate for its planner unit, else the job's guess. */
 export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: JobDeclaration, amount: number): RentedEstimate {
   let seed: ExecutorProfile | undefined;
@@ -397,12 +425,13 @@ export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefi
  * values were checked against their types before anything started, and the
  * paths and values are variables of their own, never pasted as shell.
  */
-async function finalStep(job: JobDeclaration, unit: PreparedBatch["units"][number], staging: string, signal?: AbortSignal): Promise<FinalResult> {
+async function finalStep(libraryRoot: string, job: JobDeclaration, unit: PreparedBatch["units"][number], staging: string, signal?: AbortSignal): Promise<FinalResult> {
   const final = job.final!;
-  mkdirSync(unit.outputDir, { recursive: true });
   const wanted = final.output ? fill(final.output, { id: unit.id }) : `${unit.id}-${job.name}`;
   // The output folder was placed in the library by batchUnits; the final file, and any folder it names, must stay in it.
   const file = writePlaceSync(unit.outputDir, unit.outputDir, uniquePath(join(unit.outputDir, ...wanted.split("/"))));
+  // The program writes it itself: it is asked for before (contracts doors.mjs).
+  await inOneGo(libraryRoot, () => placeAsked(file));
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
@@ -431,13 +460,43 @@ export async function runJobBatch(options: {
   /** A rented run: told its reservation, then its machine's lease. */
   onReserved?: (reserveId: string, ledger: string) => void;
   onLease?: (lease: Lease) => void;
+  /** Told of a result that could not be put in its place, and where it is. */
+  onKept?: (kept: KeptResult) => void;
 }): Promise<JobOutcome> {
   const { libraryRoot, found, batch, executor, runId } = options;
   const job = found.job;
   const log = options.onLog ?? (() => undefined);
   const staging = join(libraryRoot, JOB_RUNS_RELATIVE, runId, "staging");
+  // The folders the results are for, as they are now: a run may take hours.
+  const folders = new Map(batch.units.map((unit) => [unit.id, folderNow(existsSync(unit.outputDir) ? unit.outputDir : unit.dir, libraryRoot)]));
+  /** A result given its name, where nothing is. One that may not be there is what the run was paid for: it is kept in the run's own folder, and said. */
+  const place = async (made: string, file: string, id: string): Promise<string> => {
+    let beside = made;
+    try {
+      const here = folders.get(id)!;
+      // On another disk than the library's own, it is copied beside its place first: named, it is whole.
+      if (statSync(made).dev !== statSync(join(batch.units.find((unit) => unit.id === id)!.dir), { throwIfNoEntry: false })?.dev) {
+        await here(() => placeAsked(file));
+        mkdirSync(dirname(file), { recursive: true });
+        beside = temporaryFor(file);
+        await copyFile(made, beside);
+      }
+      await here(() => putMade(beside, file, { fresh: true }));
+      return file;
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      const kept = uniquePath(join(libraryRoot, JOB_RUNS_RELATIVE, runId, "kept", id, basename(file)));
+      mkdirSync(dirname(kept), { recursive: true });
+      renameSync(made, kept);
+      options.onKept?.({ unit: id, file: posix(relative(libraryRoot, file)), at: posix(relative(libraryRoot, kept)), why: (error as Error).message });
+      log(`${id}: ${posix(relative(libraryRoot, file))} was not written, and is kept at ${posix(relative(libraryRoot, kept))}: ${(error as Error).message}`);
+      return kept;
+    } finally {
+      if (beside !== made) rmSync(beside, { force: true });
+    }
+  };
   const common = {
-    runId, staging, onLog: log, ...(options.signal ? { signal: options.signal } : {}),
+    runId, staging, place, onLog: log, ...(options.signal ? { signal: options.signal } : {}),
     ...(jobDeps.pollSeconds !== undefined ? { pollSeconds: jobDeps.pollSeconds } : {}),
   };
   let result: JobRunResult;
@@ -485,7 +544,7 @@ export async function runJobBatch(options: {
       continue;
     }
     log(`final step of ${r.id} here`);
-    const final: FinalResult = await finalStep(job, unit, join(staging, r.id), options.signal).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    const final: FinalResult = await finalStep(libraryRoot, job, unit, join(staging, r.id), options.signal).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     units.push({ ...r, final, ...(final.file ? { outputs: [...r.outputs, final.file] } : {}) });
   }
   const ok = units.filter((u) => u.ok && (u.final?.ok ?? true)).length;
@@ -547,7 +606,9 @@ export interface JobRunRecord {
   approvedUsd?: number;
   outcome?: JobOutcome;
   error?: string;
-  /** What to do about a run in another process, or one whose process stopped. */
+  /** Its results that could not be put in their place, and where each is. */
+  kept?: KeptResult[];
+  /** What to do about a run in another process, or one whose process stopped; of one that ended, what was done though it is not in its place. */
   note?: string;
   /** For an unknown rented run: the leases on disk that are its (machines started and not seen gone). */
   leases?: { id: string; machine: string; provider: string; started: string }[];
@@ -563,12 +624,16 @@ function recordFile(libraryRoot: string, runId: string): string {
   return join(libraryRoot, JOB_RUNS_RELATIVE, runId, "run.json");
 }
 
+/**
+ * Write the run's record: the engine's own, in the library's `.render` under
+ * the run's id, as the leases are. It is written whatever can be told of the
+ * library: a run that ended is never left as one that runs.
+ */
 function save(libraryRoot: string, record: JobRunRecord): void {
   const file = recordFile(libraryRoot, record.runId);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}
-`);
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}\n`);
     renameSync(`${file}.tmp`, file);
   } catch {
     // the record is a convenience: the run itself goes on
@@ -620,7 +685,7 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const reservation = record.reservation ? `its reservation ${record.reservation.id} in the ${record.reservation.ledger} ledger` : "its reservation";
   // The lease names the reservation (meta.spend, as runRented writes it): stopping the machine settles its real cost there.
   const note = !rented
-    ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
+    ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, or, where one could not be put there, in ${posix(join(JOB_RUNS_RELATIVE, runId, "kept"))}/, and the run's folder may be left on that machine.`
     : leases.length > 0
       ? `unknown — machine may be running: ${stopped}. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
         `ask the operator to run \`sergio machines\`, which says whether the provider still runs it, and ${stopCommand(leases[0]!.id)}, which deletes it and settles what it really cost against ` +
@@ -823,14 +888,20 @@ export function registerJobTools(pi: ExtensionAPI): void {
           record.lease = { id: lease.id, machine: lease.machine, provider: lease.provider };
           save(libraryRoot, record);
         },
+        onKept: (kept) => {
+          (record.kept ??= []).push(kept);
+          save(libraryRoot, record);
+        },
       }).then((outcome) => {
         // a cancel after the executor's work (in a final step) still ends the run cancelled
         const state = outcome.cancelled || runSignal.aborted ? "cancelled" : outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done";
-        Object.assign(record, { state, finished: new Date().toISOString(), outcome });
+        const note = doneAllTheSame(libraryRoot, record.kept ?? [], outcome);
+        Object.assign(record, { state, finished: new Date().toISOString(), outcome, ...(note ? { note } : {}) });
         return record;
       }, (e: unknown) => {
         const said = e instanceof Error ? e.message : String(e);
-        Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
+        const note = doneAllTheSame(libraryRoot, record.kept ?? []);
+        Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said, ...(note ? { note } : {}) });
         return record;
       }).finally(() => {
         clearInterval(beat);
@@ -848,7 +919,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
       const final = await done;
-      if ((final.state === "failed" || final.state === "cancelled") && !final.outcome) throw new Error(final.error ?? `${found.job.name} ${final.state}`);
+      if ((final.state === "failed" || final.state === "cancelled") && !final.outcome) throw new Error([final.error ?? `${found.job.name} ${final.state}`, ...(final.note ? [final.note] : [])].join("; "));
       return { content: text(final), details: final as unknown as Record<string, unknown> };
     },
   });

@@ -15,7 +15,8 @@ import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 import { writePlace } from "./trust-guards.js";
 import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
 import { archiveSettings } from "./archive-tools.js";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 
 const USER_AGENT = "sergio-archive-media/0.1 (https://github.com/phoebus-84/sergio)";
 const fail = (error: unknown) => ({
@@ -80,16 +81,15 @@ export function registerMapillaryTools(pi: ExtensionAPI, options: { mapillary?: 
             return { content: [{ type: "text" as const, text: [`${got.images} images, ${got.sequences.length} sequences within ${got.radius} m of ${got.place} [${got.center}]`, ...got.sequences.map((r) => `- ${r.ref} ${r.pano ? "360" : r.size} ${r.date} ${r.images} img; run ${r.run.images} img/${r.run.meters} m → ${r.run.bearing}° ${r.creator}${r.quality !== null ? ` q${r.quality}` : ""}`)].join("\n") }], details: got as unknown as Record<string, unknown> };
           }
           case "sequence": {
+            const here = params.geojson ? folderNow(workspaceOf(libraryRoot(), params).dir, libraryRoot()) : null;
             const got = await m.coverageOfSequence(need(params.seq, "seq"));
             let saved: string | undefined;
             if (params.geojson) {
               const ws = workspaceOf(libraryRoot(), params);
-              const { mkdirSync, writeFileSync } = await import("node:fs");
               const { join } = await import("node:path");
-              mkdirSync(await writePlace(libraryRoot(), ws.dir, join(ws.dir, "artifacts")), { recursive: true });
               saved = `artifacts/mapillary-${got.sequence}-path.geojson`;
               const file = await writePlace(libraryRoot(), ws.dir, join(ws.dir, saved));
-              reportWrite(file, () => writeFileSync(file, sequenceGeoJson(got.images_raw, got.sequence)));
+              await here!(() => putFile(file, sequenceGeoJson(got.images_raw, got.sequence)));
             }
             const { images_raw: _raw, ...rest } = got;
             return { content: [{ type: "text" as const, text: [`${got.ref} ${got.pano ? "360" : "flat"} ${got.images} img ${got.meters} m ${got.from} ${got.creator} ${got.page}`, ...got.runs.map((r, k) => `run #${k} start ${r.from} end ${r.to}: ${r.images} img / ${r.meters} m → ${r.bearing}°`), ...(saved ? [`geojson ${saved}`] : [])].join("\n") }], details: rest as unknown as Record<string, unknown> };

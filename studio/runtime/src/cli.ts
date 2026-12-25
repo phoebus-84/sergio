@@ -30,6 +30,7 @@ import { FileSystemSnapshotStore } from "./pipeline/fs-snapshot-store.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { initChannel, initSeries, initEpisode } from "./workspace/init.js";
 import { ExecutionService, agentClaimMaxTtl, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
@@ -122,7 +123,7 @@ function libraryFrom(args: string[]): string {
  * that into a path, so this does not need to know about containers.
  */
 function makeSnapshotStore(libraryRoot: string): FileSystemSnapshotStore {
-  return new FileSystemSnapshotStore(new NodeFileSystem(), (slug) => {
+  return new FileSystemSnapshotStore(new NodeFileSystem(libraryRoot), (slug) => {
     const [channel, series, episode] = slug.split("/");
     return episodePath(libraryRoot, channel!, series!, episode!);
   });
@@ -180,7 +181,7 @@ async function cmdDoctor(ctx: CliContext, args: string[]): Promise<number> {
     return EX_USAGE;
   }
 
-  const fs = new NodeFileSystem();
+  const fs = new NodeFileSystem(libraryRoot);
   const report = await doctor({ fs, libraryRoot, channel, series, episode });
 
   if (ctx.jsonMode) {
@@ -243,7 +244,7 @@ async function cmdInit(ctx: CliContext, args: string[]): Promise<number> {
     return EX_OK;
   }
 
-  const opts = { fs: new NodeFileSystem(), clock: new SystemClock(), logger: ctx.logger };
+  const opts = { fs: new NodeFileSystem(libraryRoot), clock: new SystemClock(), logger: ctx.logger };
 
   const channelR = await initChannel(libraryRoot, parsed.channel, {}, opts);
   if (!channelR.ok) {
@@ -1256,7 +1257,7 @@ async function cmdKit(ctx: CliContext, args: string[]): Promise<number> {
   }
 }
 
-async function cmdTemplateCode(ctx: CliContext, sub: "seal" | "verify" | "fixture", seriesDir: string, id: string, version: string, update: boolean, fixture?: { episodeRef: { channel: string; series: string; episode: string }; to?: string }): Promise<number> {
+async function cmdTemplateCode(ctx: CliContext, libraryRoot: string, sub: "seal" | "verify" | "fixture", seriesDir: string, id: string, version: string, update: boolean, fixture?: { episodeRef: { channel: string; series: string; episode: string }; to?: string }): Promise<number> {
   type Verified = { ok: boolean; problems: { code: string; message: string }[]; warnings: { code: string; message: string }[]; fixtures: { name: string; ok: boolean; message?: string }[] };
   const episode = "@studio/episode";
   let mod: {
@@ -1273,7 +1274,7 @@ async function cmdTemplateCode(ctx: CliContext, sub: "seal" | "verify" | "fixtur
   }
   try {
     if (sub === "fixture" && fixture) {
-      const captured = mod.captureFixture(join(seriesDir, "episodes", fixture.episodeRef.episode), { episodeRef: fixture.episodeRef, name: id, ...(fixture.to ? { to: fixture.to } : {}), dryRun: ctx.dryRun });
+      const captured = await inOneGo(libraryRoot, () => mod.captureFixture(join(seriesDir, "episodes", fixture.episodeRef.episode), { episodeRef: fixture.episodeRef, name: id, ...(fixture.to ? { to: fixture.to } : {}), dryRun: ctx.dryRun }));
       emit(ctx, { message: `${ctx.dryRun ? "[DRY RUN] " : ""}${captured.release}: ${fixture.episodeRef.episode} ${ctx.dryRun ? "would be kept" : "kept"} as fixture "${id}" (${captured.path}); write its golden with vpr template verify --update`, ...captured, dryRun: ctx.dryRun });
       return EX_OK;
     }
@@ -1310,13 +1311,13 @@ async function cmdTemplate(ctx: CliContext, args: string[]): Promise<number> {
   const [sub, target, id, version] = positionalArgs(args);
   const parts = target?.split("/") ?? [];
   if ((sub === "seal" || sub === "verify") && libraryRoot && parts.length === 2 && parts.every(isNamePart) && id && version) {
-    return cmdTemplateCode(ctx, sub, seriesPath(libraryRoot, parts[0]!, parts[1]!), id, version, args.includes("--update"));
+    return cmdTemplateCode(ctx, libraryRoot, sub, seriesPath(libraryRoot, parts[0]!, parts[1]!), id, version, args.includes("--update"));
   }
   // `fixture <channel>/<series>/<episode> <name>`: `id` holds the fixture's name.
   if (sub === "fixture" && libraryRoot && parts.length === 3 && parts.every(isNamePart) && id && (!args.includes("--to") || flagValue(args, "--to"))) {
     const [channel, series, episode] = parts as [string, string, string];
     const to = flagValue(args, "--to");
-    return cmdTemplateCode(ctx, "fixture", seriesPath(libraryRoot, channel, series), id, "", false, { episodeRef: { channel, series, episode }, ...(to ? { to } : {}) });
+    return cmdTemplateCode(ctx, libraryRoot, "fixture", seriesPath(libraryRoot, channel, series), id, "", false, { episodeRef: { channel, series, episode }, ...(to ? { to } : {}) });
   }
   const from = flagValue(args, "--from");
   const themeArg = flagValue(args, "--theme");

@@ -11,6 +11,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import {
   CHARACTER_STATUSES, FORM_MEDIA, FORM_MEDIUM_DESCRIPTIONS, ROLE_STANDINGS, currentReleaseOf, type CharacterManifest,
 } from "@studio/contracts/src/character.mjs";
@@ -175,7 +176,7 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         const library = await root();
         const owner = ownerOf(params);
         const { owner: _owner, series: _series, voiceProfile, ...input } = params;
-        const made = createCharacter(library, owner, { ...input, ...(voiceProfile ? { voice: { profile: voiceProfile } } : {}) });
+        const made = await inOneGo(library, () => createCharacter(library, owner, { ...input, ...(voiceProfile ? { voice: { profile: voiceProfile } } : {}) }));
         if (made.createdFiles.length === 0) {
           return ok(`${ownerLabel(owner)}/${params.id} was already there: nothing was changed. Change it with pva_update_character`, { character: made.manifest, dir: made.dir });
         }
@@ -253,10 +254,10 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         let manifest: CharacterManifest | undefined;
         const done: string[] = [];
         if (changed) {
-          manifest = updateCharacter(library, owner, id, {
+          manifest = await inOneGo(library, () => updateCharacter(library, owner, id, {
             ...(patch as Parameters<typeof updateCharacter>[3]),
             ...(voiceProfile !== undefined ? { voice: voiceProfile === null ? null : { profile: voiceProfile } } : {}),
-          });
+          }));
           done.push(patch.form ? `form "${patch.form.id}" set` : patch.removeForm ? `form "${patch.removeForm}" removed` : "record changed");
         }
         if (release) {
@@ -267,7 +268,7 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
           const folder = place.resolved!;
           const kept = existsSync(folder) ? refusalInFolder(referenceLook(library, owner[0]), folder, release.path ?? `forms/${release.form}/${release.release}`) : null;
           if (kept) throw new CastError(`the release was not recorded: ${kept}`, "reference-only");
-          const recorded = releaseForm(library, owner, id, release);
+          const recorded = await inOneGo(library, () => releaseForm(library, owner, id, release));
           manifest = recorded.manifest;
           done.push(`release ${recorded.release.id} of "${release.form}" recorded: ${recorded.release.tree.files} file(s), ${(recorded.release.tree.bytes / 1024 / 1024).toFixed(1)} MB, tree ${recorded.release.tree.sha256.slice(0, 12)}…`);
         }
@@ -315,12 +316,14 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
         const production = productionOf(params);
         const lines: string[] = [];
         if (params.role && params.remove) {
-          uncastRole(library, production, params.role);
+          const { role } = params;
+          await inOneGo(library, () => uncastRole(library, production, role));
           lines.push(`✅ "${params.role}" is no longer in the cast of ${productionLabel(production)}`);
         } else if (params.role) {
           if (!params.character) throw new CastError(`say who plays "${params.role}": character`, "bad-input");
           const { role: _role, character: _character, channel: _c, series: _s, film: _f, remove: _r, asks: _a, verify: _v, ...rest } = params;
-          const { role } = castRole(library, production, { role: params.role, character: params.character, ...rest });
+          const asked = { role: params.role, character: params.character, ...rest };
+          const { role } = await inOneGo(library, () => castRole(library, production, asked));
           lines.push(`✅ "${role.role}" is ${role.character}${role.form ? ` as "${role.form}"` : ""}${role.release ? `, pinned to ${role.release}` : ", with nothing to pin yet"}`);
         }
         const resolved = resolveCast(library, production, { verify: params.verify === true });

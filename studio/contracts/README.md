@@ -351,6 +351,18 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.36.0** (ADR-0073, amended) changes no shape: an answer valid at 0.35.0 is valid, and no code is new. Every writer of
+a level's files asks for its place, so these routes may answer a code where they could not:
+`POST /api/channels`, `POST /api/channels/:channel/series` and `POST …/series/:series/episodes` answer
+`403 operator` to the agent and `403 ENGINE_RECORD` to anyone where one of the files the unit is made with would be such a
+file, and `409 FILE_BUSY`; `POST …/episodes/:episode/init` the same three. In `src/`: `library-moves.mjs` and `move-at-once.mjs`,
+the count of a library's moves, which every process of the engine tells and reads; `folderNow` (`unit-outputs.mjs`), for what works
+for a while before it writes; `inOneGo`, `MovedMeanwhile`,
+`isRefusal` and `lookedAt` (`doors.mjs`); and in `guarded-write.mjs` `takeFolder`, `makeFolder`,
+`content` for `placeAsked`, `fresh` and `own` for `putMade`, and `own` for the others, which holds at that record's own name alone.
+What moves, takes away or replaces something there needs the look of `atTheDoors`, and `movingIn` the library it is told: with
+neither they throw, and nothing is done.
+
 **0.35.0** (ADR-0073, amended) changes no shape: an answer valid at 0.34.0 is valid, and none has a new code. What a
 client meets more often, or anew:
 
@@ -361,7 +373,9 @@ client meets more often, or anew:
 - `409 FILE_BUSY`, `retryable`, is answered by the same routes, and says in `message` what is waited for: another change
   of the file, or of the library; or, to the agent's credential, a project on a disk that does not answer.
 
-**0.36.0** (ADR-0111) has a file's proxy, the light copy a page scrubs and plays a cut's draft from: `MediaProxy`
+**0.37.0** (ADR-0111, ADR-0112, ADR-0113) is what an editor of cuts reads and asks.
+
+A file's proxy (ADR-0111) is the light copy a page scrubs and plays a cut's draft from: `MediaProxy`
 (`level-files.schema.json`) says where it stands (`none`, `absent`, `queued`, `making`, `ready`, `failed`), where it is
 (`url`, a path under `/library/` to be signed as any other), how far its making is and why there is none. It is what
 `GET {level}/media/*?part=proxy` answers, having asked for it, and what a measure says as `proxy`. Two events say its
@@ -369,7 +383,7 @@ end, `workspace` `proxy-ready` and `proxy-failed` (`gateway-event.schema.json`),
 **What breaks for a client**, the schemas being closed: a `MediaMeasure` has `proxy`, required, and the event stream has
 two kinds more.
 
-**0.37.0** (ADR-0112) has a cut's own history: what can be taken back and what can be done again. `CutHistory`
+A cut has its own history (ADR-0112): what can be taken back and what can be done again. `CutHistory`
 (`film-cut.schema.json`) is two lists of steps, the nearest first, each a `CutHistoryEntry`: the revision it gave the
 cut, who made it (`person`, `agent`, `assemble`, `outside`), when, and `CutChange`, what it changed, counted. `POST
 …/cut/undo` and `POST …/cut/redo` take `CutStepBack`, `{ expectedRevision }`, and answer `CutAnswer`. A `cut-changed`
@@ -377,12 +391,12 @@ line of the journal may say `change: "undo"` or `"redo"`, then with `step`, and 
 **What breaks for a client**, the schemas being closed: a `CutAnswer` and a `CutAssembled` have `history`, required, and
 the two `change`s have two values more.
 
-**0.38.0** (ADR-0113) has what a cut lacked for an editor (`cut-timeline.schema.json`): a clip's `enabled`, false for a
+A cut has what it lacked for an editor (ADR-0113, `cut-timeline.schema.json`): a clip's `enabled`, false for a
 clip turned off, which keeps its place and is neither seen nor heard, and its `link`, a word the clips that belong
 together share. It only adds: a cut without them is as it was. A reader at an earlier version refuses a cut that has
 either, the schema being closed.
 
-**0.39.0** (ADR-0112, ADR-0111) makes the cut's undo the journal's, and gives the proxies their space. An `Undo`
+The cut's undo is the journal's too, and the proxies have their space (ADR-0112, ADR-0111). An `Undo`
 (`journal-answers.schema.json`) may be `UndoCutStep`, `kind: "cut-undo"`: the cut's own `POST …/cut/undo`, offered on
 the `cut-changed` entry of the cut's last step; every other `cut-changed` entry says why it has none in `cutStep`
 (`CutStepStanding`: `reason` and `last`). A `UnitSpace` has `proxies` (`unit-space.schema.json`), a `SpaceFreeRequest`
@@ -390,7 +404,7 @@ takes `proxies`, a `SpaceFreed` and its `rule` say it, and a `space-freed` line 
 schemas being closed: a `UnitJournal` and a `FilmJournalEntry` (a series' too) have `cutStep`, required; a `UnitSpace`
 and a `SpaceFreed` have `proxies`, required; an `Undo` has one kind more.
 
-**0.40.0** (ADR-0112, ADR-0111, ADR-0113) says what of a cut's history can be used, and counts it. `CutHistory` may have
+What of a cut's history can be used is said, and counted (ADR-0112, ADR-0111, ADR-0113). `CutHistory` may have
 `damaged`, why a step kept cannot be taken: its two lists hold only what can be, by who asked. A step made by an `assemble`
 may say who asked for it, `askedBy`; one in `redo` says who took it back, `takenBackBy`, and so does a `CutStepStanding` of a
 step `taken-back`, whose `reason` may be `persons` too. A `CutAnswer` and a `CutAssembled` may have `historyNotKept`, of a

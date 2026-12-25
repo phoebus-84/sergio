@@ -11,9 +11,15 @@ import { mediaHash, verifyMediaEvidence } from "../src/media-integrity.js";
 import { mediaCommand } from "../src/media-process.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+let library: string;
 let channel: string;
-beforeEach(() => { channel = mkdtempSync(join(tmpdir(), "channel-")); });
-afterEach(() => rmSync(channel, { recursive: true, force: true }));
+// In a library of its own: the folder a channel is in is its library, and what else is there would be its other projects.
+beforeEach(() => {
+  library = mkdtempSync(join(tmpdir(), "library-"));
+  channel = join(library, "channel");
+  mkdirSync(channel);
+});
+afterEach(() => rmSync(library, { recursive: true, force: true }));
 const ws = (name: string) => { const d = join(channel, "series", name); mkdirSync(d, { recursive: true }); return d; };
 const PNG = (() => { const b = Buffer.alloc(64); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(0x0d0a1a0a, 4); b.writeUInt32BE(13, 8); b.write("IHDR", 12, "ascii"); b.writeUInt32BE(3000, 16); b.writeUInt32BE(2000, 20); return b; })();
 const ITEM: ArchiveItem = { provider: "museum", id: "1", mediaType: "image", title: "The Great Wave", creator: "Hokusai", institution: "A Museum", landingUrl: "https://museum.example/1", fileUrl: "https://files.example/wave.png", licence: licenceFromName("pdm")!, attribution: "The Great Wave, Hokusai. Public domain", raw: { id: 1, rights: "public domain" } };

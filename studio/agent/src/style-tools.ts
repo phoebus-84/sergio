@@ -16,6 +16,7 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { join } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { formatFieldValue, paramFile, setParamValue, type StyleParams } from "@studio/contracts/src/style.mjs";
 import {
   StyleError, applyStyle, dependentsOf, findStyle, inheritedTarget, listStyles, readStyleFolder, readTargetStyle,
@@ -284,7 +285,7 @@ export function registerStyleTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const root = await libraryRoot();
-        const saved = saveStyleAsTemplate(root, targetOf(params), params);
+        const saved = await inOneGo(root, () => saveStyleAsTemplate(root, targetOf(params), params));
         return ok(`✅ template "${saved.id}" kept in ${saved.path} (${saved.origin}). It can now be named in any request: "make it using '${params.title ?? saved.id}'".`, { saved });
       } catch (error) {
         return fail(error);

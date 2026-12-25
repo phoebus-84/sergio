@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, WIRE, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
 import { createHash } from "node:crypto";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
@@ -714,5 +715,36 @@ describe("a location's set", () => {
     await run(LOCATION_VIEWS_TOOL, { viewsId: "around", path: "orbit", count: 7 });
     await run(LOCATION_SPLAT_TOOL, { withViews: ["around"] });
     expect(record().splats.draft.frames).toBe(8);
+  });
+
+  it("asks for the place of a job's note before anything is sent: refused there, nothing was sent or spent", async () => {
+    account();
+    symlinkSync(join(setDir, "jobs", "pose.json"), join(filmDir, "settings.yaml"));
+    await expect(askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => pose()))).rejects.toMatchObject({ code: "operator" });
+    expect(submissions()).toEqual([]);
+    expect(settled().map(({ cost }) => cost.micros)).toEqual([]);
+    expect(existsSync(join(filmDir, "settings.yaml"))).toBe(false);
+  });
+
+  it("waits for a job it has asked for though its note may not be written, says so, and asks once", async () => {
+    account();
+    const { transport } = fake;
+    // The note's place becomes a person's as Atlas takes the job.
+    Object.defineProperty(fake, "transport", { value: { request: async (...asked: Parameters<typeof transport.request>) => {
+      const answer = await transport.request(...asked);
+      if (asked[0].url.includes("/tasks:") && !existsSync(join(filmDir, "journal", "linked"))) {
+        writeFileSync(join(filmDir, "journal", "linked"), "");
+        symlinkSync(join(setDir, "jobs", "pose.json"), join(filmDir, "settings.yaml"));
+      }
+      return answer;
+    } } });
+    atlasWith(fake);
+    const updates: string[] = [];
+    await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => pose({}, (u) => updates.push((u as { content: { text: string }[] }).content[0]!.text))));
+    expect(updates.filter((line) => /has the job \(operation \S+\), but its note was not written: .*a person's/.test(line))).toHaveLength(1);
+    expect(submissions()).toHaveLength(1);
+    expect(record().posed).toMatchObject({ frames: 3 });
+    expect(settled()).toHaveLength(1);
+    expect(existsSync(join(filmDir, "settings.yaml"))).toBe(false);
   });
 });

@@ -11,7 +11,7 @@
 // style is made exactly as before; a style is an easier road, not a gate.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml, stringify } from "yaml";
 import {
@@ -20,7 +20,8 @@ import {
   type StyleBinding, type StyleParams, type StyleProblem, type StyleScaffold, type StyleTemplate,
 } from "@studio/contracts/src/style.mjs";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
-import { moveFolder, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { moveFolder, placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { findStyle, folderFiles, folderHash, readStyleFolder, type StyleFolder, type StyleSummary } from "./catalog.js";
 import {
   StyleError, assertSlug, hasStyle, inheritedTarget, nearestStyledTarget, normalTarget, parentTarget, styleDirOf, styleWritePlace, targetContext, targetDir,
@@ -145,22 +146,6 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
     throw new StyleError(`"${source.template.title}" is made for ${levels.join(", ")}, not a ${level}`, "wrong-level");
   }
 
-  styleWritePlace(root, targetDir(root, t), dir);
-  let replaced: string | null = null;
-  if (existsSync(dir)) {
-    if (!input.replace) {
-      const current = readTargetStyle(root, t);
-      const id = current?.binding?.template.id ?? current?.folder.template?.id ?? "a style";
-      throw new StyleError(`${targetLabel(t)} already has ${id}: change its parameters, or replace it`, "style-exists");
-    }
-    replaced = setAside(root, t, now);
-  }
-
-  mkdirSync(dir, { recursive: true });
-  for (const path of folderFiles(source.dir)) {
-    if (path === STYLE_BINDING) continue;
-    putCopy(join(source.dir, path), join(dir, path));
-  }
   const binding: StyleBinding = {
     apiVersion: STYLE_API_VERSION,
     kind: "StyleBinding",
@@ -169,11 +154,27 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
     ...(source.copiedFrom ? { copiedFrom: source.copiedFrom } : {}),
     ...(input.note?.trim() ? { note: input.note.trim() } : {}),
   };
-  writeAtomically(join(dir, STYLE_BINDING), [
+  const bound = [
     "# The style this level reads, copied from a template. Edit params/ and STYLE.md here: the template stays as it was.",
     "# What reads this style keeps a pin on it (source/pins/style.json): a change makes it stale until renewed.",
     stringify(binding),
-  ].join("\n"));
+  ].join("\n");
+  // In one go, and asked for whole before the old one is set aside: a level is never left with half a style, or with none.
+  const replaced = await inOneGo(root, () => {
+    styleWritePlace(root, targetDir(root, t), dir);
+    const there = existsSync(dir);
+    if (there && !input.replace) {
+      const current = readTargetStyle(root, t);
+      const id = current?.binding?.template.id ?? current?.folder.template?.id ?? "a style";
+      throw new StyleError(`${targetLabel(t)} already has ${id}: change its parameters, or replace it`, "style-exists");
+    }
+    const files = folderFiles(source.dir).filter((path) => path !== STYLE_BINDING);
+    for (const path of [...files, STYLE_BINDING]) placeAsked(join(dir, path));
+    const aside = there ? setAside(root, t, now) : null;
+    for (const path of files) putCopy(join(source.dir, path), join(dir, path));
+    writeAtomically(join(dir, STYLE_BINDING), bound);
+    return aside;
+  });
 
   const units = await syncStylePins(root, t, now);
   const applied = readTargetStyle(root, t);
@@ -266,11 +267,10 @@ export function saveStyleAsTemplate(root: string, from: StyleTarget, input: Save
   };
   const problems = validateStyleTemplate(template);
   if (problems.length > 0) refuse("the template cannot be described that way", problems);
-  mkdirSync(dir, { recursive: true });
-  for (const path of folderFiles(style.dir)) {
-    if (path === STYLE_BINDING || path === STYLE_MANIFEST) continue;
-    putCopy(join(style.dir, path), join(dir, path));
-  }
+  const files = folderFiles(style.dir).filter((path) => path !== STYLE_BINDING && path !== STYLE_MANIFEST);
+  // Every place is asked for before the first is written, and its folder is made with it: a folder of nothing would hold the name.
+  for (const path of [...files, STYLE_MANIFEST]) placeAsked(join(dir, path));
+  for (const path of files) putCopy(join(style.dir, path), join(dir, path));
   writeAtomically(join(dir, STYLE_MANIFEST), jsonDocument(template));
   return { id: input.id, path: dir, origin: scope };
 }

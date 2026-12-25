@@ -261,7 +261,7 @@ describe("a file another process is changing (ADR-0084)", () => {
       expect(res.statusCode, `${name}: ${res.body}`).toBeLessThan(300);
       expect(Date.now(), name).toBeGreaterThanOrEqual(until);
     }
-    expect(await readdir(join(root, ".locks"))).toEqual([]);
+    expect((await readdir(join(root, ".locks"))).filter((name) => name !== "moves")).toEqual([]);
   });
 
   it("moved onto the place of a file another process is making, stopped as it makes it: the person's stays", async () => {

@@ -11,10 +11,12 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
-import { placeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { placeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import { decideEditTimeline, SeriesRulesError, type TimelineDecision } from "./episode-render.js";
@@ -146,7 +148,7 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions 
     await placeOutputs(episodeDir, [
       ...files.map((name) => ({ path: join(final, name), temporary: join(temp, name) })), { path: join(final, "sheet.json"), content: `${JSON.stringify(report, null, 2)}\n` },
     ], options.by, { remove: gone });
-    rmSync(join(episodeDir, SHEET_REVIEW_PATH), { force: true });
+    await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(join(episodeDir, SHEET_REVIEW_PATH), { own: "sheet-review" }));
     return { report, reportPath: join(final, "sheet.json"), sheetPath: join(final, report.sheet.path) };
   });
 }

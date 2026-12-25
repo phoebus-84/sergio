@@ -127,10 +127,13 @@ const WRITES_NOTHING: Record<string, string> = {
 /**
  * The routes whose writers ask the doors (contracts doors.mjs) with no wait of
  * their own: the look is taken for them before their work. The file routes
- * take theirs under the file's lock; the rest of the lists writes through the
+ * take theirs under the file's lock; those that make a channel, a series or an
+ * episode, a film, a scene or a shot as they make it, and a style as it is
+ * applied or kept (inOneGo); the rest of the lists writes through the
  * history, or no file of the library that a caller chooses.
  */
-const LOOKED_FOR = new Set([...Object.keys(REPORTED), "POST /api/films", "POST /api/channels", "POST /api/channels/:channel/series", `POST ${SERIES}/episodes`]);
+const LOOKING_THEMSELVES = new Set(["POST /api/films/:film/scenes", "POST /api/films/:film/scenes/:scene/shots", "POST /api/styles", "POST /api/style/:project/:series"]);
+const LOOKED_FOR = new Set(Object.keys(REPORTED).filter((entry) => !LOOKING_THEMSELVES.has(entry)));
 
 /** The lists, for the test that holds them to the gateway's routes. */
 export const CHANGING_ROUTES = { reported: REPORTED, unreported: UNREPORTED, keptByHistory: KEPT_BY_HISTORY, writesNothing: WRITES_NOTHING };

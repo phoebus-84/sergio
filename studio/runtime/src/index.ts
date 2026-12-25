@@ -78,6 +78,7 @@ export {
   initEpisode,
   ensureDefaultChannel,
   DEFAULT_CHANNEL_SLUG,
+  EPISODE_SKELETON,
   // Discovery
   discoverChannels,
   discoverSeries,

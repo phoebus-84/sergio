@@ -8,8 +8,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { makeFolder, placeAsked, putCopy, putFile, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
 import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contracts/src/series-references.mjs";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
@@ -104,20 +105,21 @@ export function proposeReference(
     return { ok: false, problems: errors.map((f) => ({ code: "series-rules", path: f.path, message: `${f.code}: ${f.message}` })) };
   }
 
-  // Freeze. The directory is created exclusively: a concurrent proposal of the same id fails.
+  // Freeze. Its places are asked for before anything is made, and its folder is made only where nothing is: a concurrent proposal of the same id fails.
   const refused = notWritable(episodeDir, join(episodeDir, snapshotDir));
   if (refused) return fail("outside", snapshotDir, refused);
-  mkdirSync(join(episodeDir, REFERENCE_SNAPSHOT_DIR), { recursive: true });
+  for (const name of ["episode-spec.json", "edit-timeline.json", "proposal.json"]) placeAsked(join(episodeDir, snapshotDir, name), { own: "reference-snapshot" });
   try {
-    mkdirSync(join(episodeDir, snapshotDir));
-  } catch {
+    makeFolder(join(episodeDir, snapshotDir), { own: "reference-snapshot" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     return fail("reference-exists", snapshotDir, `the reference id "${referenceId}" was just proposed by someone else`);
   }
   // Freezing fails whole or not at all: a half-made snapshot would block the id.
   let proposal: ReferenceProposal;
   try {
-    copyFileSync(join(episodeDir, EPISODE_SPEC_PATH), join(episodeDir, snapshotDir, "episode-spec.json"));
-    copyFileSync(join(episodeDir, EDIT_TIMELINE_PATH), join(episodeDir, snapshotDir, "edit-timeline.json"));
+    putCopy(join(episodeDir, EPISODE_SPEC_PATH), join(episodeDir, snapshotDir, "episode-spec.json"), { own: "reference-snapshot" });
+    putCopy(join(episodeDir, EDIT_TIMELINE_PATH), join(episodeDir, snapshotDir, "edit-timeline.json"), { own: "reference-snapshot" });
     const hashOf = (relative: string) => sha256(readFileSync(join(episodeDir, relative)));
     proposal = {
       apiVersion: "studio.video/v1alpha1",
@@ -131,9 +133,9 @@ export function proposeReference(
       report: { path: reportPath, hash: hashOf(reportPath) },
       metadata: { proposedAt: new Date().toISOString() },
     };
-    writeFileSync(join(episodeDir, snapshotDir, "proposal.json"), `${JSON.stringify(proposal, null, 2)}\n`, { flag: "wx" });
+    putFile(join(episodeDir, snapshotDir, "proposal.json"), `${JSON.stringify(proposal, null, 2)}\n`, { fresh: true, own: "reference-snapshot" });
   } catch (error) {
-    rmSync(join(episodeDir, snapshotDir), { recursive: true, force: true });
+    takeFolder(join(episodeDir, snapshotDir), { own: "reference-snapshot" });
     throw error;
   }
   return {

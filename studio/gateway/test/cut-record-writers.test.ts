@@ -27,6 +27,7 @@ import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { registerEditorRoutes } from "../src/routes/editor.js";
 import { registerJournalRoutes } from "../src/routes/journal.js";
 import { cutUnitAt } from "../src/journal/cut-writes.js";
+import { registerPersonWrites } from "../src/journal/person-writes.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -64,6 +65,8 @@ async function gateway(settings?: string) {
   ], { editor: "person" });
   const app = Fastify();
   principals(app);
+  // Who asks, and the look of the routes that write by one, as the server has them.
+  registerPersonWrites(app, root);
   registerFilmRoutes(app, { root });
   for (const [level, prefix] of LEVELS) registerWorkspaceFileRoutes(app, { root, level, prefix });
   registerEditorRoutes(app, { root });

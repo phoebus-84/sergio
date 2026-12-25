@@ -23,7 +23,7 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { loadNarrationManifest, naturalSceneOrder } from "@studio/adapters";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 
@@ -321,6 +321,6 @@ export async function materializeSceneSpine(episodeDir: string): Promise<SpineSc
   // Written through a temporary file: a reader that catches this mid-write
   // would otherwise parse a truncated document and see no scenes at all,
   // which is the very failure this repairs.
-  await atTheDoors(whereUnitIs(episodeDir).root, () => putFile(target, `${JSON.stringify(document, null, 2)}\n`));
+  await inOneGo(whereUnitIs(episodeDir).root, () => putFile(target, `${JSON.stringify(document, null, 2)}\n`));
   return scenes;
 }

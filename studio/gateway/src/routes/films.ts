@@ -36,7 +36,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
@@ -209,8 +209,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // Before the styles of the film's own folder are looked for by it.
       if (style) assertSlug("film", input.slug);
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
-      const created = createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat });
-      const applied = chosen && created.createdFiles.length > 0 ? await applyStyle(root, { project: input.slug }, { style: chosen.id }) : null;
+      const created = await inOneGo(root, () => createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat }));
+      const applied = chosen && created.createdFiles.length > 0
+        ? await applyStyle(root, { project: input.slug }, { style: chosen.id }).catch((error: unknown) => {
+          if (error instanceof Error) error.message += `. ${input.slug} is made, without its style: apply one to it`;
+          throw error;
+        })
+        : null;
       const answer: FilmCreated = { ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null };
       return reply.status(201).send(answer);
     } catch (error) {
@@ -221,7 +226,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. An optional `approach` gives the scene's own parts of the film's (#300). Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film } = request.params as { film: string };
-      const created: SceneCreated = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
+      const created: SceneCreated = await inOneGo(root, () => createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film }));
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
     } catch (error) {
@@ -232,7 +237,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene. Answers 201 ShotCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film, scene } = request.params as { film: string; scene: string };
-      const created: ShotCreated = createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene });
+      const created: ShotCreated = await inOneGo(root, () => createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene }));
       // A unit made under a style reads it from the start (ADR-0054).
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
@@ -402,7 +407,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         if (!(error instanceof PathRefused)) throw error;
         return refuse(reply, 409, "outside", "pipeline.yaml is a symbolic link that leads out of the unit: it is not written through");
       }
-      await atTheDoors(root, () => putFile(file, document.toString()));
+      await inOneGo(root, () => putFile(file, document.toString()));
       const keys = changedKeys(before, mappingOf(document.toJS()));
       if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys, origin: originOf(request) } }, request.log);
       publish("unit.control-changed", ref, {});

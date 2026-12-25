@@ -22,7 +22,7 @@ import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, ty
 import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo, movedHere } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, putCopy } from "@studio/contracts/src/guarded-write.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
@@ -300,11 +300,11 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
   const id = `${slugOf(basename(source, extname(source)))}-${hash.slice(0, 8)}`;
   const relative = `${FOOTAGE_DIR}/media/${id}${extension}`;
   const target = place(relative);
-  await atTheDoors(root, () => {
+  await inOneGo(root, () => {
     if (!options.link) return putCopy(source, target);
     const at = placeAsked(target);
     mkdirSync(dirname(at), { recursive: true });
-    reportWrite(at, () => symlinkSync(source, at));
+    movedHere(at, () => reportWrite(at, () => symlinkSync(source, at)));
   });
 
   const clip: FootageClip = {

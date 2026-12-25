@@ -48,7 +48,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
@@ -59,6 +59,8 @@ import {
   type AtlasCamera, type AtlasClient, type AtlasClientOptions, type AtlasEstimate, type AtlasEvent, type AtlasTask, type GeneratedFrame, type MeshCameras,
   type MeshTexture, type PosedFrame, type PosedResult, type PriceKey, type TaskAsset, type TaskRun,
 } from "@av/worldlabs-atlas";
+import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
@@ -73,6 +75,7 @@ import { putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { modelFor, type Chosen } from "./model-choice.js";
 import { type Runs } from "./model-runs.js";
 import type { ToolRoles } from "./tool-roles.js";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
 export { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings };
@@ -266,11 +269,19 @@ async function keepStep(ctx: StepContext, files: readonly Output[], started: Loc
 }
 const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
 
-/** A job that is over, one way or another: its note goes, and the folder with the last of them. */
-function forgetJob(place: SetPlace, step: string): void {
-  rmSync(jobPath(place, step), { force: true });
-  const dir = join(place.dir, "jobs");
-  if (existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
+/** A job that is over, one way or another: its note goes, and the folder with the last of them. False when it cannot go now, and stays: taken up again, the job costs nothing more. */
+async function forgetJob(place: SetPlace, step: string): Promise<boolean> {
+  try {
+    await atTheDoors(place.libraryRoot, () => {
+      takeAway(jobPath(place, step));
+      const dir = join(place.dir, "jobs");
+      if (existsSync(dir) && readdirSync(dir).length === 0) takeFolder(dir, { empty: true });
+    });
+    return true;
+  } catch (error) {
+    if (!isRefusal(error)) throw error;
+    return false;
+  }
 }
 
 function pendingJobs(place: SetPlace): PendingJob[] {
@@ -338,7 +349,7 @@ interface StepDone {
   request: Record<string, unknown>;
   resumed: boolean;
   /** Call when what the job made is on disk and in the set's record: only then is its note dropped. */
-  collected: () => void;
+  collected: () => Promise<void>;
 }
 
 /**
@@ -361,10 +372,11 @@ interface StepDone {
 async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
   // Where the job's note, how it was made and the record go is known now: a link out of the film is refused before anything is reserved.
   const pending = jobPath(ctx.place, step.step);
+  const here = folderNow(ctx.place.filmDir, ctx.libraryRoot);
   inFilm(ctx.place, join(ctx.place.dir, "provenance"));
   recordPath(ctx.place);
   const target = { libraryRoot: ctx.libraryRoot, channel: ctx.film, series: SELF, episode: SELF };
-  const collected = () => forgetJob(ctx.place, step.step);
+  const collected = async () => void await forgetJob(ctx.place, step.step);
   const wait = { maxWaitMs: ctx.settings.maxWaitMinutes * 60_000, ...(ctx.signal ? { signal: ctx.signal } : {}) };
   const estimated = { currency: "USD", micros: toMicros(step.price.usd) };
   /** A run that failed costs nothing where Atlas says so (a splat); elsewhere it is not said, and the estimate stands. */
@@ -395,7 +407,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
       return { run, request: job.request, resumed: true, collected };
     } catch (e) {
       if (e instanceof AtlasOperationError) await close(e.state === "failed");
-      if (over(e)) forgetJob(ctx.place, step.step);
+      if (over(e)) await forgetJob(ctx.place, step.step);
       throw e;
     }
   }
@@ -414,6 +426,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           request = await step.prepare(ctx.client());
           // Said here, after the reservation: a step the budget refuses was never submitted.
           ctx.say(`Submitting ${step.purpose} to Atlas (tasks:${step.task}, ${priceText(step.price)})…`);
+          // Its note is written once Atlas has the job: that it may be is asked for before.
+          await atTheDoors(ctx.libraryRoot, () => placeAsked(pending));
           // The last moment nothing has been sent: from here the request is seen through, and the job has an id.
           if (ctx.signal?.aborted) throw new Error("interrupted before anything was sent to Atlas: nothing was submitted or spent");
           spend.sending();
@@ -424,8 +438,14 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
               accepted = true;
               await step.accepted?.();
               // The job's note: the engine's own, gone once the job is collected, so not said in the history (ADR-0088).
-              mkdirSync(inFilm(ctx.place, join(ctx.place.dir, "jobs")), { recursive: true });
-              writeFileSync(jobPath(ctx.place, step.step), json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
+              const note = json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob);
+              try {
+                await here(() => putFile(jobPath(ctx.place, step.step), note));
+              } catch (error) {
+                // The job is there, and is waited for: asked for again with the same arguments, Atlas answers with it.
+                if (!isRefusal(error)) throw error;
+                ctx.say(`Atlas has the job (operation ${operation.id}), but its note was not written: ${(error as Error).message}`);
+              }
             },
           });
           // An operation does not say what it was charged: the price it was asked at stands.
@@ -436,7 +456,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
           if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && !accepted)) spend.refused();
           // It ran and failed, where Atlas says a failed run is free.
           if (e instanceof AtlasOperationError && e.state === "failed" && freeWhenFailed) spend.refused();
-          if (over(e)) forgetJob(ctx.place, step.step);
+          if (over(e)) await forgetJob(ctx.place, step.step);
           // Anything else after it left — a wait that ran out, a failure whose charge is not said, an answer lost on
           // the way — is settled at the estimate: it may have been charged, and a budget that overcounts is the safer mistake.
           throw e;
@@ -689,7 +709,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const made = provenanceFile(ctx, step, done, LOCATION_SET_TOOL);
       const posed = { ...made.record, frames: frames.length, kept, ...(typeof accepted === "boolean" ? { poseRefinementAccepted: accepted } : {}) };
       await keepStep(ctx, [...files, made.file], record, (now) => { now.posed = posed; });
-      done.collected();
+      await done.collected();
 
       return {
         content: [{
@@ -855,7 +875,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           if (!now.prompt && typeof promptUsed === "string" && promptUsed) now.prompt = promptUsed;
         });
       });
-      done.collected();
+      await done.collected();
 
       const joins = withDepth && size === record.size;
       return {
@@ -937,7 +957,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       await keepStep(ctx, [...files, provenance], record, (now) => {
         now.splats[quality] = { ...kept, ...file, assetId: splat.asset.assetId ?? null, frames: frames.length, splats: splat.splats, withViews, ...(quality === "refined" ? { approvedBy: params.approvedBy!.trim() } : {}) };
       });
-      done.collected();
+      await done.collected();
 
       const took = seconds(done.run);
       return {
@@ -1019,7 +1039,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           ...(params.texture ? { texture: params.texture } : {}), ...(params.targetFaces !== undefined ? { targetFaces: params.targetFaces } : {}),
         };
       });
-      done.collected();
+      await done.collected();
 
       return {
         content: [{
@@ -1078,7 +1098,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           if (!(e instanceof AtlasHttpError && e.refused)) throw e;
           lines.push(`🛑 Atlas would not stop ${job.operationId} (HTTP ${e.status}${e.status === 403 ? ": the key lacks operations.cancel" : ""}). Its note is dropped from ${place.shown}, so the step can be asked for again; it was reserved at ${priceText(job.price)}, and what Atlas charged is on the account's Usage page`);
         }
-        forgetJob(place, params.cancel.step);
+        if (!(await forgetJob(place, params.cancel.step))) lines.push(`⚠️ the note itself could not be taken away now: call { cancel } again before you ask for the step`);
       }
 
       const locationsDir = join(channelPath(LIBRARY_ROOT, params.film), "locations");

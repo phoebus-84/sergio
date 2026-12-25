@@ -48,7 +48,14 @@ describe("a unit is made inside the library and its film", () => {
     linkOut(join(root, "tide/scenes"));
     expect(() => createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp" })).toThrow(/symbolic link/);
     symlinkSync(join(outside, "not-there"), join(root, "ebb"), "dir");
-    expect(() => createFilm(root, { slug: "ebb", title: "Ebb" })).toThrow();
+    expect(() => createFilm(root, { slug: "ebb", title: "Ebb" })).toThrow(/symbolic link is there, and leads to nothing/);
+    rmSync(join(root, "tide/scenes"));
+    mkdirSync(join(root, "tide/scenes/010-shore/shots"), { recursive: true });
+    writeFileSync(join(root, "tide/scenes/010-shore/scene.yaml"), "title: The shore\n");
+    symlinkSync(join(outside, "not-there"), join(root, "tide/scenes/030-ebb"), "dir");
+    symlinkSync(join(outside, "not-there"), join(root, "tide/scenes/010-shore/shots/030-ebb"), "dir");
+    expect(() => createScene(root, { film: "tide", slug: "030-ebb", title: "Ebb" })).toThrow(/leads to nothing/);
+    expect(() => createShot(root, { film: "tide", scene: "010-shore", slug: "030-ebb", title: "Ebb", source: "stock" })).toThrow(/leads to nothing/);
     expect(readdirSync(outside)).toEqual([]);
   });
 
