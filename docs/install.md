@@ -88,7 +88,10 @@ Put `bin/` on your `PATH` (or link `bin/sergio` into `~/.local/bin`) to type
 **Keys** (`FAL_KEY`, `FREESOUND_API_KEY`, …) are read from the studio folder's
 `.env`, or from the environment Claude Code starts with. A `.env` in the
 checkout is not read from a studio: copy what you need into
-`<folder>/.env`, and keep it out of anything you share.
+`<folder>/.env`, and keep it out of anything you share. That file holds keys;
+settings that name an address or a folder (`AVG_TTS_WORKER_URL`,
+`AVG_LIBRARY_ROOT`) go in the environment you start from
+([how to move one](running.md#moving-a-setting-out-of-env)).
 
 **Keeping up:** `~/sergio/bin/sergio update` moves the checkout to the newest
 release, reinstalls, and prints what the releases in between changed (from the

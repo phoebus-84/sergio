@@ -4,19 +4,31 @@
 // A tool may send a key, or run a program that has one. Where the credential
 // goes, by which way, and which program is run is the person's to say, and a
 // file of the folder the process started in is not the person. Where such a
-// file put in the environment anything but a key or one of a few settings, no
-// tool runs: nothing is asked, reserved or written.
+// file names anything but a key or one of a few settings, no such tool runs:
+// nothing is asked, reserved or written. Those that only read still do.
 // ---------------------------------------------------------------------------
 
 import { holdStart, shownIn } from "@av/start-environment";
 
-/** The extension's API, with every tool it registers held at the door. */
+/**
+ * The tools that only read what is held here or what the gateway says, send no
+ * key of a provider's and run no program: no such name can harm what they do,
+ * and a person is not kept from seeing where their work is. One that is added
+ * here is asked by tests/start-door.test.ts.
+ */
+export const READS_ALONE: ReadonlySet<string> = new Set([
+  "pva_version", "pva_diagnostics", "pva_health", "pva_rpc_health", "pva_channels", "pva_series", "pva_episodes", "pva_episode_detail", "pva_journal", "pva_snapshot",
+  "pva_budget_status", "pva_check_staleness", "pva_gather_context", "pva_kept_versions", "pva_plan_free_space", "pva_sources", "pva_research_sources", "pva_citations",
+  "pva_reference_pictures", "pva_list_skills", "pva_load_skill", "pva_list_models",
+]);
+
+/** The extension's API, with every tool it registers held at the door, but for those that read alone. */
 export function holdingStart<T extends object>(api: T, hold: () => void = holdStart): T {
-  type Tool = { execute: (...args: unknown[]) => unknown };
+  type Tool = { name?: string; execute: (...args: unknown[]) => unknown };
   const registerTool = (tool: Tool) => (api as unknown as { registerTool(tool: Tool): unknown }).registerTool({
     ...tool,
     async execute(...args: unknown[]) {
-      hold();
+      if (!READS_ALONE.has(tool.name ?? "")) hold();
       try {
         return await tool.execute(...args);
       } catch (error) {

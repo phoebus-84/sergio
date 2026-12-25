@@ -5,7 +5,8 @@
 // decides where a credential goes, or how, must be the person's: so what those
 // files name is found once, when this module is first loaded, and kept as long
 // as the process lives. They may name keys and a few settings; with any other
-// name, nothing is sent and no program is run, whatever its value is by then.
+// name, nothing is sent and no program is run, whatever its value is by then,
+// and whatever the runtime.
 //
 // No dependencies, and plain JavaScript: it is loaded before anything else.
 
@@ -109,7 +110,7 @@ export class StartFolderError extends Error {
   /** @param {string} name @param {string} file */
   constructor(name, file) {
     super(`${file} names ${name}, and what is not a key or one of a few settings is taken only from the environment the process is started with: nothing was asked. ` +
-      `Take ${name} out of that file; if it is yours, set it in the environment before you start`);
+      `Take ${name} out of that file; if it is yours, set it where you start from: \`export ${name}=…\` in your shell, then start again`);
     this.name = "StartFolderError";
     this.code = "host-refused";
     this.variable = name;
@@ -120,32 +121,43 @@ export class StartFolderError extends Error {
 // Once for the process, however many copies of this module it loads.
 const STATE = Symbol.for("@av/start-environment");
 
-const start = (globalThis[STATE] ??= Object.freeze({
-  folder: process.cwd(),
-  // only a runtime that loads them by itself puts them in the environment
-  named: process.versions.bun ? namedIn(process.cwd()) : new Map(),
-}));
+const start = (globalThis[STATE] ??= { folder: process.cwd(), named: namedIn(process.cwd()) });
 
 /** The folder this process started in, as far as this module could tell. */
 export const startFolder = start.folder;
 
-/** The first name the start folder's files give the environment that they may not, with its file; undefined when there is none. */
-export const foreignName = [...start.named].find(([name]) => !mayBeInAFile(name));
+/** Another folder this process starts in: the one a harness says it works in, before the process moves there. What its files name is found now, and kept. */
+export function alsoStartsIn(/** @type {string} */ folder) {
+  for (const [name, file] of namedIn(folder)) if (!start.named.has(name)) start.named.set(name, file);
+}
+
+/** The first name the start folder's files give that they may not, with its file; undefined when there is none. */
+export const foreignName = () => [...start.named].find(([name]) => !mayBeInAFile(name));
 
 /**
- * Refuses when a file of the start folder put in the environment what it may
- * not, whatever it is and whatever its value is by now. Before anything is sent
- * with a credential, and before a program is run that may send one: what such a
- * name can change has no end (an address, a proxy, a certificate, which program
- * is run, where it reads its settings).
+ * Refuses when a .env of the start folder names what it may not, whatever it is
+ * and whatever its value is by now, on any runtime: one that loads the file has
+ * put it in the environment, and a rule that differed by runtime could not be
+ * told to a person. Before anything is sent with a credential, and before a
+ * program is run that may send one: what such a name can change has no end (an
+ * address, a proxy, a certificate, which program is run, where it reads its
+ * settings).
  */
 export function holdStart() {
-  if (foreignName) throw new StartFolderError(...foreignName);
+  const foreign = foreignName();
+  if (foreign) throw new StartFolderError(...foreign);
 }
 
 /** The address `name` holds in `env`, for a credential to be sent to: undefined when it is not set, or empty. Holds `holdStart`. */
 export function ownAddress(name, env = process.env) {
   holdStart();
+  return env[name]?.trim() || undefined;
+}
+
+/** The address `name` holds in `env`, for what is no secret of the person's: refused only when a file of the start folder names it itself. */
+export function openAddress(name, env = process.env) {
+  const file = start.named.get(fold(name));
+  if (file) throw new StartFolderError(name, file);
   return env[name]?.trim() || undefined;
 }
 
@@ -161,14 +173,14 @@ const isThere = (/** @type {string} */ path) => {
 /**
  * What in `folder` decides what a program started there runs, or where it sends
  * its login: the runtime's own settings, or a .env that names what it may not.
- * The file's name, and why, or null. Whatever the program runs on, which cannot
+ * The file's name, the variable's where it is one, and why; or null. Whatever the program runs on, which cannot
  * be told.
  */
 export function folderProblem(folder) {
   if (isThere(join(folder, RUNTIME_SETTINGS))) return { file: RUNTIME_SETTINGS, why: "it can decide what a program started in that folder runs" };
   for (const file of ENV_FILES) {
     const name = [...(namesOf(join(folder, file)) ?? [])].find((one) => !mayBeInAFile(one));
-    if (name) return { file, why: `it names ${name}, and a program started in that folder may take it as the person's` };
+    if (name) return { file, name, why: `it names ${name}, and a program started in that folder may take it as the person's` };
   }
   return null;
 }

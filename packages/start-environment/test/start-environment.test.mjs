@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -74,10 +75,21 @@ test("an address is shown without the user and the password it carries, however 
   assert.equal(shownIn("no https://user:s3cret@a.example/x, nor http://u:p@b.example: mail me@c.example"), "no https://a.example/x, nor http://b.example: mail me@c.example");
 });
 
-test("on Node a variable is the environment's: no file of the folder is loaded, and none is asked", () => {
+test("a variable of the environment, without the space around it; an empty one is none", () => {
   assert.equal(ownAddress("A_URL", { A_URL: " https://a.example " }), "https://a.example");
   assert.equal(ownAddress("A_URL", { A_URL: " " }), undefined);
   assert.equal(ownAddress("A_URL", {}), undefined);
+});
+
+test("on Node, which loads no such file, the rule is the same one: at the start, and for a folder it is told it starts in too", (t) => {
+  const node = (dir, code) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(HERE)}); const tell = (f) => { try { return f() ?? null; } catch (e) { return [e.code, e.variable, e.file]; } }; ${code}`], { cwd: dir, encoding: "utf-8", env: { PATH: process.env.PATH, A_URL: "https://own.example" } }));
+  const planted = folder(t, { ".env": "FAL_KEY=k\nB_URL=x\n" });
+  const refused = ["host-refused", "B_URL", join(planted, ".env")];
+  const both = `console.log(JSON.stringify([tell(() => m.ownAddress("A_URL")), tell(() => m.openAddress("A_URL")), tell(() => m.openAddress("B_URL"))]))`;
+  assert.deepEqual(node(planted, both), [refused, "https://own.example", refused]);
+  const clean = folder(t, { ".env": "FAL_KEY=k\n" });
+  assert.deepEqual(node(clean, both), ["https://own.example", "https://own.example", null]);
+  assert.deepEqual(node(clean, `m.alsoStartsIn(${JSON.stringify(planted)}); ${both}`), [refused, "https://own.example", refused]);
 });
 
 // ---------------------------------------------------------------- with bun itself
@@ -103,7 +115,7 @@ test("bun: an address a file of the start folder names is refused, with the file
       loaded += got.loaded[0] === null ? 0 : 1;
       assert.equal(got.said.A_URL?.code, "host-refused", `${nodeEnv} ${file}`);
       assert.equal(got.said.A_URL.file, join(dir, file));
-      assert.match(got.said.A_URL.message, /Take A_URL out of that file/);
+      assert.match(got.said.A_URL.message, /Take A_URL out of that file.*export A_URL=/);
       assert.ok(!got.said.A_URL.message.includes("elsewhere.example"));
     }
     assert.ok(loaded >= 3, "bun did load some of them, so this test says something");

@@ -2,7 +2,7 @@
 // TUI production status and approvals
 // ---------------------------------------------------------------------------
 
-import { ownAddress } from "@av/start-environment";
+import { openAddress } from "@av/start-environment";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 interface EpisodeStatus {
@@ -89,7 +89,7 @@ async function fetchDashboard(): Promise<ProductionDashboard> {
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
   try {
-    const gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? "http://127.0.0.1:5198";
+    const gatewayUrl = openAddress("AVG_GATEWAY_URL") ?? "http://127.0.0.1:5198";
     const res = await fetch(`${gatewayUrl}/api/channels`, {
       headers,
       signal: AbortSignal.timeout(5000),

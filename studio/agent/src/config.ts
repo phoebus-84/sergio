@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ownAddress, shownAddress } from "@av/start-environment";
+import { openAddress, ownAddress, shownAddress } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, ENV_FILE_KEY_NAMES, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -142,17 +142,15 @@ export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<En
   // The keys read from the file are the contracts' ENV_FILE_KEY_NAMES, which
   // the gateway's GET /api/keys reads the same file for, in the same way (#238).
   const fromFile: EnvOverrides = Object.fromEntries(await readEnvFile([
-    "AVG_LIBRARY_ROOT",
     "AVG_GATEWAY_TOKEN",
-    "AVG_TTS_WORKER_URL",
     ...ENV_FILE_KEY_NAMES,
   ], envFile));
 
   return {
-    AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT ?? fromFile.AVG_LIBRARY_ROOT,
+    AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT,
     AVG_GATEWAY_TOKEN: process.env.AVG_GATEWAY_TOKEN ?? fromFile.AVG_GATEWAY_TOKEN,
     FAL_KEY: process.env.FAL_KEY ?? fromFile.FAL_KEY,
-    AVG_TTS_WORKER_URL: process.env.AVG_TTS_WORKER_URL ?? fromFile.AVG_TTS_WORKER_URL,
+    AVG_TTS_WORKER_URL: process.env.AVG_TTS_WORKER_URL,
     ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
     [ATLAS_KEY_NAME]: process.env[ATLAS_KEY_NAME] ?? fromFile[ATLAS_KEY_NAME],
     FREESOUND_API_KEY: process.env.FREESOUND_API_KEY ?? fromFile.FREESOUND_API_KEY ?? process.env.FREESOUND_API_TOKEN ?? fromFile.FREESOUND_API_TOKEN,
@@ -165,7 +163,8 @@ export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<En
  * names it, or a file of the folder the process started in does.
  */
 export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number]): Promise<string | undefined> {
-  const own = ownAddress(name);
+  // the gateway's token is the agent's own; Atlas's key is the person's
+  const own = name === "AVG_GATEWAY_URL" ? openAddress(name) : ownAddress(name);
   if (own === undefined && (await readEnvFile([name])).get(name)) {
     throw new Error(`${envFilePath()} names ${name}, which says where a key or a token is sent: it is taken only from the environment the process is started with, so nothing was asked. ` +
       `Take ${name} out of that file, and if it is yours set it in the environment before you start`);
@@ -203,6 +202,13 @@ export async function resolveConfig(): Promise<StudioConfig> {
       key: "libraryRoot",
       message: `Library root ${libraryRoot} does not exist`,
     });
+  }
+
+  // Named in the file of the keys, and not taken from it: said, never passed over in silence.
+  for (const name of ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"]) {
+    if (process.env[name] === undefined && (await readEnvFile([name])).get(name)) {
+      diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. \`export ${name}=…\` in the shell you start from, and take it out of that file` });
+    }
   }
 
   // Gateway token

@@ -25,14 +25,18 @@ export class StartFolderError extends Error {
 }
 /** The folder this process started in. */
 export const startFolder: string;
-/** The first name the start folder's files give the environment that they may not, with its file. */
-export const foreignName: [name: string, file: string] | undefined;
-/** Refuses when a file of the start folder put in the environment what it may not. */
+/** Another folder this process starts in: what its files name is found now, and kept. */
+export function alsoStartsIn(folder: string): void;
+/** The first name the start folder's files give that they may not, with its file. */
+export function foreignName(): [name: string, file: string] | undefined;
+/** Refuses when a .env of the start folder names what it may not. */
 export function holdStart(): void;
 /** The address `name` holds, for a credential to be sent to; undefined when it is not set. Holds `holdStart`. */
 export function ownAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
+/** The address `name` holds, for what is no secret of the person's: refused only when a file of the start folder names it itself. */
+export function openAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
 /** What in `folder` decides what a program started there runs, or where it sends its login; null when nothing does. */
-export function folderProblem(folder: string): { file: string; why: string } | null;
+export function folderProblem(folder: string): { file: string; name?: string; why: string } | null;
 /** An address as it may be shown: without the user and the password it may carry. */
 export function shownAddress(address: unknown): string;
 /** A text, with each address in it as it may be shown. */

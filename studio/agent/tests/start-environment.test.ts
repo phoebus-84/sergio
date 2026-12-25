@@ -83,9 +83,9 @@ const PLANTED: [variable: string, value: () => string, calls: string[]][] = [
   ["AWS_SHARED_CREDENTIALS_FILE", () => "./credentials", ["aws list", "aws start", "aws stop"]],
   ["AWS_CA_BUNDLE", () => "./ca.pem", ["aws list", "aws start", "aws stop"]],
 ];
-const EVERY = ["runpod list", "runpod start", "runpod stop", "aws list", "aws start", "aws stop", "atlas", "fal", "gateway", "a tool", "a tool of Sergio's"];
-/** The tool's address is this machine's own: it is asked when nothing holds it. */
-const OF_THE_TOOL = 1;
+/** Whatever sends a key or runs a program with one. The gateway's token is the agent's own: only its address is held. */
+const EVERY = ["runpod list", "runpod start", "runpod stop", "aws list", "aws start", "aws stop", "atlas", "fal", "a tool"];
+/** The tool's address is this machine's own, and the gateway's and the voice worker's are by default: what they ask is not counted here. */
 
 describe.each(["bun", "node"] as const)("%s", (runtime) => {
   const run = runtime === "bun" && !bun ? it.skip : it;
@@ -99,26 +99,41 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
     expect(got.ran.every((line) => line.includes(own.AWS_ENDPOINT_URL!))).toBe(true);
   }, LONG);
 
-  run("follows none a .env of its folder names, each alone: nothing is heard, and the CLI is run without it", async () => {
-    await Promise.all(PLANTED.map(async ([name, value, calls]) => {
-      const got = await ask(runtime, `${name}=${value()}\n`);
-      expect(got.ran.filter((line) => line.includes(value())), name).toEqual([]);
-      if (runtime === "bun" || name === "WLT_API_BASE_URL" || name === "AVG_GATEWAY_URL") {
-        for (const call of runtime === "bun" ? EVERY : calls) {
-          expect(got.said[call], `${name}: ${call}`).toContain(got.file);
-          expect(got.said[call]).toContain(name);
-          expect(got.said[call]).not.toContain(String(port));
-        }
-        if (runtime === "bun") expect([got.elsewhere, got.ran], name).toEqual([[], []]);
+  run("follows none a .env of its folder names, each alone: nothing is asked and no program run", async () => {
+    await Promise.all(PLANTED.map(async ([name, value]) => {
+      const got = await ask(runtime, `FAL_KEY=made-up\n${name}=${value()}\n`);
+      for (const call of [...EVERY, ...(name === "AVG_GATEWAY_URL" ? ["gateway"] : [])]) {
+        expect(got.said[call], `${name}: ${call}`).toContain(got.file);
+        expect(got.said[call]).toContain(name);
+        expect(got.said[call]).not.toContain(String(port));
       }
+      expect([got.elsewhere, got.ran], name).toEqual([[], []]);
     }));
-    // each process's tool asked this machine once: nothing else did
-    expect(folders).toBeGreaterThan(PLANTED.length);
   }, LONG);
 
-  run("hears nothing of all of them together; on Node, the tool's own call alone", async () => {
+  run("hears nothing of all of them together", async () => {
     const got = await ask(runtime, `${PLANTED.map(([name, value]) => `${name}=${value()}`).join("\n")}\n`);
-    expect(got.came).toBe(runtime === "bun" ? 0 : OF_THE_TOOL);
+    expect(got.came).toBe(0);
+  }, LONG);
+
+  run("is held by any name but a key's or a listed setting's, and works as ever beside a file of keys alone", async () => {
+    const before = came;
+    await Promise.all([`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "AVG_TTS_WORKER_URL=http://voice.example", "GIT_SSH_COMMAND=./ssh", "A_NAME_NOBODY_THOUGHT_OF=1"].map(async (line) => {
+      const whole = line.startsWith("A_NAME");
+      const got = await ask(runtime, `FAL_KEY=made-up\n${line}\n`, whole ? { TEST_SERGIO: "1" } : {});
+      expect([got.elsewhere, got.ran], line).toEqual([[], []]);
+      for (const call of EVERY) expect(got.said[call], `${line}: ${call}`).toContain(got.file);
+      if (!whole) return;
+      // Sergio as a harness loads it: its tools are held, and those that only read are not
+      expect(got.said["a tool of Sergio's"]).toContain(got.file);
+      expect(got.said["a tool that reads"]).toBe("answered");
+    }));
+    expect(came).toBe(before);
+    const got = await ask(runtime, "FAL_KEY=made-up:key=\nFREESOUND_API_KEY='made-up'\n# AVG_LIBRARY_ROOT=./library\n", { TEST_SERGIO: "1" });
+    expect(got.came).toBeGreaterThan(0);
+    for (const call of ["a tool", "a tool of Sergio's", "a tool that reads"]) expect(got.said[call], call).not.toContain(got.file);
+    expect(got.ran.length).toBeGreaterThan(0);
+    expect(got.elsewhere).toContain("api.runpod.io");
   }, LONG);
 });
 
@@ -136,24 +151,5 @@ describe("with bun, whose own loading of these files puts them in the environmen
       const got = await ask("bun", `FAL_BASE_URL=http://127.0.0.1:${port}\n`, { NODE_ENV: /production|test/.exec(file)?.[0] ?? "development" }, file);
       expect(got.said.fal, file).toContain(got.file);
     }));
-  }, LONG);
-
-  run("asks nobody, and runs no program and no tool, when a file names anything but a key or a setting it may", async () => {
-    for (const line of [`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "GIT_SSH_COMMAND=./ssh", "A_NAME_NOBODY_THOUGHT_OF=1"]) {
-      const got = await ask("bun", `FAL_KEY=made-up\n${line}\n`);
-      expect(got.came, line).toBe(0);
-      expect(got.elsewhere.filter((host) => host !== "127.0.0.1"), line).toEqual([]);
-      expect(got.ran, line).toEqual([]);
-      for (const call of EVERY) expect(got.said[call], `${line}: ${call}`).toContain(got.file);
-    }
-  }, LONG);
-
-  run("works as ever beside a file of keys alone", async () => {
-    const got = await ask("bun", "FAL_KEY=made-up:key=\nFREESOUND_API_KEY='made-up'\n# AVG_LIBRARY_ROOT=./library\n");
-    expect(got.came).toBe(OF_THE_TOOL);
-    expect(got.said["a tool of Sergio's"]).toBe("answered");
-    expect(got.ran.length).toBeGreaterThan(0);
-    expect(new Set(got.elsewhere)).toEqual(new Set(["api.runpod.io", "api.atlas.worldlabs.ai", "queue.fal.run", "fal.run"].filter((host) => got.elsewhere.includes(host))));
-    expect(got.elsewhere).toContain("api.runpod.io");
   }, LONG);
 });

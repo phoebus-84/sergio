@@ -159,7 +159,7 @@ names in the environment, and to no other:
 
 | Variable | Meaning |
 |---|---|
-| `RUNPOD_API_BASE_URL` | Another base URL for RunPod's API (`https`, with its `/v2`). It is also the one asked when the machines file names none. Read from the environment the process is started with, and from no file: where the runtime loads the `.env` of the start folder by itself, one that names anything but keys and a few settings stops every request (`@av/start-environment`). |
+| `RUNPOD_API_BASE_URL` | Another base URL for RunPod's API (`https`, with its `/v2`). It is also the one asked when the machines file names none. Read from the environment the process is started with, and from no file: a `.env` of the start folder that names anything but keys and a few settings stops every request (`@av/start-environment`). |
 
 The `api` of a machine and the `endpoint` of a lease may name either of the two,
 whole. Any other host, port or path is `host-refused`, with the file that names

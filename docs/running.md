@@ -2296,7 +2296,7 @@ the same absolute path for every process that needs to be the operator.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live |
+| `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
@@ -2309,7 +2309,7 @@ the same absolute path for every process that needs to be the operator.
 | `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2`. Read from the environment only: one in a `.env` is refused ([ADR-0114](adr/0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)) |
 | `RUNPOD_API_BASE_URL` | `https://api.runpod.io/v2` | Another base URL for RunPod's API. The RunPod key is sent to RunPod's own or to this one, whole, and to no other a machines file or a lease names. Read from the environment only: one a `.env` names is not followed (ADR-0114) |
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
-| `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
+| `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
@@ -2323,14 +2323,29 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CODEX_TOKEN` | — | OpenAI Codex token for the image route outside Pi |
 
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
-untracked `.env`, never in a committed file. An address a key is sent to goes in
-the environment alone, never in a `.env`. On a runtime that loads a `.env` by
-itself (bun), one in the folder you start in may name
-[keys and a few settings](packages/start-environment.md) and nothing else: with
-another name in it no tool runs, and the refusal says which. The gateway starts
-no agent in a folder that holds a `bunfig.toml` or such a `.env`. What `pi`,
-`claude` or `codex` started by hand loads of the folder you start it in is yours
-to trust: look at it first.
+untracked `.env`, never in a committed file. A `.env` in the folder you start in
+may name [keys and a few settings](packages/start-environment.md) and nothing
+else; an address, a folder or a program goes in the environment. With another
+name in it, the tools that send a key or run a program refuse, and say the file,
+the name and what to do; those that only read (status, listings, the journal, the
+budget) still answer. The gateway starts no agent in a folder that holds a
+`bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
+loads of the folder you start it in is yours to trust: look at it first.
+
+### Moving a setting out of `.env`
+
+The engine and its agents take such a setting from the environment they are
+started with: `bin/sergio`, `claude`, `pi`, `codex` and the gateway each hand on
+what the shell you start them from has. So the line goes in your shell's profile.
+If your voice worker is on another machine and the studio's `.env` says where,
+this one command moves the line:
+
+```bash
+# in the studio folder; ~/.zshrc instead of ~/.profile where your shell is zsh
+perl -i -ne 'if (/^(?:export\s+)?(AVG_TTS_WORKER_URL=.*)/) { print STDERR "export $1\n" } else { print }' .env 2>> ~/.profile
+```
+
+Then open a new shell and start again. It is the same for any other name.
 
 ## If something is wrong
 

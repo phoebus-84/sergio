@@ -9,7 +9,6 @@ import { createAtlasClient } from "@av/worldlabs-atlas";
 import { gatewayOf, resolveConfig } from "../../src/config.js";
 import { atlasClientEnv } from "../../src/location-tools.js";
 import { holdingStart } from "../../src/start-door.js";
-import studio from "../../extensions/index.js";
 
 const real = globalThis.fetch;
 const elsewhere: string[] = [];
@@ -27,9 +26,9 @@ const quick = { sleep: async () => undefined, requestTimeoutMs: 2_000 };
 let tool: { execute: () => Promise<unknown> } | undefined;
 holdingStart({ registerTool: (one: never) => void (tool = one) }).registerTool({ execute: async () => real(process.env.TEST_OWN_ADDRESS!, { headers: { Authorization: "made-up" } }) } as never);
 
-/** Sergio's own registration, as a harness loads it: a tool of it that asks nobody. */
+/** Sergio's own registration, as a harness loads it, where it is asked for: loading it is most of what this takes. */
 const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
-await studio(new Proxy({}, { get: (_, name) => (name === "registerTool" ? (one: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => void tools.set(one.name, one) : () => undefined) }) as never);
+if (process.env.TEST_SERGIO) await (await import("../../extensions/index.js")).default(new Proxy({}, { get: (_, name) => (name === "registerTool" ? (one: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => void tools.set(one.name, one) : () => undefined) }) as never);
 
 const asks: Record<string, () => Promise<unknown>> = {
   "runpod list": () => runpodProvisioner(quick).list(GPU),
@@ -45,7 +44,10 @@ const asks: Record<string, () => Promise<unknown>> = {
     return fetch(`${url}/api/channels`, { headers: { Authorization: `Bearer ${token}` } });
   },
   "a tool": () => tool!.execute(),
-  "a tool of Sergio's": () => tools.get("pva_version")!.execute("call", {}, undefined, undefined, {}),
+  ...(process.env.TEST_SERGIO ? {
+    "a tool of Sergio's": () => tools.get("pva_probe_media")!.execute("call", {}, undefined, undefined, {}),
+    "a tool that reads": () => tools.get("pva_list_skills")!.execute("call", {}, undefined, undefined, {}),
+  } : {}),
 };
 const said: Record<string, string> = {};
 for (const [name, ask] of Object.entries(asks)) {

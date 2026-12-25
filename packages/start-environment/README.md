@@ -7,6 +7,8 @@ person's to say, in the environment they start the process with. Some runtimes
 load the `.env` files of the folder they start in into that environment, where
 nothing tells them from what the person set. This package finds once, as the
 process starts, what those files name, and keeps it as long as the process lives.
+The rule is one for every runtime: on one that loads no such file (Node) the same
+file is refused with the same sentence.
 
 ```js
 import { holdStart, ownAddress } from "@av/start-environment";
@@ -61,13 +63,17 @@ travels. Everything else goes in the environment.
 | Name | |
 |---|---|
 | `ownAddress(name, env?)` | An address a credential is sent to, or undefined when it is not set. Holds `holdStart`. |
+| `openAddress(name, env?)` | An address nothing secret of the person's is sent to. Refused only when such a file names it itself. |
 | `holdStart()` | Refuses when a file of the start folder named what it may not. |
+| `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
 | `EMPTY_WHEN_UNSET` | Names to hand a program empty, where the person set none, so that nothing found where it starts takes their place. |
 | `shownAddress(address)`, `shownIn(text)` | An address, or each in a text, as it may be shown: without a user or a password. |
 
-Load it before anything else, and before the process changes its folder. On a
-runtime that loads no such file (Node) nothing is named, and nothing refused.
+Load it before anything else, and before the process changes its folder.
+
+What only reads, sending no key and running no program, need not hold it: such a
+name can harm nothing there, and a person is not kept from seeing their work.
 
 An address is read through this package. `OPEN_ADDRESSES` are those nothing
 secret is sent to: a test of the repository looks for any other read elsewhere.

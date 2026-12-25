@@ -25,13 +25,15 @@ say by itself that a person put it there.
    machines file, a lease, a unit's settings, a record) may repeat one of those, and adds
    none. A file named by the environment, as by `AVG_MACHINES`, is a file all the same.
 2. **What a file of the start folder names is not the person's, but for a short list.**
-   Where the runtime loads such files into the environment, `@av/start-environment` finds
-   what the `.env` files there name, once, as the process starts, and keeps it as long as
-   the process lives. They may name a provider's key, or one of a few settings that name no
+   `@av/start-environment` finds what the `.env` files there name, once, as the process
+   starts, and keeps it as long as the process lives. They may name a provider's key, or one of a few settings that name no
    address, change nothing of how a request travels, and choose no program and no folder.
-   With any other name there, whatever it is, nothing is sent with a credential, no program
-   is run and no tool works (`host-refused`), even if the person set the same variable: the
-   refusal names the file, the variable and what to do. It is a list of what may be there
+   With any other name there, whatever it is, nothing is sent with a credential and no
+   program is run (`host-refused`), even if the person set the same variable: the refusal
+   names the file, the variable and where to set it. It is one rule on every runtime, one
+   that loads such files or not, since a person cannot be told a rule that depends on it.
+   The tools that only read, sending no key of a provider's and running no program, still
+   answer: they are listed by name, and any other tool is held. It is a list of what may be there
    and not of what may not, since the second has no end. The list is one table in the
    package; its README, and the keys the engine reads, are held to it by a test.
 3. **An address a credential may be sent to is read in that one place.** A test reads the
@@ -39,8 +41,9 @@ say by itself that a person put it there.
    voice worker's, ComfyUI's) are listed there.
 4. **The four addresses of the engine's own (`RUNPOD_API_BASE_URL`, `WLT_API_BASE_URL`,
    `FAL_BASE_URL`, `AVG_GATEWAY_URL`) are the environment's alone**, on any runtime: the
-   engine reads none from a `.env`. Of the last two, which it did read there, one named
-   there alone is refused when it is needed. Keys are read from it as before.
+   engine reads none from a `.env`. So are `AVG_LIBRARY_ROOT` and `AVG_TTS_WORKER_URL`, a
+   folder and an address, and so is any setting not in point 2's table. Keys are read from
+   the file as before.
 5. **RunPod's key goes to `https://api.runpod.io/v2`, or to the address
    `RUNPOD_API_BASE_URL` names**, whole: its host, its port and its path. That variable is
    also the API asked when the machines file names none. Another, in the `api` of a machine
@@ -92,13 +95,17 @@ also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 - Whoever named an API of their own for RunPod in the machines file names it in
   `RUNPOD_API_BASE_URL` too, path included, in the environment Sergio starts with. A
   machines file that names none, or RunPod's own, works as before, and so do its leases.
-- Whoever has `WLT_API_BASE_URL` or `AVG_GATEWAY_URL` in a `.env` moves it to the
-  environment.
+- Whoever has `AVG_TTS_WORKER_URL` (a voice worker on another machine), `AVG_LIBRARY_ROOT`,
+  `WLT_API_BASE_URL`, `AVG_GATEWAY_URL` or any other setting not in the table in a studio's
+  `.env` moves it to the environment; [running](../running.md#moving-a-setting-out-of-env)
+  has the command. Until then the tools that send a key or run a program refuse, and say so.
+- An engine setting added later is in the table, or in the test's list of those that are the
+  environment's alone, with the reason.
 - In the gateway's Pi a unit's or a studio's `.pi/` (settings, extensions, skills, prompts,
   themes, system prompt) and its `.agents/skills` are not loaded; the person's own in their
   home are, and so is Sergio, which the gateway gives. `AGENTS.md` and `CLAUDE.md` are read
   as before. Pi started by hand in a studio folder is as it was.
-- On a runtime that loads such files, a variable a person set and a file names too is
-  refused: which of the two it holds cannot be told.
+- A variable a person set and a file names too is refused: which of the two a runtime holds
+  cannot be told.
 - A provider's client takes its address from its own code or through that one place.
 - No provider was asked for this change.

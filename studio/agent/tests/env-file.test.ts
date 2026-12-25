@@ -51,3 +51,16 @@ it("reads the file SERGIO_ENV_FILE names instead, the environment still first", 
   expect(got.FAL_KEY).toBe("from-file");
   expect(got.FREESOUND_API_KEY).toBe("from-env");
 });
+
+it("says what it names and does not take: the library's folder and the voice worker's address are the environment's", async () => {
+  vi.stubEnv("SERGIO_ENV_FILE", "/keys/sergio.env");
+  vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+  vi.stubEnv("AVG_TTS_WORKER_URL", undefined);
+  vi.mocked(readFile).mockResolvedValue("AVG_LIBRARY_ROOT=/elsewhere\nAVG_TTS_WORKER_URL=http://voice.example:5197\n");
+  const config = await resolveConfig();
+  expect(config.libraryRoot).toBe(resolve(process.cwd(), "library"));
+  expect(config.ttsWorkerUrl).toBe("http://127.0.0.1:5197");
+  for (const name of ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"]) {
+    expect(config.diagnostics.find((one) => one.key === name)?.message).toMatch(new RegExp(`^/keys/sergio\\.env names ${name}.*export ${name}=`));
+  }
+});

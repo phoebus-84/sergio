@@ -77,3 +77,41 @@ test("a .env may name every key the engine reads, and no address; the README's t
   const rows = FILE_NAMES.map(([name, what]) => `| \`${name}\` | ${what} |`).join("\n");
   assert.ok(readme.includes(`| Name | What it is |\n|---|---|\n${rows}\n\n`), `the README's table is to be:\n${rows}`);
 });
+
+/**
+ * Every other name the engine reads from the environment, by why a file may not
+ * give it. A new setting is in one of the two: FILE_NAMES, or here.
+ */
+const ENVIRONMENT_ALONE = {
+  "an address": ["RUNPOD_API_BASE_URL", "WLT_API_BASE_URL", "FAL_BASE_URL", "AVG_GATEWAY_URL", ...OPEN_ADDRESSES.filter((name) => name !== "QTW_URL"), "AVG_RENDER_SSH_USER"],
+  "a folder or a file": [
+    "AVG_LIBRARY_ROOT", "AVG_BUILTIN_PIPELINES", "AVG_BUILTIN_STYLES", "AVG_CLAUDE_STATE_DIR", "AVG_CODEX_HOME", "CODEX_HOME", "AVG_COMFYUI_CONFIG", "AVG_MACHINES", "AVG_OPERATOR_KEY_FILE",
+    "AVG_RENDER_ENGINE_CACHE", "AVG_RENDER_ENGINE_REPO", "AVG_RENDER_HOSTS", "AVG_RENDER_SPEEDS", "AVG_RENDER_TIMINGS", "SERGIO_ENV_FILE", "SERGIO_MODELS_DIR", "SERGIO_STUDIO_DIR",
+    "CLAUDE_PROJECT_DIR", "VSG_CONFIG_PATH", "HOME", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+  ],
+  "a program, or what one is allowed": [
+    "AVG_AGENT_BACKEND", "AVG_AGENT_EXTENSION", "AVG_CHROME_MODE", "AVG_CHROMIUM_GL", "AVG_CLAUDE_ALLOWED_TOOLS", "AVG_CLAUDE_MODEL", "AVG_CLAUDE_PERMISSION_MODE", "AVG_CODEX_COMMAND", "AVG_HEADLESS",
+    "AVG_JOB_SHELL", "AVG_PI_COMMAND", "AVG_RENDER_SSH", "AVG_TAILSCALE", "BLENDER_BIN", "CLAUDECODE", "FFMPEG_BIN", "FFMPEG_PATH", "FFPROBE_BIN", "FFPROBE_PATH", "QA_FFMPEG", "QA_FFPROBE",
+    "STRUDEL_CHROME_PATH", "PATH", "PROGRAMFILES", "PROGRAMW6432", "SYSTEMROOT",
+  ],
+  "not a setting: a variable of a pod's, a test's own, a word of a sentence, a name left out": ["AV_CREATE", "SLOW_FOLDER", "SLOW_MS", "X", "_OPERATORKEYFILE"],
+};
+/** Constants of another module that hold a name. */
+const HELD_BY = { API_KEY_ENV: "WLT_API_KEY", ATLAS_KEY_NAME: "WLT_API_KEY", BASE_URL_ENV: "WLT_API_BASE_URL", COMFYUI_URL_ENV: "AVG_COMFYUI_URL", ELEVENLABS_KEY_NAME: "ELEVENLABS_API_KEY", HEADLESS_ENV: "AVG_HEADLESS", OPERATOR_KEY_ENV: "AVG_OPERATOR_KEY_FILE" };
+
+test("each name the engine reads from the environment is one a file may give, or says why it is not", () => {
+  const alone = new Set(Object.values(ENVIRONMENT_ALONE).flat());
+  assert.deepEqual([...alone].filter(mayBeInAFile), [], "in one of the two, not in both");
+  const unsaid = new Map();
+  for (const dir of listWorkspaces(ROOT)) {
+    if (dir === "studio/web") continue;
+    for (const file of sources(join(ROOT, dir))) {
+      for (const read of namesRead(readFileSync(file, "utf-8"))) {
+        const name = HELD_BY[read] ?? read;
+        if (!/^[A-Z_]/.test(read) || mayBeInAFile(name) || alone.has(name.toUpperCase())) continue;
+        unsaid.set(name, relative(ROOT, file));
+      }
+    }
+  }
+  assert.deepEqual([...unsaid], [], "put it in FILE_NAMES (@av/start-environment), when it names no address, no folder and no program and changes no request; else here, with why");
+});
