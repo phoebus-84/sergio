@@ -272,7 +272,7 @@ describe("pva_comfyui_run", () => {
   it("clears what a crashed run half-wrote, rather than refuse the name", async () => {
     mkdirSync(join(dir, "assets/images"), { recursive: true });
     writeFileSync(join(dir, "assets/images/s1.png.tmp"), "half a picture");
-    const r = await runIn({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } });
+    const r = await atTheDoors(root, () => runIn({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } }));
     expect(r.error, r.text).toBe(false);
     expect(existsSync(join(dir, "assets/images/s1.png.tmp"))).toBe(false);
     expect(readFileSync(join(dir, "assets/images/s1.png"), "utf-8")).toContain("pixels of");

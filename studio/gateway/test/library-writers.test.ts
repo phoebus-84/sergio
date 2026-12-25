@@ -277,6 +277,17 @@ function usesOf(text: string, name = "a.ts"): { writes: string; runs: boolean } 
   return { writes: [...found].sort(([a], [b]) => (a < b ? -1 : 1)).map(([what, n]) => (n > 1 ? `${what}×${n}` : what)).join(" "), runs };
 }
 
+function librariesTold(text: string, name: string): string[] {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  const told: string[] = [];
+  const walk = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && node.expression.getText() === "movingIn") told.push(node.arguments[2]?.getText() ?? "none");
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  return told;
+}
+
 const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const at = path.join(dir, entry.name);
   // A developer's own scripts and benches, tests, and what is built, run in no library.
@@ -288,6 +299,8 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
   const writes: Record<string, string> = {};
   const programs: string[] = [];
   const moves = { telling: [] as string[], quiet: [] as string[] };
+  /** What each call of movingIn says of the library it moves something in: its third argument. */
+  const told: string[] = [];
   let read = 0;
   for (const tree of ["studio", "integrations"]) {
     for (const file of sources(path.join(REPO, tree))) {
@@ -297,6 +310,7 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
       read += 1;
       if (does) writes[named] = does;
       if (runs) programs.push(named);
+      if (TELLS.test(text)) told.push(...librariesTold(text, file).map((root) => `${named}: ${root}`));
       if (MOVES.test(does)) moves[TELLS.test(text) ? "telling" : "quiet"].push(named);
     }
   }
@@ -306,6 +320,15 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
   expect(moves.telling.sort(), "what moves something of a level tells of it: movingIn, or the helper").toEqual([...TELLING].sort());
   expect(moves.quiet.filter((file) => !(file in APART))).toEqual([]);
   expect(moves.quiet.sort(), "it moves nothing of a level, or it tells of it (movingIn)").toEqual([...QUIET].sort());
+  expect(told.sort(), "each says which library it is in, and none is looked for: given none, movingIn refuses").toEqual([
+    // With no look taken nothing says it, and the helper moves nothing.
+    "contracts/src/doors.mjs: undefined",
+    "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
+    "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
+    "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
+    "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
+    "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",
+  ]);
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
 });
 

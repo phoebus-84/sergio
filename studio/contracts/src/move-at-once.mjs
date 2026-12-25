@@ -7,7 +7,6 @@
 
 import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
-import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, WORKSPACE_DIR } from "./layout.mjs";
 import { NONE, TOLD, countOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
 
 /** The count of the library at `root` (its real path) as it is now, to be compared with itself. */
@@ -55,27 +54,15 @@ export function movedAt(root, before, work, moved) {
   }
 }
 
-/** Whether a folder is a channel or a film, by what one has. */
-const isProject = (dir) => [FILM_MANIFEST, WORKSPACE_DIR, SERIES_CONTAINER, SCENES_CONTAINER].some((name) => existsSync(path.join(dir, name)));
-
-/** The folders that hold levels: what is in one is a series, an episode, a scene or a shot, and no project. */
-const OF_LEVELS = new Set([SERIES_CONTAINER, EPISODES_CONTAINER, SCENES_CONTAINER, SHOTS_CONTAINER]);
-
 /**
- * The library a file is in, by the channel or the film nearest on its way, as
- * the path is asked, no link followed: a project kept elsewhere is of the
- * library that names it. For what was told of no library; null when it is in none.
+ * Move, take away or link the file or folder at `file` by `work`, at once,
+ * telling the library at `root`: for what moves one beside guarded-write.mjs.
+ * The caller says which library it is, and none is looked for: with none given
+ * it throws, and nothing is done.
  */
-export function libraryOf(file) {
-  for (let dir = path.dirname(path.resolve(file)); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
-    if (!OF_LEVELS.has(path.basename(path.dirname(dir))) && isProject(dir)) return path.dirname(dir);
-  }
-  return null;
-}
-
-/** Move, take away or link the file or folder at `file` by `work`, at once, telling its library, `root` where the caller knows it: for what moves one beside guarded-write.mjs. */
-export function movingIn(file, work, root = libraryOf(file)) {
-  if (root === null || !existsSync(root)) return work();
+export function movingIn(file, work, root) {
+  if (!root) throw new Error(`${path.basename(file)} was not moved or taken away: which library it is in was not said. It is a fault of the engine's, to be reported`);
+  if (!existsSync(root)) return work();
   const real = realpathSync(root);
   tell(real);
   try {

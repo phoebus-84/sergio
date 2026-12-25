@@ -211,10 +211,11 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;
 }
 
-/** Move, take away or link what was asked for (`gone`), at `file`, by `work`, at once: the library's other processes are told (move-at-once.mjs), and what this request does after it is not stopped by it. */
+/** Move, take away or link what was asked for (`gone`), at `file`, by `work`, at once: the library's other processes are told (move-at-once.mjs), and what this request does after it is not stopped by it. With no look taken it throws, and nothing is done. */
 export function movedHere(file, work) {
   const here = shared.here.getStore();
-  if (!here?.look) return movingIn(file, work);
+  // Nothing says which library it is in: refused there.
+  if (!here?.look) return movingIn(file, work, undefined);
   const was = here.moves;
   return movedAt(here.look.root, was, work, (now) => {
     for (let each = here; each !== undefined; each = each.outer) if (each.moves === was) each.moves = now;

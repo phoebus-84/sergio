@@ -75,8 +75,8 @@ function fsError(e: unknown, path: string, syscall?: string): FsError {
 }
 
 export class NodeFileSystem implements FileSystem {
-  /** `library`: the library worked on, where the caller knows it, told of what is taken away. */
-  constructor(private readonly library?: string) {}
+  /** `library`: the library worked on, told of what is taken away; undefined for what takes nothing away, which it then refuses to (contracts move-at-once.mjs). */
+  constructor(private readonly library: string | undefined) {}
 
   async readText(path: string) {
     try {
@@ -117,14 +117,14 @@ export class NodeFileSystem implements FileSystem {
 
   async remove(path: string) {
     try {
-      movingIn(path, () => reportWrite(path, () => rmSync(path, { force: true })), this.library);
+      movingIn(path, () => reportWrite(path, () => rmSync(path, { force: true })), this.library!);
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "remove")); }
   }
 
   async removeDir(path: string) {
     try {
-      movingIn(path, () => rmSync(path, { recursive: true, force: true }), this.library);
+      movingIn(path, () => rmSync(path, { recursive: true, force: true }), this.library!);
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "removeDir")); }
   }

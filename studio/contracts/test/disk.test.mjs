@@ -35,7 +35,7 @@ const APART = {
   "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
-  "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync×2 lstatSync mkdirSync realpathSync"],
+  "move-at-once.mjs": ["of doors.mjs, for what writes beside the history and cannot wait", "accessSync appendFileSync×2 existsSync lstatSync mkdirSync realpathSync"],
   "layout.mjs": ["projectKind, for a caller that cannot wait", "existsSync"],
   "sheet-reviews.mjs": ["of journal.mjs, which only its appendJournalEvent is used of: by regular-file.mjs", ""],
   "regular-file.mjs": ["of sheet-reviews.mjs", "closeSync fstatSync openSync readFileSync"],

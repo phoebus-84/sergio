@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 
 /**
  * proposeReference when freezing fails half-way (a full disk, a permission):
@@ -47,11 +48,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-it("leaves nothing behind when freezing fails, so the id can be proposed again", () => {
+const propose = () => inOneGo(root, () => proposeReference(dir(), { episodeRef: REF, referenceId: "morning-v1" }));
+
+it("leaves nothing behind when freezing fails, so the id can be proposed again", async () => {
   failProposal = true;
-  expect(() => proposeReference(dir(), { episodeRef: REF, referenceId: "morning-v1" })).toThrow(/no space left/);
+  await expect(propose()).rejects.toThrow(/no space left/);
   expect(existsSync(at("reviews/references/morning-v1"))).toBe(false);
   failProposal = false;
-  const again = proposeReference(dir(), { episodeRef: REF, referenceId: "morning-v1" });
+  const again = await propose();
   expect(again.ok).toBe(true);
 });

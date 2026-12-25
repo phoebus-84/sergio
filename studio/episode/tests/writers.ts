@@ -221,7 +221,7 @@ export const WRITERS: Record<string, { make: () => string | Promise<string>; run
   "a fixture's golden": {
     make: async () => {
       const root = await sealed();
-      captureFixture(dir(root), { episodeRef: REF, name: "kept" });
+      await atTheDoors(root, () => captureFixture(dir(root), { episodeRef: REF, name: "kept" }));
       return root;
     },
     run: (root) => verifyTemplateCode(series(root), "poetry-short", "1.0.0", { update: true }), places: ["<series>/templates/poetry-short/1.0.0/fixtures/kept/expected-timeline.json"],

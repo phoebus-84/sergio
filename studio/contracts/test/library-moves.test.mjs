@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DoorRefused, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks } from "../src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
-import { placeAsked, putFile, takeAway } from "../src/guarded-write.mjs";
+import { moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 import { movedLater, movesRead } from "../src/library-moves.mjs";
 import { movedAt, movesOf, movingIn } from "../src/move-at-once.mjs";
 
@@ -113,7 +113,7 @@ test("every move and removal is told, whoever makes it, and what the same reques
     writeFileSync(join(root, "c/gone.md"), "x");
     assert.equal((await deleteFile(history, { path: "gone.md" })).outcome, "deleted");
   });
-  await isTold(() => movingIn(join(root, "c/aside"), () => renameSync(join(root, "c/aside"), join(root, "c/later"))));
+  await isTold(() => movingIn(join(root, "c/aside"), () => renameSync(join(root, "c/aside"), join(root, "c/later")), root));
   for (const by of ["agent", "human"]) {
     await isTold(() => as(by, root, () => {
       for (const name of ["one", "two"]) {
@@ -305,31 +305,24 @@ test("what is done in one go looks again while something was moved and nothing i
   await assert.rejects(agent(async () => undefined), /waited for something/);
 });
 
-test("what moves something and was told of no library tells the one its path names, and no folder outside it", async (t) => {
+test("what moves something is told its library, and none is looked for: with none it refuses, and nothing is moved or made", (t) => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "library-of-")));
   t.after(() => rmSync(top, { recursive: true, force: true }));
-  const channel = (at) => {
-    mkdirSync(join(at, "series/s/episodes/e/.workspace"), { recursive: true });
-    mkdirSync(join(at, "series/s/.workspace"), { recursive: true });
-  };
-  // Beside a folder of the machine's own that is named as a level's is, one above the library or two; and a channel kept elsewhere, by a link.
-  for (const [library, beside, kept] of [["proj/library", "proj/scenes"], ["home/studio/library", "home/series"], ["linked/library", null, "disk/c"]]) {
-    const root = join(top, library);
-    mkdirSync(root, { recursive: true });
-    if (beside) mkdirSync(join(top, beside), { recursive: true });
-    if (kept) {
-      channel(join(top, kept));
-      symlinkSync(join(top, kept), join(root, "c"));
-    } else channel(join(root, "c"));
-    for (const file of ["c/notes.md", "c/series/s/notes.md", "c/series/s/episodes/e/notes.md"]) {
-      writeFileSync(join(root, file), "");
-      const before = existsSync(join(root, ".locks/moves")) ? movesOf(root) : "none";
-      if (file === "c/notes.md") takeAway(join(root, file));
-      else movingIn(join(root, file), () => rmSync(join(root, file)));
-      assert.notEqual(movesOf(root), before, file);
-    }
-    const outside = fs.readdirSync(top, { recursive: true }).map(String).filter((name) => name.endsWith(".locks"));
-    assert.deepEqual(outside, [join(library, ".locks")]);
-    rmSync(root, { recursive: true });
+  // Named as a level's folders are, and with a channel in a channel: no name says where a library is.
+  const root = join(top, "series/episodes");
+  for (const dir of ["c/series/s/episodes/e/old/.workspace", "c/copy/series"]) mkdirSync(join(root, dir), { recursive: true });
+  const everything = () => fs.readdirSync(top, { recursive: true }).map(String).sort();
+  for (const file of ["c/notes.md", "c/copy/notes.md", "c/series/s/episodes/e/old/notes.md"]) {
+    const at = join(root, file);
+    writeFileSync(at, "x");
+    const before = everything();
+    for (const none of [undefined, null, ""]) assert.throws(() => movingIn(at, () => rmSync(at), none), /was not moved or taken away: .*library/);
+    for (const by of [
+      () => takeAway(at), () => takeFolder(join(at, "..")), () => putMade(at, `${at}.other`), () => moveFolder(join(at, ".."), join(at, "../../elsewhere"), []),
+    ]) assert.throws(by, /was not moved or taken away: .*library/);
+    assert.deepEqual(everything(), before);
+    movingIn(at, () => rmSync(at), root);
+    assert.deepEqual(everything().filter((name) => name.endsWith("moves")), [join("series/episodes/.locks/moves")]);
+    rmSync(join(root, ".locks"), { recursive: true });
   }
 });
