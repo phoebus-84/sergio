@@ -16,7 +16,7 @@ import { askedThrough, atTheDoors, inOneGo } from "@studio/contracts/src/doors.m
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { madeAtOnce } from "@studio/contracts/src/one-at-a-time.mjs";
-import { createFilm, createScene, createShot } from "@studio/film";
+import { createFilm, createScene, createShot, editCut, shotUnit } from "@studio/film";
 import { applyStyle } from "@studio/style";
 import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../../agent/src/workspace-authoring.js";
 import { createEpisode } from "../src/workspace/create-episode.js";
@@ -76,6 +76,9 @@ it("a move is judged by many units as by one", async () => {
 it.each<[string, () => Promise<unknown>]>([
   ["a file where a link has it read as a person's settings", () => askedThrough({ by: "human", entry: "a test" }, () => inOneGo(root, () => putFile(join(root, "harbour/kept-settings.md"), "agent:\n  mode: free\n")))],
   ["settings that say something", () => askedThrough({ by: "human", entry: "a test" }, () => inOneGo(root, () => putFile(join(root, "harbour/series/boats/settings.yaml"), "agent:\n  mode: free\n")))],
+  ["settings told by their place", async () => madeAtOnce(root, { places: [join(root, "harbour/series/boats/settings.yaml")] })],
+  ["a cut's record", () => inOneGo(root, () => editCut(root, shotUnit("tide", "storm", "sea"), [{ op: "add-clip", track: "v1", clip: { id: "a", source: { color: "#101820" }, duration: 24 } }], { editor: "agent" }))],
+  ["a reference picture's record", () => askedThrough({ by: "human", entry: "a test" }, () => inOneGo(root, () => putFile(join(root, "harbour/references/one.reference.json"), "{}")))],
   ["a film made of a channel", () => askedThrough({ by: "human", entry: "a test" }, () => inOneGo(root, () => putFile(join(root, "harbour/film.yaml"), "slug: harbour\n"))).finally(() => rmSync(join(root, "harbour/film.yaml"), { force: true }))],
   ["a folder with a link in it", () => atTheDoors(root, () => {
     mkdirSync(join(root, "harbour/.made"));

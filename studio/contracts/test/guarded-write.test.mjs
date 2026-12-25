@@ -110,6 +110,26 @@ test("no film is made of a channel where a journal is read through a link, by an
   assert.equal(existsSync(at("c/film.yaml")), false);
 });
 
+test("the helper makes no film of a folder that stands, empty or not, for the agent; a person's asking makes it", async (t) => {
+  const { root, at } = library(t);
+  for (const [name, holds] of [["empty", null], ["holds", "notes.md"]]) {
+    mkdirSync(at(name));
+    if (holds) writeFileSync(at(name, holds), "x");
+    writeFileSync(at(`${name}.made`), "slug: x\n");
+    const ways = {
+      put: () => putFile(at(name, "film.yaml"), "slug: x\n"),
+      several: () => putFiles([{ file: at(name, "film.yaml"), content: "slug: x\n" }]),
+      asked: () => placeAsked(at(name, "film.yaml"), { content: "slug: x\n" }),
+      copied: () => putCopy(at(`${name}.made`), at(name, "film.yaml")),
+      made: () => putMade(at(`${name}.made`), at(name, "film.yaml")),
+    };
+    for (const [way, write] of Object.entries(ways)) await assert.rejects(as("agent", root, write), refused("operator"), `${name}, ${way}`);
+    assert.deepEqual(readdirSync(at(name)), holds ? [holds] : []);
+    await as("human", root, ways.put);
+    assert.equal(existsSync(at(name, "film.yaml")), true);
+  }
+});
+
 test("a write judged before a move was made beside it is not made by that look: the agent's is asked again", async (t) => {
   const { root, at } = library(t);
   const { moveFile } = await import("../src/file-history.mjs");

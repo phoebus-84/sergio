@@ -44,6 +44,8 @@ it.each<[string, object, string, number]>([
   ["pva_create_film", { slug: "tide", title: "T" }, "tide/film.yaml", 1],
   ["pva_create_scene", { film: "tide", slug: "storm", title: "S", sequence: "one" }, "tide/scenes/storm/scene.yaml", 1],
   ["pva_create_shot", { film: "tide", scene: "storm", slug: "sea", title: "S", source: "stock" }, "tide/scenes/storm/shots/sea/shot.yaml", 1],
+  // An edit writes the cut and its record by the look the call took: with none it would be refused.
+  ["pva_edit_cut", { film: "tide", scene: "storm", shot: "sea", latest: true, ops: [{ op: "add-clip", track: "v1", clip: { id: "a", source: { color: "#101820" }, duration: 24 } }] }, "tide/scenes/storm/shots/sea/artifacts/cut-record.json", 1],
   // What is applied once the series is there is asked for by a look of its own.
   ["pva_create_series", { channel: "harbour", slug: "worn", title: "W", description: "x", style: "risograph" }, "harbour/series/worn/style/style.yaml", 2],
   // And so is the note of which style an episode reads.

@@ -8,6 +8,12 @@
 // while the same one wins and half as much once it does not. So each wins
 // some on a machine of any speed; no time proves anything here.
 //
+// It is a sieve, not a proof: a fault met once in some hundred names can pass a
+// run of it. What holds the order itself are the stepped tests, each at every
+// one of its steps: agent/tests/workspace-authoring-replaced.test.ts (an
+// episode's folders before its files; what the tool does when a person's unit
+// comes between two of its asks) and create-units.test.ts (the route's rename).
+//
 // Whoever won, the unit has every file and folder of its kind, one of the two
 // says it made it, and nothing of a making is left beside it.
 // ---------------------------------------------------------------------------
