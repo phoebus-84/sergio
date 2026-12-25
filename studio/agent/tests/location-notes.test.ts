@@ -7,6 +7,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper } from "@av/worldlabs-atlas";
+import { releaseSpend, reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import { ATLAS_SETTINGS_RELATIVE, LOCATION_SETS_TOOL, LOCATION_SET_TOOL, registerLocationTools } from "../src/location-tools.js";
 
@@ -30,7 +32,7 @@ function atlas(looksUntilDone = 1) {
   const run = (tool: string, params: Record<string, unknown>) => tools.get(tool)!.execute("call", { ...WHERE, ...params }, undefined, undefined, {});
   return { fake, run, sent: () => fake.requests.filter((request) => request.method !== "GET").map((request) => request.path) };
 }
-const spent = () => parseJournal(readFileSync(join(filmDir, JOURNAL_RELATIVE_PATH), "utf-8")).filter((event) => event.type.startsWith("spend-")).length;
+const lines = (type: string) => parseJournal(readFileSync(join(filmDir, JOURNAL_RELATIVE_PATH), "utf-8")).filter((event) => event.type === type).length;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "location-notes-"));
@@ -64,7 +66,16 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
   await expect(first.run(LOCATION_SET_TOOL, pose)).rejects.toThrow("did not finish within 60s");
   expect(first.sent().filter((path) => path.includes("/tasks:"))).toHaveLength(1);
   const real = JSON.parse(readFileSync(note, "utf-8"));
-  const events = spent();
+  // A reservation given back, and one of another step's, still open.
+  const reserve = async (purpose: string) => {
+    const open = await reserveSpend(filmDir, { episode: { channel: FILM, series: "_", episode: "_" }, capability: "world.mesh", provider: "worldlabs-atlas", profile: "a mesh", purpose, estimate: { currency: "USD", micros: toMicros(1) } });
+    if (!open.ok) throw new Error(open.reason);
+    return open.reserveId;
+  };
+  const released = await reserve("given back");
+  await releaseSpend(filmDir, { episode: { channel: FILM, series: "_", episode: "_" }, reserveId: released, reason: "not sent" });
+  const anothers = await reserve("another step's");
+  const events = lines("spend-reserved");
   const without = (...names: string[]) => Object.fromEntries(Object.entries(real).filter(([name]) => !names.includes(name)));
   const notes: Record<string, unknown> = {
     "as it was written": real,
@@ -72,7 +83,12 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
     "of no operation": without("operationId"),
     "of no operation and no reservation, with a request of its own": { ...without("operationId", "reserveId"), request: { ...real.request, chosen: true } },
     "of a null operation, no reservation, and a request of its own": { ...without("reserveId"), operationId: null, request: { posedFrames: [], refine: true } },
-    "of another task": { ...real, operationId: null, task: "atlasGenerate" },
+    ...Object.fromEntries(["atlasGenerate", "splats2Mesh", "nothing"].flatMap((task) => [
+      [`of the task ${task}`, { ...real, task }], [`of the task ${task} and no operation`, { ...real, operationId: null, task, request: { chosen: true }, price: { ...real.price, usd: 0 } }],
+    ])),
+    ...Object.fromEntries([["given back", released], ["of another step's", anothers]].flatMap(([whose, reserveId]) => [
+      [`of a reservation ${whose}`, { ...real, reserveId }], [`of a reservation ${whose} and no operation`, { ...real, reserveId, operationId: null, request: { chosen: true } }],
+    ])),
     "of a reservation that is not there": { ...real, reserveId: "nowhere", operationId: null },
     "of nothing but what was asked": { asked: real.asked },
     "asked for something else": { ...real, asked: "0".repeat(64) },
@@ -83,10 +99,24 @@ it("whatever a job's note holds, nothing is sent for it and nothing is reserved"
     const { run, sent, fake } = atlas();
     mkdirSync(join(note, ".."), { recursive: true });
     writeFileSync(note, text);
-    for (const [tool, params] of [[LOCATION_SET_TOOL, pose], [LOCATION_SETS_TOOL, {}]] as const) await run(tool, params).catch(() => undefined);
+    for (const [tool, params] of [[LOCATION_SET_TOOL, pose], [LOCATION_SETS_TOOL, {}]] as const) {
+      await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => run(tool, params))).catch(() => undefined);
+    }
     expect(sent(), `a note ${what}`).toEqual([]);
     expect(fake.submitted("images2PosedRGBD"), what).toEqual([]);
-    expect(spent(), `a note ${what}`).toBe(events);
+    expect(lines("spend-reserved"), `a note ${what}`).toBe(events);
     expect(existsSync(join(filmDir, "locations/yard/sets/a/posed.json")), what).toBe(false);
   }
+});
+
+it("a job that is there and ended is collected by its note, whatever else the note says, and no job is asked for or reserved", async () => {
+  const pose = { pictures: PICTURES };
+  const { fake, run, sent } = atlas(8);
+  await expect(run(LOCATION_SET_TOOL, pose)).rejects.toThrow("did not finish within 60s");
+  const jobs = () => sent().filter((path) => path.includes("/tasks:")).length;
+  const [before, reserved] = [jobs(), lines("spend-reserved")];
+  writeFileSync(note, JSON.stringify({ ...JSON.parse(readFileSync(note, "utf-8")), request: { chosen: true }, reserveId: undefined }));
+  await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => run(LOCATION_SET_TOOL, pose)));
+  expect([jobs(), lines("spend-reserved"), fake.submitted("images2PosedRGBD").length]).toEqual([before, reserved, 1]);
+  expect(existsSync(note)).toBe(false);
 });
