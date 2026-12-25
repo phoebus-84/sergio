@@ -16,6 +16,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSy
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { moveFolder, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { validateSeriesReference } from "@studio/contracts/src/series-templates.mjs";
 import {
@@ -407,7 +408,7 @@ export async function compareVersions(episodeDir: string, options: CompareOption
     // Put the previous comparison back — unless another run has replaced it meanwhile.
     if (existsSync(old)) {
       if (existsSync(final)) rmSync(old, { recursive: true, force: true });
-      else renameSync(old, final);
+      else movingIn(final, () => renameSync(old, final));
     }
     throw error;
   }

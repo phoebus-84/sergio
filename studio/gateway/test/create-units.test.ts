@@ -309,8 +309,8 @@ describe("a unit left half made by a gateway that was killed (ADR-0098)", () => 
     }
     expect(await sweepUnfinished(root)).toBe(3);
     for (const level of levels) {
-      expect(readdirSync(level).filter((name) => name.startsWith(".")).sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
-      for (const name of readdirSync(level).filter((each) => each.startsWith("."))) rmSync(join(level, name), { recursive: true });
+      expect(readdirSync(level).filter((name) => name.startsWith(".") && name !== ".locks").sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
+      for (const name of readdirSync(level).filter((each) => each.startsWith(".") && each !== ".locks")) rmSync(join(level, name), { recursive: true });
     }
     expect(snapshot(root)).toEqual(before);
     expect(await sweepUnfinished(join(root, "nowhere"))).toBe(0);

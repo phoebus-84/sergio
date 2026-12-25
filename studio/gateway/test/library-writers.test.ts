@@ -6,7 +6,9 @@
 // workspaces and of the integrations, finds each use of node:fs that writes, by
 // whatever local name it was imported, and each source that runs a program; and
 // fails on one that is in no list below, or does more or less than is said
-// there.
+// there. What moves something of a library, takes it away or links it, tells
+// the other processes of the engine (move-at-once.mjs): so does each source
+// that does it by its own call, or it says that it moves nothing of a level.
 //
 // The libraries under packages/ know no library: they write where they are told,
 // and who tells them is here. What is handed on as a value, a module of the file
@@ -49,8 +51,10 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/file-revisions.mjs": ["the history function's store", "copyFile×2 rename×3 rm×5 writeFile×4"],
   "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×5 rmSync×6 rmdirSync writeFileSync×3"],
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
+  "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
   "contracts/src/lock-file.mjs": ["locks", "open unlink×4 writeFile×2"],
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
+  "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
   "contracts/src/step-record.mjs": ["the engine's record of a step", "copyFile rename rm×2 writeFile"],
@@ -86,11 +90,60 @@ const APART: Record<string, readonly [string, string]> = {
   "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
-  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rm rmSync writeFileSync"],
+  "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×2 writeFileSync"],
   "runtime/src/references.ts": ["the command line's: a signed reference", "writeFileSync×2"],
   "runtime/src/sheet-review.ts": ["the engine's record of a person's review", "renameSync writeFileSync"],
   "runtime/src/theme-release.ts": ["the command line's: a theme's release", "cpSync renameSync×2 rmSync×2 writeFileSync×2"],
 };
+
+/** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
+const TELLING = [
+  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/footage.ts",
+  "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
+];
+/** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
+const QUIET = [
+  "agent/claude/inbox-hook.mjs",
+  "agent/cli/engine.mjs",
+  "agent/cli/init.mjs",
+  "agent/mcp/state.ts",
+  "agent/src/comfyui-speech.ts",
+  "agent/src/job-tools.ts",
+  "agent/src/media-meaning.ts",
+  "agent/src/motion-tools.ts",
+  "agent/src/paid-work.ts",
+  "agent/src/release-tools.ts",
+  "agent/src/rented-ledger.ts",
+  "agent/src/resolve-handoff.mjs",
+  "agent/src/rig-tools.ts",
+  "agent/src/vector-animation.ts",
+  "contracts/src/file-revisions.mjs",
+  "contracts/src/lock-file.mjs",
+  "contracts/src/model-pairings.mjs",
+  "contracts/src/recovered.mjs",
+  "contracts/src/step-record.mjs",
+  "contracts/src/turn-files.mjs",
+  "contracts/src/unit-outputs.mjs",
+  "contracts/src/unit-space.mjs",
+  "episode/src/archive-media.ts",
+  "episode/src/episode-render.ts",
+  "episode/src/media-output.ts",
+  "episode/src/template-code.ts",
+  "episode/src/testing.ts",
+  "film/src/cut-lock.ts",
+  "film/src/render-lease.ts",
+  "gateway/src/previews/previews.ts",
+  "gateway/src/requests/keys.ts",
+  "gateway/src/rpc/claude-manager.ts",
+  "gateway/src/rpc/codex-manager.ts",
+  "gateway/src/rpc/run-choice.ts",
+  "gateway/src/server.ts",
+  "gateway/src/workspace/create-units.ts",
+  "gateway/src/workspace/media-measures.ts",
+  "runtime/src/execution/takes.ts",
+  "runtime/src/ports/file-lock.ts",
+  "runtime/src/sheet-review.ts",
+];
 
 /** Those that run a program, and what it does with files. */
 const PROGRAMS: Record<string, string> = {
@@ -128,6 +181,9 @@ const PROGRAMS: Record<string, string> = {
   "runtime/src/channel-repo.ts": "git, from the command line: a channel's repository",
   "integrations/graphics/src/index.ts": "FFmpeg, into a run's staging",
 };
+
+const MOVES = /\b(rename|rm|rmdir|unlink|symlink|link|cp)(Sync)?\b/;
+const TELLS = /\b(movingIn|movedHere|movedLater)\(/;
 
 // ── What a source does ──────────────────────────────────────────────────────
 
@@ -231,6 +287,7 @@ const sources = (dir: string): string[] => readdirSync(dir, { withFileTypes: tru
 it("every source of studio/ and integrations/ that writes files, or runs a program, is in a list, with each use it makes", { timeout: 60_000 }, () => {
   const writes: Record<string, string> = {};
   const programs: string[] = [];
+  const moves = { telling: [] as string[], quiet: [] as string[] };
   let read = 0;
   for (const tree of ["studio", "integrations"]) {
     for (const file of sources(path.join(REPO, tree))) {
@@ -240,11 +297,15 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
       read += 1;
       if (does) writes[named] = does;
       if (runs) programs.push(named);
+      if (MOVES.test(does)) moves[TELLS.test(text) ? "telling" : "quiet"].push(named);
     }
   }
   expect(read).toBeGreaterThan(400);
   expect(writes, "write it by putFile, putCopy, takeAway or the others of guarded-write.mjs, inside atTheDoors")
     .toEqual(Object.fromEntries(Object.entries(APART).map(([file, [, does]]) => [file, does])));
+  expect(moves.telling.sort(), "what moves something of a level tells of it: movingIn, or the helper").toEqual([...TELLING].sort());
+  expect(moves.quiet.filter((file) => !(file in APART))).toEqual([]);
+  expect(moves.quiet.sort(), "it moves nothing of a level, or it tells of it (movingIn)").toEqual([...QUIET].sort());
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
 });
 

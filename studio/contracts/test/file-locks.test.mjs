@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
+import { MOVES_FILE } from "../src/library-moves.mjs";
 import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
 import { parseJournal } from "../src/journal.mjs";
@@ -94,7 +95,7 @@ test("a change waits for another process that holds the file, or a folder of it,
     assert.match((await waiting).outcome, /^(written|deleted)$/);
     assert.equal(await other.ended, 0);
   }
-  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+  assert.deepEqual((await readdir(path.join(root, ".locks"))).filter((name) => name !== MOVES_FILE), []);
 });
 
 test("a lock left by a process that died is taken once it lapses", async (t) => {

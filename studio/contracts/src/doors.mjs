@@ -22,6 +22,8 @@ import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { movesRead } from "./library-moves.mjs";
+import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -62,11 +64,12 @@ export async function atTheDoors(root, work) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
-  const seen = madeSoFar(await realPathOf(path.resolve(root))).alone;
+  const real = await realPathOf(path.resolve(root));
+  const [seen, moves] = [madeSoFar(real).alone, await movesRead(real)];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
-  if (here) Object.assign(here, { look, seen });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, outer: here }, work);
+  if (here) Object.assign(here, { look, seen, moves });
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, outer: here }, work);
 }
 
 /** What a name is, to a person who reads a refusal. */
@@ -139,9 +142,9 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   }
   const { look } = here;
   const { disk } = look;
-  // Moved since, by a request beside this one: where paths lead is not what was looked at. Asked again, it is.
+  // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
-  if (by === "agent" && madeSoFar(look.root).alone !== here.seen) throw new FilesBusyError("Something was moved in the library while this request was served: nothing more was changed, try again");
+  if (by === "agent" && (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves)) throw new FilesBusyError("Something was moved in the library while this request was served: nothing more was changed, try again");
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
@@ -160,4 +163,14 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   const [was, now] = [here.seen, madeSoFar(look.root).alone];
   // So is what it is part of, which had seen as much.
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;
+}
+
+/** Move, take away or link what was asked for (`gone`), at `file`, by `work`, at once: the library's other processes are told (move-at-once.mjs), and what this request does after it is not stopped by it. */
+export function movedHere(file, work) {
+  const here = shared.here.getStore();
+  if (!here?.look) return movingIn(file, work);
+  const was = here.moves;
+  return movedAt(here.look.root, was, work, (now) => {
+    for (let each = here; each !== undefined; each = each.outer) if (each.moves === was) each.moves = now;
+  });
 }

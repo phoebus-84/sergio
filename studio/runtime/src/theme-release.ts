@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { THEME_FILE, themeFilePaths, themeReleasePath, validateChannelTheme } from "@studio/contracts/src/channel-themes.mjs";
 import { SERIES_TEMPLATE_MANIFEST } from "@studio/contracts/src/layout.mjs";
 import { SERIES_TEMPLATE_FILES, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
@@ -44,7 +45,7 @@ export function compareReleases(a: string, b: string): number {
 function writeAtomically(path: string, text: string): void {
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, text, "utf-8");
-  renameSync(temp, path);
+  movingIn(path, () => renameSync(temp, path));
 }
 
 const isDirectory = (path: string) => {
@@ -221,7 +222,7 @@ export function releaseTemplate(seriesDir: string, options: ReleaseTemplateOptio
   try {
     cpSync(source, temp, { recursive: true });
     writeFileSync(join(temp, SERIES_TEMPLATE_MANIFEST), manifestText, "utf-8");
-    renameSync(temp, target);
+    movingIn(target, () => renameSync(temp, target));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

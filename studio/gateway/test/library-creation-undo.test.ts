@@ -53,7 +53,7 @@ async function gateway() {
   const snapshot = (dir: string): Record<string, string> => {
     const out: Record<string, string> = {};
     const walk = (at: string) => {
-      for (const name of readdirSync(at)) {
+      for (const name of readdirSync(at).filter((each) => each !== ".locks")) {
         const full = join(at, name);
         if (statSync(full).isDirectory()) {
           out[`${relative(dir, full)}/`] = "";
@@ -76,7 +76,8 @@ describe("a style that cannot be applied to a unit just made (#299)", () => {
     expect(validateLibraryAnswer("UnitCreationRefusal", refused.json())).toEqual([]);
     expect(refused.json()).toMatchObject({ error: "bad-style" });
     expect(refused.json().details?.left).toBeUndefined();
-    expect(readdirSync(root)).toEqual([]);
+    // Beside the count of what was moved in the library, the engine's own.
+    expect(readdirSync(root).filter((name) => name !== ".locks")).toEqual([]);
     during.apply = null;
     expect((await post("/api/channels", { slug: "harbour", title: "Harbour" })).statusCode).toBe(201);
   });

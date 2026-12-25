@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, posix, relative, sep } from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { checkMedia, MEDIA_EXTENSIONS, MEDIA_LOCK, readMediaLock, type MediaEntry } from "./channel-repo.js";
 import { s3MediaStore, type MediaObjectStore } from "./media-s3.js";
@@ -297,7 +298,7 @@ export async function transferMedia(channelDir: string, direction: "push" | "pul
         else {
           mkdirSync(dirname(file), { recursive: true });
           localPath(p.root, key);
-          symlinkSync(entry.link, file); // Exclusive creation, including dangling existing links.
+          movingIn(file, () => symlinkSync(entry.link, file)); // Exclusive creation, including dangling existing links.
           report.transferred.push(key);
         }
         return;

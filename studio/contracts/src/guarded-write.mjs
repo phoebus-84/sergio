@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askTheDoors } from "./doors.mjs";
+import { askTheDoors, movedHere } from "./doors.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
@@ -141,7 +141,7 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
-  else reportWrite(entry, () => renameSync(temporary, entry));
+  else movedHere(entry, () => reportWrite(entry, () => renameSync(temporary, entry)));
   if (fresh) rmSync(temporary, { force: true });
 }
 
@@ -161,7 +161,7 @@ export function takeAway(file, { own, quiet = false } = {}) {
   const entry = entryOf(file);
   const there = quiet ? lstatSync(entry, { throwIfNoEntry: false }) : undefined;
   askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && saysNothing(readFileSync(entry, "utf-8")) });
-  if (lstatSync(entry, { throwIfNoEntry: false })) reportWrite(entry, () => rmSync(entry, { force: true }));
+  if (lstatSync(entry, { throwIfNoEntry: false })) movedHere(entry, () => reportWrite(entry, () => rmSync(entry, { force: true })));
 }
 
 /**
@@ -176,7 +176,7 @@ export function takeFolder(folder, { empty = false, own } = {}) {
   askTheDoors(folder, entry, { own: ownAt(entry, own), gone: true });
   for (const each of held) askTheDoors(path.join(folder, each), path.join(entry, each), { own: ownAt(path.join(entry, each), own) });
   const told = held.length > 0 ? held.map((each) => path.join(entry, each)) : entry;
-  reportWrite(told, () => (empty ? rmdirSync(entry) : rmSync(entry, { recursive: true, force: true })));
+  movedHere(entry, () => reportWrite(told, () => (empty ? rmdirSync(entry) : rmSync(entry, { recursive: true, force: true }))));
 }
 
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
@@ -189,5 +189,5 @@ export function moveFolder(from, to, files) {
     askTheDoors(path.join(to, each), path.join(put, each));
   }
   mkdirSync(path.dirname(put), { recursive: true });
-  reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put));
+  movedHere(put, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));
 }

@@ -22,5 +22,7 @@ export declare function askTheDoors(asked: string, real: string, options?: { own
 export declare function refusedToMake(look: GuardedLibrary, real: string): string | null;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;
+/** Move, take away or link what was asked for, at `file`, by `work`, at once, telling the library's other processes. */
+export declare function movedHere<T>(file: string, work: () => T): T;
 /** The library that what is being served has looked at; undefined where it has not. */
 export declare function lookedAt(): string | undefined;
