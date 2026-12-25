@@ -721,6 +721,9 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
   }, 60_000);
 });
 
+/** What a name of something half-made may have beside the process that makes it: a random part, or none, as an earlier version left it. */
+const SHAPES = [["as it is named now", `.${"0a".repeat(16)}`], ["as an earlier version named it", ""]] as const;
+
 describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
   /** An FFmpeg that never ends, and where it writes its process id. */
   async function endlessFfmpeg(): Promise<{ pid: string; endless: string }> {
@@ -755,9 +758,9 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     }
   }, 120_000);
 
-  it("holds no sheet half-made by one that is gone, and leaves a live one's, its own measure under way, and what is kept", async () => {
+  it.each(SHAPES)("holds no sheet half-made by one that is gone, %s, and leaves a live one's, its own measure under way, and what is kept", async (_named, random) => {
     const hex = "ab".repeat(32);
-    const [dead, live] = [spawnSync("true").pid!, process.ppid].map((pid) => `.sheet.jpg.${pid}.2.${"0a".repeat(16)}.partial.jpg`);
+    const [dead, live] = [spawnSync("true").pid!, process.ppid].map((pid) => `.sheet.jpg.${pid}.2${random}.partial.jpg`);
     await mkdir(join(store(), hex), { recursive: true });
     for (const name of [dead!, live!, "poster.jpg"]) await writeFile(join(store(), hex, name), "x");
     await writeFile(join(outside, dead!), "x");
@@ -825,9 +828,9 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     }
   }, 120_000);
 
-  it("holds nothing half-made that a gateway which is gone left, and leaves what a live one is making", async () => {
+  it.each(SHAPES)("holds nothing half-made that a gateway which is gone left, %s, and leaves what a live one is making", async (_named, random) => {
     const hex = "ab".repeat(32);
-    const [dead, live, mine] = [spawnSync("true").pid!, process.ppid, process.pid].map((pid) => `.${hex}.${pid}.3.${"0a".repeat(16)}.proxy.partial.mp4`);
+    const [dead, live, mine] = [spawnSync("true").pid!, process.ppid, process.pid].map((pid) => `.${hex}.${pid}.3${random}.proxy.partial.mp4`);
     const other = join(root, "other", ".cache", "media");
     for (const at of [store(), other]) {
       await mkdir(at, { recursive: true });

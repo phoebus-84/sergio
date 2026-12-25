@@ -75,6 +75,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** What a name of something half-made may have beside the process that makes it: a random part, or none, as an earlier version left it. */
+const SHAPES = [["as it is named now", `.${"0a".repeat(16)}`], ["as an earlier version named it", ""]] as const;
+
 describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
   it("is said ready on the event stream, and played from a signed address by ranges; unsigned it is refused, and nothing else of its folder is served", async () => {
     ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-c:a", "aac", join(unit(), "assets", "take.mp4"));
@@ -250,18 +253,18 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect(existsSync(join(library, "acme", other))).toBe(false);
   }, 60_000);
 
-  it("counts in the space what is being made or was left half-made, and a gateway that starts removes what was left", async () => {
+  it.each(SHAPES)("counts in the space what is being made or was left half-made, %s, and a gateway that starts removes what was left", async (_named, random) => {
     const store = join(library, "acme", ".cache", "media");
-    const left = join(store, `.${"ef".repeat(32)}.${spawnSync("true").pid}.1.${"0a".repeat(16)}.proxy.partial.mp4`);
+    const left = join(store, `.${"ef".repeat(32)}.${spawnSync("true").pid}.1${random}.proxy.partial.mp4`);
     const space = async () => (await get(`${EPISODE}/space`)).json();
     const before = await space();
     expect(before.proxies.halfMade).toEqual({ files: 0, bytes: 0 });
     expect(before.mediaMeasures.halfMade).toEqual({ files: 0, bytes: 0 });
     await writeFile(left, "half a film");
     const gone = spawnSync("true").pid;
-    const measure = join(store, `.${"ef".repeat(32)}.${gone}.1.${"0a".repeat(16)}.partial`);
+    const measure = join(store, `.${"ef".repeat(32)}.${gone}.1${random}.partial`);
     const file = join(store, "ef".repeat(32));
-    const sheet = join(file, `.sheet.jpg.${gone}.1.${"0a".repeat(16)}.partial.jpg`);
+    const sheet = join(file, `.sheet.jpg.${gone}.1${random}.partial.jpg`);
     await mkdir(measure);
     await mkdir(file);
     await writeFile(join(measure, "poster.jpg"), "half");
