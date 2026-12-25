@@ -232,8 +232,8 @@ test("runpod: the create request is never aborted; an abort during it records th
 test("runpod: a pod is stopped through the API it was created at; a 404 counts as gone only when the list agrees", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
-  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
-  const a = await p.start(GPU, { machine: "g", publicKey: "k" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env: { ...env, RUNPOD_API_BASE_URL: "https://elsewhere.example/v2" }, sleep: noSleep });
+  const a = await p.start({ ...GPU, api: RUNPOD_BASE }, { machine: "g", publicKey: "k" });
   assert.equal(a.endpoint, RUNPOD_BASE);
   const moved: RunPodProvision = { ...GPU, api: "https://elsewhere.example/v2" };
   // the file's api was edited since: a stop without the recorded endpoint does not take a 404 from elsewhere for gone
@@ -255,13 +255,13 @@ test("runpod: the key is only sent over https; an http api is refused by the fil
   assert.equal(rp.requests.length, 0, "nothing was sent");
 });
 
-test("runpod: the key goes to the API the operator named, and a redirect of it is refused with its host", async () => {
+test("runpod: the key goes to the API the operator named in the environment, and a redirect of it is refused with its host", async () => {
   const api = "https://elsewhere.example/v2";
   assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, api }, "m", BUILT_IN_PROVIDERS), []);
   const asked: { url: string; redirect: string | undefined }[] = [];
   const at = (status: number, location?: string) => runpodProvisioner({
     fetch: async (url, init) => { asked.push({ url, redirect: init.redirect }); return { status, headers: new Headers(location ? { location } : {}), text: async () => (status === 200 ? '{"pods":[]}' : "") }; },
-    env, sleep: noSleep,
+    env: { ...env, RUNPOD_API_BASE_URL: api }, sleep: noSleep,
   });
   // Stopped at the host its lease recorded, whatever the file says now.
   await at(204).stop({ id: "pod1", endpoint: api }, GPU).catch(() => undefined);

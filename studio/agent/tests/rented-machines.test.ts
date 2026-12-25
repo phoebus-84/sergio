@@ -420,6 +420,20 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(budget.spentMicros).toBe(0);
     expect(budget.counts.released).toBe(1);
   });
+
+  it("a machine whose provider the machines file names at another host is not started, and its reservation is released", async () => {
+    const file = join(root, ".render", "machines.json");
+    const gpu = MACHINES.machines["cloud-gpu"];
+    writeFileSync(file, JSON.stringify({ machines: { "cloud-gpu": { ...gpu, provision: { ...gpu.provision, api: "https://elsewhere.example/v2" } } } }));
+    const estimate = estimateRented(root, machine(), "speech", 1, { startSeconds: 60, secondsPerUnit: 1 });
+    const run = runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.1, work: async () => 1 });
+    await expect(run).rejects.toThrow(file);
+    await expect(run).rejects.toThrow("RUNPOD_API_BASE_URL");
+    expect(rp.requests).toEqual([]);
+    const budget = await ledger();
+    expect(budget.spentMicros).toBe(0);
+    expect(budget.counts).toMatchObject({ released: 1, open: 0, settled: 0 });
+  });
 });
 
 describe("executor defaults", () => {

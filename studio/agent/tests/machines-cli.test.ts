@@ -272,6 +272,22 @@ describe("stop", () => {
   });
 });
 
+describe("a lease that names another host than the provider's", () => {
+  it("is not asked after: stop says the file and how else the machine is stopped, keeps the lease and its reservation, and it is still listed", async () => {
+    const pod = await leftLease();
+    const file = join(root, ".render", "leases", leaseFiles()[0]!);
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), endpoint: "https://elsewhere.example/v2" }));
+    const before = rp.requests.length;
+    const out = await sergioMachines(["stop", pod]);
+    expect(out.code).toBe(1);
+    for (const said of [file, "elsewhere.example", "RunPod's console", "RUNPOD_API_BASE_URL"]) expect(out.stderr).toContain(said);
+    expect(rp.requests).toHaveLength(before);
+    expect(leaseFiles()).toHaveLength(1);
+    expect((await sergioMachines([])).stdout).toContain(pod);
+    expect(rp.requests.slice(before).every((r) => r.base === "https://api.runpod.io/v2")).toBe(true);
+  });
+});
+
 describe("the prepared image", () => {
   it("image says what a build takes and costs, the cap and the command; build-image without the cap, or under it, starts nothing and exits 2", async () => {
     const image = await sergioMachines(["image", "cloud-render"]);

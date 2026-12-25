@@ -59,6 +59,8 @@ export interface StopTarget {
   id: string;
   region?: string;
   endpoint?: string;
+  /** The lease's file, to name in what is refused of it. */
+  file?: string;
   /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
   started?: string;
   /** The account and credential it was created with (`Created`), when the lease recorded them. */
@@ -160,6 +162,8 @@ export type CommandRunner = (program: string, args: string[], options?: { signal
 export interface ProvisionerDeps {
   fetch?: HttpClient;
   run?: CommandRunner;
+  /** The machines file the block is from, to name in what is refused of it. */
+  machinesFile?: string;
   /** Where credentials are read; default process.env. */
   env?: Record<string, string | undefined>;
   sleep?: (ms: number) => Promise<void>;
@@ -179,8 +183,18 @@ export interface ProvisionerDeps {
 /** How long one request to a provider may take: a minute (the AWS CLI's own retries make two). */
 export const REQUEST_TIMEOUT_MS = 60_000;
 
+/**
+ * Where a provider's credential is sent: to `hosts`, and to the one a person
+ * names in the `environment` variable, never to one a machines file, a lease
+ * or another file of the library names besides; or by a `program` of the
+ * provider's, with its own credentials and to its own addresses.
+ */
+export type CredentialDestination = { hosts: readonly string[]; environment?: string } | { program: string };
+
 export interface ProviderDefinition {
   name: string;
+  /** Where its credential goes. The provider holds it to that before it asks anything. */
+  credentialGoesTo: CredentialDestination;
   /** Every field the block may have besides `provider`, with its check. */
   fields: Record<string, Check>;
   required: string[];

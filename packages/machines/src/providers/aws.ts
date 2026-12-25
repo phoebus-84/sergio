@@ -479,6 +479,7 @@ const zoneList: Check = (v) => texts(v) ?? ((v as string[]).every((z) => ZONE.te
 
 export const aws: ProviderDefinition = {
   name: "aws",
+  credentialGoesTo: { program: "aws" },
   fields: {
     type: matching(TYPE, "an instance type (c8a.24xlarge)"),
     types: (v) => texts(v) ?? ((v as string[]).every((t) => TYPE.test(t)) ? null : "names something that is not an instance type"),

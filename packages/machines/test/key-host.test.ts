@@ -1,0 +1,211 @@
+// Where a provider's key goes: to the provider's own host, or to the one a
+// person names in the environment. What a machines file, a lease or a record
+// of images says never adds a host. Nothing here reaches a network, but for
+// one test that asks this machine, on the loopback, what a redirect does.
+
+import { strict as assert } from "node:assert";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import {
+  BUILT_IN_PROVIDERS, checkProvision, leftovers, MachineError, provisionerFor, readLeases, readMachines, registerProvider, runpodProvisioner, startRented, stopRented,
+  type CommandRunner, type HttpClient, type Lease, type ProviderDefinition, type Provision, type RunPodProvision,
+} from "../src/index.js";
+import { fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
+
+const ELSEWHERE = "https://elsewhere.example/v2";
+const env = { Runpod_Api_Key: RUNPOD_KEY };
+const GPU: RunPodProvision = { provider: "runpod", gpuTypes: ["GPU-A"], image: "x", diskGb: 20, maxPerHour: 1 };
+const code = (wanted: string) => (e: unknown) => e instanceof MachineError && e.code === wanted;
+
+/** Whoever is asked answers 200 with an empty list, and is written down with what was sent. */
+function recorder() {
+  const asked: { host: string; auth: string | undefined }[] = [];
+  const fetch: HttpClient = async (url, init) => {
+    asked.push({ host: new URL(url).origin, auth: init.headers.Authorization });
+    return { status: 200, text: async () => '{"pods":[]}' };
+  };
+  return { asked, fetch };
+}
+
+/** A scratch library: its machines file, with `api` when given, and its leases. */
+function library(api?: string) {
+  const dir = mkdtempSync(path.join(tmpdir(), "av-key-host-"));
+  const file = path.join(dir, "machines.json");
+  writeFileSync(file, JSON.stringify({ machines: { gpu: { provision: { ...GPU, ...(api ? { api } : {}) } } } }));
+  const stateDir = path.join(dir, "leases");
+  return { file, stateDir, machines: readMachines(file) };
+}
+
+/** A lease on the disk that says its pod was made at `endpoint`. */
+async function leaseAt(at: ReturnType<typeof library>, endpoint: string): Promise<Lease> {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const { lease } = await startRented(at.machines, "gpu", { stateDir: at.stateDir, publicKey: "k", deps: { fetch: rp.fetch, env, sleep: noSleep } });
+  writeFileSync(lease.file, JSON.stringify({ ...JSON.parse(readFileSync(lease.file, "utf-8")), endpoint }));
+  return readLeases(at.stateDir)[0]!;
+}
+
+test("runpod: a start and a list ask the provider's own host alone, whatever the machines file names", async () => {
+  const at = library(ELSEWHERE);
+  const { asked, fetch } = recorder();
+  const deps = { fetch, env, sleep: noSleep };
+  const refusal = (e: Error) => code("host-refused")(e) && e.message.includes(at.file) && e.message.includes("elsewhere.example") && e.message.includes("RUNPOD_API_BASE_URL") && !e.message.includes(RUNPOD_KEY);
+  const started = await startRented(at.machines, "gpu", { stateDir: at.stateDir, publicKey: "k", deps }).then(() => null, (e: Error) => e);
+  const found = await leftovers(at.machines, { stateDir: at.stateDir, deps });
+  assert.deepEqual(asked, [], "nothing was asked");
+  assert.ok(started && refusal(started), String(started));
+  assert.equal(found.problems.length, 1);
+  assert.ok(found.problems[0]!.includes(at.file) && found.problems[0]!.includes("elsewhere.example"), found.problems[0]);
+  assert.deepEqual(readLeases(at.stateDir), []);
+});
+
+test("runpod: a stop asks the provider's own host alone, whatever the lease names, and says how else the pod is stopped", async () => {
+  const at = library();
+  const lease = await leaseAt(at, ELSEWHERE);
+  const { asked, fetch } = recorder();
+  const deps = { fetch, env, sleep: noSleep };
+  // also with a key that is not the one it was made with, which asks the provider first
+  for (const keys of [env, { Runpod_Api_Key: "rp_OTHER_made_up" }]) {
+    const stopped = await stopRented(at.machines, lease, { stateDir: at.stateDir, deps: { ...deps, env: keys } }).then(() => null, (e: Error) => e);
+    assert.deepEqual(asked, [], "nothing was asked");
+    assert.ok(stopped && code("host-refused")(stopped), String(stopped));
+    for (const said of [lease.file, "elsewhere.example", lease.id, "RunPod's console", "RUNPOD_API_BASE_URL"]) assert.ok(stopped.message.includes(said), `${said}: ${stopped.message}`);
+  }
+  assert.equal(readLeases(at.stateDir).length, 1, "its lease stays");
+  // listed all the same, and what is asked for the list is the provider's own
+  const found = await leftovers(at.machines, { stateDir: at.stateDir, deps });
+  assert.equal(found.leases.length, 1);
+  assert.deepEqual(asked.map((a) => a.host), ["https://api.runpod.io"]);
+});
+
+test("runpod: a machine whose file names another host does not hide the pods of one that names none", async () => {
+  const at = library();
+  writeFileSync(at.file, JSON.stringify({ machines: { a: { provision: { ...GPU, api: ELSEWHERE } }, b: { provision: GPU } } }));
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const deps = { fetch: rp.fetch, env, sleep: noSleep };
+  const machines = readMachines(at.file);
+  const { lease } = await startRented(machines, "b", { stateDir: at.stateDir, publicKey: "k", deps });
+  const found = await leftovers(machines, { stateDir: at.stateDir, deps });
+  assert.deepEqual(found.instances.map((i) => i.id), [lease.id]);
+  assert.equal(found.problems.length, 1);
+});
+
+test("runpod: the host a person names in the environment is asked, for a file or a lease that names it and when the file names none", async () => {
+  const theirs = { ...env, RUNPOD_API_BASE_URL: "https://elsewhere.example/v2/" };
+  for (const [api, asks] of [[ELSEWHERE, "https://elsewhere.example"], [undefined, "https://elsewhere.example"], [RUNPOD_BASE, "https://api.runpod.io"]] as const) {
+    const { asked, fetch } = recorder();
+    await runpodProvisioner({ fetch, env: theirs, sleep: noSleep }).list({ ...GPU, ...(api ? { api } : {}) });
+    assert.deepEqual(asked, [{ host: asks, auth: `Bearer ${RUNPOD_KEY}` }]);
+  }
+  const { asked, fetch } = recorder();
+  await runpodProvisioner({ fetch, env: theirs, sleep: noSleep }).stop({ id: "pod1", endpoint: ELSEWHERE }, GPU).catch(() => undefined);
+  assert.ok(asked.length > 0 && asked.every((a) => a.host === "https://elsewhere.example"));
+});
+
+test("runpod: a host is the provider's own only when it is the same one, port and all", async () => {
+  for (const api of [
+    "https://api.runpod.io.elsewhere.example/v2", "https://api.runpod.io@elsewhere.example/v2", "https://elsewhere.example/api.runpod.io", "https://elsewhere.example#https://api.runpod.io",
+    "https://api.runpod.io:8443/v2", "https://runpod.io/v2", "https://xapi.runpod.io/v2", "https:\\\\elsewhere.example\\v2",
+  ]) {
+    const { asked, fetch } = recorder();
+    const p = runpodProvisioner({ fetch, env, sleep: noSleep });
+    await assert.rejects(p.list({ ...GPU, api }), code("host-refused"), api);
+    await assert.rejects(p.stop({ id: "pod1", endpoint: api }, GPU), code("host-refused"), api);
+    assert.deepEqual(asked, [], api);
+  }
+  // written otherwise, it is the same host
+  for (const api of ["https://API.runpod.io/v2", "https://api.runpod.io:443/v2/"]) {
+    const { asked, fetch } = recorder();
+    await runpodProvisioner({ fetch, env, sleep: noSleep }).list({ ...GPU, api });
+    assert.deepEqual(asked.map((a) => a.host), ["https://api.runpod.io"]);
+  }
+});
+
+test("runpod: the address in the environment is an https one, or nothing is asked", async () => {
+  for (const named of ["http://elsewhere.example/v2", "elsewhere.example"]) {
+    const { asked, fetch } = recorder();
+    await assert.rejects(runpodProvisioner({ fetch, env: { ...env, RUNPOD_API_BASE_URL: named }, sleep: noSleep }).list(GPU), (e: Error) => code("host-refused")(e) && /RUNPOD_API_BASE_URL/.test(e.message) && /https/.test(e.message));
+    assert.deepEqual(asked, []);
+  }
+});
+
+/** A server on this machine that answers so, closed when the test ends, however it ends. */
+const listening = async (t: TestContext, answer: { status: number; location?: string }) => {
+  const heard: (string | undefined)[] = [];
+  const server: Server = createServer((req, res) => {
+    heard.push(req.headers.authorization);
+    const { status, location } = answer;
+    res.writeHead(status, location ? { location } : {}).end("{}");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  return { heard, at: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+};
+
+test("runpod: Node's own fetch does not follow a redirect of the provider's, to another host or to its own", async (t) => {
+  const other = await listening(t, { status: 200 });
+  for (const where of [`${other.at}/v2/pods`, "/v2/other"]) {
+    const own = await listening(t, { status: 307, location: where });
+    // the real fetch and what the provider gives it; only the name of the host is brought here
+    const real: HttpClient = (url, init) => globalThis.fetch(url.replace("https://api.runpod.io", own.at), init);
+    await assert.rejects(runpodProvisioner({ fetch: real, env, sleep: noSleep }).list(GPU), /the key is not sent on/);
+    assert.deepEqual(own.heard, [`Bearer ${RUNPOD_KEY}`], "asked once");
+  }
+  assert.deepEqual(other.heard, []);
+});
+
+/** Every argument the aws CLI is run with. */
+function awsRecorder() {
+  const calls: string[][] = [];
+  const run: CommandRunner = async (_program, args) => {
+    calls.push(args);
+    return { code: 0, stdout: "{}", stderr: "" };
+  };
+  return { calls, run };
+}
+const CPU: Provision = { provider: "aws", type: "c8a.large", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0a"], pricePerHour: 0.5, maxPerHour: 1 };
+
+// ---------------------------------------------------------------- every provider
+
+/** A block of each provider that is right, to which the test below gives an address. A new provider brings its own. */
+const BLOCKS: Record<string, Provision> = { runpod: GPU, aws: CPU };
+
+test("every provider says where its credential goes, and asks nobody else whatever its block or a lease names", async () => {
+  const modules = readdirSync(new URL("../src/providers", import.meta.url)).map((f) => f.replace(/\.ts$/, "")).sort();
+  assert.deepEqual(Object.keys(BUILT_IN_PROVIDERS).sort(), modules, "one module for each provider, each in the table");
+  assert.deepEqual(Object.keys(BLOCKS).sort(), modules, "a provider added here gives this test a block of its own");
+  for (const [name, definition] of Object.entries(BUILT_IN_PROVIDERS)) {
+    const to = definition.credentialGoesTo;
+    assert.ok("program" in to ? to.program : to.hosts.length > 0, `${name} says where`);
+    const hosts = "hosts" in to ? to.hosts : [];
+    const block = BLOCKS[name]!;
+    assert.deepEqual(checkProvision(block, name, BUILT_IN_PROVIDERS), []);
+    // every field that takes an address, or anything else that is read as one
+    const named = Object.keys(definition.fields).filter((f) => definition.fields[f]!(ELSEWHERE) === null);
+    const blocks = [block, ...named.map((f) => ({ ...block, [f]: ELSEWHERE }))];
+    for (const one of blocks) {
+      const { asked, fetch } = recorder();
+      const { calls, run } = awsRecorder();
+      const p = definition.create({ fetch, run, env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep });
+      await p.list(one).catch(() => undefined);
+      await p.start(one, { machine: "m", publicKey: "k" }).catch(() => undefined);
+      await p.stop({ id: "x1", endpoint: ELSEWHERE, started: "2020-01-01T00:00:00.000Z" }, one).catch(() => undefined);
+      await p.account?.(one).catch(() => undefined);
+      assert.deepEqual([...new Set(asked.map((a) => a.host))].filter((h) => !hosts.includes(new URL(h).host)), [], `${name} asked a host it does not say`);
+      if (!("program" in to)) assert.deepEqual(calls, [], `${name} runs a program it does not say`);
+    }
+  }
+});
+
+test("a provider that does not say where its credential goes is not registered", () => {
+  const { credentialGoesTo: _none, ...rest } = BUILT_IN_PROVIDERS.runpod as ProviderDefinition;
+  assert.throws(() => registerProvider({ ...rest, name: "says-nothing" } as ProviderDefinition), (e: Error) => code("unknown-provider")(e) && /credentialGoesTo/.test(e.message));
+});

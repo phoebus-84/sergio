@@ -17,6 +17,8 @@ const registry = new Map<string, ProviderDefinition>(Object.entries(BUILT_IN_PRO
 export function registerProvider(definition: ProviderDefinition, options: { replace?: boolean } = {}): void {
   if (!/^[a-z][a-z0-9-]*$/.test(definition.name)) throw new MachineError("unknown-provider", `${definition.name}: a provider name is lower-case letters, digits and "-"`);
   if (registry.has(definition.name) && !options.replace) throw new MachineError("unknown-provider", `a provider called ${definition.name} is already registered`);
+  const to = definition.credentialGoesTo as ProviderDefinition["credentialGoesTo"] | undefined;
+  if (!to || !("program" in to ? to.program : to.hosts?.length)) throw new MachineError("unknown-provider", `${definition.name} does not say where its credential goes (credentialGoesTo)`);
   registry.set(definition.name, definition);
 }
 

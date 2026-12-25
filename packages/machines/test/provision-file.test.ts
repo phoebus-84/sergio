@@ -133,6 +133,7 @@ test("a rented machine is not probed over ssh: it does not exist until started",
 test("the provider table is open: a new provider's fields are checked from its definition", () => {
   const other: ProviderDefinition = {
     name: "other-cloud",
+    credentialGoesTo: { hosts: ["api.other-cloud.example"] },
     fields: { flavour: fields.text },
     required: ["flavour"],
     create: () => {

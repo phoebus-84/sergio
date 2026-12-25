@@ -164,7 +164,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
   const machine = rentedMachine(machines, name);
   const maxSeconds = timeLimit(options.maxSeconds);
   const spec = machine.provision!;
-  const provisioner = provisionerFor(spec, options.deps, options.providers);
+  const provisioner = provisionerFor(spec, depsOf(machines, options), options.providers);
   const now = options.now ?? Date.now;
   const publicKey = options.publicKey ?? defaultPublicKey();
   const records = options.images ? readImages(options.images.file) : [];
@@ -238,7 +238,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
 /** Deletes a leased machine, waits until the provider says it is gone, removes its lease, and says what it cost. */
 export async function stopRented(machines: Machines, lease: Lease, options: LeaseOptions): Promise<StopReport> {
   const machine = rentedMachine(machines, lease.machine);
-  const provisioner = provisionerFor(machine.provision!, options.deps, options.providers);
+  const provisioner = provisionerFor(machine.provision!, depsOf(machines, options), options.providers);
   try {
     await provisioner.stop(stopTarget(lease), machine.provision!);
   } catch (e) {
@@ -253,10 +253,14 @@ export async function stopRented(machines: Machines, lease: Lease, options: Leas
   return { seconds, cost: (seconds * lease.pricePerHour) / 3600 };
 }
 
+/** What a provider is made with: the caller's, and the file the machines are from. */
+const depsOf = (machines: Machines, options: LeaseOptions): ProvisionerDeps => ({ ...options.deps, ...(machines.file ? { machinesFile: machines.file } : {}) });
+
 /** What a provider needs to stop a leased machine. */
 function stopTarget(lease: Lease): StopTarget {
   return {
     id: lease.id,
+    file: lease.file,
     ...(lease.region ? { region: lease.region } : {}),
     ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
     ...(lease.started ? { started: lease.started } : {}),
@@ -295,12 +299,12 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
   const asked = new Set<string>();
   for (const machine of machines.machines) {
     if (!machine.provision) continue;
-    // one listing per provider and place: two machines of one account in one region list the same instances
-    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null]);
+    // one listing per provider, place and address: two machines of one account in one region list the same instances
+    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null, machine.provision.api ?? null]);
     if (asked.has(key)) continue;
     asked.add(key);
     try {
-      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
       for (const i of await provisioner.list(machine.provision)) {
         if (instances.some((x) => x.provider === machine.provision!.provider && x.id === i.id)) continue;
         instances.push({ ...i, provider: machine.provision.provider, leased: leases.some((l) => l.provider === machine.provision!.provider && l.id === i.id) });
@@ -317,7 +321,7 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
     if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
     const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
     if (!accounts.has(key)) {
-      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
       accounts.set(key, provisioner.account ? provisioner.account(machine.provision, lease.credential).catch(() => undefined) : Promise.resolve(undefined));
     }
     const now = await accounts.get(key)!;
