@@ -104,11 +104,11 @@ function describeApply(result: ApplyResult): string {
 async function renewThroughGateway(target: StyleTarget, change: StyleChange): Promise<string> {
   if (change.dependents.length === 0) return "No unit reads this style yet: nothing to make stale.";
   try {
-    const gateway = gatewayOf(await resolveConfig());
+    const { url: gatewayUrl, token } = gatewayOf(await resolveConfig());
     const series = target.series ?? "_";
-    const res = await fetch(`${gateway.url}/api/style/${encodeURIComponent(target.project)}/${encodeURIComponent(series)}/renew`, {
+    const res = await fetch(`${gatewayUrl}/api/style/${encodeURIComponent(target.project)}/${encodeURIComponent(series)}/renew`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(gateway.token ? { Authorization: `Bearer ${gateway.token}` } : {}) },
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify({ actor: "pi" }),
     });
     const body = (await res.json().catch(() => ({}))) as { renewed?: { unit: string; affected: string[] }[]; failed?: { unit: string; message: string }[] };
