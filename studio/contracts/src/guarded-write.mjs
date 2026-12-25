@@ -15,6 +15,7 @@
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { askTheDoors, movedHere } from "./doors.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
@@ -205,4 +206,63 @@ export function moveFolder(from, to, files) {
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));
+}
+
+/** A file was put in place, and the record the engine keeps of it could not be written. `isWritten`: nor could what was there be put back, and the file is as it was asked. */
+export class RecordNotKept extends Error {
+  constructor(named, isWritten, cause) {
+    super(isWritten
+      ? `${named} was written, and the engine's record of it was not: it reads as changed outside the studio's tools until a person keeps it`
+      : `${named} was not written: the engine's record of it could not be, and what was there is back`, { cause });
+    this.name = "RecordNotKept";
+    this.path = named;
+    this.isWritten = isWritten;
+  }
+}
+
+/** Put a file in place and write the record kept of it, or neither: `put`, then `record`, and `back` where that fails. All of it at once, with nothing awaited between. */
+export function putWithRecord({ named, put, back, record }) {
+  put();
+  try {
+    return record();
+  } catch (cause) {
+    try {
+      back();
+    } catch {
+      throw new RecordNotKept(named, true, cause);
+    }
+    throw new RecordNotKept(named, false, cause);
+  }
+}
+
+/**
+ * Give `temporary` the name `real` with the record that `keep` writes of its
+ * bytes, or do neither. `fresh`, only where nothing is (EEXIST). For the
+ * history, which has asked for both: nothing is asked for here.
+ */
+export function placeWithRecord(temporary, real, { named, fresh, keep }) {
+  const aside = temporaryFor(real);
+  try {
+    let bytes = null;
+    try {
+      bytes = readFileSync(temporary);
+    } catch { /* a link that leads to nothing there */ }
+    return keep(bytes, {
+      named,
+      put: () => {
+        if (fresh) {
+          try {
+            return nameFresh(temporary, real);
+          } catch (error) {
+            throw error.code === "EEXIST" ? new FilesBusyError() : error;
+          }
+        }
+        nameFresh(real, aside);
+        renameSync(temporary, real);
+      },
+      back: () => (fresh ? rmSync(real) : renameSync(aside, real)),
+    });
+  } finally {
+    rmSync(aside, { force: true });
+  }
 }

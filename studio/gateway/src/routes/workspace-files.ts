@@ -12,6 +12,7 @@
 // no opinion about where a level lives.
 // ---------------------------------------------------------------------------
 
+import { RecordNotKept } from "@studio/contracts/src/guarded-write.mjs";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
@@ -30,7 +31,6 @@ import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { parseRange } from "../lib/range.js";
 import { historyOf, unitOfLevel } from "../journal/edits.js";
-import { noteCutWrites } from "../journal/cut-writes.js";
 import { refuseToAgent, refusedMove, refusedToAgent } from "../journal/operator-files.js";
 import { REQUESTS_DIR, STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
@@ -533,7 +533,6 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return refuseChange(reply, result);
-    await noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileCreated = { path: body.path, kind: "file", revision: result.revision };
     return reply.status(201).send(answer);
@@ -576,10 +575,6 @@ export function registerWorkspaceFileRoutes(
     if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     // One step: every file decided before any is written, under all their
     // locks (#251), each keeping what it replaces (ADR-0084).
-    const noteWritten = async (written: readonly { path: string }[]) => {
-      const names = new Set(written.map((file) => file.path));
-      await noteCutWrites(root, request, files.filter(({ rel }) => names.has(rel)).map(({ abs }) => abs), request.log);
-    };
     let result;
     try {
       result = await writeFiles(historyOf(root, levelDir, unit, request), files.map(({ rel, abs, buffer }) => ({
@@ -590,17 +585,12 @@ export function registerWorkspaceFileRoutes(
     } catch (error) {
       const step = (error as StepStopped).step;
       if (!step || step.written.length === 0) throw error;
-      await noteWritten(step.written);
       request.log.error(error);
-      return refuse(reply, 500, ErrorCode.INTERNAL, `${step.path} could not be written${madeBefore(step.written)}`, { path: step.path, written: step.written.map((file) => file.path) });
+      return refuse(reply, 500, ErrorCode.INTERNAL, `${error instanceof RecordNotKept ? error.message : `${step.path} could not be written`}${madeBefore(step.written)}`, { path: step.path, written: step.written.map((file) => file.path) });
     }
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "exists" || result.outcome === "too-large") return notAFile(reply, result.path);
-    if (result.outcome !== "written") {
-      if ("written" in result && result.written) await noteWritten(result.written);
-      return refuseChange(reply, result);
-    }
-    await noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
+    if (result.outcome !== "written") return refuseChange(reply, result);
     const answer: FilesUploaded = { level, uploaded: result.files.map(({ path: file, size }) => ({ path: file, size })) };
     return reply.status(201).send(answer);
   });
@@ -633,8 +623,6 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "exists") return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome !== "moved") return refuseChange(reply, result);
-    // A cut moved in, or a folder holding one (a unit's artifacts/, a unit).
-    await noteCutWrites(root, request, result.directory ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
   });
@@ -670,7 +658,6 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "exists") return notAFile(reply, relative);
     if (result.outcome !== "written") return refuseChange(reply, result, body.expectedRevision);
-    await noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileWritten = { path: relative, revision: result.revision, previousRevision: result.previous?.id ?? null };
     return reply.header("X-Content-Revision", result.revision).send(answer);
@@ -769,7 +756,6 @@ export function registerWorkspaceFileRoutes(
       return refuse(reply, 409, ErrorCode.REVISION_DAMAGED, `The kept version is damaged: its bytes are not those that were kept as ${id}. Nothing was changed`, { path: relative, id });
     }
     if (result.outcome !== "restored") return refuseChange(reply, result, expectedRevision);
-    await noteCutWrites(root, request, [target], request.log);
 
     // The pre-restore content is itself kept, so this is undoable.
     const answer: RevisionRestored = { path: relative, restored: id, previous: result.previous?.id ?? null };

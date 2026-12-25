@@ -138,6 +138,30 @@ export async function inOneGo(root, work) {
   }
 }
 
+/**
+ * Ask, by a look taken for it, for what is to be written beside something that
+ * takes a while, and then do that: `ask` asks at once, with `placeAsked`, and
+ * where something was moved meanwhile it asks again by another look, as
+ * `inOneGo` does. What `work` writes after goes by the same look.
+ */
+export async function askedFirst(root, ask, work) {
+  for (let taken = 1; ; taken += 1) {
+    let asked = false;
+    try {
+      return await atTheDoors(root, () => {
+        const here = shared.here.getStore();
+        here.oneGo = { begun: false };
+        ask();
+        asked = true;
+        here.oneGo = { begun: true };
+        return work();
+      });
+    } catch (error) {
+      if (!(error instanceof MovedMeanwhile) || asked || taken >= looks.most) throw error;
+    }
+  }
+}
+
 /** What a name is, to a person who reads a refusal. */
 const PERSONS = {
   settings: "where a person's settings are read",

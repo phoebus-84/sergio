@@ -15,6 +15,7 @@
 // bug, and is said the same way: the change it is about was made.
 // ---------------------------------------------------------------------------
 
+import { cutRecords } from "./cut-writes.js";
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { journalChange, type FileHistory } from "@studio/contracts/src/file-history.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -85,5 +86,6 @@ export function byOf(request: FastifyRequest): ChangeBy {
 
 /** The history a file route changes a level's files in: the unit the level is, if any, and whose credential asked. */
 export function historyOf(root: string, levelDir: string, unit: UnitRef | null, request: FastifyRequest): FileHistory {
-  return { root, levelDir, unit, asked: true, origin: originOf(request), correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
+  const origin = originOf(request);
+  return { root, levelDir, unit, asked: true, origin, recordOf: cutRecords(root, origin === "human" ? "person" : "agent"), correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
 }

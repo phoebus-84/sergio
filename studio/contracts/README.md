@@ -357,7 +357,9 @@ and `EpisodeCreated`, with `201`; it is there only then. A film found already th
 **What changes for a client**, the schemas being closed: a validator of 0.36.0 refuses an answer that has it; and what was
 answered `409 FILE_BUSY` for a unit that had been made is `201`. A channel or a series is still refused, and not there, for a
 style that does not hold or a file that is not the asker's to write. `EpisodeCreationRefusal` names the codes the route has
-answered since 0.36.0: `operator`, `ENGINE_RECORD`, `FILE_BUSY`. In `src/`: `reasonOf` (`doors.mjs`), why, of a refusal said about what was made all the same.
+answered since 0.36.0: `operator`, `ENGINE_RECORD`, `FILE_BUSY`. In `src/`: `reasonOf` (`doors.mjs`), why, of a refusal said about what was made all the same;
+`recordOf` of a `FileHistory`, and `putWithRecord` and `RecordNotKept` (`guarded-write.mjs`), for a file the engine keeps a record of,
+which are written both or neither; `askedFirst` and `LibraryGone` (`doors.mjs`); `refuseLinkToNothing` (`write-place.mjs`).
 
 **0.36.0** (ADR-0073, amended) changes no shape: an answer valid at 0.35.0 is valid, and no code is new. Every writer of
 a level's files asks for its place, so these routes may answer a code where they could not:

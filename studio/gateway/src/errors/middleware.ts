@@ -1,3 +1,5 @@
+import { StepNotPutBack } from "@studio/contracts/src/file-history.mjs";
+import { RecordNotKept } from "@studio/contracts/src/guarded-write.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
@@ -79,6 +81,12 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
     if (error instanceof FilesBusyError) {
       const gwErr = new GatewayError({ code: ErrorCode.FILE_BUSY, message: error.message, correlationId });
       return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+    }
+
+    // A file and the record the engine keeps of it could not both be written, or a step not be put back whole: what stayed is said.
+    if (error instanceof RecordNotKept || error instanceof StepNotPutBack) {
+      request.log.error({ err: error, correlationId }, "A change was not kept whole");
+      return refuse(reply, 500, ErrorCode.INTERNAL, error.message, error instanceof RecordNotKept ? { path: error.path } : undefined);
     }
 
     const status = error.statusCode;

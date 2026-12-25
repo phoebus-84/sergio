@@ -908,6 +908,12 @@ while its request was served, by any process of the engine; asked again, it is j
 it is then. And it is the agent's, in the whole library, where the engine's count of moves
 (`.locks/moves`) is no file it can write: the message says so, and it is a person's to mend.
 
+A route that puts a film unit's cut in its file (`artifacts/cut.json`) writes the engine's record of it too, or
+neither: where the record may not be written, or the library cannot be looked at, it is refused as above and
+nothing is written; where it could not be written after, what was there is back, and the answer is
+`500 INTERNAL`, whose `message` says so, with `details.path`; it says that the file was written and its
+record was not where it could not be put back. A `200` or a `201` says that both are written.
+
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
 `artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change
 `agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a

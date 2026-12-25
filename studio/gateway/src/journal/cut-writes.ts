@@ -10,20 +10,28 @@
 // made outside the tools, and in guarded mode held a person's edit of a
 // locked clip until a person kept it.
 //
-// After such a write, the credential that asked is told to the film package
-// (`noteCutWritten`): a person's write is kept; the agent's is recorded as
-// the agent's, unless it went against a lock in guarded mode, where it is
-// held as any change against a lock made outside the cut's tools is.
+// So the history that a file route changes files by (contracts file-history.mjs)
+// is handed the record: it is asked for before the cut is written, and the two
+// stand or fall together (`putCutWithRecord`), by the credential that asked: a
+// person's write is kept; the agent's is recorded as the agent's, unless it
+// went against a lock in guarded mode, where it is held as any change against
+// a lock made outside the cut's tools is. Only what was written is accepted as
+// whose it is: what another puts in the file after it is not.
+//
+// A film's units have a cut the engine keeps a record of; a series' episode
+// has none, and a file of that name there is a file like another.
 // ---------------------------------------------------------------------------
 
-import type { FastifyBaseLogger, FastifyRequest } from "fastify";
+import { existsSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { DoorRefused } from "@studio/contracts/src/doors.mjs";
+import type { FileHistory } from "@studio/contracts/src/file-history.mjs";
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
-import { cutPath, noteCutWritten, type UnitRef } from "@studio/film";
-import { unitAt } from "../events/production-watch.js";
-import { originOf } from "./edits.js";
+import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
+import { FilmError, askCutRecord, cutPath, putCutWithRecord, unitDir, type UnitRef } from "@studio/film";
+import { unitAt, unitContaining } from "../events/production-watch.js";
 
 /** The film unit whose cut file `absolute` is, or null. */
 export function cutUnitAt(root: string, absolute: string): UnitRef | null {
@@ -39,22 +47,34 @@ export function cutUnitAt(root: string, absolute: string): UnitRef | null {
   }
 }
 
-/**
- * Tell the film package that a file route wrote these paths, by the
- * request's credential. The record is asked for by a look of its own, in one
- * go (contracts doors.mjs): the write was judged under its lock. Never throws: the write stands either way, and a
- * cut that cannot be read is said by its own status.
- */
-export async function noteCutWrites(
-  root: string, request: Pick<FastifyRequest, "principal">, absolutes: readonly string[], log?: Pick<FastifyBaseLogger, "warn">,
-): Promise<void> {
-  for (const absolute of absolutes) {
-    const ref = cutUnitAt(root, absolute);
-    if (!ref) continue;
-    try {
-      await inOneGo(root, () => noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent"));
-    } catch (error) {
-      log?.warn(`the record of the cut at ${absolute} was not written: ${error instanceof Error ? error.message : String(error)}`);
-    }
+/** The film unit whose cut is read from the file that really is at `real`, or null: the cut may be a link to another file of its unit. */
+function cutUnitReading(root: string, real: string): UnitRef | null {
+  const ref = unitContaining(root, relative(realPathOfSync(root), real).split(sep).join("/"));
+  if (!ref || projectKind(root, ref.channel) !== "film") return null;
+  return realPathOfSync(cutPath(root, ref)) === real ? ref : null;
+}
+
+const refusals: Record<string, (error: FilmError) => Error> = {
+  "cut-busy": (error) => Object.assign(new FilesBusyError(error.message), { why: error.message }),
+  "bad-input": (error) => new DoorRefused("FORBIDDEN", error.message, {}),
+};
+
+/** A refusal of the film package as the history and the routes answer one. */
+function asRefused<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw error instanceof FilmError && refusals[error.code] ? refusals[error.code]!(error) : error;
   }
 }
+
+/** The records the engine keeps of a cut, for a history whose changes `by` asked for (FileHistory `recordOf`). */
+export const cutRecords = (root: string, by: "person" | "agent"): NonNullable<FileHistory["recordOf"]> => ({ target, real, folder = false }) => {
+  const ref = cutUnitAt(root, target) ?? cutUnitReading(root, real);
+  // The unit comes with a folder; else, with no unit there, it is nobody's cut.
+  if (!ref || (!folder && !existsSync(unitDir(root, ref)))) return null;
+  return {
+    ask: () => asRefused(() => askCutRecord(root, ref)),
+    keep: (bytes, put) => asRefused(() => putCutWithRecord(root, ref, by, bytes === null ? null : bytes.toString("utf-8"), put)),
+  };
+};

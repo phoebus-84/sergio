@@ -145,6 +145,16 @@ Rules that follow:
     itself is not made again where it was, and whoever asked is told to try again.
   - What says nothing is a settings file by its own name, of blank lines and comments only. A README
     or a visual bible that is only a heading is a text, also where a link has it read as settings.
+  - **A cut and its record stand or fall together**, by every route that puts a cut in its file (a
+    text written, made, uploaded, moved in or restored, a result chosen, a step undone or
+    finished) and by the cut's own. The record is asked for before the cut is written: refused, or
+    with the library not to be looked at, nothing is written (`403`, `409 FILE_BUSY`). Both are
+    then made at once, under the cut's lock: whoever edits the cut comes before both or after
+    both. Where the record cannot be written, what was there is back, and the answer is a `500`
+    that says so, or, where it could not be put back either, that the cut is written and its
+    record is not. The record says the bytes that were written, and only those are accepted as
+    whose write it was. The history asks it of whoever calls it (`recordOf`,
+    file-history.mjs). A series' episode has no cut the engine keeps a record of.
   - A library that was there as it was looked at, and is not there, or is another folder, as something
     would be written in it, is not made again: refused, `409 FILE_BUSY`, for whoever asks. One that
     was not there yet is made by the first thing made in it.
