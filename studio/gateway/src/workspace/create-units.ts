@@ -291,7 +291,7 @@ export async function makeUnit(
     return await inOneGo(root, () => {
       left = [];
       if (inside !== undefined) refuseLinkToNothing(root, inside);
-      placeAsked(dir);
+      placeAsked(dir, { here: true });
       for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", content });
       const made = new Written(root);
       const container = new Written(root);

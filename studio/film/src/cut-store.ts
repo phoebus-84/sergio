@@ -219,8 +219,8 @@ function storeCut(
   const path = cutPath(root, ref);
   const earlier = readCutRecord(root, ref)?.outside ?? [];
   // Both asked for before either is written; and with no record, no cut.
-  placeAsked(path);
-  placeAsked(recordPath(root, ref), { own: "cut-record" });
+  placeAsked(path, { here: true });
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
   const was = stored.exists ? readFileSync(path, "utf-8") : null;
   putWithRecord({
     named: `the cut of ${unitLabel(ref)}`,
@@ -267,7 +267,7 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
  */
 export function askCutRecord(root: string, ref: UnitRef): void {
   cutToWrite(root, ref);
-  placeAsked(recordPath(root, ref), { own: "cut-record" });
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
 }
 
 /**

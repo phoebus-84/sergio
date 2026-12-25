@@ -23,6 +23,8 @@ export declare function makeFolder(dir: string, options?: Pick<PutOptions, "own"
 export declare function placeAsked(file: string, options?: Pick<PutOptions, "own"> & {
   /** What is to be written there, where it is known: a settings file that sets nothing is made with its unit. */
   content?: string | Uint8Array;
+  /** It is written by one of these functions, which says so as it does; so it is where `content` is given. */
+  here?: boolean;
 }): string;
 /** Take away the file or the link at `file`; nothing when none is there. */
 export declare function takeAway(file: string, options?: Pick<PutOptions, "own"> & {

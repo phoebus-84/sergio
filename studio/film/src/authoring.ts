@@ -62,7 +62,7 @@ function makeNew(root: string, { files, folders }: NewUnit, result: CreateResult
     throw error instanceof PathRefused ? new FilmError(error.message, "bad-input") : error;
   }
   for (const [target, content] of files) if (!existsSync(target)) placeAsked(target, { ...ownOf(target), content });
-  for (const target of changed) placeAsked(target);
+  for (const target of changed) placeAsked(target, { here: true });
   for (const [target, content] of files) {
     if (existsSync(target)) result.existingFiles.push(relative(root, target));
     else writeNew(root, target, content, result);

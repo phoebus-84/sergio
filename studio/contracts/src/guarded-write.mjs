@@ -37,6 +37,9 @@ const isQuiet = (file, content) => guardedName(path.basename(file)) === "setting
 /** The same, where nothing is at `real`: it takes the place of nothing. */
 const makesQuiet = (file, content, real) => isQuiet(file, content) && !statSync(real, { throwIfNoEntry: false });
 
+/** Whether to say where a file is written is to say all that it changes: not of settings that say something, which are read by what they say. */
+const tellsAll = (file, quiet) => quiet || guardedName(path.basename(file)) !== "settings.yaml";
+
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 function nameFresh(temporary, real) {
   try {
@@ -68,7 +71,8 @@ function putAt(real, make, { fresh = false } = {}) {
  */
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), quiet: makesQuiet(file, content, real) });
+  const quiet = makesQuiet(file, content, real);
+  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet) });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -114,7 +118,7 @@ export function putFiles(files) {
 /** Copy the file at `from` as the one at `file`; `own` as putFile's. */
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own) });
+  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 
@@ -125,6 +129,12 @@ function filesIn(folder, names = []) {
     const below = [...names, entry.name];
     return [path.join(...below), ...(entry.isDirectory() ? filesIn(folder, below) : [])];
   });
+}
+
+/** Whether anything but an empty folder is at `entry`. */
+function holdsAnything(entry) {
+  const there = lstatSync(entry, { throwIfNoEntry: false });
+  return Boolean(there) && !(there.isDirectory() && readdirSync(entry).length === 0);
 }
 
 /** A settings file of a folder just made, that sets nothing, where none is yet. */
@@ -138,10 +148,15 @@ const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.ya
  */
 export function putMade(temporary, file, { fresh = false, own } = {}) {
   const entry = entryOf(file);
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh });
-  for (const each of filesIn(temporary)) {
+  const held = filesIn(temporary);
+  // Where nothing is, or an empty folder, it takes the place of nothing; and it brings no link.
+  const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  const alone = !fresh && (holdsAnything(entry) || [temporary, ...held.map((each) => path.join(temporary, each))].some(isLink));
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false) });
+  for (const each of held) {
     const put = path.join(entry, each);
-    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet: quietIn(path.join(temporary, each), put) });
+    const quiet = quietIn(path.join(temporary, each), put);
+    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet) });
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
@@ -156,15 +171,15 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
  */
 export function makeFolder(dir, { own } = {}) {
   const real = realPathOfSync(path.resolve(dir));
-  askTheDoors(dir, real, { own: ownAt(real, own) });
+  askTheDoors(dir, real, { own: ownAt(real, own), tells: true });
   mkdirSync(path.dirname(real), { recursive: true });
   mkdirSync(real);
 }
 
-/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known. */
-export function placeAsked(file, { own, content } = {}) {
+/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known; `here`, that it is written by one of these functions, which says so as it does. */
+export function placeAsked(file, { own, content, here = content !== undefined } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real) });
+  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real), tells: here });
   return real;
 }
 

@@ -159,6 +159,10 @@ Rules that follow:
     would be written in it, is not made again: refused, `409 FILE_BUSY`, for whoever asks. One that
     was not there yet is made by the first thing made in it.
   - An empty folder of the library is no channel: a film may be made in it, for whoever asks.
+  - A unit made is no reason to judge a move again: whoever writes says where (guarded-write.mjs), and
+    a move is judged again only where that counts for it: settings that say something, a cut's
+    record, a place a link leads to, a film made of a channel, or a thing moved, replaced or
+    linked. So a person's move is made though the agent makes one unit after another.
   - A unit that is there whole is never answered as refused. A film, a channel or a series made
     while its style could not be applied, and a scene, a shot or an episode whose pin could not
     be written, is `201` with `styleNotApplied`, which says why and what to do; the agent's tools

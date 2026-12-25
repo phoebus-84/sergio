@@ -11,9 +11,11 @@ export interface MadeSoFar {
 /** What was changed in the library at `root` until now. */
 export declare function madeSoFar(root: string): MadeSoFar;
 /** The places of the files and folders written in the library since `beside` of its writes were; null when they are not all told. */
-export declare function madeSince(root: string, beside: number): string[] | null;
+export declare function madeSince(root: string, beside: number): MadePlace[] | null;
+/** Where something was written; `quiet`, a settings file made with its unit, which sets nothing. */
+export type MadePlace = string | { quiet: string };
 /** Say that a change of the library at `root` is made at once, by what does not make it here; `alone`, one that moves or takes something away. */
-export declare function madeAtOnce(root: string, how?: { alone?: boolean }): void;
+export declare function madeAtOnce(root: string, how?: { alone?: boolean; places?: MadePlace[] | null }): void;
 /** How long a turn is waited for: a test gives its own. */
 export declare const waits: { mostMs: number };
 /** A turn did not come in time: nothing was changed, and the same change may pass later. */

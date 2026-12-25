@@ -213,9 +213,11 @@ function byName(look, real) {
  * nothing and nothing is there yet: a settings file made with its unit.
  * `gone`: the entry itself is taken away or replaced, so a link there counts,
  * and whatever is in it, or is reached through it. `only`: it is asked for, and
- * is not written next.
+ * is not written next. `alone`: it takes the place of something, or brings a
+ * link. `tells`: it is a file, or a folder, made or written at this place, and
+ * nothing else; with `only`, that whoever writes it asks here again.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -255,7 +257,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
-  madeAtOnce(look.root, { alone: gone });
+  if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
   const [was, now] = [here.seen, madeSoFar(look.root).alone];
   // So is what it is part of, which had seen as much.
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;
