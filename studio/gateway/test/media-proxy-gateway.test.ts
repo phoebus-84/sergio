@@ -5,8 +5,10 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { request, type IncomingHttpHeaders } from "node:http";
+import { copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -295,6 +297,101 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     const real = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy.url as string;
     expect((await fetch(`${base}${await signed(real)}`)).status).toBe(200);
     expect((await fetch(`${base}${await signed(real.replace("/acme/", "/linked/"))}`)).status).toBe(404);
+  }, 60_000);
+
+  it("answers with nothing that is a file of another name too: each part is made again, and that file stays as it is", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=64x36:rate=25:duration=0.4", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4", "-c:v", "libx264", "-c:a", "aac", join(unit(), "assets", "named-twice.mp4"));
+    const url = `${EPISODE}/media/assets/named-twice.mp4`;
+    const words = "a person's own words";
+    const persons = join(library, "acme", "settings.yaml");
+    const beside = join(dir, "beside.txt");
+    try {
+      const hex = (await get(url)).json().hash.slice(7);
+      const folder = join(library, "acme", ".cache", "media", hex);
+      const address = `/library/acme/.cache/media/${hex}/proxy.mp4`;
+      for (const key of [gateway.token, operator]) {
+        const by = (part = "") => gateway.app.inject({ method: "GET", url: `${url}${part}`, headers: { authorization: `Bearer ${key}` } });
+        const ready = () => until(async () => (await by("?part=proxy")).json().state === "ready");
+        for (const target of [persons, beside]) {
+          for (const name of ["poster.jpg", "peaks.json", "sheet.jpg", "measure.json", "proxy.json", "proxy.mp4"]) {
+            const said = `${name} to ${target}`;
+            await by("?part=sheet");
+            expect(await ready(), said).toBe(true);
+            await writeFile(target, `# ${words}\n`);
+            const was = await stat(target);
+            await rm(join(folder, name));
+            await link(target, join(folder, name));
+            // The mount first: nothing was asked yet that would make it again.
+            const played = await fetch(`${base}${address}`, { headers: { authorization: `Bearer ${key}` } });
+            expect(await played.text(), said).not.toContain(words);
+            expect(played.status, said).toBe(name === "proxy.mp4" ? 404 : 200);
+            for (const part of ["?part=poster", "?part=peaks", "?part=sheet", ""]) {
+              const res = await by(part);
+              expect([res.statusCode, res.body.includes(words)], `${said}, ${part}`).toEqual([200, false]);
+            }
+            expect(await ready(), said).toBe(true);
+            const again = await fetch(`${base}${address}`, { headers: { authorization: `Bearer ${key}` } });
+            expect([again.status, (await again.text()).includes(words)], said).toEqual([200, false]);
+            for (const each of ["poster.jpg", "peaks.json", "sheet.jpg", "measure.json", "proxy.json", "proxy.mp4"]) expect((await stat(join(folder, each))).nlink, `${said}: ${each}`).toBe(1);
+            expect([await readFile(target, "utf8"), (await stat(target)).ino, (await stat(target)).nlink], said).toEqual([`# ${words}\n`, was.ino, 1]);
+          }
+        }
+      }
+    } finally {
+      for (const file of [persons, beside, join(unit(), "assets", "named-twice.mp4")]) await rm(file, { force: true });
+    }
+  }, 300_000);
+
+  it("is played as any file of the library is: the same answer to each range, and to what a client has kept", async () => {
+    const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
+    expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
+    const kept = join(library, ...url.split("/").slice(2));
+    const copy = join(unit(), "assets", "copy.mp4");
+    await copyFile(kept, copy);
+    const { atime, mtime, size } = await stat(kept);
+    await utimes(copy, atime, mtime);
+    const both = [url, "/library/acme/series/s1/episodes/ep-01/assets/copy.mp4"];
+    const answer = async (at: string, headers: Record<string, string>, method = "GET") => {
+      // Not by fetch, which adds a no-cache to what it asks for with a condition.
+      const { status, got, body } = await new Promise<{ status: number; got: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+        const asked = request(`${base}${at}`, { method, headers: { ...auth, ...headers } }, (res) => {
+          const parts: Buffer[] = [];
+          res.on("data", (part: Buffer) => parts.push(part)).on("error", reject).on("end", () => resolve({ status: res.statusCode!, got: res.headers, body: Buffer.concat(parts) }));
+        });
+        asked.on("error", reject).end();
+      });
+      const said = ["content-type", "content-length", "content-range", "accept-ranges", "cache-control", "etag", "last-modified"]
+        // A 304 has no body to say the size or the kind of; the plugin says them of none.
+        .filter((name) => status !== 304 || !/^content-(?:type|length)$/.test(name)).map((name) => [name, got[name] ?? null]);
+      return { status, said: Object.fromEntries(said), bytes: status === 416 && body.length > 0 ? { ...JSON.parse(body.toString()), correlationId: null } : createHash("sha256").update(body).digest("hex") };
+    };
+    const first = await answer(both[1]!, {});
+    const { etag, "last-modified": date } = first.said as { etag: string; "last-modified": string };
+    const asks: Record<string, string>[] = [
+      {}, { range: "bytes=0-0" }, { range: "bytes=100-199" }, { range: `bytes=${size - 5}-` }, { range: "bytes=-7" }, { range: `bytes=0-${size * 2}` }, { range: `bytes=-${size * 2}` },
+      { range: `bytes=${size}-` }, { range: "bytes=9-3" }, { range: "bytes=" }, { range: "bytes=a-b" }, { range: "lines=1-2" }, { range: "bytes=0-1,5-6" }, { range: "bytes=-0" },
+      { "if-none-match": etag }, { "if-none-match": '"another"' }, { "if-none-match": "*" }, { "if-modified-since": date }, { "if-modified-since": "Thu, 01 Jan 1970 00:00:00 GMT" },
+      { "if-none-match": '"another"', "if-modified-since": date }, { "if-none-match": etag, range: "bytes=0-9" }, { "if-none-match": etag, "cache-control": "no-cache" }, { "if-modified-since": date, "cache-control": "max-age=0, no-cache" },
+      { range: "bytes=0-9", "if-range": etag }, { range: "bytes=0-9", "if-range": '"another"' }, { range: "bytes=0-9", "if-range": date }, { range: "bytes=0-9", "if-range": "Thu, 01 Jan 1970 00:00:00 GMT" },
+    ];
+    expect([(await answer(both[0]!, { "if-none-match": etag })).status, (await answer(both[0]!, { range: "bytes=0-9" })).status, (await answer(both[0]!, {}, "HEAD")).status]).toEqual([304, 206, 200]);
+    for (const ask of asks) {
+      const [proxy, file] = await Promise.all(both.map((at) => answer(at, ask)));
+      expect(proxy, JSON.stringify(ask)).toEqual(file);
+      // The same with no body.
+      const head = await answer(both[0]!, ask, "HEAD");
+      expect([head.status, head.said], `HEAD ${JSON.stringify(ask)}`).toEqual([proxy!.status, proxy!.said]);
+    }
+    // One that leaves before the end; and none keeps the file open.
+    await new Promise<void>((resolve, reject) => {
+      const asked = request(`${base}${url}`, { headers: auth }, (res) => { res.once("data", () => { res.destroy(); resolve(); }); });
+      asked.on("error", reject).end();
+    });
+    if (existsSync("/proc/self/fd")) {
+      const open = async () => (await Promise.all((await readdir("/proc/self/fd")).map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => "")))).filter((file) => file.endsWith("proxy.mp4"));
+      expect(await until(async () => (await open()).length === 0), "a proxy is left open").toBe(true);
+    }
+    await rm(copy);
   }, 60_000);
 
   // Last: it takes the whole cache away.

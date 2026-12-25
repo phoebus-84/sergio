@@ -23,7 +23,7 @@ import * as path from "node:path";
 import { contactSheet, extractStill, fileIdentity, MediaError, probeFile, type MediaInfo } from "@av/video-composer";
 import { scan } from "@av/audio-edit";
 import { isRefusal } from "@studio/contracts/src/doors.mjs";
-import { MAKING, ofThisMaking } from "./media-kept.js";
+import { MAKING, isMade, ofThisMaking, readPart } from "./media-kept.js";
 import { StoreGone, dropHalfMade, folderForMeasure, placeForFfmpeg, putMeasure, putPart, replaceMeasure } from "./media-store.js";
 
 /** What a file is to a client that draws it: a film (a moving picture, with or without sound), a sound, a still picture, or anything else. */
@@ -207,9 +207,9 @@ export class MediaMeasures {
   /** The path of a film's sheet, made at its first ask and kept beside its measure; null when FFmpeg made none. */
   async sheet(file: string, dir: string, measure: KeptMeasure, signal?: AbortSignal): Promise<string | null> {
     const sheet = path.join(dir, KEPT.sheet);
-    if (await madeFile(sheet)) return sheet;
+    if (await isMade(sheet)) return sheet;
     return this.join(`${path.basename(dir)}:sheet`, async (own) => {
-      if (await madeFile(sheet)) return sheet;
+      if (await isMade(sheet)) return sheet;
       this.started += 1;
       const store = path.dirname(dir);
       const partial = path.join(dir, `.${KEPT.sheet}.${ofThisMaking()}.partial.jpg`);
@@ -218,7 +218,7 @@ export class MediaMeasures {
         await placeForFfmpeg(this.root, store, partial);
         const done = await this.tool(own, () => contactSheet(file, partial, {
           ...this.tools, signal: own, tileWidth: SHEET_TILE_WIDTH, ...(measure.durationSeconds ? { duration: measure.durationSeconds } : {}),
-        })).then(() => madeFile(partial), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
+        })).then(() => isMade(partial), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
         if (!done) return null;
         await putPart(this.root, store, partial, sheet);
         return sheet;
@@ -377,7 +377,7 @@ export class MediaMeasures {
     if (kind !== "sound") {
       const poster = path.join(into, KEPT.poster);
       measure.poster = await this.tool(signal, () => extractStill(file, kind === "film" ? (info.duration ?? 0) / 2 : 0, poster, { ...this.tools, signal, width: POSTER_WIDTH }))
-        .then(() => madeFile(poster), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
+        .then(() => isMade(poster), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
     }
     if (info.hasAudio) {
       // A whole number of samples a window, at the rate the scan reads: the window said is the one drawn.
@@ -387,7 +387,7 @@ export class MediaMeasures {
         .then(async (scanned) => {
           const peaks: KeptPeaks = { window: Math.round((samples / PEAKS_RATE) * 1e6) / 1e6, peaks: scanned.peaks.map(([lo, hi]) => [round3(lo), round3(hi)]) };
           await fs.writeFile(path.join(into, KEPT.peaks), `${JSON.stringify(peaks)}\n`, { flag: "wx" });
-          return madeFile(path.join(into, KEPT.peaks));
+          return isMade(path.join(into, KEPT.peaks));
         }, (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
     }
     return measure;
@@ -413,11 +413,6 @@ function refusalOf(signal: AbortSignal): MeasureRefusal {
 /** A folder of its own, and no link. */
 const isFolder = (dir: string): Promise<boolean> => fs.lstat(dir).then((stat) => stat.isDirectory(), () => false);
 
-/** A part made: a file of its own (no link), that holds something. */
-async function madeFile(file: string): Promise<boolean> {
-  return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
-}
-
 /**
  * A kept measure, or null when there is none whole: a measure whose poster
  * or peaks it lists are gone (a .cache cleaned by hand) is not trusted, and
@@ -428,19 +423,14 @@ async function readKept(dir: string): Promise<KeptMeasure | null> {
   // A hash folder planted as a link would serve what it leads to: it is no kept measure.
   if (!(await isFolder(dir))) return null;
   try {
-    // Read without following a link, as the parts are: a measure.json planted as one is no kept measure.
-    const opened = await fs.open(path.join(dir, KEPT.measure), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      kept = JSON.parse(await opened.readFile("utf-8")) as KeptMeasure;
-    } finally {
-      await opened.close();
-    }
+    // Read as the parts are: a measure.json that is a link, or has another name, is no kept measure.
+    kept = JSON.parse(await readPart(path.join(dir, KEPT.measure)) ?? "null") as KeptMeasure;
   } catch {
     return null;
   }
   if (typeof kept?.hash !== "string" || typeof kept.kind !== "string") return null;
-  if (kept.poster && !(await madeFile(path.join(dir, KEPT.poster)))) return null;
-  if (kept.peaks && !(await madeFile(path.join(dir, KEPT.peaks)))) return null;
+  if (kept.poster && !(await isMade(path.join(dir, KEPT.poster)))) return null;
+  if (kept.peaks && !(await isMade(path.join(dir, KEPT.peaks)))) return null;
   return kept;
 }
 

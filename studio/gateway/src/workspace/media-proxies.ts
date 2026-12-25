@@ -40,7 +40,7 @@ import * as path from "node:path";
 import { MediaError, fileIdentity, fileIdentitySync, makeProxy } from "@av/video-composer";
 import { isRefusal } from "@studio/contracts/src/doors.mjs";
 import { HALF_MEASURE, HALF_SHEET, MEASURES_DIR, PROOF_FILE, PROXY_FILE, measuresBeingMade, type KeptMeasure } from "./media-measures.js";
-import { MAKING, ofThisMaking, unnamed } from "./media-kept.js";
+import { MAKING, isMade, ofThisMaking, readPart, unnamed } from "./media-kept.js";
 import { StoreGone, dropHalfMade, placeForFfmpeg, putProxy } from "./media-store.js";
 
 export { PROOF_FILE, PROXY_FILE };
@@ -156,11 +156,6 @@ function alive(pid: number): boolean {
   }
 }
 
-/** A file of its own (no link), that holds something. */
-async function madeFile(file: string): Promise<boolean> {
-  return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
-}
-
 async function hashOf(file: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
@@ -169,13 +164,8 @@ async function hashOf(file: string): Promise<string> {
 
 async function readProof(dir: string): Promise<Proof | null> {
   try {
-    const opened = await fs.open(path.join(dir, PROOF_FILE), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    try {
-      const proof = JSON.parse(await opened.readFile("utf-8")) as Partial<Proof> | null;
-      return typeof proof?.sha256 === "string" && typeof proof.bytes === "number" && typeof proof.identity === "string" ? proof as Proof : null;
-    } finally {
-      await opened.close();
-    }
+    const proof = JSON.parse(await readPart(path.join(dir, PROOF_FILE)) ?? "null") as Partial<Proof> | null;
+    return typeof proof?.sha256 === "string" && typeof proof.bytes === "number" && typeof proof.identity === "string" ? proof as Proof : null;
   } catch {
     return null;
   }
@@ -243,11 +233,10 @@ export class MediaProxies {
    */
   private async isReady(key: string, dir: string): Promise<boolean> {
     const file = path.join(dir, PROXY_FILE);
-    if (!(await madeFile(file))) return false;
+    if (!(await isMade(file))) return false;
     try {
-      const [identity, { size }] = await Promise.all([fileIdentity(file), fs.stat(file)]);
-      if (this.proved.get(key) === identity) return true;
-      const proof = await readProof(dir);
+      const [identity, { size }, proof] = await Promise.all([fileIdentity(file), fs.stat(file), readProof(dir)]);
+      if (proof && this.proved.get(key) === identity) return true;
       if (!proof || proof.bytes !== size || (proof.identity !== identity && (await hashOf(file)) !== proof.sha256)) return false;
       if (this.proved.size >= 4096) this.proved.delete(this.proved.keys().next().value!);
       this.proved.set(key, identity);
@@ -390,7 +379,7 @@ export class MediaProxies {
       if (signal.aborted) throw signal.reason;
       const since = await this.movedSince(job);
       if (since) throw new Again(since);
-      if (!(await madeFile(partial))) throw new Again("FFmpeg ended well and wrote nothing: ask again");
+      if (!(await isMade(partial))) throw new Again("FFmpeg ended well and wrote nothing: ask again");
       const dir = path.join(store, hex);
       // The measure's folder, made by the measure: one cleaned away meanwhile, or a link planted there, takes no proxy.
       if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) throw new Again(GONE);

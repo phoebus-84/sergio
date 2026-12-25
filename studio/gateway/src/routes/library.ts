@@ -45,6 +45,7 @@ import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
 import { PreviewRefused, type Previews } from "../previews/previews.js";
 import { contentTypeFor } from "./workspace-files.js";
 import { MEASURES_DIR } from "../workspace/media-measures.js";
+import { openKept, type KeptPart } from "../workspace/media-kept.js";
 import { PROXY_FILE } from "../workspace/media-proxies.js";
 import type { LibrarySigner } from "../auth/library-signature.js";
 
@@ -163,6 +164,52 @@ function single(query: URLSearchParams, name: string): string | null {
   return values.length === 1 ? values[0]! : null;
 }
 
+/** The bytes a `Range` asks of a file of `size`: null for all of it (none asked, several, another unit), "none" for what it does not hold. */
+function rangeOf(asked: string | undefined, size: number): { start: number; end: number } | "none" | null {
+  if (!asked?.startsWith("bytes=") || asked.includes(",")) return null;
+  const [, first = "", last = ""] = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/.exec(asked) ?? [];
+  if (first === "" && last === "") return "none";
+  const start = first === "" ? size - Number(last) : Number(first);
+  const end = first === "" || last === "" ? size - 1 : Math.min(Number(last), size - 1);
+  return start >= 0 && start <= end ? { start, end } : "none";
+}
+
+/**
+ * Answer with a part of the engine's store as it was opened, never opened
+ * again by its name: with ranges and for what a client has kept, as
+ * @fastify/static answers with the library's other files.
+ */
+async function sendKept(request: FastifyRequest, reply: FastifyReply, { handle, stat }: KeptPart, type: string): Promise<FastifyReply> {
+  try {
+    const etag = `W/"${stat.size.toString(16)}-${stat.mtime.getTime().toString(16)}"`;
+    const modified = Math.floor(stat.mtime.getTime() / 1000) * 1000;
+    /** Whether the date a header gives is the file's or after it; false for none, and for what is no date. */
+    const since = (date: string | undefined): boolean => date !== undefined && Date.parse(date) >= modified;
+    const names = (tags: string): boolean => tags.split(",").some((tag) => tag.trim().replace(/^W\//, "") === etag.slice(2));
+    const { range, "if-none-match": none, "if-modified-since": after, "if-range": held } = request.headers;
+    reply.headers({ "accept-ranges": "bytes", "cache-control": "public, max-age=0", "last-modified": stat.mtime.toUTCString(), etag });
+    // Asked with no-cache, a client wants the bytes whatever it has.
+    const anew = /(?:^|,)\s*no-cache\s*(?:,|$)/.test(request.headers["cache-control"] ?? "");
+    if (!anew && (none === undefined ? since(after) : none.trim() === "*" || names(none))) {
+      await handle.close();
+      return reply.code(304).send();
+    }
+    const fresh = typeof held !== "string" || (held.includes('"') ? names(held) : since(held));
+    const part = fresh ? rangeOf(range, stat.size) : null;
+    if (part === "none") {
+      reply.header("content-range", `bytes */${stat.size}`);
+      throw new GatewayError({ code: ErrorCode.RANGE_NOT_SATISFIABLE, message: "Range Not Satisfiable", statusCode: 416 });
+    }
+    const { start, end } = part ?? { start: 0, end: stat.size - 1 };
+    if (part) reply.code(206).header("content-range", `bytes ${start}-${end}/${stat.size}`);
+    reply.headers({ "content-type": type, "content-length": end - start + 1 });
+    return reply.send(handle.createReadStream({ start, end }));
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 /** A search's result's picture: a picture by its bytes, given as one and as nothing a page would run. */
 async function servePreview(previews: Pick<Previews, "read">, name: string, request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
   try {
@@ -219,6 +266,11 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const segments = canonical.slice("/library/".length).split("/");
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
+    if (isProxy(segments)) {
+      const kept = await openKept(path.join(file.realRoot, file.relative));
+      if (!kept) throw refusal(request, 404, "The requested resource was not found.");
+      return sendKept(request, reply, kept, "video/mp4");
+    }
     // A dot name gets here only as a preview, a kept version or a proxy, which `servedFile` let through by its exact name.
     // @fastify/static takes an address, and decodes it: the path checked is given encoded, so that
     // the file sent is the one checked, and not the one its name decoded again would be (`50%.png`, `a%2eb`).

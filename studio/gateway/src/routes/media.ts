@@ -24,6 +24,7 @@ import type { MediaMeasure, MediaProxy } from "@studio/contracts/bindings/ts/lev
 import { isRefusal } from "@studio/contracts/src/doors.mjs";
 import { EngineFolderRefused, engineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { ErrorCode, refuse } from "../errors/index.js";
+import { openKept } from "../workspace/media-kept.js";
 import { StoreGone } from "../workspace/media-store.js";
 import type { FileLevel } from "../journal/edits.js";
 import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
@@ -233,21 +234,16 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         if (asked) return unchanged();
         // Opened before the answer starts: a part cleaned away meanwhile is
         // refused in the one shape, never a stream that fails after its headers.
-        let opened: fs.FileHandle | undefined;
-        let size: number;
-        try {
-          opened = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-          size = (await opened.stat()).size;
-        } catch {
-          await opened?.close().catch(() => undefined);
+        const opened = await openKept(file);
+        if (!opened) {
           return refuse(reply, 404, ErrorCode.NOT_FOUND, `${filePath} has no ${part} kept any more: ask it again to measure it again`, { path: filePath, part });
         }
         return reply
           .header("Content-Type", part === "peaks" ? "application/json" : "image/jpeg")
-          .header("Content-Length", size)
+          .header("Content-Length", opened.stat.size)
           .header("ETag", tag)
           .header("Cache-Control", "private, no-cache")
-          .send(opened.createReadStream());
+          .send(opened.handle.createReadStream());
       } catch (error) {
         if (error instanceof MeasureRefusal) return refuseMeasure(reply, error, filePath);
         // The store may not be written now: said as every refusal of the doors is (errors/middleware.ts).
