@@ -332,7 +332,7 @@ export class MediaMeasures {
       // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.
       await folderForMeasure(this.root, store, partial);
       const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, signal);
-      await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`);
+      await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`, { flag: "wx" });
       if (signal.aborted) throw refusalOf(signal);
       const dir = path.join(store, hex);
       try {
@@ -387,7 +387,7 @@ export class MediaMeasures {
       measure.peaks = await this.tool(signal, () => scan(file, { sampleRate: PEAKS_RATE, window: samples / PEAKS_RATE, signal }))
         .then(async (scanned) => {
           const peaks: KeptPeaks = { window: Math.round((samples / PEAKS_RATE) * 1e6) / 1e6, peaks: scanned.peaks.map(([lo, hi]) => [round3(lo), round3(hi)]) };
-          await fs.writeFile(path.join(into, KEPT.peaks), `${JSON.stringify(peaks)}\n`);
+          await fs.writeFile(path.join(into, KEPT.peaks), `${JSON.stringify(peaks)}\n`, { flag: "wx" });
           return madeFile(path.join(into, KEPT.peaks));
         }, (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
     }

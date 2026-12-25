@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -296,4 +296,58 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect((await fetch(`${base}${await signed(real)}`)).status).toBe(200);
     expect((await fetch(`${base}${await signed(real.replace("/acme/", "/linked/"))}`)).status).toBe(404);
   }, 60_000);
+
+  // Last: it takes the whole cache away.
+  it("changes nothing a link of its store leads to, whichever name is the link and whoever asks, and is ready afterwards", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=64x36:rate=25:duration=0.4", "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4", "-c:v", "libx264", "-c:a", "aac", join(unit(), "assets", "linked.mp4"));
+    const url = `${EPISODE}/media/assets/linked.mp4`;
+    const beside = join(dir, "beside");
+    const at = (...names: string[]) => join(library, ...names);
+    await mkdir(join(beside, "folder"), { recursive: true });
+    await mkdir(at("tide", "artifacts"), { recursive: true });
+    const written = [at("acme", "settings.yaml"), at("tide", "film.yaml"), at("tide", "artifacts", "cut.json"), at("tide", "artifacts", "cut-record.json"), join(beside, "file"), join(beside, "folder", "file")];
+    for (const file of written) await writeFile(file, `# ${file.length}\n`);
+    const targets = [...written.slice(0, 5), at("acme", "series", "s1", "settings.yaml"), join(beside, "not-there"), join(beside, "folder")];
+    const seen = () => Promise.all([...written.map((file) => readFile(file, "utf8")), ...[beside, join(beside, "folder"), at("acme", "series", "s1"), at("tide"), at("tide", "artifacts")].map((folder) => readdir(folder))]);
+    const was = await seen();
+    const keys = [gateway.token, operator];
+    const by = (key: string, part = "") => get(`${url}${part}`, { authorization: `Bearer ${key}` });
+    const hex = (await get(url)).json().hash.slice(7);
+    const folder = at("acme", ".cache", "media", hex);
+    let turn = 0;
+    try {
+      for (const name of ["proxy.json", "proxy.mp4", "measure.json", "poster.jpg", "peaks.json", "sheet.jpg", ""]) {
+        for (const target of targets) {
+          // By each key in turn; what is said of a proxy, by both.
+          for (const key of name === "proxy.json" ? keys : [keys[(turn += 1) % 2]!]) {
+            const said = `${name || "its folder"} to ${target}`;
+            expect((await by(key)).statusCode, said).toBe(200);
+            await rm(join(folder, "proxy.mp4"), { force: true });
+            await rm(join(folder, name), { recursive: true, force: true });
+            await symlink(target, join(folder, name));
+            for (const part of ["", "?part=sheet", "?part=proxy", "?part=proxy"]) expect((await by(key, part)).statusCode, said).toBeLessThan(500);
+            expect(await until(async () => (await by(key, "?part=proxy")).json().state === "ready"), said).toBe(true);
+            expect(await seen(), said).toEqual(was);
+            for (const own of ["proxy.mp4", "proxy.json"]) expect((await lstat(join(folder, own))).isFile(), said).toBe(true);
+            await rm(folder, { recursive: true });
+          }
+        }
+      }
+      // The store itself, or the folder it is in.
+      for (const names of [["acme", ".cache"], ["acme", ".cache", "media"]]) {
+        for (const target of targets) {
+          for (const key of keys) {
+            await rm(at("acme", ".cache"), { recursive: true, force: true });
+            await mkdir(join(at(...names), ".."), { recursive: true });
+            await symlink(target, at(...names));
+            for (const part of ["", "?part=sheet", "?part=proxy"]) expect([403, 409], target).toContain((await by(key, part)).statusCode);
+            expect(await seen(), target).toEqual(was);
+          }
+        }
+      }
+    } finally {
+      await rm(at("acme", ".cache"), { recursive: true, force: true });
+      for (const file of [beside, at("tide"), at("acme", "settings.yaml"), join(unit(), "assets", "linked.mp4")]) await rm(file, { recursive: true, force: true });
+    }
+  }, 300_000);
 });

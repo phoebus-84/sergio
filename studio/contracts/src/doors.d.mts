@@ -27,7 +27,7 @@ export declare class MovedMeanwhile extends FilesBusyError {}
 export declare const looks: { most: number };
 /** Do `work`, which writes at once, by a look taken for it; the library is looked at again while something was moved meanwhile and nothing is written yet. */
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
-/** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own`, and is refused (DoorRefused) anywhere else. In the agent's own process it is the agent's all the same. */
+/** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own` said by where it is on the disk, and is refused (DoorRefused) anywhere else, and through any link. In the agent's own process it is the agent's all the same. */
 export declare function enginesOwn<T>(root: string, store: { own: Guarded; store: string }, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;

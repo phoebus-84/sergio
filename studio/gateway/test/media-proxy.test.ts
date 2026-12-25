@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -560,6 +560,20 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
       expect((await askedThrough({ by, entry: "GET /media" }, () => measures.measure(ask.file, store()))).measure.kind, by).toBe("film");
     }
   }, 120_000);
+
+  it("is made in the store of a project that is kept elsewhere, by a link in the library, and so is its measure", async () => {
+    film("take.mp4");
+    const far = join(outside, "acme");
+    await cp(join(root, "acme"), far, { recursive: true });
+    await rm(join(root, "acme"), { recursive: true });
+    await symlink(far, join(root, "acme"));
+    const { proxy } = await measured("assets/take.mp4");
+    expect((await get(`${EPISODE}/media/assets/take.mp4?part=sheet`)).statusCode).toBe(200);
+    await asked("assets/take.mp4", 202);
+    await proxies.idle();
+    expect((await asked("assets/take.mp4", 200)).state).toBe("ready");
+    expect((await readdir(join(far, ".cache", "media", proxy.url.split("/").at(-2)!))).sort()).toEqual(["measure.json", "peaks.json", "poster.jpg", "proxy.json", "proxy.mp4", "sheet.jpg"]);
+  }, 60_000);
 
   it("is made in no store that is a link, inside the project or out of it, and no measure is", async () => {
     film("take.mp4");

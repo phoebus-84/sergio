@@ -72,9 +72,66 @@ test("writes nothing outside the store it names, by any way of writing", async (
   await assert.rejects(inStore(() => putFile(path.join(store, "way", "x"), "x", OWN)), refused("acme/.cache/media/way/x"));
   await assert.rejects(inStore(() => putFile(at("acme", "series", "x"), "x", OWN), { store: at("acme", "series") }), refused("acme/series/x"));
   assert.deepEqual(fs.readdirSync(at("acme", "series")), []);
+  // Nor by a store that is a link to another's.
+  fs.rmSync(at("acme", ".cache"), { recursive: true });
+  fs.symlinkSync(at("other", ".cache"), at("acme", ".cache"));
+  await assert.rejects(inStore(() => putFile(path.join(store, "x"), "x", OWN)), refused("acme/.cache/media/x"));
+  assert.deepEqual(fs.readdirSync(at("other", ".cache", "media")), []);
   // One refused leaves what is asked for after it as it was.
   await atTheDoors(root, () => putFile(notes, "again"));
   assert.equal(fs.readFileSync(notes, "utf-8"), "again");
+});
+
+test("writes through no link of its store, be it the first write of a go or a later one, and takes away the link alone", async () => {
+  const beside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "contracts-engines-beside-")));
+  try {
+    fs.writeFileSync(path.join(beside, "kept"), "outside");
+    fs.mkdirSync(path.join(store, "h"));
+    fs.writeFileSync(path.join(store, "h", "own"), "own");
+    const name = path.join(store, "h", "proof");
+    const targets = [at("acme", "notes.md"), at("acme", "not-there.md"), at("acme", "series"), path.join(beside, "kept"), path.join(beside, "not-there"), path.join(store, "h", "own"), path.join(store, "h", "not-there")];
+    const seen = () => targets.map((file) => (!fs.existsSync(file) ? null : fs.statSync(file).isDirectory() ? fs.readdirSync(file) : fs.readFileSync(file, "utf-8")));
+    const was = seen();
+    for (const target of targets) {
+      fs.symlinkSync(target, name);
+      for (const write of [() => putFile(name, "x", OWN), () => putCopy(at("acme", "notes.md"), name, OWN), () => placeAsked(name, OWN), () => makeFolder(name, OWN)]) {
+        await assert.rejects(inStore(write), refused("acme/.cache/media/h/proof"), target);
+        await assert.rejects(inStore(() => { putFile(path.join(store, "first"), "1", OWN); write(); }), refused("acme/.cache/media/h/proof"), target);
+      }
+      assert.deepEqual(seen(), was, target);
+      assert.equal(fs.readlinkSync(name), target);
+      // Taken away, or replaced, it is the link that goes.
+      await inStore(() => { takeAway(name, OWN); putFile(name, "mine", OWN); });
+      assert.equal(fs.readFileSync(name, "utf-8"), "mine");
+      fs.rmSync(name);
+      fs.symlinkSync(target, name);
+      fs.writeFileSync(at("made"), "made");
+      await inStore(() => putMade(at("made"), name, OWN));
+      assert.ok(fs.lstatSync(name).isFile());
+      fs.rmSync(name);
+      assert.deepEqual(seen(), was, target);
+    }
+    // By a name the library is reached by that is a link itself, it is the same store.
+    const other = path.join(beside, "library");
+    fs.symlinkSync(root, other);
+    await enginesOwn(other, { own: "media-copies", store: path.join(other, "acme", ".cache", "media") }, () => putFile(path.join(other, "acme", ".cache", "media", "x"), "x", OWN));
+    await enginesOwn(other, { own: "media-copies", store }, () => putFile(path.join(store, "y"), "y", OWN));
+    assert.deepEqual(["x", "y"].map((each) => fs.readFileSync(path.join(store, each), "utf-8")), ["x", "y"]);
+    // A project kept elsewhere, by a link in the library, has its store there; nothing else of it is written.
+    const far = path.join(beside, "far", ".cache", "media");
+    fs.mkdirSync(far, { recursive: true });
+    fs.symlinkSync(path.join(beside, "far"), at("far"));
+    await inStore(() => putFile(path.join(far, "x"), "x", OWN), { store: far });
+    assert.equal(fs.readFileSync(at("far", ".cache", "media", "x"), "utf-8"), "x");
+    fs.symlinkSync(path.join(beside, "kept"), path.join(far, "proof"));
+    for (const file of [path.join(far, "proof"), path.join(beside, "far", "notes.md"), path.join(store, "x")]) {
+      await assert.rejects(inStore(() => putFile(file, "y", OWN), { store: far }), { code: "ENGINE_RECORD" }, file);
+    }
+    await assert.rejects(inStore(() => putFile(path.join(beside, "far", "x"), "y", OWN), { store: path.join(beside, "far") }), { code: "ENGINE_RECORD" });
+    assert.equal(fs.readFileSync(path.join(beside, "kept"), "utf-8"), "outside");
+  } finally {
+    fs.rmSync(beside, { recursive: true, force: true });
+  }
 });
 
 // Last: from here on this process is the agent's.

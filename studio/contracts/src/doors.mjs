@@ -117,25 +117,36 @@ export async function inOneGo(root, work) {
 /**
  * Do `work` in one go, by a look taken for it, for the engine itself: what it
  * keeps for itself, the record `own` in the folder `store`, and is nobody's
- * wish, whatever request it is part of. It writes in that store and nowhere
- * else: any other place is refused here, and not left to who calls it, whatever
- * asks within. In a process that is the agent's (`agentsProcess`) it is the
- * agent's all the same: a person's file is refused to it, by any of its names.
+ * wish, whatever request it is part of. `store` is said by where it is on the
+ * disk.
  *
- * Who calls it is a list (gateway test/library-writers.test.ts).
+ * No person's record is held from what nobody asked for, so this holds the
+ * work to its store: every place it asks for, whatever asks within, is judged
+ * by where it is on the disk. It is in that store, by the name it was asked by
+ * with no link at it nor on the way to it, or it is refused: what stands at a
+ * name is taken away or replaced, never written through.
+ *
+ * In a process that is the agent's (`agentsProcess`) it is the agent's all the
+ * same: a person's file is refused to it, by any of its names. Who calls it is
+ * a list (gateway test/library-writers.test.ts).
  */
 export async function enginesOwn(root, { own, store }, work) {
-  const real = await realPathOf(path.resolve(store));
-  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: { own, real } }, () => inOneGo(root, work));
+  const said = { own, root: path.resolve(root), at: path.resolve(store) };
+  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: said }, () => inOneGo(root, work));
 }
 
-/** Throw when what the engine does for itself (`enginesOwn`) would write at `real`, out of the store it said. */
-function askForStore({ look }, { own, real: store }, real, named) {
+/** Throw when what the engine does for itself (`enginesOwn`) would write at `real`, asked as `asked`, and not in the store it said. */
+function askForStore(look, { own, root, at }, asked, real, named) {
   const { disk } = look;
-  if (disk.holds(store, real) && !disk.holds(real, store) && byName(look, real) === own) return;
+  /** The same names in the library, where it is on the disk. */
+  const inLibrary = (file) => (disk.holds(root, file) ? path.join(look.root, path.relative(root, file)) : file);
+  // A project kept elsewhere, by a link in the library, has its store there.
+  const ownName = () => (disk.holds(look.root, real) ? byName(look, real) : engineRecordAt(real.split(path.sep), true));
+  const [store, place] = [inLibrary(at), inLibrary(path.resolve(asked))];
+  if (disk.key(place) === disk.key(real) && disk.holds(store, real) && !disk.holds(real, store) && ownName() === own) return;
   throw outOfStore(named, own);
 }
-const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), which is all it writes for itself. Nothing was written`, { path: named, record: own });
+const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), or is a link: that store is all it writes for itself, and through no link. Nothing was written`, { path: named, record: own });
 
 /** What a name is, to a person who reads a refusal. */
 const PERSONS = {
@@ -209,7 +220,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   const { look } = here;
   const { disk } = look;
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
-  if (here.store) askForStore(here, here.store, real, named);
+  if (here.store) askForStore(look, here.store, asked, real, named);
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
   if (by === "agent" && !here.oneGo?.begun) {
