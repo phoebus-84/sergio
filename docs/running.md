@@ -1071,10 +1071,10 @@ do by hand at any point:
   effects; `pva_cut_frame` composes one frame with every effect, to judge a
   grade without rendering.
 - **An edit can be taken back.** Every write of a cut keeps the cut it
-  replaced (the last 200, in the unit's `.cut/history/`), whoever wrote it:
-  `pva_edit_cut` with `step: "undo"` takes the last step back as a new
-  revision and `step: "redo"` does it again, as `POST …/cut/undo` and
-  `…/cut/redo` do for a person
+  replaced (the last 200, in the unit's `.cut/history/`), whoever wrote it.
+  A person takes the last step back, anyone's, with `POST …/cut/undo`, as a
+  new revision, and does it again with `…/cut/redo`; the agent does the same
+  of its own steps, with `pva_edit_cut` and `step: "undo"` or `"redo"`
   ([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)).
 - **An edit names the revision it read.** `pva_edit_cut` takes
   `expectedRevision` — printed as `cut revision N` by `pva_check_cut` and by
