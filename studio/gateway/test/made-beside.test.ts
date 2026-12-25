@@ -211,6 +211,32 @@ it("an empty folder at a film's name is a film's to take, a person's asking or t
   expect(readdirSync(at("not-emptied"))).toEqual(["notes"]);
 });
 
+it.each<[string, (name: string) => string, string, (slug: string) => [string, object]]>([
+  ["a film", (name) => name, "film.yaml", (slug) => ["/api/films", { slug, title: "New", style: "risograph" }]],
+  ["a channel", (name) => name, "channel.json", (slug) => ["/api/channels", { slug, title: "New", style: "risograph" }]],
+  ["a series", (name) => `harbour/series/${name}`, "series.json", (slug) => ["/api/channels/harbour/series", { slug, title: "New", style: "risograph" }]],
+])("%s the agent could not have styled takes the style a person applies, once the agent was refused it too", async (what, dir, mark, ask) => {
+  const name = `${what.split(" ")[1]}-persons-style`;
+  const url = what === "a series" ? `/api/style/harbour/${name}` : `/api/style/${name}/_`;
+  const most = looks.most;
+  looks.most = 3;
+  moves.left = Infinity;
+  moves.when = () => existsSync(at(dir(name)));
+  try {
+    expect((await post(...ask(name))).json()).toMatchObject({ style: null, styleNotApplied: { code: "FILE_BUSY" } });
+    const again = await post(url, { style: "risograph" });
+    expect([again.statusCode, again.json().error], again.body).toEqual([409, "FILE_BUSY"]);
+    expect([existsSync(at(dir(name), mark)), existsSync(at(dir(name), "style"))]).toEqual([true, false]);
+  } finally {
+    looks.most = most;
+    moves.when = () => true;
+    moves.left = 0;
+  }
+  const applied = await post(url, { style: "risograph" }, person);
+  expect([applied.statusCode, applied.json().template?.id], applied.body).toEqual([201, "risograph"]);
+  expect(readFileSync(at(dir(name), "style/style.yaml"), "utf-8")).toMatch(/id: risograph/);
+});
+
 it("an episode whose note of its style would be a person's file is refused as that, and is not there", async () => {
   if (!existsSync(at("harbour/series/worn"))) expect((await post("/api/channels/harbour/series", { slug: "worn", title: "Worn", style: "risograph" })).statusCode).toBe(201);
   mkdirSync(at("harbour/series/kept"), { recursive: true });
