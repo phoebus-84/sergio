@@ -6,6 +6,7 @@
 // Codex's are.
 // ---------------------------------------------------------------------------
 
+import { holdStartFolder, ownWord } from "./start-folder.js";
 import { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { OPERATOR_KEY_ENV, HEADLESS_ENV } from "@studio/contracts/src/operator-key.mjs";
@@ -107,6 +108,7 @@ export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: Agent
   // unsets it and reads the file itself — that boundary is avg-qr4.8.
   return {
     ...rest,
+    ...ownWord(env),
     [HEADLESS_ENV]: "1",
     // The agent token is this gateway's: an agent started in an episode's
     // folder or in the library finds no .gateway-token there, and a .env may
@@ -203,6 +205,7 @@ export class PiRpcClient extends EventEmitter {
 
   async connect(): Promise<void> {
     if (this.state === "connected") return;
+    holdStartFolder("Pi", this.cwd);
     this.setState("starting");
 
     return new Promise<void>((resolveCb, rejectCb) => {

@@ -12,6 +12,8 @@ export const ErrorCode = {
   CONFIG_ERROR: "CONFIG_ERROR",
   TOKEN_ERROR: "TOKEN_ERROR",
   UNAUTHORIZED: "UNAUTHORIZED",
+  /** An agent is not started in a folder whose files decide what it runs, or where its login goes (ADR-0114). */
+  AGENT_START_FOLDER: "AGENT_START_FOLDER",
 
   // Runtime
   RUNTIME_UNREACHABLE: "RUNTIME_UNREACHABLE",

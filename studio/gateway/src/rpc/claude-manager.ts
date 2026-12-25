@@ -19,6 +19,7 @@
 // never loads it.
 // ---------------------------------------------------------------------------
 
+import { holdStartFolder } from "./start-folder.js";
 import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -746,6 +747,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
 
   /** The SDK options for an episode's session. Exposed for tests. */
   sdkOptions(episodeSlug: string, stateDir: string): Options {
+    holdStartFolder("Claude Code", this.options.libraryRoot);
     const repoRoot = this.options.repoRoot ?? resolveRepoRoot();
     const env = this.env;
     const allowed = this.options.allowedTools
