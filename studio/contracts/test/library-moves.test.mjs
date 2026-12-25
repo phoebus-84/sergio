@@ -239,6 +239,25 @@ test("a library that is not there yet is made by the first thing the agent makes
   assert.equal(readFileSync(join(root, "c/README.md"), "utf-8"), "the first");
 });
 
+test("a library that is, or is under, a link that leads nowhere is made for a person, and never for the agent", async (t) => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "library-link-")));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  symlinkSync(join(top, "gone"), join(top, "link"));
+  mkdirSync(join(top, "kept"));
+  symlinkSync(join(top, "kept"), join(top, "real"));
+  for (const root of [join(top, "link"), join(top, "link/library")]) {
+    for (const make of [atTheDoors, inOneGo]) {
+      await assert.rejects(askedThrough({ by: "agent", entry: "a test" }, () => make(root, () => putFile(join(root, "c/a.md"), "x"))), { code: "FILE_BUSY", message: /cannot be told/ });
+    }
+    assert.equal(existsSync(join(top, "gone")), false);
+  }
+  // One that leads somewhere is a library as any, and so is one to be made under it.
+  for (const root of [join(top, "real"), join(top, "real/library")]) await as("agent", root, () => putFile(join(root, "c/a.md"), "x"));
+  assert.deepEqual([existsSync(join(top, "kept/c/a.md")), existsSync(join(top, "kept/library/c/a.md"))], [true, true]);
+  await as("human", join(top, "link"), () => putFile(join(top, "link/c/a.md"), "a person's"));
+  assert.equal(readFileSync(join(top, "gone/c/a.md"), "utf-8"), "a person's");
+});
+
 test("a library whose .locks is no folder: the agent changes nothing, and a person does", async (t) => {
   const { root } = library(t);
   writeFileSync(join(root, ".locks"), "");

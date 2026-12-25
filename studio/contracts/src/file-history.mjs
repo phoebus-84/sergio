@@ -499,7 +499,7 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const ask = async () => {
     if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
     so.times += 1;
-    at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root) : "a person's" };
+    at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root, path.resolve(history.root)) : "a person's" };
     if (!isCounted(at.moves)) throw Object.assign(new FilesBusyError(UNCOUNTED), { why: UNCOUNTED });
     const no = (await still()) ? await judge() : AGAIN;
     taken = await Promise.all(Object.values(looks()));

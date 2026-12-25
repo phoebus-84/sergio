@@ -47,8 +47,21 @@ export const UNCOUNTED = `What was moved in the library cannot be told: ${LOCKS_
 /** No move was told of yet, where one can be. */
 export const NONE = "none 0 0";
 
-/** The count of the library at `root` as it is now. A look writes nothing: where there is none, it is asked whether it could be made. */
-export async function movesRead(root) {
+/** Whether what is on the way to `file` is, as far as it is there, a link that leads nowhere: what is made by that name is made where it leads. */
+async function leadsNowhere(file) {
+  for (let at = file; ; at = path.dirname(at)) {
+    const stat = await fs.lstat(at).catch(() => null);
+    if (stat) return stat.isSymbolicLink() && !(await fs.stat(at).then(() => true, () => false));
+    if (path.dirname(at) === at) return false;
+  }
+}
+
+/**
+ * The count of the library at `root`, its real path, as it is now; `named`, the
+ * path it was asked by. A look writes nothing: where there is none, it is asked
+ * whether it could be made.
+ */
+export async function movesRead(root, named = root) {
   const file = movesFile(root);
   try {
     const count = countOf(await fs.lstat(file, { bigint: true }));
@@ -63,7 +76,7 @@ export async function movesRead(root) {
     return NONE;
   } catch (error) {
     // The library is not there yet: nothing of it was moved, and the first thing made in it makes it.
-    return error.code === "ENOENT" ? NONE : uncounted();
+    return error.code === "ENOENT" && !(await leadsNowhere(named)) ? NONE : uncounted();
   }
 }
 

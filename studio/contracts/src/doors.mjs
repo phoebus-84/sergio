@@ -73,7 +73,7 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const real = await realPathOf(path.resolve(root));
-  const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real) : "a person's"];
+  const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real, path.resolve(root)) : "a person's"];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen, moves });
