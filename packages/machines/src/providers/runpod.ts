@@ -9,7 +9,8 @@
 // a lease may name either of the two, and no other.
 
 import { createHash, randomUUID } from "node:crypto";
-import { leftRunning, MachineError } from "../errors.js";
+import { ownAddress } from "@av/start-environment";
+import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
@@ -109,7 +110,7 @@ const httpsUrl = (url: string): URL | undefined => {
 
 /** The API base the environment names, or undefined when it names none. */
 function environmentBase(env: Record<string, string | undefined>): URL | undefined {
-  const named = env[RUNPOD_API_ENV]?.trim();
+  const named = ownAddress(RUNPOD_API_ENV, env);
   if (!named) return undefined;
   const url = httpsUrl(named);
   if (!url) throw new MachineError("host-refused", `${RUNPOD_API_ENV} in the environment must be an https URL (the RunPod key is sent to it), not ${said(named, 80)}: nothing was asked`);
@@ -122,7 +123,12 @@ function environmentBase(env: Record<string, string | undefined>): URL | undefin
  * `where` it is named (a file) and what can be done.
  */
 function heldBase(env: Record<string, string | undefined>, named: string | undefined, where: string, otherwise = ""): HeldBase {
-  const theirs = environmentBase(env);
+  let theirs: URL | undefined;
+  try {
+    theirs = environmentBase(env);
+  } catch (e) {
+    throw asMachineError(e, otherwise);
+  }
   const url = named === undefined ? theirs ?? new URL(RUNPOD_API) : httpsUrl(named);
   if (!url) throw new MachineError("host-refused", `${where} names ${said(named!, 80)}, and RunPod's API must be an https URL (the key is sent to it): nothing was asked${otherwise}`);
   if (!KEY_GOES_TO.hosts.includes(url.host) && url.host !== theirs?.host) {

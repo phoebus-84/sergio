@@ -532,7 +532,9 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   deletes a lease's machine and settles its real cost against the reservations
   the lease names (a lease that names another host than its provider's, or than
   the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
-  the machine in the provider's console, and then the lease's file); a stop whose ledger could not be written is kept in
+  the machine in the provider's console, then to run
+  `sergio machines gone <lease>`, which closes the lease and settles what
+  `--cost-usd` says was billed, else its price until now); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
@@ -2297,15 +2299,16 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live |
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
-| `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to |
+| `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
 | `AVG_HEADLESS` | unset (the gateway sets `1` for Pi) | Any value but empty or `0` makes `vpr` an agent without reading the operator key |
 | `FAL_KEY` | — | Required for `image.generate` / `image.edit` |
 | `WLT_API_KEY` | — | World Labs Atlas, for a film location's 3D set (`world.reconstruct`, `world.mesh`, `world.render`). See [A location's 3D set](#a-location-s-3d-set) |
-| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2`. Set it where the key is: with `WLT_API_KEY` in the environment, one in the `.env` is refused |
-| `RUNPOD_API_BASE_URL` | `https://api.runpod.io/v2` | Another base URL for RunPod's API. The RunPod key is sent to `api.runpod.io` or to this host, and to no other a machines file or a lease names ([ADR-0114](adr/0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)). Read from the environment only, never from a `.env` |
+| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2`. Read from the environment only: one in a `.env` is refused ([ADR-0114](adr/0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)) |
+| `RUNPOD_API_BASE_URL` | `https://api.runpod.io/v2` | Another base URL for RunPod's API. The RunPod key is sent to RunPod's own or to this one, whole, and to no other a machines file or a lease names. Read from the environment only: one a `.env` names is not followed (ADR-0114) |
+| `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
@@ -2320,7 +2323,14 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CODEX_TOKEN` | — | OpenAI Codex token for the image route outside Pi |
 
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
-untracked `.env`, never in a committed file.
+untracked `.env`, never in a committed file. An address a key is sent to goes in
+the environment alone, never in a `.env`. On a runtime that loads a `.env` by
+itself (bun), one in the folder you start in may name
+[keys and a few settings](packages/start-environment.md) and nothing else: with
+another name in it no tool runs, and the refusal says which. The gateway starts
+no agent in a folder that holds a `bunfig.toml` or such a `.env`. What `pi`,
+`claude` or `codex` started by hand loads of the folder you start it in is yours
+to trust: look at it first.
 
 ## If something is wrong
 

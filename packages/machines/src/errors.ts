@@ -13,6 +13,12 @@ export class MachineError extends Error {
   }
 }
 
+/** What another check refused (an error with a code of this kind), in this package's own error, with what to do about the machine after it. */
+export function asMachineError(e: unknown, otherwise = ""): unknown {
+  if (e instanceof MachineError || !(e instanceof Error) || (e as { code?: unknown }).code !== "host-refused") return e;
+  return new MachineError("host-refused", `${e.message}${otherwise}`, { cause: e });
+}
+
 /**
  * The error of a start whose machine could not be deleted after it failed:
  * the start's own error stays the message and the cause, with what became of

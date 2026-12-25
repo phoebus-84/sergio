@@ -5,6 +5,7 @@
 // processes gateway events for production state changes.
 // ---------------------------------------------------------------------------
 
+import { ownAddress } from "@av/start-environment";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { WebSocket } from "ws";
@@ -182,7 +183,14 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     return null;
   }
 
-  const gatewayUrl = process.env.AVG_GATEWAY_URL ?? "ws://127.0.0.1:5198/ws";
+  let gatewayUrl = "ws://127.0.0.1:5198/ws";
+  /** Why the gateway is not connected to, when its address is not the person's. */
+  let gatewayRefused: string | null = null;
+  try {
+    gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? gatewayUrl;
+  } catch (e) {
+    gatewayRefused = e instanceof Error ? e.message : String(e);
+  }
   const gatewayToken = resolveToken();
 
   /**
@@ -238,6 +246,12 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     if (gatewayGaveUp) return;
 
+    if (gatewayRefused) {
+      gatewayGaveUp = true;
+      notify({ type: "gateway:unconfigured", message: `The event stream is disabled: ${gatewayRefused}` });
+      return;
+    }
+
     if (!gatewayToken) {
       gatewayGaveUp = true;
       notify({
@@ -269,7 +283,7 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
           subMsg.episodeSlug = currentEpisodeSlug;
         }
         ws?.send(JSON.stringify(subMsg));
-        notify({ type: "gateway:connected", message: `Connected to ${url}` });
+        notify({ type: "gateway:connected", message: "Connected to the gateway" });
       });
 
       ws.on("message", (data: Buffer) => {

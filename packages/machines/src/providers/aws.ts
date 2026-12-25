@@ -14,7 +14,8 @@
 // pair `keyName`, or the caller's public key, given through cloud-init.
 
 import { randomUUID } from "node:crypto";
-import { leftRunning, MachineError } from "../errors.js";
+import { holdStart } from "@av/start-environment";
+import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { argument, either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
@@ -157,6 +158,11 @@ const OPTIONS: Record<string, (value: string) => boolean> = {
  * and one that is not is refused before the CLI is run.
  */
 export function awsArguments(args: string[], region: string, profile?: string): string[] {
+  try {
+    holdStart();
+  } catch (e) {
+    throw asMachineError(e);
+  }
   const refuse = (what: string) => new MachineError("refused-argument", `${what}: the aws CLI was not run. It is from the machines file, a lease or the record of images: correct it there`);
   if (!REGION.test(region)) throw refuse(`${said(region, 80)} is not an AWS region`);
   let shape = isName;

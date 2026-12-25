@@ -11,7 +11,7 @@ import { join, relative } from "node:path";
 import { journalChange } from "@studio/contracts/src/file-history.mjs";
 import { channelPath, seriesPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import type { StudioConfig } from "../src/config.js";
-import { resolveConfig } from "../src/config.js";
+import { gatewayOf, resolveConfig } from "../src/config.js";
 import {
   createChannelWorkspace,
   createEpisodeWorkspace,
@@ -32,8 +32,7 @@ interface GatewayClient {
 }
 
 function createGatewayClient(config: StudioConfig): GatewayClient {
-  const base = config.gatewayUrl;
-  const token = config.gatewayToken;
+  const { url: base, token } = gatewayOf(config);
 
   async function gw(path: string): Promise<any> {
     const res = await fetch(`${base}${path}`, {

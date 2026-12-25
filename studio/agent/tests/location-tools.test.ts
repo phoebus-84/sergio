@@ -208,7 +208,7 @@ describe("a location's set", () => {
     expect(existsSync(setDir)).toBe(false);
   });
 
-  it("asks nothing with a key of the environment and an address of the .env", async () => {
+  it("asks nothing where a .env names the address its key would be sent to", async () => {
     const asked = vi.fn(async () => new Response("{}", { status: 500 }));
     vi.stubGlobal("fetch", asked);
     vi.stubEnv("SERGIO_ENV_FILE", join(root, "keys.env"));

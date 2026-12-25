@@ -3,6 +3,7 @@
 // typed unavailable state when the key is missing so callers never have
 // to guess.
 
+import { ownAddress } from "@av/start-environment";
 import { FalUnavailableError } from "./errors.js";
 import type { FalAdapterConfig } from "./types.js";
 
@@ -26,9 +27,15 @@ export function resolveConfig(env: typeof process.env = process.env): FalAdapter
     );
   }
 
+  let baseUrl: string;
+  try {
+    baseUrl = ownAddress("FAL_BASE_URL", env) ?? DEFAULT_BASE_URL;
+  } catch (e) {
+    return new FalUnavailableError(e instanceof Error ? e.message : String(e));
+  }
   return {
     falKey: rawKey.trim(),
-    baseUrl: env["FAL_BASE_URL"]?.trim() || DEFAULT_BASE_URL,
+    baseUrl,
     defaultTimeoutMs: parsePositiveInt(
       env["FAL_DEFAULT_TIMEOUT_MS"],
       DEFAULT_TIMEOUT_MS,

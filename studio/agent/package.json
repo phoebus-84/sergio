@@ -58,6 +58,7 @@
     "vitest": "^3.0.0"
   },
   "dependencies": {
+    "@av/start-environment": "workspace:*",
     "@av/media-input": "workspace:*",
     "@av/blender": "workspace:*",
     "@av/integration": "workspace:*",

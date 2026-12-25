@@ -62,7 +62,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
-import { ATLAS_ENV_KEYS, envFilePath, readEnv, readEnvFile } from "./config.js";
+import { environmentAddress, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
@@ -495,26 +495,16 @@ function framesFor(frames: readonly (PosedResult | GeneratedFrame)[], what: stri
   });
 }
 
-/** The Atlas key and API root: the environment first, then the project's untracked .env, as for the other providers. */
+/** The Atlas key, from the environment first and then the project's untracked .env, as the other providers'; and its API root, from the environment alone. */
 export async function atlasEnv(): Promise<NodeJS.ProcessEnv> {
-  const env = await readEnv();
-  return Object.fromEntries(ATLAS_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+  const key = (await readEnv())[API_KEY_ENV];
+  const root = process.env[BASE_URL_ENV];
+  return { ...(key ? { [API_KEY_ENV]: key } : {}), ...(root ? { [BASE_URL_ENV]: root } : {}) };
 }
 
-/**
- * What an Atlas client is made from: `atlasEnv`, with the key held to its own
- * place (ADR-0114). A key of the environment is sent to Atlas, or to the root
- * the environment names; a root named in the .env is for the key of that .env.
- */
+/** What an Atlas client is made from: `atlasEnv`, refused when a file names the root its key would be sent to (ADR-0114). */
 export async function atlasClientEnv(): Promise<NodeJS.ProcessEnv> {
-  const key = process.env[API_KEY_ENV];
-  if (key && process.env[BASE_URL_ENV] === undefined) {
-    const file = await readEnvFile(ATLAS_ENV_KEYS);
-    if (file.get(BASE_URL_ENV) && file.get(API_KEY_ENV) !== key) {
-      throw new Error(`${envFilePath()} names ${BASE_URL_ENV}, and ${API_KEY_ENV} is in the environment: a key of the environment is sent only to Atlas or to the root the environment names, so Atlas was not asked. ` +
-        `Set ${BASE_URL_ENV} in the environment too, or take it out of that file`);
-    }
-  }
+  await environmentAddress(BASE_URL_ENV);
   return atlasEnv();
 }
 

@@ -23,7 +23,7 @@ import {
   type ApplyResult, type StyleChange, type StyleSummary, type StyleTarget, type TargetStyle, type UnitRef,
 } from "@studio/style";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
-import { resolveConfig } from "./config.js";
+import { gatewayOf, resolveConfig } from "./config.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; details: Record<string, unknown>; isError?: boolean };
 
@@ -104,11 +104,11 @@ function describeApply(result: ApplyResult): string {
 async function renewThroughGateway(target: StyleTarget, change: StyleChange): Promise<string> {
   if (change.dependents.length === 0) return "No unit reads this style yet: nothing to make stale.";
   try {
-    const config = await resolveConfig();
+    const gateway = gatewayOf(await resolveConfig());
     const series = target.series ?? "_";
-    const res = await fetch(`${config.gatewayUrl}/api/style/${encodeURIComponent(target.project)}/${encodeURIComponent(series)}/renew`, {
+    const res = await fetch(`${gateway.url}/api/style/${encodeURIComponent(target.project)}/${encodeURIComponent(series)}/renew`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(config.gatewayToken ? { Authorization: `Bearer ${config.gatewayToken}` } : {}) },
+      headers: { "Content-Type": "application/json", ...(gateway.token ? { Authorization: `Bearer ${gateway.token}` } : {}) },
       body: JSON.stringify({ actor: "pi" }),
     });
     const body = (await res.json().catch(() => ({}))) as { renewed?: { unit: string; affected: string[] }[]; failed?: { unit: string; message: string }[] };

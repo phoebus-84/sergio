@@ -1,0 +1,17 @@
+{
+  "name": "@av/start-environment",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Whether a variable of the process's environment is the person's: what the files of the folder the process started in name is found once, as the process starts, and an address, a proxy or a certificate setting they name is refused. Holds the addresses credentials are sent to, for every provider, and says what a folder holds before a program is started in it. No dependencies.",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}

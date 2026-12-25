@@ -52,6 +52,9 @@ const USAGE = `Usage:
 
 const AGENT = join(engineRoot(), "studio", "agent");
 
+// Before the folder is left: what the files of the one this was started in name is found now (ADR-0114).
+await import(pathToFileURL(join(engineRoot(), "packages", "start-environment", "src", "index.mjs")).href);
+
 /** Move into the studio folder the harness named, when it named one that exists. */
 function enterStudio(env = process.env) {
   for (const candidate of [env.SERGIO_STUDIO_DIR, env.CLAUDE_PROJECT_DIR]) {

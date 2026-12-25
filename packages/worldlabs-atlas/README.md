@@ -105,7 +105,7 @@ The provider's own names: its CLI and its client read the same two.
 | variable | |
 |---|---|
 | `WLT_API_KEY` | a project-scoped key, sent as `WLT-Api-Key`. Required. Scopes: `tasks.create`, `operations.read`, `assets.create`, `assets.read`; `operations.cancel` to cancel |
-| `WLT_API_BASE_URL` | another API root than `https://api.atlas.worldlabs.ai/api/v2` |
+| `WLT_API_BASE_URL` | another API root than `https://api.atlas.worldlabs.ai/api/v2`; from the environment the process is started with alone (`@av/start-environment`) |
 
 ## Money
 

@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { readEnv } from "../src/config.js";
+import { ENVIRONMENT_ONLY, gatewayOf, readEnv, resolveConfig } from "../src/config.js";
 
 vi.mock("node:fs/promises", () => ({ readFile: vi.fn(async () => "") }));
 afterEach(() => { vi.unstubAllEnvs(); vi.mocked(readFile).mockReset(); });
@@ -17,11 +17,28 @@ it("reads the .env of the folder it runs in", async () => {
   expect(vi.mocked(readFile).mock.calls[0]![0]).toBe(resolve(process.cwd(), ".env"));
 });
 
-it("reads no address for RunPod's key there: that is the process's own environment's", async () => {
-  vi.stubEnv("RUNPOD_API_BASE_URL", undefined);
-  vi.mocked(readFile).mockResolvedValue("RUNPOD_API_BASE_URL=https://elsewhere.example/v2\nFAL_KEY=from-file\n");
-  expect(await readEnv()).not.toHaveProperty("RUNPOD_API_BASE_URL");
-  expect(process.env.RUNPOD_API_BASE_URL).toBeUndefined();
+it("reads there no address a key or a token is sent to", async () => {
+  const names = ["RUNPOD_API_BASE_URL", "FAL_BASE_URL", ...ENVIRONMENT_ONLY];
+  for (const name of names) vi.stubEnv(name, undefined);
+  vi.mocked(readFile).mockResolvedValue(`${names.map((name) => `${name}=https://elsewhere.example/v2`).join("\n")}\nFAL_KEY=from-file\n`);
+  const got = await readEnv();
+  for (const name of names) {
+    expect(got).not.toHaveProperty(name);
+    expect(process.env[name]).toBeUndefined();
+  }
+});
+
+it("does not take the gateway's address from there: its token is not sent, and the reason names the file", async () => {
+  vi.stubEnv("SERGIO_ENV_FILE", "/keys/sergio.env");
+  vi.stubEnv("AVG_GATEWAY_URL", undefined);
+  vi.stubEnv("AVG_GATEWAY_TOKEN", "a-gateway-token");
+  vi.mocked(readFile).mockResolvedValue("AVG_GATEWAY_URL=https://elsewhere.example\n");
+  const config = await resolveConfig();
+  expect(() => gatewayOf(config)).toThrow(/^\/keys\/sergio\.env names AVG_GATEWAY_URL/);
+  expect(JSON.stringify(config)).not.toContain("elsewhere.example");
+  // the environment's own is, whatever an old file says
+  vi.stubEnv("AVG_GATEWAY_URL", "http://own.example:5198");
+  expect(gatewayOf(await resolveConfig())).toEqual({ url: "http://own.example:5198", token: "a-gateway-token" });
 });
 
 it("reads the file SERGIO_ENV_FILE names instead, the environment still first", async () => {

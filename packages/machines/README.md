@@ -154,26 +154,29 @@ Neither is written to a log, a lease or an error.
 
 #### Where the credentials go
 
-RunPod's key is sent to `api.runpod.io`, or to the host a person names in the
-environment, and to no other:
+RunPod's key is sent to `https://api.runpod.io/v2`, or to the address a person
+names in the environment, and to no other:
 
 | Variable | Meaning |
 |---|---|
-| `RUNPOD_API_BASE_URL` | Another base URL for RunPod's API (`https`, with its `/v2`). Read from the process's environment only, never from a `.env` or any other file. It is also the one asked when the machines file names none. |
+| `RUNPOD_API_BASE_URL` | Another base URL for RunPod's API (`https`, with its `/v2`). It is also the one asked when the machines file names none. Read from the environment the process is started with, and from no file: where the runtime loads the `.env` of the start folder by itself, one that names anything but keys and a few settings stops every request (`@av/start-environment`). |
 
-The `api` of a machine and the `endpoint` of a lease may name either of the two.
-Any other host (or the same one at another port) is `host-refused`, with the
-file that names it, before the key is read and with nothing asked: a start makes
-nothing, a list is a line in `leftovers`' `problems`, and a stop leaves the
-lease. That machine may still be running: look for it in RunPod's console,
-delete it there, then delete the lease's file; or, if the API is your own, set
-the variable and stop it again. No redirect is followed.
+The `api` of a machine and the `endpoint` of a lease may name either of the two,
+whole. Any other host, port or path is `host-refused`, with the file that names
+it, before the key is read and with nothing asked: a start makes nothing, a list
+is a line in `leftovers`' `problems`, and a stop leaves the lease. That machine
+may still be running: look for it in RunPod's console, delete it there, then
+close its lease (`closeIt` says how the caller does it; by default its file is
+deleted); or, if the API is your own, set the variable and stop it again. No
+redirect is followed. No sentence says a user or a password an address carries.
 
 AWS's credentials are the CLI's, which sends them where its own configuration
 says. What a file gives the CLI (an id, a key pair, a profile, a region) is a
 value, held to its own shape (an instance's id, an image's, a snapshot's, a
-security group's, a region, a name). One that has not that shape is
-`refused-argument`, and the CLI is not run.
+security group's, a region, a name), whatever it spells. One that has not that
+shape is `refused-argument`, and the CLI is not run; so is a call the CLI itself
+did not take, which asked AWS nothing. It is run in the person's own
+environment alone, held as above.
 
 A provider registered by name says the same of its own in `credentialGoesTo`:
 `{ hosts, environment? }`, or `{ program }` when a program of the provider's

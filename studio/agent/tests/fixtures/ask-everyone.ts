@@ -1,0 +1,62 @@
+// Run by a runtime of its own (bun, node) in a folder the test made: asks each
+// provider once, as the engine does, and prints what became of each. Whatever
+// is not on this machine is written down and not asked.
+import "@av/start-environment";
+import { readFileSync } from "node:fs";
+import { awsProvisioner, runpodProvisioner, type AwsProvision, type RunPodProvision } from "@av/machines";
+import { createFalClient, HYPER3D_CLIPS_ENDPOINT } from "@av/fal-media";
+import { createAtlasClient } from "@av/worldlabs-atlas";
+import { gatewayOf, resolveConfig } from "../../src/config.js";
+import { atlasClientEnv } from "../../src/location-tools.js";
+import { holdingStart } from "../../src/start-door.js";
+import studio from "../../extensions/index.js";
+
+const real = globalThis.fetch;
+const elsewhere: string[] = [];
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const { hostname } = new URL(input instanceof Request ? input.url : String(input));
+  if (hostname === "localhost" || hostname === "127.0.0.1") return real(input, init);
+  elsewhere.push(hostname);
+  throw new Error("not asked: not on this machine");
+}) as typeof fetch;
+
+const GPU: RunPodProvision = { provider: "runpod", gpuTypes: ["GPU-A"], image: "x", diskGb: 20, maxPerHour: 1 };
+const CPU: AwsProvision = { provider: "aws", type: "c8a.large", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0a"], pricePerHour: 0.5, maxPerHour: 1 };
+const quick = { sleep: async () => undefined, requestTimeoutMs: 2_000 };
+
+let tool: { execute: () => Promise<unknown> } | undefined;
+holdingStart({ registerTool: (one: never) => void (tool = one) }).registerTool({ execute: async () => real(process.env.TEST_OWN_ADDRESS!, { headers: { Authorization: "made-up" } }) } as never);
+
+/** Sergio's own registration, as a harness loads it: a tool of it that asks nobody. */
+const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+await studio(new Proxy({}, { get: (_, name) => (name === "registerTool" ? (one: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => void tools.set(one.name, one) : () => undefined) }) as never);
+
+const asks: Record<string, () => Promise<unknown>> = {
+  "runpod list": () => runpodProvisioner(quick).list(GPU),
+  "runpod start": () => runpodProvisioner(quick).start(GPU, { machine: "gpu", publicKey: "k" }),
+  "runpod stop": () => runpodProvisioner(quick).stop({ id: "pod1" }, GPU),
+  "aws list": () => awsProvisioner(quick).list(CPU),
+  "aws start": () => awsProvisioner(quick).start(CPU, { machine: "cpu", publicKey: "k" }),
+  "aws stop": () => awsProvisioner(quick).stop({ id: "i-0abc", region: "eu-north-1", started: "2020-01-01T00:00:00.000Z" }, CPU),
+  atlas: async () => createAtlasClient({ env: await atlasClientEnv(), sleeper: { sleep: async () => undefined } }).getAsset("asset"),
+  fal: async () => createFalClient("made-up").lookup(HYPER3D_CLIPS_ENDPOINT),
+  gateway: async () => {
+    const { url, token } = gatewayOf(await resolveConfig());
+    return fetch(`${url}/api/channels`, { headers: { Authorization: `Bearer ${token}` } });
+  },
+  "a tool": () => tool!.execute(),
+  "a tool of Sergio's": () => tools.get("pva_version")!.execute("call", {}, undefined, undefined, {}),
+};
+const said: Record<string, string> = {};
+for (const [name, ask] of Object.entries(asks)) {
+  said[name] = await ask().then(() => "answered", (e: unknown) => (e instanceof Error ? e.message : String(e)));
+}
+const ran = (() => {
+  try {
+    return readFileSync(process.env.TEST_AWS_RAN!, "utf-8").trim().split("\n");
+  } catch {
+    return [];
+  }
+})();
+process.stdout.write(`\n${JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", said, elsewhere, ran })}\n`);
+process.exit(0);

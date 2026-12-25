@@ -74,7 +74,7 @@ are not to be brought under this rule:
   key to that host alone, no redirect; a pod is stopped at the host its lease
   recorded;
 - `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes
-  (*amended by ADR-0114:* the second, in a `.env`, for a key of that `.env`).
+  (*amended by ADR-0114:* in the environment the process is started with, and in no file).
   A stand-in for Atlas on this machine (`http://127.0.0.1`) answers for the API
   and no longer for the files: the addresses it gives to upload to and read from
   are an answer's, and are held to 1 and 4. The package's fake takes its place

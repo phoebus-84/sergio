@@ -7,6 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { ownAddress, shownAddress } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, ENV_FILE_KEY_NAMES, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -18,6 +19,8 @@ export interface StudioConfig {
   gatewayUrl: string;
   /** Gateway bearer token. */
   gatewayToken: string;
+  /** Why the gateway is not asked, when its address is not the person's: `gatewayOf` refuses with it. */
+  gatewayRefused?: string;
   /** fal.ai API key (only path/ref stored, never the value). */
   falKeyRef: string;
   /** TTS worker HTTP base URL. */
@@ -41,7 +44,6 @@ export interface ConfigDiagnostic {
 /** Partial configuration from environment. */
 export interface EnvOverrides {
   AVG_LIBRARY_ROOT?: string;
-  AVG_GATEWAY_URL?: string;
   AVG_GATEWAY_TOKEN?: string;
   FAL_KEY?: string;
   AVG_TTS_WORKER_URL?: string;
@@ -57,7 +59,6 @@ export interface EnvOverrides {
   MAPILLARY_TOKEN?: string;
   /** World Labs Atlas, for a film location's 3D set (ADR-0057). */
   WLT_API_KEY?: string;
-  WLT_API_BASE_URL?: string;
 }
 
 /**
@@ -67,8 +68,12 @@ export interface EnvOverrides {
  */
 export const ARCHIVE_ENV_KEYS = ARCHIVE_KEY_NAMES;
 
-/** World Labs Atlas: the names its own CLI and client read. Only the location tools pass them on. */
-export const ATLAS_ENV_KEYS = [ATLAS_KEY_NAME, "WLT_API_BASE_URL"] as const;
+/**
+ * The addresses a key or a token is sent to, which the studio reads: from the
+ * environment it is started with alone (ADR-0114). A .env that names one is
+ * refused when that address is needed, never followed.
+ */
+export const ENVIRONMENT_ONLY = ["AVG_GATEWAY_URL", "WLT_API_BASE_URL"] as const;
 
 // ── Client types ────────────────────────────────────────────────────────────
 
@@ -138,23 +143,40 @@ export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<En
   // the gateway's GET /api/keys reads the same file for, in the same way (#238).
   const fromFile: EnvOverrides = Object.fromEntries(await readEnvFile([
     "AVG_LIBRARY_ROOT",
-    "AVG_GATEWAY_URL",
     "AVG_GATEWAY_TOKEN",
     "AVG_TTS_WORKER_URL",
-    "WLT_API_BASE_URL",
     ...ENV_FILE_KEY_NAMES,
   ], envFile));
 
   return {
     AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT ?? fromFile.AVG_LIBRARY_ROOT,
-    AVG_GATEWAY_URL: process.env.AVG_GATEWAY_URL ?? fromFile.AVG_GATEWAY_URL,
     AVG_GATEWAY_TOKEN: process.env.AVG_GATEWAY_TOKEN ?? fromFile.AVG_GATEWAY_TOKEN,
     FAL_KEY: process.env.FAL_KEY ?? fromFile.FAL_KEY,
     AVG_TTS_WORKER_URL: process.env.AVG_TTS_WORKER_URL ?? fromFile.AVG_TTS_WORKER_URL,
     ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
-    ...Object.fromEntries(ATLAS_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
+    [ATLAS_KEY_NAME]: process.env[ATLAS_KEY_NAME] ?? fromFile[ATLAS_KEY_NAME],
     FREESOUND_API_KEY: process.env.FREESOUND_API_KEY ?? fromFile.FREESOUND_API_KEY ?? process.env.FREESOUND_API_TOKEN ?? fromFile.FREESOUND_API_TOKEN,
   };
+}
+
+/**
+ * The address `name` (of ENVIRONMENT_ONLY) as the environment gives it, or
+ * undefined when nothing names it. Refused when only a .env the studio reads
+ * names it, or a file of the folder the process started in does.
+ */
+export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number]): Promise<string | undefined> {
+  const own = ownAddress(name);
+  if (own === undefined && (await readEnvFile([name])).get(name)) {
+    throw new Error(`${envFilePath()} names ${name}, which says where a key or a token is sent: it is taken only from the environment the process is started with, so nothing was asked. ` +
+      `Take ${name} out of that file, and if it is yours set it in the environment before you start`);
+  }
+  return own;
+}
+
+/** Where the gateway is and the token it takes; refused when its address is not the person's. */
+export function gatewayOf(config: StudioConfig): { url: string; token: string } {
+  if (config.gatewayRefused) throw new Error(config.gatewayRefused);
+  return { url: config.gatewayUrl, token: config.gatewayToken };
 }
 
 /**
@@ -184,7 +206,14 @@ export async function resolveConfig(): Promise<StudioConfig> {
   }
 
   // Gateway token
-  const gatewayUrl = env.AVG_GATEWAY_URL ?? DEFAULT_GATEWAY_URL;
+  let gatewayUrl = DEFAULT_GATEWAY_URL;
+  let gatewayRefused: string | undefined;
+  try {
+    gatewayUrl = (await environmentAddress("AVG_GATEWAY_URL")) ?? DEFAULT_GATEWAY_URL;
+  } catch (e) {
+    gatewayRefused = e instanceof Error ? e.message : String(e);
+    diagnostics.push({ level: "error", key: "gatewayUrl", message: gatewayRefused });
+  }
   let gatewayToken = env.AVG_GATEWAY_TOKEN ?? "";
   if (!gatewayToken) {
     // Try reading from .gateway-token file
@@ -226,13 +255,14 @@ export async function resolveConfig(): Promise<StudioConfig> {
   diagnostics.push({
     level: "info",
     key: "ttsWorkerUrl",
-    message: `TTS worker URL: ${ttsWorkerUrl}`,
+    message: `TTS worker URL: ${shownAddress(ttsWorkerUrl)}`,
   });
 
   const config: StudioConfig = {
     libraryRoot,
     gatewayUrl,
     gatewayToken,
+    ...(gatewayRefused ? { gatewayRefused } : {}),
     falKeyRef,
     ttsWorkerUrl,
     graphicsRendererPath: "studio-graphics-renderer",
@@ -309,6 +339,7 @@ export async function checkServiceHealth(
 
   // Gateway
   try {
+    if (config.gatewayRefused) throw new Error(config.gatewayRefused);
     const res = await fetch(`${config.gatewayUrl}/health`, {
       signal: AbortSignal.timeout(2000),
     });
@@ -318,7 +349,7 @@ export async function checkServiceHealth(
       checkedAt: now,
     };
   } catch {
-    health["gateway"] = { available: false, message: "Unreachable", checkedAt: now };
+    health["gateway"] = { available: false, message: config.gatewayRefused ?? "Unreachable", checkedAt: now };
   }
 
   // Does the gateway serve the library this agent writes to? Only answerable

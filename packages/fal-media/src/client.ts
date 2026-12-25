@@ -11,6 +11,7 @@
 // itself, which meant a video endpoint completed with no outputs at all.
 // ---------------------------------------------------------------------------
 
+import { ownAddress } from "@av/start-environment";
 import { FetchTransport, PublicTransport } from "./transport.js";
 import { HYPER3D_CLIPS_ENDPOINT, listProfiles } from "./profiles.js";
 import { countedPrice } from "./pricing.js";
@@ -33,7 +34,7 @@ export function createFalClient(apiKey?: string): FalClientImpl {
   return new FalClientImpl({
     config: {
       falKey: key,
-      baseUrl: process.env["FAL_BASE_URL"]?.trim() || "https://fal.run",
+      baseUrl: ownAddress("FAL_BASE_URL") ?? "https://fal.run",
       defaultTimeoutMs: 600_000,
       maxRetries: 3,
     },

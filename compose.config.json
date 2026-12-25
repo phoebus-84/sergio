@@ -214,6 +214,15 @@
       "requires": {},
       "docs": "docs/packages/public-fetch.md"
     },
+    "start-environment": {
+      "path": "packages/start-environment",
+      "kind": "node",
+      "standalone": true,
+      "summary": "Whether a variable of the process's environment is the person's: the addresses credentials are sent to, and what decides how a request travels, are never taken from a file of the folder the process started in. Says also what a folder holds before a program is started in it.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/start-environment.md"
+    },
     "media-input": {
       "path": "packages/media-input",
       "kind": "node",
@@ -416,6 +425,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "start-environment",
         "media-input",
         "jobs",
         "face",
@@ -465,6 +475,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "start-environment",
         "media-input",
         "jobs",
         "face",
@@ -511,6 +522,7 @@
         "reference-stills",
         "media-measure",
         "public-fetch",
+        "start-environment",
         "media-input",
         "jobs",
         "face",
@@ -540,7 +552,7 @@
     },
     "blender": {
       "summary": "Local 3D production with the agent and browser; no cloud image or MLX voice requirement.",
-      "components": ["blender", "video-composer", "remotion-composer", "machines", "integration", "media-index", "reference-stills", "media-measure", "public-fetch", "jobs", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
+      "components": ["blender", "video-composer", "remotion-composer", "machines", "integration", "media-index", "reference-stills", "media-measure", "public-fetch", "start-environment", "jobs", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
       "skills": ["shared", "studio"],
       "defaultProviders": {
         "video.compose": "remotion-composer"
@@ -560,6 +572,7 @@
         "infographics",
         "media-measure",
         "public-fetch",
+        "start-environment",
         "media-input",
         "video-composer",
         "remotion-composer"
