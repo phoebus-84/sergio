@@ -12,13 +12,12 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { renameSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { refuse } from "../errors/index.js";
 
@@ -69,11 +68,8 @@ async function readManifest(file: string): Promise<AssetManifest | null> {
  * provenance, so the new content lands in a temporary file and is renamed over
  * the old one.
  */
-async function writeManifest(file: string, manifest: AssetManifest): Promise<void> {
-  const tmp = `${file}.${randomUUID()}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n");
-  reportWrite(file, () => renameSync(tmp, file));
-}
+const writeManifest = (root: string, file: string, manifest: AssetManifest): Promise<void> =>
+  atTheDoors(root, () => putFile(file, JSON.stringify(manifest, null, 2) + "\n"));
 
 export function registerAssetRoutes(app: FastifyInstance, root: string): void {
   const prefix = "/api/channels/:channel/series/:series/episodes/:episode";
@@ -146,7 +142,7 @@ export function registerAssetRoutes(app: FastifyInstance, root: string): void {
       if (!(error instanceof PathRefused)) throw error;
       return fail(reply, 409, "outside", "The episode's assets lead out of it through a symbolic link: the manifest is not written there");
     }
-    await writeManifest(file, manifest);
+    await writeManifest(root, file, manifest);
 
     const answer: AssetSelected = {
       sceneId: group.sceneId,

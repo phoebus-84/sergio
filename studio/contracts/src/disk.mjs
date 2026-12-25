@@ -80,6 +80,9 @@ export const goOn = () => {
   if (failed()) throw failed();
 };
 
+/** Whether what is asked here goes through the gate. */
+export const gated = () => asking.getStore() !== undefined;
+
 /** Say what the folder `dir` is called here, `""` for the library. */
 export const called = (dir, name) => void asking.getStore()?.names.set(dir, name);
 

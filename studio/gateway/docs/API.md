@@ -880,6 +880,29 @@ is not restored: `409 REVISION_DAMAGED` with `details: { path, id }`. One no
 longer kept: `410 REVISION_NOT_KEPT` with `details: { path, id, droppedAt }`, the
 date null when nothing says when it went.
 
+A change is judged by the whole library as it is just before it is made (ADR-0073), and `409
+FILE_BUSY` says more, in `message`, each `retryable` with nothing changed: another
+change of the library is not done, 10 seconds after this one asked for its turn; the library was
+changed by others each time this change was judged, three times, or something was moved while the
+request was served; and, to the agent's credential, a project of the library is on
+a disk that does not answer. Then the agent changes nothing in the library until the disk answers,
+or the project's link is taken out of it; a person's changes elsewhere are made.
+
+**The routes that write a unit's files beside these** are refused by the same doors: a review and its
+messages, an asset's selection, a stage's take, an episode's or a film unit's manifest, a cut and its
+control, footage, a style and its brief, a scene, a shot, a film, a channel, a series, an episode.
+Each can answer the agent's credential `403 operator`, with `details.path`, where what it writes is a
+person's; any credential `403 ENGINE_RECORD`, with `details: { path, record }`; and `409 FILE_BUSY`
+as above. One that is both a record of the engine's and a person's file is `ENGINE_RECORD`, here as
+in the file routes: it is not the operator's to write either.
+
+The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
+`artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change
+`agent.mode`, by any path that leads there; `film.yaml` made or removed in a project that is there; a
+unit that holds a cut's record, or something guarded kept through a link, moved to a place of
+another kind; and a folder moved to where a unit is read with one of these, or a record of the
+engine's, in it. The message says what to do instead.
+
 The records only the engine writes are refused to every route here that
 changes something, `403 ENGINE_RECORD` with `details: { path, record }`
 (`EngineRecordRefusal` of `level-files.schema.json`; #264), to any
@@ -1915,7 +1938,7 @@ Uploads are multipart and capped on their own.
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
-| `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
+| `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; one whose turn in the library did not come; the agent's, when something in the library was moved since its request began: ask again; and the agent's, while a project of the library is on a disk that does not answer. `message` says which; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
 | `REVISION_NOT_KEPT` | 410 | A restore, or a read, of a version that is no longer kept: a person freed its space, `details.droppedAt`, or removed it by hand (null), with `details.path` and `details.id`; nothing changed (ADR-0094) |
 | `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
@@ -1924,7 +1947,8 @@ Uploads are multipart and capped on their own.
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
-| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
+| `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
+| `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

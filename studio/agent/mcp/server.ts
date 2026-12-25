@@ -32,6 +32,7 @@ import {
   ListPromptsRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
+import { agentsProcess } from "@studio/contracts/src/doors.mjs";
 import { createModelRegistry } from "./credentials.js";
 import {
   createToolHost,
@@ -256,6 +257,7 @@ export async function main(): Promise<void> {
     console[method] = (...args: unknown[]) => console.error(...args);
   }
 
+  agentsProcess();
   const pva = await createPvaServer();
   const transport = new StdioServerTransport();
 

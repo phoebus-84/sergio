@@ -2,6 +2,7 @@
 // Kept alongside file-place.mjs so TypeScript consumers get the same contract.
 
 import { type EngineRecord } from "./engine-records.mjs";
+import { type Guarded, type Looks } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -52,6 +53,8 @@ export declare function namesIn(level: RealLevel, file: string): string[] | null
 export interface RecordHit {
   record: EngineRecord;
   path: string;
+  /** For one kept through a link: the unit that reads it there, as the library names it. */
+  reader?: string;
 }
 /**
  * Whether `file` is an episode's render, or its report, that a reference of
@@ -62,6 +65,10 @@ export interface RecordHit {
  * names nothing.
  */
 export declare function namedByReference(file: string, folds: boolean): Promise<boolean>;
+/** The names, in the output folder of the episode at `place`, of the renders and reports a reference of its series names and that is not withdrawn, there or not. */
+export declare function rendersNamed(place: string, folds: boolean): Promise<string[]>;
+/** The same of every episode of the series at `series`, by its name. */
+export declare function rendersNamedIn(series: string, folds: boolean): Promise<Map<string, string[]>>;
 /**
  * The record a change of `target` would touch, if any: `target` itself,
  * reached through a link or not (but a link itself, with `tree`, is judged by
@@ -77,6 +84,18 @@ export declare function recordTouched(levelDir: string, target: string, named: s
     target: string;
     named: string;
   };
+  /** The library's root: with it, a record a person keeps through links is known too. Whoever changes a file of a library gives it. */
+  root?: string;
+  /** Held between the calls of one step, which is judged by one look at the library. */
+  names?: Looks;
+  /** Ask for a person's files too, for the agent: throws DoorRefused. */
+  persons?: boolean;
+  /** The person's record that the writer keeps for them, as the tool that saves a reference picture does. */
+  own?: Guarded;
+  /** Where the target was found to be, and is written: what is judged. */
+  real?: string | undefined;
+  /** Whose credential asks: a person takes away the link of a unit kept elsewhere. */
+  origin?: "human" | "agent" | "unknown";
 }): Promise<RecordHit | null>;
 /** Where earlier contents of a file are kept: a level's folder, and the file's path in it. */
 export interface StorePlace {

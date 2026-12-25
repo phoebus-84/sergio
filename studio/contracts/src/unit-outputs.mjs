@@ -80,7 +80,7 @@ const WORDS = {
   outside: () => "it leads out of its unit through a symbolic link",
   "not-a-file": () => "no file can be there: a folder has its name, or a file has the name of one of its folders",
   unfinished: ({ step, waiting }) => (waiting ? `${waiting} steps that were stopped wait to be finished in its unit, which keeps no more: finish the oldest, ${step}, first` : `the step ${step} was stopped before it was made whole, and is over it: finish it first`),
-  busy: () => "another process is changing it and it did not come free: try again",
+  busy: ({ why }) => why ?? "another request or process is changing it and it did not come free: try again",
   stale: ({ stale }) => stale.message,
   "too-large": ({ size, limit }) => `it is ${size} bytes, over the ${limit} it may be`,
   exists: () => "something is there already",
@@ -139,7 +139,7 @@ async function refusedTogether(history, files, remove) {
   const taken = [];
   for (const gone of remove) {
     const target = path.resolve(history.levelDir, gone);
-    const hit = await recordTouched(history.levelDir, target, gone, { tree: true });
+    const hit = await recordTouched(history.levelDir, target, gone, { root: history.root, origin: history.origin, persons: history.origin !== "human", tree: true });
     if (hit) return { outcome: "record", path: gone, hit };
     if (!(await placeIn(history.root, history.levelDir, target))) return { outcome: "outside", path: gone };
     if ((await fs.lstat(target).catch(() => null))?.isDirectory()) return { outcome: "not-a-file", path: gone };

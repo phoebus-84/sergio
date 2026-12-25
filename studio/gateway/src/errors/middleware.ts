@@ -2,7 +2,8 @@ import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
-import { GatewayError, ErrorCode, correlationFor, withoutLibraryPlace, type ErrorCodeType } from "./index.js";
+import { DoorRefused } from "@studio/contracts/src/doors.mjs";
+import { GatewayError, ErrorCode, correlationFor, refuse, withoutLibraryPlace, type ErrorCodeType } from "./index.js";
 
 /** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
 const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
@@ -67,6 +68,11 @@ export function registerErrorHandler(app: FastifyInstance, options: { libraryRoo
     if (error instanceof EngineFolderRefused) {
       const gwErr = new GatewayError({ code: ErrorCode.ENGINE_FOLDER, message: error.message, correlationId });
       return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
+    }
+
+    // A file of a person's, or a record of the engine's, by a writer that is no file route (contracts doors.mjs).
+    if (error instanceof DoorRefused) {
+      return refuse(reply, 403, error.code, error.message, { ...error.details });
     }
 
     // A move or a folder made of files another process holds (ADR-0084).

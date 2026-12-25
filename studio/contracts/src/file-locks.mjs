@@ -137,7 +137,7 @@ const monotonicNow = () => performance.now();
 
 /** A file, or a folder of it, is held by another process and did not come free, or was taken by one while it was held here: nothing was changed, and the same change may pass later. */
 export class FilesBusyError extends Error {
-  constructor(message = "The file is being changed by another process and did not come free: nothing was changed, try again") {
+  constructor(message = "The file is being changed by another request or process and did not come free: nothing was changed, try again") {
     super(message);
     this.name = "FilesBusyError";
     this.code = "FILE_BUSY";

@@ -16,6 +16,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { JournalActor } from "@studio/contracts/src/journal.mjs";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
 
@@ -126,13 +127,17 @@ async function asRun(context: RunContext, call: () => unknown): Promise<unknown>
 type Registers = { registerTool(tool: { execute: (...args: never[]) => unknown }): unknown };
 
 /** The extension's API, with every tool it registers run as a run: the one in progress, or the agent's, one a call; and its failure says what it leaves. */
-export function stepPerCall<T extends object>(api: T): T {
-  const registerTool = (tool: { execute: (...args: never[]) => unknown }) => (api as unknown as Registers).registerTool({
+export function stepPerCall<T extends object>(api: T, library?: () => string): T {
+  const registerTool = (tool: { name?: string; execute: (...args: never[]) => unknown }) => (api as unknown as Registers).registerTool({
     ...tool,
     execute(...args: never[]) {
       const signal = (args as unknown[])[2];
       const run = storage.getStore() ?? { origin: "agent", actor: "pi", correlationId: newStepId() } as const;
-      return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => tool.execute(...args));
+      return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => askedThrough({ by: run.origin, entry: tool.name ?? "a tool" }, () => {
+        const root = library?.();
+        // What the tool writes at once is asked for by the look taken here (contracts doors.mjs).
+        return root === undefined ? tool.execute(...args) : atTheDoors(root, () => tool.execute(...args));
+      }));
     },
   });
   return new Proxy(api, {

@@ -47,14 +47,19 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
-import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
+import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
+import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
+import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { newStepId } from "./step-id.mjs";
 import { MOST_LEFT, bytesOwed, canBeFinished, clearSteps, dropStep, readSteps, statesOf, stepsLock, writeStep } from "./step-record.mjs";
 import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
+
+/** Whether the change is the agent's and nobody asked yet for a person's files: a route of files did, by what the settings would say. */
+const persons = (history) => history.origin !== "human" && history.asked !== true;
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -191,6 +196,9 @@ async function writableAt(real) {
     if (path.dirname(dir) === dir) return false;
   }
 }
+
+/** Whether a folder is at a path, links followed. */
+const isFolder = (at) => fs.stat(at).then((stat) => stat.isDirectory(), () => false);
 
 /** Whether anything is at a path, a link to nothing included. */
 const isThere = (at) => fs.lstat(at).then(() => true, () => false);
@@ -353,12 +361,13 @@ async function takeAway(history, levelDir, held, target) {
  * since is replaced. Answers what the file is once in place; refused, by a
  * throw, when the lock is not held at the last moment.
  */
-async function putAt(target, { content, temporary: given, kept, fresh }, held, warn) {
+async function putAt(target, { content, temporary: given, kept, fresh, settings = false }, held, make, warn) {
   const temporary = temporaryFor(target);
   let lent;
   try {
     const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
-    await fs.mkdir(path.dirname(target), { recursive: true });
+    // A folder made is a change of the library: in its turn, as the name given at the end is. What is long, a copy, is made between, and holds nobody.
+    if (!(await isFolder(path.dirname(target)))) await make(() => fs.mkdir(path.dirname(target), { recursive: true }), { places: [path.dirname(target)] });
     if (kept !== undefined) await fs.copyFile(kept, temporary, fs.constants.COPYFILE_FICLONE);
     else if (given !== undefined) lent = await lend(given, temporary, target);
     else await fs.writeFile(temporary, content);
@@ -368,9 +377,11 @@ async function putAt(target, { content, temporary: given, kept, fresh }, held, w
     }
     if (mode !== null) await fs.chmod(temporary, mode);
     const stat = await fs.stat(temporary);
-    await held.check();
-    if (!fresh) await fs.rename(temporary, target);
-    else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
+    await make(async () => {
+      await held.check();
+      if (!fresh) await fs.rename(temporary, target);
+      else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
+    }, { places: settings ? null : [target] }); // a move is judged by what is there, and by no text but settings'
     // The change is made, whatever comes of this.
     if (lent) await takeGiven(given, lent, target).catch((error) => warn?.(`the file moved into place could not be removed from ${given}: ${error.message}`));
     if (fresh) await fs.rm(temporary, { force: true }).catch(() => undefined);
@@ -418,10 +429,98 @@ async function locked(history, named, locks, change) {
   try {
     return await withLibraryLocks(history.root, locks, change, { ...history.lockClock, signal: history.signal, ...(history.waitMs === undefined ? {} : { waitMs: history.waitMs }) });
   } catch (error) {
-    if (error instanceof FilesBusyError) return { outcome: "busy", path: named };
+    // Of several files, those written stay, and the rest is told as a file another took.
+    if (error instanceof JudgedAnew && !(error.step?.written.length > 0)) return AGAIN;
+    if (error instanceof FilesBusyError) return { outcome: "busy", path: named, ...(error.why === undefined ? {} : { why: error.why }) };
     throw error;
   }
 }
+
+/**
+ * A path is asked for as it leads when its change is begun; the locks are of
+ * where that is, and what waits for them may find that it leads elsewhere by
+ * then. Then nothing was judged, and it is begun again (`again`).
+ */
+async function begunAgain(history, named, once) {
+  const judging = { ...history, judged: { times: 0 } };
+  for (let i = 0; i < 5; i += 1) {
+    const done = await once(judging);
+    if (done.outcome !== "again") return done;
+  }
+  return { outcome: "busy", path: named, why: CHANGED }; // others kept changing where it leads
+}
+const AGAIN = { outcome: "again" };
+const CHANGED = "The library was changed by others each time this was judged: nothing was changed, ask again";
+/** What was allowed is not any more, as it was about to be made: begun again, the change is told why. */
+class JudgedAnew extends FilesBusyError {}
+
+/** How often a change is judged before it is made, or, of several files, before the next of them is; a test may give its own. */
+export const judgements = { most: 3 };
+
+/**
+ * Ask whether a change may be made, by `judge`: why not, or null. It is asked
+ * under the locks, of the very places that are changed. Then the change is made
+ * in its turn (`make`), where nothing is judged, since that asks disks that may
+ * be slow while others wait: it is only told whether anything it was judged by
+ * was changed since (one-at-a-time.mjs), or the places lead elsewhere (`still`). If so the turn is
+ * left, and it is judged again outside; one that is then refused is begun
+ * again, and is told why. After `judgements.most` it is refused as busy, whoever
+ * asks: others change the library faster than it is judged. `alone`: a move or a delete.
+ *
+ * Files written meanwhile that are nothing to the change, by the looks it was judged by
+ * (`looks`), before it and after it, are no reason to judge it again: they
+ * could as well have been written after it.
+ */
+async function judged(history, { alone = false, still = async () => true, looks = () => ({}) }, judge) {
+  const root = await realPathOf(path.resolve(history.root));
+  const { judged: so } = history;
+  let at, taken;
+  /**
+   * Told from memory alone: it is asked in the turn. It leans on the lock of
+   * what is moved or deleted, and of where it goes, which hold all that is
+   * under them (file-locks.mjs): what is written there waits for this change,
+   * and is never among `places`. The look after the change could not tell it:
+   * it knows those files by their new place, not by the one written. Whoever
+   * loosens those locks has such a write judge the change again.
+   */
+  const isAsJudged = () => {
+    const now = madeSoFar(root);
+    if (now.alone !== at.alone) return false;
+    if (!alone || now.beside === at.beside) return true;
+    const places = madeSince(root, at.beside);
+    return places !== null && taken.length === 2 && places.every((place) => taken.every((look) => isUntouchedBy(look, place)));
+  };
+  const ask = async () => {
+    if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
+    so.times += 1;
+    at = madeSoFar(root);
+    const no = (await still()) ? await judge() : AGAIN;
+    taken = await Promise.all(Object.values(looks()));
+    return no;
+  };
+  const refusal = await ask();
+  const make = async (work, how = {}) => {
+    for (;;) {
+      let done;
+      const isMade = await madeInTurn(root, { alone, ...how }, async () => {
+        if (!isAsJudged() || !(await still())) return false;
+        done = await work();
+        return true;
+      });
+      if (isMade) {
+        // Its own is no change of what it was judged by; and what is made is not to be judged as often again.
+        if (alone) at = { ...at, alone: at.alone + 1 };
+        so.times = 0;
+        return done;
+      }
+      if (await ask()) throw new JudgedAnew();
+    }
+  };
+  return { refusal, make };
+}
+
+/** What a door is asked with for a history's change: with `looks`, by the library as it is; without, by the names of the path alone. */
+const doorOf = (history, looks) => (looks ? { root: history.root, origin: history.origin, persons: persons(history), names: looks } : {});
 
 /** What tells whether a caller's file was written since: with its `ctime`, which nothing sets back. */
 const stampOf = async (file) => {
@@ -447,32 +546,59 @@ const replaced = (previous) => (previous ? { previous: previous.id } : { previou
  * A path that is a symbolic link, or goes through one, is written where it
  * leads: the link stays a link, and the lock and the earlier contents are
  * the real file's. Where it leads out of the level, the write is refused.
+ *
+ * `allow` is asked under the locks, with the look at the library and where each
+ * file is written (`files`), and stops them all with what it answers, unless null.
  */
-export async function writeFiles(history, files) {
+export async function writeFiles(history, files, { allow } = {}) {
+  return begunAgain(history, files[0]?.named ?? files[0]?.path ?? "", (judging) => writeOnce(judging, files, allow));
+}
+
+async function writeOnce(history, files, allow) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
   for (const file of files) {
     const named = file.named ?? file.path;
     const target = path.resolve(levelDir, file.path);
-    const hit = await recordTouched(levelDir, target, named);
-    if (hit) return { outcome: "record", path: named, hit };
     if (file.limit !== undefined && file.content !== undefined && file.content.length > file.limit) {
       return { outcome: "too-large", path: named, size: file.content.length, limit: file.limit };
     }
     const place = await placeIn(history.root, levelDir, target);
-    if (!place) return { outcome: "outside", path: named };
+    const hit = await recordTouched(levelDir, target, named, { real: place?.real });
+    if (hit) return { outcome: "record", path: named, hit };
+    if (!place) {
+      // Refused either way: what `allow` says of it says more.
+      const at = await Promise.all(files.map(async (each) => ({ named: each.named ?? each.path, real: await realPathOf(path.resolve(levelDir, each.path)) })));
+      const refusal = allow ? await allow({ looks: {}, files: at }) : null;
+      return refusal ? { outcome: "refused", path: named, refusal } : { outcome: "outside", path: named };
+    }
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
     const hashed = file.temporary === undefined ? null : await stampOf(file.temporary);
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
-    asked.push({ file, named, place, hashed, revision });
+    asked.push({ file, named, target, place, hashed, revision });
   }
   const both = overlapOf(asked.filter(({ place }) => place.key).map(({ named, place }) => ({ named, lock: place.lock })));
   if (both) return both;
   const written = [];
   let at = asked[0]?.named ?? "";
   const result = await locked(history, at, asked.map(({ place }) => place.lock), async (held) => {
+    const still = async () => {
+      for (const { target, place } of asked) if ((await realPathOf(target)) !== place.real) return false;
+      return true;
+    };
+    const { refusal: no, make } = await judged(history, { still }, async () => {
+      const looks = {};
+      for (const { file, named, target, place } of asked) {
+        const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), own: file.own, real: place.real });
+        if (hit) return { outcome: "record", path: named, hit };
+        place.settings = isSettings(await looks.library, place.real);
+      }
+      const refusal = allow ? await allow({ looks, files: asked.map(({ named, place }) => ({ named, real: place.real })) }) : null;
+      return refusal ? { outcome: "refused", path: at, refusal } : null;
+    });
+    if (no) return no;
     const look = leftovers();
     for (const { file, named, place } of asked) {
       if (place.key) await clear(history, levelDir, held, leftOf(place), look); // the level's own folder is refused below
@@ -490,7 +616,7 @@ export async function writeFiles(history, files) {
         previous = await recordRevision(place.store, place.real, "edit");
         // Written again since it was hashed: the line says what is put there.
         revision = hashed === null || hashed === await stampOf(file.temporary) ? first : await revisionOfFile(file.temporary);
-        stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn);
+        stat = await putAt(place.real, { ...file, fresh: previous === null, settings: place.settings }, { check: () => held.check(place.lock) }, make, history.warn);
       } catch (error) {
         if (await held.lost()) throw new FilesBusyError();
         throw Object.assign(error, { step: { path: named, written } });
@@ -537,37 +663,53 @@ export function overlapOf(files) {
  * longer kept is said so, with when a person freed its space (`not-kept`,
  * ADR-0094).
  */
-export async function restoreFile(history, { path: asked, named = asked, id, expected, allow }) {
+export async function restoreFile(history, change) {
+  return begunAgain(history, change.named ?? change.path, (judging) => restoreOnce(judging, change));
+}
+
+async function restoreOnce(history, { path: asked, named = asked, id, expected, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "not-a-file", path: named };
-  const hit = await recordTouched(levelDir, target, named);
-  if (hit) return { outcome: "record", path: named, hit };
   // The real file, as a write names it: one lock and one store of earlier
   // contents however the path is spelled (#251), and no restore through a
   // link out of the level (#211).
   const place = await placeIn(history.root, levelDir, target);
+  const own = await recordTouched(levelDir, target, named, { real: place?.real });
+  if (own) return { outcome: "record", path: named, hit: own };
   if (!place) return { outcome: "outside", path: named };
   if (!place.key) return { outcome: "not-a-file", path: named };
   return locked(history, named, [place.lock], async (held) => {
+    let kept = null;
+    let looks;
+    const allowed = async () => {
+      const refusal = allow && kept ? await allow({ kept: kept.file, real: place.real, looks }) : null;
+      return refusal ? { outcome: "refused", path: named, refusal } : null;
+    };
+    const { refusal: no, make } = await judged(history, { still: async () => (await realPathOf(target)) === place.real }, async () => {
+      looks = {};
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place.real });
+      return hit ? { outcome: "record", path: named, hit } : allowed();
+    });
+    if (no) return no;
     await clear(history, levelDir, held, leftOf(place));
     // Refused as a write is when the file moved on from the state the caller saw (#239).
     const stale = await staleAgainst(place.real, expected);
     if (stale && !stale.noFile) return refusedAgainst(stale, named);
-    const kept = await revisionFile(place.store, id);
+    kept = await revisionFile(place.store, id);
     if (!kept) {
       const dropped = await noLongerKept(place.store, id);
       return dropped ? { outcome: "not-kept", path: named, id, ...dropped } : { outcome: "unknown", path: named };
     }
     if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
-    const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
-    if (refusal) return { outcome: "refused", path: named, refusal };
+    const refused = await allowed();
+    if (refused) return refused;
     if (stale || !(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     const revision = await revisionOfFile(kept.file);
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "restore");
-    if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null }, held))) return { outcome: "not-a-file", path: named };
+    if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null, settings: isSettings(await looks.library, place.real) }, held, make))) return { outcome: "not-a-file", path: named };
     await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
     await changed();
     return { outcome: "restored", path: named, key: place.key, previous };
@@ -579,27 +721,39 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
  * folder, whose content is not, and which must be empty unless `recursive`.
  * With `expected`, only the file at that revision: a file changed since, one
  * gone, and a folder or a link in its place are refused.
- * `allow` is asked before the lock, with where the path really leads, and
+ * `allow` is asked under the lock, with where the path really leads, and
  * stops the delete with what it answers, unless null.
  */
-export async function deleteFile(history, { path: asked, named = asked, expected, recursive = false, allow }) {
+export async function deleteFile(history, change) {
+  return begunAgain(history, change.named ?? change.path, (judging) => deleteOnce(judging, change));
+}
+
+async function deleteOnce(history, { path: asked, named = asked, expected, recursive = false, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
   if (target === path.resolve(levelDir)) return { outcome: "root", path: named };
-  // A record only the engine writes, or a folder that holds one (#264).
-  const hit = await recordTouched(levelDir, target, named, { tree: true });
-  if (hit) return { outcome: "record", path: named, hit };
-  const place = await placeIn(history.root, levelDir, target);
+  const own = await recordTouched(levelDir, target, named, { tree: true });
+  if (own) return { outcome: "record", path: named, hit: own };
+  const [place, entry] = [await placeIn(history.root, levelDir, target), await entryPathOf(target)];
   if (!place) return { outcome: "outside", path: named };
   if (!place.key) return { outcome: "root", path: named };
-  const refusal = allow ? await allow({ real: place.real }) : null;
-  if (refusal) return { outcome: "refused", path: named, refusal };
   // The lock is the real file's, as a write's is, and the entry's (a link
   // removed is the link); a folder's holds every file under it, so a folder
   // deleted whole waits for a change of one of its files (#251).
   return locked(history, named, [place.lock, await entryLockIn(levelDir, target)], async (held) => {
     await clear(history, levelDir, held, leftOf(place));
+    const still = async () => (await realPathOf(target)) === place.real && (await entryPathOf(target)) === entry;
+    let looks = {};
+    const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
+      looks = {};
+      // A record only the engine writes, or a folder that holds one (#264).
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), tree: true });
+      if (hit) return { outcome: "record", path: named, hit };
+      const refusal = allow ? await allow({ real: place.real, looks }) : null;
+      return refusal ? { outcome: "refused", path: named, refusal } : null;
+    });
+    if (no) return no;
     if (expected !== undefined) {
       const there = await fs.lstat(target).catch(() => null);
       const stale = there && !there.isFile()
@@ -612,7 +766,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
     if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
       await clear(history, levelDir, held, leftOf(place, target));
       const changed = await besideTurns(history, held, [await entryPathOf(target)]);
-      const remove = await takeAway(history, levelDir, held, target);
+      const remove = await make(() => takeAway(history, levelDir, held, entry));
       await say(history, { change: "deleted", path: path.relative(path.resolve(levelDir), target).split(path.sep).join("/"), kind: "file", previous: null });
       await changed();
       await remove();
@@ -625,7 +779,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
       const entries = (await fs.readdir(place.real)).length;
       if (entries > 0 && !recursive) return { outcome: "not-empty", path: named, entries };
       const changed = await besideTurns(history, held, [place.real], { tree: true });
-      const remove = await takeAway(history, levelDir, held, place.real);
+      const remove = await make(() => takeAway(history, levelDir, held, place.real));
       await say(history, { change: "deleted", path: place.key, kind: "directory", previous: null });
       await changed();
       await remove();
@@ -633,7 +787,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
     }
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "delete");
-    const remove = await takeAway(history, levelDir, held, place.real);
+    const remove = await make(() => takeAway(history, levelDir, held, place.real));
     await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
     await changed();
     await remove();
@@ -669,7 +823,11 @@ const revisionToBe = (put) => (put === null ? null : put.as ?? (put.id === undef
  * id: one step, whose kind is `what`. A path that goes through a link, or is
  * one, is refused.
  */
-export async function changeTogether(history, changes, { lines = [], what = "result" } = {}) {
+export async function changeTogether(history, changes, options) {
+  return begunAgain(history, changes[0]?.path ?? "", (judging) => changeOnce(judging, changes, options));
+}
+
+async function changeOnce(history, changes, { lines = [], what = "result" } = {}) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: changes[0]?.path ?? "" };
   const step = history.correlationId ?? newStepId();
@@ -678,6 +836,8 @@ export async function changeTogether(history, changes, { lines = [], what = "res
   const steps = await stepsLock(levelDir);
   if (steps === null) return { outcome: "outside", path: "journal" };
   return withLeft(history, asked[0]?.named ?? "", [steps, ...asked.map(({ place }) => place.lock)], async (held, isHeld) => {
+    const { refusal: no, make } = await judgedStep(history, levelDir, changes);
+    if (no) return no;
     const look = leftovers();
     const todo = [];
     for (const one of asked) {
@@ -745,7 +905,7 @@ export async function changeTogether(history, changes, { lines = [], what = "res
       }
       record.files = todo.map(({ place, now, revision, previous, restored, mode, ready }) => ({ path: place.key, from: now, to: revision, previous: previous?.id ?? null, restored, mode, ready }));
       await writeStep(levelDir, record);
-      await putInPlace(history, levelDir, held, todo, made);
+      await make(() => putInPlace(history, levelDir, held, todo, made));
     } catch (error) {
       const left = [];
       for (const one of made.reverse()) await takeBack(one).catch((cause) => { left.push(`${one.named} (${cause.message})`); });
@@ -811,17 +971,23 @@ async function giveUp(history, levelDir, { left, states, name }) {
   if (history.unit) await journalChange(history.root, history.unit, { type: "step-dropped", data: { origin: history.origin, step } }, history);
 }
 
-/** Where each file of a step is, or why the step is refused: one not in the unit, reached through a link, a record of the engine's, or named twice. */
-async function placesOf(history, levelDir, changes) {
+/** The judgement of a step's files, under their locks: each is where it is named, through no link, so that it leads there still is asked with the rest. */
+const judgedStep = (history, levelDir, changes) => judged(history, {}, async () => {
+  const asked = await placesOf(history, levelDir, changes, {});
+  return Array.isArray(asked) ? null : asked;
+});
+
+/** Where each file of a step is, by the names of its path and, with `looks`, by the library, or why the step is refused: one not in the unit, reached through a link, a record of the engine's, or named twice. */
+async function placesOf(history, levelDir, changes, looks) {
   const { dir: realLevel } = await realLevelOf(levelDir);
   const asked = [];
   for (const change of changes) {
     const named = change.path;
     const target = path.resolve(levelDir, named);
-    // One the step only counts on (`as`) is read, and a record may be.
-    const hit = change.put?.as === undefined ? await recordTouched(levelDir, target, named) : null;
-    if (hit) return { outcome: "record", path: named, hit };
     const place = await placeIn(history.root, levelDir, target);
+    // One the step only counts on (`as`) is read, and a record may be.
+    const hit = change.put?.as === undefined ? await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place?.real }) : null;
+    if (hit) return { outcome: "record", path: named, hit };
     if (!place || place.real !== path.resolve(realLevel, named)) return { outcome: "outside", path: named };
     if (!place.key) return { outcome: "not-a-file", path: named };
     asked.push({ ...change, named, place });
@@ -884,6 +1050,10 @@ async function stepLines(dir, step) {
  * then done (`stale`), and the step can be finished no more.
  */
 export async function finishStep(history, step) {
+  return begunAgain(history, "", (judging) => finishOnce(judging, step));
+}
+
+async function finishOnce(history, step) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: "" };
   const steps = await stepsLock(levelDir);
@@ -896,6 +1066,8 @@ export async function finishStep(history, step) {
   return locked(history, first.files[0].path, [steps, ...asked.map(({ place }) => place.lock)], async (held) => {
     const record = await found();
     if (!record) return { outcome: "no-step" }; // finished meanwhile, by whoever was at it
+    const { refusal: no, make } = await judgedStep(history, levelDir, first.files);
+    if (no) return no;
     const look = leftovers();
     for (const { place } of asked) await clear(history, levelDir, held, leftOf(place), look);
     const states = new Map((await statesOf(history.root, levelDir, record)).map((one) => [one.path, one]));
@@ -912,7 +1084,7 @@ export async function finishStep(history, step) {
     const changed = await besideTurns(history, held, todo.map(({ place }) => place.real));
     try {
       for (const one of todo) if (one.source !== undefined) await makeReady(one, one.source);
-      await putInPlace(history, levelDir, held, todo, []);
+      await make(() => putInPlace(history, levelDir, held, todo, []));
     } catch (error) {
       // Still written down: what was made is made, and it can be asked again.
       for (const { ready } of todo) if (ready !== undefined) await fs.rm(ready, { force: true }).catch(() => undefined);
@@ -983,11 +1155,13 @@ export async function keepContents(history, files) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: files[0]?.path ?? "" };
   const asked = [];
+  const looks = {};
   for (const { path: named, content } of files) {
     const target = path.resolve(levelDir, named);
-    const hit = await recordTouched(levelDir, target, named);
-    if (hit) return { outcome: "record", path: named, hit };
     const place = await placeIn(history.root, levelDir, target);
+    // Kept in the store of the very place that is judged; put in place, it is judged as a change is.
+    const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place?.real });
+    if (hit) return { outcome: "record", path: named, hit };
     if (!place) return { outcome: "outside", path: named };
     if (!place.key) return { outcome: "not-a-file", path: named };
     asked.push({ named, content, place });
@@ -1009,22 +1183,38 @@ export async function keepContents(history, files) {
 
 /**
  * Make a folder where nothing is, and the folders it is in. A path through a
- * link is made where it leads, inside the level.
+ * link is made where it leads, inside the level. `allow` is asked under the lock,
+ * and stops it with what it answers, unless null.
  */
-export async function makeFolder(history, { path: asked, named = asked }) {
+export async function makeFolder(history, change) {
+  return begunAgain(history, change.named ?? change.path, (judging) => makeFolderOnce(judging, change));
+}
+
+async function makeFolderOnce(history, { path: asked, named = asked, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
-  const hit = await recordTouched(levelDir, target, named);
-  if (hit) return { outcome: "record", path: named, hit };
   const place = await placeIn(history.root, levelDir, target);
-  if (!place) return { outcome: "outside", path: named };
+  const own = await recordTouched(levelDir, target, named, { real: place?.real });
+  if (own) return { outcome: "record", path: named, hit: own };
+  if (!place) {
+    const refusal = allow ? await allow({ looks: {}, real: await realPathOf(target) }) : null;
+    return refusal ? { outcome: "refused", path: named, refusal } : { outcome: "outside", path: named };
+  }
   if (!place.key) return { outcome: "exists", path: named };
   return locked(history, named, [place.lock], async (held) => {
+    const { refusal: no, make } = await judged(history, { still: async () => (await realPathOf(target)) === place.real }, async () => {
+      const looks = {};
+      const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), real: place.real });
+      if (hit) return { outcome: "record", path: named, hit };
+      const refusal = allow ? await allow({ looks, real: place.real }) : null;
+      return refusal ? { outcome: "refused", path: named, refusal } : null;
+    });
+    if (no) return no;
     await clear(history, levelDir, held, leftOf(place));
     if (await isThere(place.real)) return { outcome: "exists", path: named };
     await held.check();
-    await fs.mkdir(place.real, { recursive: true });
+    await make(() => fs.mkdir(place.real, { recursive: true }), { places: [place.real] });
     await say(history, { change: "created", path: place.key, kind: "directory", previous: null });
     return { outcome: "made", path: named, key: place.key };
   });
@@ -1082,28 +1272,32 @@ async function removeMoved(history, levelDir, from, isIt) {
 /**
  * Give a file (or a link) a new name, where nothing is: made ready beside its
  * new place as a written file is, so that whoever takes the lock stops it,
- * and removed from the old place last, so that it is never at neither.
+ * and removed from the old place last, so that it is never at neither. Where
+ * it has to be copied, it is before its turn (`make`).
  */
-async function moveOne(history, levelDir, held, from, to, stat) {
+async function moveOne(history, levelDir, held, from, to, stat, make) {
   const temporary = temporaryFor(to);
   // Held open, so that no file made since can have its number.
   const open = stat.isFile() ? await fs.open(from, "r").catch(() => null) : null;
   try {
     const link = stat.isSymbolicLink() ? await fs.readlink(from) : null;
     const own = open ? await open.stat() : stat;
+    if (!(await isFolder(path.dirname(to)))) await make(() => fs.mkdir(path.dirname(to), { recursive: true }));
     if (link !== null) await fs.symlink(link, temporary);
     else if (!(await lend(from, temporary, to)).linked) {
       await fs.chmod(temporary, own.mode & 0o7777);
       await fs.utimes(temporary, own.atime, own.mtime);
     }
-    await held.check();
-    if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    // Moved, whatever comes of this.
-    await removeMoved(history, levelDir, from, async (at) => {
-      const now = await fs.lstat(at);
-      return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
-    }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+    await make(async () => {
+      await held.check();
+      if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      // Moved, whatever comes of this.
+      await removeMoved(history, levelDir, from, async (at) => {
+        const now = await fs.lstat(at);
+        return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
+      }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+    });
   } catch (error) {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     if (error.code === "ENOENT") throw new FilesBusyError(); // it, or what was made ready, went
@@ -1121,7 +1315,11 @@ async function moveOne(history, levelDir, held, from, to, stat) {
  * A folder is renamed in one step, which replaces no file and no folder that
  * holds something.
  */
-export async function moveFile(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
+export async function moveFile(history, change) {
+  return begunAgain(history, change.namedFrom ?? change.from, (judging) => moveAsked(judging, change));
+}
+
+async function moveAsked(history, { from: source, to: destination, namedFrom = source, namedTo = destination, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: namedFrom };
   const base = path.resolve(levelDir);
@@ -1134,25 +1332,35 @@ export async function moveFile(history, { from: source, to: destination, namedFr
   // Both paths under their locks, taken at once (#251): a move of a file a
   // write waits on, or onto a path being made, waits its turn.
   const { folds } = await realLevelOf(levelDir);
+  const entries = [await entryPathOf(from), await entryPathOf(to)];
   return locked(history, namedFrom, [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)], async (held) => {
+    const still = async () => (await entryPathOf(from)) === entries[0] && (await entryPathOf(to)) === entries[1];
+    if (!(await still())) return AGAIN;
     for (const file of [from, to]) await clear(history, levelDir, held, { file, folds });
     const stat = await fs.lstat(from).catch(() => null);
     if (!stat) return { outcome: "missing", path: namedFrom };
     if (await isThere(to)) return { outcome: "exists", path: namedTo };
     // A record only the engine writes, or a folder that holds one, moved
     // away; a file moved onto one's place (#264).
-    const hit = await recordTouched(levelDir, from, namedFrom, { tree: true, to: { target: to, named: namedTo } });
-    if (hit) return { outcome: "record", path: hit.path, hit };
-    const refusal = allow ? await allow() : null;
-    if (refusal) return { outcome: "refused", path: namedFrom, refusal };
+    let looks = {};
+    const { refusal: no, make } = await judged(history, { alone: true, still, looks: () => looks }, async () => {
+      looks = {};
+      const hit = await recordTouched(levelDir, from, namedFrom, { ...doorOf(history, looks), tree: true, to: { target: to, named: namedTo } });
+      if (hit) return { outcome: "record", path: hit.path, hit };
+      const refusal = allow ? await allow({ looks }) : null;
+      return refusal ? { outcome: "refused", path: namedFrom, refusal } : null;
+    });
+    if (no) return no;
 
-    await fs.mkdir(path.dirname(to), { recursive: true });
     const directory = stat.isDirectory();
-    const changed = await besideTurns(history, held, [await entryPathOf(from), await entryPathOf(to)], { tree: directory });
-    if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat);
+    const changed = await besideTurns(history, held, entries, { tree: directory });
+    if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat, make);
     else {
-      await held.check();
-      await fs.rename(from, to);
+      await make(async () => {
+        await fs.mkdir(path.dirname(to), { recursive: true });
+        await held.check();
+        await fs.rename(from, to);
+      });
     }
     const key = (at) => path.relative(base, at).split(path.sep).join("/");
     await say(history, { change: "moved", path: key(from), to: key(to), kind: directory ? "directory" : "file", previous: null });
