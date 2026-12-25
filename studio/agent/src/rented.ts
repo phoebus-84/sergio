@@ -71,7 +71,7 @@ import { machineDeps, studioMachines } from "./machines.js";
 import { leastCap, RENTED_HOLD_WAIT_SECONDS, rentedCeiling, rentedTimeLimit, requireApproval } from "./rented-approval.js";
 import { estimateLine, recordSpeed, type RentedEstimate } from "./rented-estimates.js";
 import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, type InFlightRun } from "./rented-exit.js";
-import { ledgerRelative, leaseSpends, nothingMade, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
+import { goneCommand, ledgerRelative, leaseSpends, nothingMade, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
@@ -162,7 +162,7 @@ export interface RentedOutcome<T> {
 
 /** The rent options the tools use; tests replace the provider and SSH through setMachineDeps({ rent }). */
 function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> {
-  return { stateDir: join(libraryRoot, LEASES_RELATIVE), ...(machineDeps().rent ?? {}) };
+  return { stateDir: join(libraryRoot, LEASES_RELATIVE), closeIt: goneCommand, ...(machineDeps().rent ?? {}) };
 }
 
 /**

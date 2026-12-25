@@ -126,6 +126,21 @@ async function leftLease(): Promise<string> {
   return started.lease.id;
 }
 
+/** A machine a real run could not show deleted: its lease left, and the reservation it is paid from open. */
+async function leftRun(): Promise<string> {
+  const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
+  let pod = "";
+  await expect(runRented({
+    libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.39,
+    work: async (s) => {
+      pod = s.lease.id;
+      rp.undying.add(pod);
+      throw new Error("the model did not load");
+    },
+  })).rejects.toThrow(/ask the operator/);
+  return pod;
+}
+
 function retiredImage(extra: Record<string, unknown> = {}) {
   writeFileSync(join(root, ".render", "images.json"), JSON.stringify({ version: 1, images: [], retired: [{ ...RETIRED, ...extra }] }));
   aws.images.set(RETIRED.image, {
@@ -280,11 +295,57 @@ describe("a lease that names another host than the provider's", () => {
     const before = rp.requests.length;
     const out = await sergioMachines(["stop", pod]);
     expect(out.code).toBe(1);
-    for (const said of [file, "elsewhere.example", "RunPod's console", "RUNPOD_API_BASE_URL"]) expect(out.stderr).toContain(said);
+    for (const said of [file, "elsewhere.example", "RunPod's console", "RUNPOD_API_BASE_URL", `sergio machines gone ${pod}`]) expect(out.stderr).toContain(said);
     expect(rp.requests).toHaveLength(before);
     expect(leaseFiles()).toHaveLength(1);
     expect((await sergioMachines([])).stdout).toContain(pod);
     expect(rp.requests.slice(before).every((r) => r.base === "https://api.runpod.io/v2")).toBe(true);
+  });
+
+  it("is closed by gone, once the operator saw its machine gone: nobody is asked, the lease goes, and its reservation is settled at its price until now, or at what was billed", async () => {
+    for (const [args, cost] of [[[], 0.02], [["--cost-usd=0.05"], 0.05], [["--cost-usd=0"], 0]] as const) {
+      const pod = await leftRun();
+      expect((await ledger()).counts.open).toBe(1);
+      const file = join(root, ".render", "leases", leaseFiles()[0]!);
+      const lease = JSON.parse(readFileSync(file, "utf-8")) as { started: string };
+      writeFileSync(file, JSON.stringify({ ...lease, endpoint: "https://elsewhere.example/v2" }));
+      clock = Date.parse(lease.started) + 100_000;
+      const spent = (await ledger()).spentMicros;
+      const before = rp.requests.length;
+      const out = await sergioMachines(["gone", pod, ...args, "--json"]);
+      expect(out.code, out.stderr).toBe(0);
+      expect(JSON.parse(out.stdout)).toMatchObject({ stopped: pod, cost, leaseRemoved: true, budget: { settled: true, ledger: "chan/ser/ep1" } });
+      expect(rp.requests).toHaveLength(before);
+      expect(leaseFiles()).toEqual([]);
+      const budget = await ledger();
+      expect(budget.counts.open).toBe(0);
+      expect(budget.spentMicros - spent).toBe(Math.round(cost * 1e6));
+    }
+    expect(await sergioMachines(["gone", "nobody"])).toMatchObject({ code: 1, stderr: expect.stringContaining("no lease nobody") });
+    expect((await sergioMachines(["gone", "x", "--cost-usd=-1"])).code).toBe(2);
+    expect((await sergioMachines(["stop", "x", "--cost-usd=1"])).code).toBe(2);
+  });
+
+  it("is not closed by gone while a run holds it", async () => {
+    const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
+    await runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        const out = await sergioMachines(["gone", s.lease.id]);
+        expect(out).toMatchObject({ code: 1, stderr: expect.stringContaining("is held") });
+        expect(leaseFiles()).toHaveLength(1);
+      },
+    });
+  });
+
+  it("is what another account's machine is closed by, too: the stop refused says so", async () => {
+    const pod = await leftLease();
+    rp.accounts.set("rp_ANOTHER", "user_two");
+    setMachineDeps({ pool: new TunnelPool(), rent: { deps: { fetch: rp.fetch, env: { Runpod_Api_Key: "rp_ANOTHER" }, sleep: noSleep }, now: () => clock, signals } });
+    const out = await sergioMachines(["stop", pod]);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("was created with another key");
+    expect(out.stderr).toContain(`sergio machines gone ${pod}`);
   });
 });
 

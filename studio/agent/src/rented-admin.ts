@@ -28,16 +28,16 @@
 // retired images this computer built that the provider still bills.
 // ---------------------------------------------------------------------------
 
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readLeases, readRetiredImages, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, knownHostsFile, leftovers, readLeases, readRetiredImages, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
-  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
+  goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
 import type { BuiltImage } from "./rented-render.js";
@@ -228,7 +228,7 @@ function unsettledLine(u: UnsettledStop): UnsettledLine {
 /** The rent options the tools use (tests put fake providers in machineDeps). */
 function rentOptions(libraryRoot: string) {
   const rent = machineDeps().rent;
-  return { stateDir: leasesDir(libraryRoot), ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}) };
+  return { stateDir: leasesDir(libraryRoot), closeIt: goneCommand, ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}) };
 }
 
 /**
@@ -315,6 +315,35 @@ export async function stopLease(libraryRoot: string, id: string): Promise<StopDo
   }
   const machines = studioMachines(libraryRoot);
   const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options));
+  return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: round(report.cost), leaseRemoved: true, budget };
+}
+
+// --- gone -----------------------------------------------------------------
+
+/**
+ * Closes the lease `id` of a machine the operator saw gone in its provider's
+ * console, where no stop can be asked (another account, an address that is not
+ * the provider's). Nobody is asked: the operator's word is taken. It is settled
+ * against the reservations the lease names at `costUsd`, what the provider
+ * billed as the console says it (0 releases them), else at its price for the time from its start until
+ * now, the most it can have cost. Refused while a live run holds it.
+ */
+export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
+  const options = rentOptions(libraryRoot);
+  const now = options.now ?? Date.now;
+  const lease = readLeases(options.stateDir).find((l) => l.id === id);
+  if (!lease) throw new Error(`no lease ${id} in ${options.stateDir}: sergio machines lists those there are`);
+  const holder = leaseHolder(lease, now());
+  if (holder.state === "held") throw new Error(`${id} is held: ${holder.why}; its machine is stopped with its run, or by sergio machines stop ${id}`);
+  const started = Date.parse(lease.started);
+  const seconds = Number.isFinite(started) ? Math.max(0, (now() - started) / 1000) : 0;
+  const cost = costUsd ?? (seconds * lease.pricePerHour) / 3600;
+  if (!Number.isFinite(cost) || cost < 0 || (costUsd === undefined && !Number.isFinite(started))) throw new Error(`what ${id} cost cannot be worked out from its lease: say it with --cost-usd`);
+  const { report, budget } = await stopAndSettle(libraryRoot, lease, async () => {
+    rmSync(lease.file, { force: true });
+    rmSync(knownHostsFile(lease), { force: true });
+    return { seconds, cost };
+  });
   return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: round(report.cost), leaseRemoved: true, budget };
 }
 

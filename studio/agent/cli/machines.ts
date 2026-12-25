@@ -8,6 +8,7 @@
 //
 //   sergio machines [list]                      what may be running or billing
 //   sergio machines stop <lease>                delete it, settle its real cost
+//   sergio machines gone <lease> [--cost-usd=<n>]  close the lease of one seen gone in its console
 //   sergio machines image <machine>             the prepared image, and a build's cost
 //   sergio machines build-image <machine> --approved-usd=<n>
 //   sergio machines delete-retired <machine> [--include-kept]
@@ -26,7 +27,7 @@
 import { MachineError, readLeases, type SignalSource } from "@av/machines";
 import { leasesDir } from "../src/machines.js";
 import {
-  buildPreparedImage, deleteRetired, duration, imageState, libraryRootOf, listRented, money, stopLease,
+  buildPreparedImage, closeGone, deleteRetired, duration, imageState, libraryRootOf, listRented, money, stopLease,
   type BuildOutcome, type ImageAnswer, type LeaseLine, type RentedList, type RetiredDeleted, type RetiredLine, type StopDone,
 } from "../src/rented-admin.js";
 import { RENTED_SETTLE_WAIT_MS, stopRentedOnExit } from "../src/rented.js";
@@ -37,6 +38,10 @@ export const USAGE = `Usage:
                                               prepared images and the retired ones that still bill
   sergio machines stop <lease>                delete that lease's machine, wait until it is gone,
                                               and settle its real cost (or what is left to settle)
+  sergio machines gone <lease> [--cost-usd=<n>]
+                                              for a machine you saw gone in its provider's console, when
+                                              stop cannot ask for it: close its lease and settle what it
+                                              cost: what you say it was billed, else its price until now
   sergio machines image <machine>             whether its prepared Remotion image still matches, and
                                               what a build would take and cost, and the cap to give
   sergio machines build-image <machine> --approved-usd=<n>
@@ -71,16 +76,18 @@ const processIo = (): MachinesIo => ({
 class Usage extends Error {}
 
 interface Parsed {
-  command: "list" | "stop" | "image" | "build-image" | "delete-retired" | "help";
+  command: "list" | "stop" | "gone" | "image" | "build-image" | "delete-retired" | "help";
   target?: string;
   json: boolean;
   approvedUsd?: number;
+  costUsd?: number;
   includeKept: boolean;
 }
 
 const TAKES: Record<Parsed["command"], { target?: string; flags: string[] }> = {
   list: { flags: [] },
   stop: { target: "the lease's id (as list gives it)", flags: [] },
+  gone: { target: "the lease's id (as list gives it)", flags: ["--cost-usd"] },
   image: { target: "the rented machine's name", flags: [] },
   "build-image": { target: "the rented machine's name", flags: ["--approved-usd"] },
   "delete-retired": { target: "the rented machine's name", flags: ["--include-kept"] },
@@ -102,6 +109,10 @@ export function parseArgs(args: string[]): Parsed {
     if (name === "--approved-usd") {
       const value = eq === -1 ? args[++i] : a.slice(eq + 1);
       if (value === undefined) throw new Usage("--approved-usd needs the cap in dollars: --approved-usd=0.63");
+      flags.set(name, value);
+    } else if (name === "--cost-usd") {
+      const value = eq === -1 ? args[++i] : a.slice(eq + 1);
+      if (value === undefined) throw new Usage("--cost-usd needs what the provider billed, in dollars: --cost-usd=0.12");
       flags.set(name, value);
     } else if (name === "--json" || name === "--include-kept") {
       if (eq !== -1) throw new Usage(`${name} takes no value`);
@@ -126,7 +137,13 @@ export function parseArgs(args: string[]): Parsed {
     approvedUsd = Number(raw);
     if (!raw.trim() || !Number.isFinite(approvedUsd) || approvedUsd <= 0) throw new Usage(`--approved-usd is a cap in dollars above 0, not ${raw}`);
   }
-  return { command, ...(target ? { target } : {}), json: flags.has("--json"), ...(approvedUsd !== undefined ? { approvedUsd } : {}), includeKept: flags.has("--include-kept") };
+  let costUsd: number | undefined;
+  if (flags.has("--cost-usd")) {
+    const raw = String(flags.get("--cost-usd")).replace(/^\$/, "");
+    costUsd = Number(raw);
+    if (!raw.trim() || !Number.isFinite(costUsd) || costUsd < 0) throw new Usage(`--cost-usd is what the provider billed in dollars, 0 or more, not ${raw}`);
+  }
+  return { command, ...(target ? { target } : {}), json: flags.has("--json"), ...(approvedUsd !== undefined ? { approvedUsd } : {}), ...(costUsd !== undefined ? { costUsd } : {}), includeKept: flags.has("--include-kept") };
 }
 
 // --- what each subcommand says ----------------------------------------------
@@ -187,7 +204,7 @@ export function listText(list: RentedList): string {
   return `${lines.join("\n")}\n`;
 }
 
-function stopText(done: StopDone): { text: string; failed: boolean } {
+function stopText(done: StopDone, did = "Stopped"): { text: string; failed: boolean } {
   const b = done.budget;
   const settled = b.settled
     ? `settled in ${b.ledger}${b.parts ? " by share" : ""}`
@@ -196,7 +213,7 @@ function stopText(done: StopDone): { text: string; failed: boolean } {
       : `not settled: ${b.reason}`;
   const head = done.alreadyStopped
     ? `${done.stopped} (${done.machine}, ${done.provider}) was stopped earlier; what was left to settle is ${settled.replace(/^settled/, "now settled")}`
-    : `Stopped ${done.stopped} (${done.machine}, ${done.provider}) after ${duration(done.seconds ?? 0)}: ${money(done.cost ?? 0)}, ${settled}`;
+    : `${did} ${done.stopped} (${done.machine}, ${done.provider}) after ${duration(done.seconds ?? 0)}: ${money(done.cost ?? 0)}, ${settled}`;
   return { text: `${head}.\n`, failed: !b.settled && b.retry === true };
 }
 
@@ -354,6 +371,13 @@ export async function machinesCommand(args: string[], io: MachinesIo = processIo
       case "stop": {
         const done = await stopGuarded(io, libraryRoot, parsed.target!);
         const said = stopText(done);
+        if (parsed.json) json(done);
+        else io.out(said.text);
+        return said.failed ? 1 : 0;
+      }
+      case "gone": {
+        const done = await closeGone(libraryRoot, parsed.target!, parsed.costUsd);
+        const said = stopText(done, "Closed the lease of");
         if (parsed.json) json(done);
         else io.out(said.text);
         return said.failed ? 1 : 0;

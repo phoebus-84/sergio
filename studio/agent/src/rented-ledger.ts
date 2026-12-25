@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { MachineError, type Lease, type StopReport } from "@av/machines";
+import { MachineError, shellQuote, type Lease, type StopReport } from "@av/machines";
 import { settleSpend, toMicros, type EpisodeRef } from "@studio/contracts/src/budget.mjs";
 import { runActor, runStep } from "./run-context.js";
 
@@ -209,6 +209,9 @@ export async function stopAndSettle(libraryRoot: string, lease: Lease, stop: () 
   writeUnsettled(libraryRoot, { lease: body, report, at });
   return { report, budget: await settleKeeping(libraryRoot, body, report) };
 }
+
+/** The operator's command for a lease whose machine they saw gone in its provider's console, when no stop can be asked. */
+export const goneCommand = (lease: Pick<Lease, "id">): string => `run \`sergio machines gone ${shellQuote(lease.id)}\`, which closes its lease and settles what it cost`;
 
 /** Tries again to settle a stopped machine's unsettled record (its machine already gone). */
 export async function settleUnsettled(libraryRoot: string, record: UnsettledStop): Promise<LeftoverSettlement> {
