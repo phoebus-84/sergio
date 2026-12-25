@@ -7,11 +7,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { registerEditorRoutes } from "../src/routes/editor.js";
@@ -573,6 +574,28 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     await rm(join(file, "..", "proxy.json"));
     await serve();
     expect(await state()).toBe("absent");
+  }, 120_000);
+
+  it.skipIf(process.platform === "win32")("has no FFmpeg left at work once the gateway that made it was killed", async () => {
+    const file = film("take.mp4");
+    const pid = join(scratch, "pid");
+    const endless = join(scratch, "endless-ffmpeg");
+    await writeFile(endless, `#!/bin/sh\necho $$ > '${pid}.part'; mv '${pid}.part' '${pid}'\nwhile :; do sleep 0.05; done\n`);
+    await chmod(endless, 0o755);
+    await mkdir(join(store(), "ab".repeat(32)), { recursive: true });
+    const gateway = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./media-proxy-killed.worker.ts", import.meta.url)), root, file, store(), endless], { stdio: "ignore" });
+    const ended = new Promise((resolve) => gateway.on("close", resolve));
+    expect(await until(() => existsSync(pid))).toBe(true);
+    const maker = Number(await readFile(pid, "utf8"));
+    const runs = () => { try { process.kill(maker, 0); return true; } catch { return false; } };
+    expect(runs()).toBe(true);
+    gateway.kill("SIGKILL");
+    await ended;
+    try {
+      expect(await until(() => !runs())).toBe(true);
+    } finally {
+      if (runs()) process.kill(maker, "SIGKILL");
+    }
   }, 120_000);
 
   it("holds nothing half-made that a gateway which is gone left, and leaves what a live one is making", async () => {
