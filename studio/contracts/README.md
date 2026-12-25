@@ -351,6 +351,16 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.35.0** (ADR-0073, amended) changes no shape: an answer valid at 0.34.0 is valid, and none has a new code. What a
+client meets more often, or anew:
+
+- `FileRefusal` (`403 operator`) and `EngineRecordRefusal` (`403 ENGINE_RECORD`) are answered by the routes that write
+  a unit's files beside the file routes too (reviews, asset and take selection, manifests, a cut's control, footage,
+  styles, units made), and by the file routes for what is kept through links, for `film.yaml`, and for a unit, or a
+  folder that would be one, moved with a guarded file in it. Where both hold it is `ENGINE_RECORD`;
+- `409 FILE_BUSY`, `retryable`, is answered by the same routes, and says in `message` what is waited for: another change
+  of the file, or of the library; or, to the agent's credential, a project on a disk that does not answer.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

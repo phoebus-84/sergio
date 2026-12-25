@@ -140,14 +140,25 @@ Rules that follow:
   - A hard link is no name of the file: the file routes, and the writers above, put a new
     file in its place, and the other name keeps what it had.
   - A request takes one look for a write and two for a move or a delete, a person's as the
-    agent's. A look asks the disk again for all that the one before it read, whoever may
+    agent's. A look has the disk asked again for all that the one before it read, whoever may
     have changed it: a folder by its times, and by its list unless that was read after its
     time was older than the coarsest tick of a disk's clock; a link, an entry and a
     reference by what is there now. Nothing is taken for as it was because it was so
     lately. On Windows, where a folder's times were not tried, each look reads all.
-  - In a library of 2,000 units a write is answered in some 55 ms where it was 25, and a
-    move in 135 where it was 30; the first write of a process in some 400. A look holds the
-    process for no more than some 20 ms at once.
+  - **A disk that does not answer stops nothing else.** A look is taken in parts, a project
+    each, by a thread of its own (`look-thread.mjs`, `look-threads.mjs`). When one call is
+    not answered in 3 seconds, its project is **unknown**: it is not asked again until that
+    call returns or its link leads elsewhere, and what was last seen of it stands in for it. A
+    person's change goes on by that. The agent's is refused, in the whole library, naming the project
+    and what to do (`409 FILE_BUSY`): what it keeps elsewhere, and where, is not known. A disk that
+    is slow, and answers each call, is waited for. When it answers, the next look is whole.
+  - A turn in the library is waited for 10 seconds at most, and holds only the name given to
+    what was made ready before it: a long copy holds nobody. One that never ends, on such a
+    disk, has what comes after it told to ask again.
+  - In a library of 2,000 units a write is answered in some 50 ms where it was 22, and a move
+    in 100 where it was 28; the first write of a process in some 350. With four writers at
+    once the median write is 129 ms where it was 36. A look holds the process for no more
+    than some 11 ms at once.
 
 ## Consequences
 
