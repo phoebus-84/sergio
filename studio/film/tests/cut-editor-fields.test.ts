@@ -131,11 +131,46 @@ describe("a cut for an editor", () => {
     }
     expect(refusal(() => editCut(root, scene, [{ op: "move-track", track: "nowhere", index: 0 }]))).toMatch(/there is no track "nowhere"/);
     expect(order(readCut(root, scene).cut!)).toEqual(start);
-    // A person's locked track is not the agent's to move; the others are, around it.
+    // A person's locked track keeps its place against every other, whichever of the two is moved; those beside it are the agent's to move.
     editCut(root, scene, [{ op: "set-track", track: "v2", set: { locked: true } }]);
     const cut = cutOrEmpty(root, scene);
     expect(refusal(() => applyCutOps(cut, [{ op: "move-track", track: "v2", index: 0 }], "agent"))).toMatch(/track "v2" is locked by a person/);
-    expect(order(applyCutOps(cut, [{ op: "move-track", track: "bed", index: 0 }], "agent"))[0]).toBe("bed");
+    expect(refusal(() => applyCutOps(cut, [{ op: "move-track", track: "bed", index: 0 }], "agent"))).toMatch(/^bad-edit: .*the place of track "v2" is locked by a person/);
+    const beside = [...start.filter((id) => id !== "bed" && id !== "voice"), "bed", "voice"];
+    expect(order(applyCutOps(cut, [{ op: "move-track", track: "bed", index: start.indexOf("voice") }], "agent"))).toEqual(beside);
+    // A person moves what they like.
+    expect(order(applyCutOps(cut, [{ op: "move-track", track: "bed", index: 0 }], "person"))[0]).toBe("bed");
+  });
+
+  it("keeps the place of a locked track, and of one with a locked clip, in the agent's whole cut and in a cut changed on disk", () => {
+    editCut(root, scene, [
+      colour("a", "#000000", 0),
+      { op: "add-track", track: { id: "v2", kind: "video" } }, { op: "add-clip", track: "v2", clip: { id: "t", source: { color: "#ffffff" }, duration: 12, at: 0 } },
+      { op: "add-track", track: { id: "v3", kind: "video" } },
+    ]);
+    const start = order(readCut(root, scene).cut!);
+    const swapped = (cut: CutTimeline, one: string, other: string): CutTimeline =>
+      ({ ...cut, tracks: cut.tracks.map((track) => cut.tracks.find(({ id }) => id === (track.id === one ? other : track.id === other ? one : track.id))!) });
+    for (const [what, lock, unlock] of [
+      ["a locked track", { op: "set-track", track: "v2", set: { locked: true } }, { op: "set-track", track: "v2", set: { locked: null } }],
+      ["a track with a locked clip", { op: "set-clip", clip: "t", set: { locked: true } }, { op: "set-clip", clip: "t", set: { locked: null } }],
+    ] as [string, CutOp, CutOp][]) {
+      const cut = editCut(root, scene, [lock]).cut;
+      for (const [one, other] of [["v2", "v3"], ["v1", "v2"], ["v1", "v3"]] as const) {
+        expect(refusal(() => writeCut(root, scene, swapped(cut, one, other), { by: "agent" })), `${what}: ${one} and ${other}`).toMatch(/^bad-edit: .*the place of track "v2" is locked by a person/);
+      }
+      // Added and taken away around it, it has the place it had against the rest.
+      expect(refusal(() => applyCutOps(cut, [{ op: "add-track", track: { id: "v9", kind: "video" }, index: 0 }, { op: "remove-track", track: "v3" }], "agent"))).toBe("written");
+      // Found on disk so, it is held as any change against a lock.
+      const file = cutPath(root, scene);
+      const text = readFileSync(file, "utf-8");
+      writeFileSync(file, JSON.stringify(swapped(cut, "v2", "v3")));
+      expect(readCut(root, scene).outside, what).toMatchObject({ held: true, touched: ['the place of track "v2"'] });
+      writeFileSync(file, text);
+      expect(order(writeCut(root, scene, swapped(cut, "v2", "v3"), { by: "person" }))).not.toEqual(start);
+      expect(order(undoCut(root, scene).cut)).toEqual(start);
+      editCut(root, scene, [unlock]);
+    }
   });
 
   it("reads, edits and takes steps in a cut that names a file by a dot name already: only a new one is refused", () => {
