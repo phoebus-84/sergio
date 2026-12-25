@@ -7,9 +7,11 @@
 // release names; nothing here chooses them.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import {
   decideEditTimeline,
   EDIT_TIMELINE_PATH,
@@ -87,10 +89,7 @@ export const seriesCheck: StageAdapter = {
     };
     // The report is the reviewer's evidence: written even when it refuses.
     const path = join(ctx.episodeDir, SERIES_CHECK_PATH);
-    mkdirSync(join(ctx.episodeDir, "artifacts"), { recursive: true });
-    const temp = `${path}.${process.pid}.tmp`;
-    writeFileSync(temp, `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-    reportWrite(path, () => renameSync(temp, path));
+    await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(path, `${JSON.stringify(report, null, 2)}\n`));
 
     const errors = findings.filter((f) => f.severity === "error");
     ctx.log(`  check: ${report.validator ?? "no series rules"} — ${errors.length} error(s), ${findings.length - errors.length} warning(s)`

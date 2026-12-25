@@ -8,8 +8,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { putCopy, putFile, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
 import { REFERENCE_SNAPSHOT_DIR, type ReferenceProposal } from "@studio/contracts/src/series-references.mjs";
 import { EDIT_TIMELINE_PATH } from "./edit-timeline-builder.js";
@@ -116,8 +117,8 @@ export function proposeReference(
   // Freezing fails whole or not at all: a half-made snapshot would block the id.
   let proposal: ReferenceProposal;
   try {
-    copyFileSync(join(episodeDir, EPISODE_SPEC_PATH), join(episodeDir, snapshotDir, "episode-spec.json"));
-    copyFileSync(join(episodeDir, EDIT_TIMELINE_PATH), join(episodeDir, snapshotDir, "edit-timeline.json"));
+    putCopy(join(episodeDir, EPISODE_SPEC_PATH), join(episodeDir, snapshotDir, "episode-spec.json"), { own: "reference-snapshot" });
+    putCopy(join(episodeDir, EDIT_TIMELINE_PATH), join(episodeDir, snapshotDir, "edit-timeline.json"), { own: "reference-snapshot" });
     const hashOf = (relative: string) => sha256(readFileSync(join(episodeDir, relative)));
     proposal = {
       apiVersion: "studio.video/v1alpha1",
@@ -131,9 +132,9 @@ export function proposeReference(
       report: { path: reportPath, hash: hashOf(reportPath) },
       metadata: { proposedAt: new Date().toISOString() },
     };
-    writeFileSync(join(episodeDir, snapshotDir, "proposal.json"), `${JSON.stringify(proposal, null, 2)}\n`, { flag: "wx" });
+    putFile(join(episodeDir, snapshotDir, "proposal.json"), `${JSON.stringify(proposal, null, 2)}\n`, { fresh: true, own: "reference-snapshot" });
   } catch (error) {
-    rmSync(join(episodeDir, snapshotDir), { recursive: true, force: true });
+    takeFolder(join(episodeDir, snapshotDir), { own: "reference-snapshot" });
     throw error;
   }
   return {

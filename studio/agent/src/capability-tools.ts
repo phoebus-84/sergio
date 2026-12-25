@@ -2411,6 +2411,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         let alignedOn: string | undefined;
         const result = await alignTake(dir, {
           take: params.take,
+          by: runBy(),
           provider: provider as AlignProvider,
           ...(binding ? { binding: alignedWith(binding) } : {}),
           ...(params.language ? { language: params.language } : {}),

@@ -14,8 +14,10 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { TAKES_PATH } from "./take-align.js";
 import { notWritable } from "./inside.js";
 
@@ -383,6 +385,7 @@ export function workerTranscriber(workerUrl: string): Transcribe {
  */
 export async function verifyTake(workspaceDir: string, takeId: string, options: { transcribe: Transcribe; language?: string; now?: () => Date }): Promise<{ path: string; report: TakeVerification }> {
   const dir = resolve(workspaceDir);
+  const here = folderNow(dir);
   let doc: any;
   try {
     doc = JSON.parse(readFileSync(join(dir, TAKES_PATH), "utf-8"));
@@ -434,9 +437,7 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
     ...compared,
     createdAt: (options.now?.() ?? new Date()).toISOString(),
   };
-  mkdirSync(dirname(full), { recursive: true });
-  const temp = `${full}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(report, null, 2)}\n`);
-  renameSync(temp, full);
+  // Looked at now: hearing a take takes a while.
+  await here(() => putFile(full, `${JSON.stringify(report, null, 2)}\n`));
   return { path, report };
 }

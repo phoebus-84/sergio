@@ -8,9 +8,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { castRole, checkCharacter, createCharacter, readCharacter, resolveCast, updateCharacter } from "@studio/cast";
 import { readGlb, writeGlb } from "../src/glb.js";
 import { examineRig } from "../src/rig-exam.js";
@@ -331,5 +332,22 @@ describe("pva_release_model", () => {
     const result = await tool.execute("call", { ...REF, character: "guide", face: faceOf(readFileSync(join(v2, "rig.glb"))) });
     expect(result.content[0]!.text).toContain('"rig" v3 released from v2 with a face');
     expect(readReleasedForm(join(character(), "forms", "rig", "v3"))!.clips.map((clip) => clip.name)).toEqual(["walking", "wave"]);
+  });
+
+  it("is made whole or not at all: not where one of its files would be a person's, for the agent", async () => {
+    const folder = join(character(), "forms", "rig", "v1");
+    symlinkSync(join(folder, "form.json"), join(root, REF.channel, "settings.yaml"));
+    const before = readFileSync(join(character(), "character.yaml"), "utf-8");
+    const as = (by: "agent" | "human") => askedThrough({ by, entry: "a test" }, () => atTheDoors(root, () => release()));
+    await expect(as("agent")).rejects.toMatchObject({ code: "operator" });
+    expect([existsSync(join(character(), "forms")), readFileSync(join(character(), "character.yaml"), "utf-8")]).toEqual([false, before]);
+    await as("human");
+    expect(readReleasedForm(folder)).toMatchObject({ medium: "rig-3d" });
+  });
+
+  it("is taken back whole when it may not be put on record", async () => {
+    symlinkSync(join(character(), "character.yaml"), join(root, REF.channel, "settings.yaml"));
+    await expect(askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => release()))).rejects.toMatchObject({ code: "operator" });
+    expect(existsSync(join(character(), "forms"))).toBe(false);
   });
 });

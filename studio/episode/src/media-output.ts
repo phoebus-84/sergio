@@ -1,10 +1,12 @@
 // Publish new media without clobbering assets, sidecars or evidence. Rendering
 // happens in a private directory on the destination filesystem. Failed jobs
 // leave no final asset, so the same name can be retried.
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
-import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAttributions } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, verifyMediaEvidence, type MediaRules } from "./media-integrity.js";
 
@@ -14,6 +16,7 @@ export function newMediaName(name: string): void {
 export async function publishMedia(workspace: string, folder: string, name: string, ext: string, rules: MediaRules,
   build: (file: string, scratch: string) => Promise<{ record: MediaProvenance; evidenceText: string }>) {
   newMediaName(name);
+  const here = folderNow(workspace);
   const dir = mediaPath(workspace, folder);
   mkdirSync(dir, { recursive: true });
   const path = `${folder}/${name}${ext}`, recordPath = `${folder}/${name}${PROVENANCE_SUFFIX}`;
@@ -32,24 +35,26 @@ export async function publishMedia(workspace: string, folder: string, name: stri
     assertMediaAllowed(record.licence, rules); assertMediaQuality(record, rules);
     verifyMediaEvidence(record, evidenceText);
     const evidence = mediaPath(workspace, record.evidence.path);
-    mkdirSync(dirname(evidence), { recursive: true });
-    if (existsSync(evidence)) {
-      if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
-    } else {
-      const stagedEvidence = join(scratch, "evidence.json"); writeFileSync(stagedEvidence, evidenceText);
-      try { reportWrite(evidence, () => linkSync(stagedEvidence, evidence)); }
-      catch (error) { if (!existsSync(evidence) || mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw error; }
-    }
-    const stagedRecord = join(scratch, "record.json"); writeFileSync(stagedRecord, `${JSON.stringify(record, null, 2)}\n`);
-    // link is atomic and refuses an existing destination, unlike rename on Unix.
-    reportWrite(target, () => linkSync(file, target)); published = true;
-    reportWrite(sidecar, () => linkSync(stagedRecord, sidecar)); recorded = true;
-    writeAttributions(workspace);
+    // Looked at now, not when the making began. Each is given its name only where nothing is.
+    await here(() => {
+      for (const each of [evidence, sidecar, target]) placeAsked(each);
+      if (existsSync(evidence)) {
+        if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
+      } else {
+        try { putFile(evidence, evidenceText, { fresh: true }); }
+        catch (error) { if (!existsSync(evidence) || mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw error; }
+      }
+      try {
+        putMade(file, target, { fresh: true }); published = true;
+        putFile(sidecar, `${JSON.stringify(record, null, 2)}\n`, { fresh: true }); recorded = true;
+        writeAttributions(workspace);
+      } catch (error) {
+        if (recorded) takeAway(sidecar);
+        if (published) takeAway(target);
+        throw error;
+      }
+    });
     return { path, recordPath, record };
-  } catch (error) {
-    if (recorded) reportWrite(sidecar, () => rmSync(sidecar, { force: true }));
-    if (published) reportWrite(target, () => rmSync(target, { force: true }));
-    throw error;
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }
 

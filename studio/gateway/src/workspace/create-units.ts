@@ -21,12 +21,14 @@
 // ---------------------------------------------------------------------------
 
 import { constants, existsSync, lstatSync } from "node:fs";
-import { lstat, mkdir, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
   channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
+import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
@@ -234,23 +236,33 @@ export class Written {
     return true;
   }
 
-  /** Remove this call's files, then its folders, deepest first, each only when empty. Answers the folders that stayed. */
+  /**
+   * Remove this call's files, then its folders, deepest first, each only when
+   * empty. Answers the folders that stayed. The library is looked at again
+   * (contracts doors.mjs): what may not be taken away stays, and its folder.
+   */
   async undo(): Promise<string[]> {
-    for (const file of [...this.files].reverse()) {
-      await unlink(file).catch((error) => {
-        if (!isErrno(error, "ENOENT")) throw error;
-      });
-    }
     const stayed: string[] = [];
-    for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
+    const take = (away: () => void): boolean => {
       try {
-        await rmdir(dir);
+        away();
+        return true;
       } catch (error) {
-        if (isErrno(error, "ENOENT")) continue;
-        if (isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) stayed.push(path.relative(this.root, dir));
-        else throw error;
+        if (isErrno(error, "ENOENT")) return true;
+        if (isRefusal(error) || isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) return false;
+        throw error;
       }
-    }
+    };
+    if (this.files.length + this.folders.length === 0) return stayed;
+    await atTheDoors(this.root, () => {
+      for (const file of [...this.files].reverse()) take(() => takeAway(file, { own: "journal", quiet: true }));
+      for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
+        if (!take(() => takeFolder(dir, { empty: true }))) stayed.push(path.relative(this.root, dir));
+      }
+    }).catch((error: unknown) => {
+      if (!isRefusal(error)) throw error;
+      stayed.push(...this.folders.map((dir) => path.relative(this.root, dir)));
+    });
     return stayed.sort();
   }
 }
@@ -264,7 +276,8 @@ const TAKEN = new Set(["ENOTEMPTY", "EEXIST", "ENOTDIR", "EISDIR", "EPERM", "EAC
  * same unit at once never write in each other's: the one whose name is there
  * first has it, and the other finds that out before anyone saw what it made.
  * The name is free, or has an empty folder that someone is about to fill, who
- * then finds the unit in it, whole.
+ * then finds the unit in it, whole. The doors are asked for its name and for
+ * each file under it as it is given (putMade), by the look of the request.
  */
 export async function makeUnit(
   root: string, dir: string, kind: MadeKind, unit: string, holder: () => NameHolder,
@@ -288,7 +301,8 @@ export async function makeUnit(
     }
     for (const each of folders) await folder(path.join(building, each));
     try {
-      await rename(building, dir);
+      // An episode is made with its journal, empty.
+      putMade(building, dir, { own: "journal" });
     } catch (error) {
       if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
       throw error;
@@ -297,6 +311,7 @@ export async function makeUnit(
     // Its name is this call's alone: nothing in it is another's.
     await rm(building, { recursive: true, force: true });
     if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    if (isRefusal(error)) throw error;
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
     throw new UnitCreationError(`${unit} could not be written (${code} at ${where}): nothing of it was kept`, "write-failed", { unit });

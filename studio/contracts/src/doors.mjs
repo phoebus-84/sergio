@@ -38,6 +38,9 @@ export class DoorRefused extends Error {
   }
 }
 
+/** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). It is said as it is, whatever was being made. */
+export const isRefusal = (error) => error instanceof DoorRefused || error instanceof FilesBusyError;
+
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export function agentsProcess() {
   shared.by = "agent";
@@ -47,6 +50,9 @@ export function agentsProcess() {
 export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
   return shared.here.run({ by, entry, touches, look: null }, work);
 }
+
+/** The library that what is being served has looked at; undefined where it has not. */
+export const lookedAt = () => shared.here.getStore()?.look?.root;
 
 /**
  * Take a look at the library and do `work` with it: what `work` writes, at
@@ -60,7 +66,7 @@ export async function atTheDoors(root, work) {
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen }, work);
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, outer: here }, work);
 }
 
 /** What a name is, to a person who reads a refusal. */
@@ -151,5 +157,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   }
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   madeAtOnce(look.root, { alone: gone });
-  here.seen = madeSoFar(look.root).alone;
+  const [was, now] = [here.seen, madeSoFar(look.root).alone];
+  // So is what it is part of, which had seen as much.
+  for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;
 }

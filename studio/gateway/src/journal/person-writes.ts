@@ -128,7 +128,7 @@ const WRITES_NOTHING: Record<string, string> = {
  * take theirs under the file's lock; the rest of the lists writes through the
  * history, or no file of the library that a caller chooses.
  */
-const LOOKED_FOR = new Set([...Object.keys(REPORTED), "POST /api/films", "POST /api/channels", "POST /api/channels/:channel/series", `POST ${SERIES}/episodes`]);
+const LOOKED_FOR = new Set([...Object.keys(REPORTED), "POST /api/films", "POST /api/channels", "POST /api/channels/:channel/series", `POST ${SERIES}/episodes`, `POST ${UNIT}/init`]);
 
 /** The lists, for the test that holds them to the gateway's routes. */
 export const CHANGING_ROUTES = { reported: REPORTED, unreported: UNREPORTED, keptByHistory: KEPT_BY_HISTORY, writesNothing: WRITES_NOTHING };

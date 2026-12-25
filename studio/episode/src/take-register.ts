@@ -17,10 +17,12 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
-import { OutputRefused, changeOutputs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { OutputRefused, changeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
 import { SYNTHESIS_SUFFIX, TAKES_PATH, synthesisRecordFor } from "./take-align.js";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
@@ -255,8 +257,12 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
     { path: reallyAt(episodeDir, TAKES_PATH), put: { content: Buffer.from(jsonText(doc)) }, expected: read && revisionOf(read) },
     ...gone.map((old) => ({ path: old, put: null, ...(old === from ? { expected: asRead } : {}) })),
   ], options.by, "take");
-  // A link is removed as it is, never what it leads to: it holds nothing to keep.
-  for (const old of links) rmSync(join(episodeDir, old), { force: true });
+  // A link is removed as it is, never what it leads to: it holds nothing to keep. One that may not be stays, and nothing names it.
+  if (links.length > 0) {
+    await atTheDoors(whereUnitIs(episodeDir).root, () => links.forEach((old) => takeAway(join(episodeDir, old)))).catch((error: unknown) => {
+      if (!isRefusal(error)) throw error;
+    });
+  }
   const recordNotRead = await recordNotReadOf(episodeDir, registeredFrom);
   return { take, audioPath, ...(sequence ? { sequence } : {}), timingDropped, ...(recordNotRead ? { recordNotRead } : {}) };
 }

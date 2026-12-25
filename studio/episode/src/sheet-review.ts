@@ -14,7 +14,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import {
@@ -166,8 +167,6 @@ export function recordSheetReading(episodeDir: string, options: BuildOptions, re
   const path = join(episodeDir, SHEET_REVIEW_PATH);
   const refused = notWritable(episodeDir, path);
   if (refused) throw new SheetReviewError("review-invalid", refused, SHEET_REVIEW_PATH);
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(review, null, 2)}\n`, "utf-8");
-  renameSync(temp, path);
+  putFile(path, `${JSON.stringify(review, null, 2)}\n`, { own: "sheet-review" });
   return { decision, path, policy };
 }

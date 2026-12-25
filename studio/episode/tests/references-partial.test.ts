@@ -10,15 +10,15 @@ import { join } from "node:path";
  */
 
 let failProposal = false;
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
+vi.mock("@studio/contracts/src/guarded-write.mjs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@studio/contracts/src/guarded-write.mjs")>();
   return {
     ...actual,
-    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+    putFile: (...args: Parameters<typeof actual.putFile>) => {
       if (failProposal && String(args[0]).endsWith("proposal.json")) {
         throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
       }
-      return actual.writeFileSync(...args);
+      return actual.putFile(...args);
     },
   };
 });

@@ -1,6 +1,7 @@
-import { writeFileSync } from "node:fs";
 import * as path from "node:path";
-import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { StageAdapter } from "../descriptor.js";
 import { loadNarrationManifest } from "../narration-manifest.js";
 import { narrationEntries } from "./narration-segments.js";
@@ -43,10 +44,11 @@ export const narrationTiming: StageAdapter = {
         transitionSec: 0.5,
         fps: 30,
       };
-      reportWrite(timingPath, () => writeFileSync(timingPath, JSON.stringify(timing, null, 2)));
+      await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(timingPath, JSON.stringify(timing, null, 2)));
       ctx.log(`  timing: ${segments.length} manifest-ordered segments, ${timeline.toFixed(1)}s total`);
       return [timingPath];
     } catch (err) {
+      if (isRefusal(err)) throw err;
       ctx.log(`  timing: error — ${err instanceof Error ? err.message : String(err)}`);
       return [];
     }

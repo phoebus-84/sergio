@@ -17,7 +17,9 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { existsSync } from "node:fs";
-import { readFile, readdir, rmdir, unlink } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { join, relative } from "node:path";
 import { StyleError, applyStyle, findStyle, folderFiles, type StyleSummary, type StyleTarget } from "@studio/style";
 import { STYLE_BINDING, STYLE_DIR } from "@studio/contracts/src/style.mjs";
@@ -76,7 +78,11 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
     const copy = join(styleDir, file);
     if (!existsSync(copy)) continue;
     if (file !== STYLE_BINDING && !(await readFile(copy)).equals(await readFile(join(template, file)))) continue;
-    await unlink(copy);
+    try {
+      takeAway(copy);
+    } catch (error) {
+      if (!isRefusal(error)) throw error; // it stays, and so does its folder
+    }
   }
   const folders: string[] = [];
   const walk = async (at: string): Promise<void> => {
@@ -85,7 +91,13 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
   };
   await walk(styleDir);
   const stayed: string[] = [];
-  for (const folder of folders.reverse()) await rmdir(folder).catch(() => stayed.push(relative(root, folder)));
+  for (const folder of folders.reverse()) {
+    try {
+      takeFolder(folder, { empty: true });
+    } catch {
+      stayed.push(relative(root, folder));
+    }
+  }
   return stayed;
 }
 
@@ -103,7 +115,11 @@ async function styled(root: string, made: MadeUnit, target: StyleTarget, chosen:
     const applied = await applyStyle(root, target, { style: chosen.id });
     return { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold };
   } catch (error) {
-    const styleLeft = await undoStyle(root, made.dir, chosen.path);
+    // Looked at again: the unit and its style were made since.
+    const styleLeft = await atTheDoors(root, () => undoStyle(root, made.dir, chosen.path)).catch((refused: unknown) => {
+      if (!isRefusal(refused)) throw refused;
+      return [relative(root, join(made.dir, STYLE_DIR))];
+    });
     throw new TakenBack(error, [...styleLeft, ...(await made.undo())].sort());
   }
 }

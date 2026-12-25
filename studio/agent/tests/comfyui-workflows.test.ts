@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { comfyUiWorkflowsStatus, listGeneratedMusic } from "../src/comfyui-workflows.js";
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
@@ -428,5 +429,15 @@ describe("pva_comfyui_run on a machine of the machines file", () => {
     expect(status.available).toBe(true);
     expect(status.detail).toMatch(/^ComfyUI 9\.9\.9 on gpu-box /);
     expect(spawned).toHaveLength(1);
+  });
+
+  it("does not clear what a person's settings are kept in, for the agent: nothing is asked of the server", async () => {
+    const stale = join(dir, "assets/images/s1.png.tmp");
+    mkdirSync(join(dir, "assets/images"), { recursive: true });
+    writeFileSync(stale, "agent: {mode: guarded}\n");
+    symlinkSync(stale, join(root, REF.channel, "settings.yaml"));
+    const r = await askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => runIn({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } })));
+    expect(r.text).toMatch(/a person's to change/);
+    expect([readFileSync(stale, "utf-8"), queued]).toEqual(["agent: {mode: guarded}\n", []]);
   });
 });

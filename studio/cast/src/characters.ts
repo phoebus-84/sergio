@@ -7,8 +7,9 @@
 // can read.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import {
   CHARACTER_API_VERSION, CHARACTER_MANIFEST, validateCharacter,
@@ -18,15 +19,8 @@ import { CastError, castWritePlace, characterDir, charactersDir, ownerLabel, ass
 
 export type Problem = ManifestProblem & { severity?: "error" | "warning" };
 
-let temporaries = 0;
-
-/** Write through a temporary file, so no reader ever sees half a document. */
-export function writeAtomically(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
-  writeFileSync(temporary, content, "utf-8");
-  renameSync(temporary, target);
-}
+/** Write a document whole: no reader ever sees half of it. */
+export const writeAtomically = (target: string, content: string): void => putFile(target, content);
 
 export const serializeYaml = (doc: unknown): string => stringify(doc, { lineWidth: 0 });
 
@@ -140,7 +134,7 @@ export function createCharacter(root: string, owner: Owner, input: CreateCharact
 
   const write = (name: string, content: string): void => {
     try {
-      writeFileSync(join(dir, name), content, { encoding: "utf-8", flag: "wx" });
+      putFile(join(dir, name), content, { fresh: true });
       result.createdFiles.push(name);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

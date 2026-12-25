@@ -15,6 +15,8 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { moveFolder, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { validateSeriesReference } from "@studio/contracts/src/series-templates.mjs";
 import {
   alignInstants,
@@ -323,6 +325,7 @@ export async function compareVersions(episodeDir: string, options: CompareOption
   if (options.expect !== undefined && (!Array.isArray(options.expect) || options.expect.some((p) => typeof p !== "string" || p === ""))) {
     throw new CompareError("bad-options", "expect is a list of section ids or prefixes ending in *");
   }
+  const here = folderNow(episodeDir);
   const older = await resolveVersion(episodeDir, options.old);
   const newer = await resolveVersion(episodeDir, options.new ?? currentRender(episodeDir));
   if (older.width !== newer.width || older.height !== newer.height) {
@@ -393,8 +396,11 @@ export async function compareVersions(episodeDir: string, options: CompareOption
       warnings: [...warnings, ...judged.warnings],
     };
     writeFileSync(join(temp, "report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-    if (existsSync(final)) renameSync(final, old);
-    renameSync(temp, final);
+    // Looked at now: drawing the pairs takes a while.
+    await here(() => {
+      if (existsSync(final)) moveFolder(final, old, []);
+      putMade(temp, final);
+    });
     if (changed.length > 0) changedPath = join(final, "changed.jpg");
   } catch (error) {
     rmSync(temp, { recursive: true, force: true });
