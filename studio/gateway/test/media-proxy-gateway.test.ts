@@ -1,0 +1,127 @@
+// A proxy of a file (ADR-0111), asked of a whole gateway over a scratch
+// library and played as a page plays it: from a signed address of /library/,
+// by ranges, with no header. What a bare Fastify cannot show: the mount's
+// credentials, the event the stream carries, the gateway's stop.
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
+import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+import type { GatewayEvent } from "../src/events/bus.js";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
+
+const EPISODE = "/api/channels/acme/series/s1/episodes/ep-01";
+let dir: string;
+let library: string;
+let gateway: GatewayInstance;
+let base: string;
+let auth: Record<string, string>;
+const events: GatewayEvent[] = [];
+const unit = () => join(library, "acme", "series", "s1", "episodes", "ep-01");
+
+const get = (url: string, headers: Record<string, string> = {}) => gateway.app.inject({ method: "GET", url, headers: { ...auth, ...headers } });
+
+async function until(what: () => boolean | Promise<boolean>, ms = 60_000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (await what()) return true;
+  return what();
+}
+
+/** The address signed, as a client signs any library path. */
+async function signed(path: string): Promise<string> {
+  const res = await gateway.app.inject({ method: "POST", url: "/api/library/signatures", headers: auth, payload: { paths: [path] } });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().signed[0].url as string;
+}
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gw-media-proxy-gateway-"));
+  library = join(dir, "library");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(unit(), "assets"), { recursive: true });
+  vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+  vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
+  const config = loadConfig();
+  config.port = 0;
+  config.host = "127.0.0.1";
+  config.token.file = join(dir, "keys", "token");
+  config.operatorKey.file = join(dir, "keys", "operator-key");
+  config.agentChoiceFile = join(dir, "keys", "agent-choice.json");
+  config.libraryRoots = [library];
+  gateway = await createGateway(config, resolveToken(config.token));
+  base = await gateway.start();
+  auth = { authorization: `Bearer ${gateway.token}` };
+  gateway.events.bus.subscribe({ send: (event) => { events.push(event); }, close: () => undefined, isAlive: () => true });
+});
+
+afterAll(async () => {
+  await gateway?.stop();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
+  it("is said ready on the event stream, and played from a signed address by ranges; unsigned it is refused, and nothing else of its folder is served", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-c:a", "aac", join(unit(), "assets", "take.mp4"));
+    const before = (await get(`${EPISODE}/media/assets/take.mp4`)).json();
+    expect(validateLevelFiles("MediaMeasure", before)).toEqual([]);
+    const hex = before.hash.slice(7);
+    expect(before.proxy).toEqual({ state: "absent", url: `/library/acme/.cache/media/${hex}/proxy.mp4` });
+
+    const asked = await get(`${EPISODE}/media/assets/take.mp4?part=proxy`);
+    expect(asked.statusCode, asked.body).toBe(202);
+    expect(validateLevelFiles("MediaProxy", asked.json())).toEqual([]);
+    expect(await until(() => events.some((event) => event.type === "proxy-ready"))).toBe(true);
+    const said = events.filter((event) => event.type.startsWith("proxy-"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ channel: "workspace", type: "proxy-ready", data: { project: "acme", hash: before.hash, url: before.proxy.url } });
+    expect(validateGatewayEvent(JSON.parse(JSON.stringify(said[0])))).toEqual([]);
+    // Said after it stands: whoever asks at the event finds it.
+    const ready = (await get(`${EPISODE}/media/assets/take.mp4`)).json();
+    expect(ready.proxy).toEqual({ state: "ready", url: before.proxy.url });
+
+    // As a media element asks: no header, a range.
+    const address = `${base}${await signed(ready.proxy.url)}`;
+    const whole = await readFile(join(library, "acme", ".cache", "media", hex, "proxy.mp4"));
+    const part = await fetch(address, { headers: { range: "bytes=100-199" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-type")).toBe("video/mp4");
+    expect(part.headers.get("content-range")).toBe(`bytes 100-199/${whole.length}`);
+    expect(Buffer.from(await part.arrayBuffer())).toEqual(whole.subarray(100, 200));
+    const all = await fetch(address);
+    expect(all.status).toBe(200);
+    expect(all.headers.get("accept-ranges")).toBe("bytes");
+    expect(Buffer.from(await all.arrayBuffer())).toEqual(whole);
+
+    // No credential, or another path's signature: refused as any library file.
+    expect((await fetch(`${base}${ready.proxy.url}`)).status).toBe(401);
+    const other = await signed("/library/acme/series/s1/episodes/ep-01/assets/take.mp4");
+    expect((await fetch(`${base}${ready.proxy.url}${other.slice(other.indexOf("?"))}`)).status).toBe(403);
+    // The folder's other files are the engine's own, and so is anything else under the cache.
+    for (const name of ["measure.json", "poster.jpg", "peaks.json", "proxy.mp4.txt"]) {
+      expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${hex}/${name}`)}`)).status, name).not.toBe(200);
+    }
+    expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${hex.toUpperCase()}/proxy.mp4`)}`)).status).toBe(404);
+    expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${hex}/more/proxy.mp4`)}`)).status).toBe(404);
+  }, 120_000);
+
+  it("serves no proxy that is a link, nor one through a linked folder", async () => {
+    await writeFile(join(library, "acme", "secret.txt"), "not a film");
+    const planted = "ab".repeat(32);
+    await mkdir(join(library, "acme", ".cache", "media", planted), { recursive: true });
+    await symlink(join(library, "acme", "secret.txt"), join(library, "acme", ".cache", "media", planted, "proxy.mp4"));
+    expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${planted}/proxy.mp4`)}`)).status).toBe(404);
+    await mkdir(join(library, "linked"), { recursive: true });
+    await symlink(join(library, "acme", ".cache"), join(library, "linked", ".cache"));
+    const real = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy.url as string;
+    expect((await fetch(`${base}${await signed(real)}`)).status).toBe(200);
+    expect((await fetch(`${base}${await signed(real.replace("/acme/", "/linked/"))}`)).status).toBe(404);
+  }, 60_000);
+});

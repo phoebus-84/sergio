@@ -19,6 +19,12 @@
           "$ref": "#/$defs/UnitCreated"
         },
         {
+          "$ref": "#/$defs/ProxyReady"
+        },
+        {
+          "$ref": "#/$defs/ProxyFailed"
+        },
+        {
           "$ref": "#/$defs/StageStarted"
         },
         {
@@ -288,6 +294,60 @@
           "else": { "not": { "required": ["episode"] } }
         }
       ]
+    },
+    "ProxyReadyData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "hash",
+        "url"
+      ],
+      "description": "The proxy of a file is made (ADR-0111): the light copy a page scrubs and plays in the file's place. It is of the bytes, not of a path: every file of the project with this hash has it.",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The channel, or the film, the file is in: the first name of its path in the library."
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The SHA-256 of the file's bytes, as its measure's `hash` (level-files.schema.json's MediaMeasure)."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^/library/",
+          "description": "Where the proxy is: a path under `/library/`, to be signed as any library path is. The measure's `proxy.url`."
+        }
+      }
+    },
+    "ProxyFailedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "hash",
+        "reason"
+      ],
+      "description": "The proxy of a file could not be made (ADR-0111). The file's measure says the same from now on (`proxy.state` `failed`).",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "As ProxyReadyData's."
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "As ProxyReadyData's."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why: what FFmpeg said, by the file's name, or that it took too long, or that the file changed meanwhile."
+        }
+      }
     },
     "ArtifactWrittenData": {
       "type": "object",
@@ -1964,6 +2024,78 @@
           "type": "string",
           "minLength": 1,
           "description": "The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231)."
+        }
+      }
+    },
+    "ProxyReady": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data"
+      ],
+      "description": "`workspace` `proxy-ready`: the proxy of a file that was asked for (`GET {level}/media/*?part=proxy`) is made. About bytes of a project, not one unit: it has no episodeSlug.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "proxy-ready"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ProxyReadyData"
+        }
+      }
+    },
+    "ProxyFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data"
+      ],
+      "description": "`workspace` `proxy-failed`: the proxy of a file that was asked for could not be made.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "proxy-failed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ProxyFailedData"
         }
       }
     },

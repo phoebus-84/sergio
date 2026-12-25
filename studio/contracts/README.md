@@ -351,6 +351,14 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.35.0** (ADR-0111) has a file's proxy, the light copy a page scrubs and plays a cut's draft from: `MediaProxy`
+(`level-files.schema.json`) says where it stands (`none`, `absent`, `queued`, `making`, `ready`, `failed`), where it is
+(`url`, a path under `/library/` to be signed as any other), how far its making is and why there is none. It is what
+`GET {level}/media/*?part=proxy` answers, having asked for it, and what a measure says as `proxy`. Two events say its
+end, `workspace` `proxy-ready` and `proxy-failed` (`gateway-event.schema.json`), with the project and the file's hash.
+**What breaks for a client**, the schemas being closed: a `MediaMeasure` has `proxy`, required, and the event stream has
+two kinds more.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

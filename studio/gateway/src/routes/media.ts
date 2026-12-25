@@ -8,17 +8,23 @@
 // `?part=sheet` and `?part=peaks` are those. The file is found as the file
 // route finds it, and refused as it refuses: a path out of the level, by its
 // text or through a link, 403; a file that is not there 404.
+//
+// It says too where the file's proxy stands, the light copy a page scrubs
+// and plays a cut's draft from (ADR-0111), and where it is: a path under
+// /library/, since a media element sends no header. `?part=proxy` asks for
+// it and answers at once; it is made in the background (media-proxies.ts).
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
-import type { MediaMeasure } from "@studio/contracts/bindings/ts/level-files.ts";
+import type { MediaMeasure, MediaProxy } from "@studio/contracts/bindings/ts/level-files.ts";
 import { ErrorCode, refuse } from "../errors/index.js";
 import type { FileLevel } from "../journal/edits.js";
 import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { MEASURES_DIR, MeasureRefusal, keptFile, type KeptMeasure, type MediaMeasures } from "../workspace/media-measures.js";
+import { PROXY_FILE, type MediaProxies, type ProxyStatus } from "../workspace/media-proxies.js";
 import { refuseOutsideLevel, refuseRead } from "./editor.js";
 import { isTextFile, levelRoot, resolveInside } from "./workspace-files.js";
 
@@ -28,7 +34,7 @@ const LEVELS = [
   ["episode", "/api/channels/:channel/series/:series/episodes/:episode"],
 ] as const;
 
-const PARTS = ["poster", "sheet", "peaks"] as const;
+const PARTS = ["poster", "sheet", "peaks", "proxy"] as const;
 type Part = (typeof PARTS)[number];
 
 interface LevelParams {
@@ -67,8 +73,27 @@ function levelUrl(params: LevelParams): string {
   return `/api/channels/${e(params.channel)}${params.series !== undefined ? `/series/${e(params.series)}` : ""}${params.episode !== undefined ? `/episodes/${e(params.episode)}` : ""}`;
 }
 
+/**
+ * Where the proxy of a hash is served: a path under /library/, which a client
+ * signs as any other (ADR-0071). The measures' folder by its names, as the
+ * mount serves it: through no link.
+ */
+export function proxyUrl(project: string, hex: string): string {
+  return `/library/${[project, ...MEASURES_DIR.split(path.sep), hex, PROXY_FILE].map(encodeURIComponent).join("/")}`;
+}
+
+/** Where a proxy stands, as a client reads it: its address whenever one can be, made or not. */
+function proxyOf(project: string, hex: string, status: ProxyStatus): MediaProxy {
+  return {
+    state: status.state,
+    url: status.state === "none" ? null : proxyUrl(project, hex),
+    ...(typeof status.progress === "number" ? { progress: status.progress } : {}),
+    ...(status.reason ? { reason: status.reason } : {}),
+  };
+}
+
 /** The answer, from what is kept: the addresses of what the kind has. */
-function answerOf(params: LevelParams, filePath: string, kept: KeptMeasure): MediaMeasure {
+function answerOf(params: LevelParams, filePath: string, kept: KeptMeasure, proxy: MediaProxy): MediaMeasure {
   const at = `${levelUrl(params)}/media/${filePath.split("/").map(encodeURIComponent).join("/")}`;
   return {
     path: filePath,
@@ -83,6 +108,7 @@ function answerOf(params: LevelParams, filePath: string, kept: KeptMeasure): Med
     posterUrl: kept.poster ? `${at}?part=poster` : null,
     sheetUrl: kept.kind === "film" && kept.durationSeconds ? `${at}?part=sheet` : null,
     peaksUrl: kept.peaks ? `${at}?part=peaks` : null,
+    proxy,
     measuredAt: kept.measuredAt,
     ...(kept.reason ? { reason: kept.reason } : {}),
   };
@@ -115,13 +141,13 @@ function goneSignal(request: FastifyRequest, reply: FastifyReply): AbortSignal {
   return controller.signal;
 }
 
-export function registerMediaRoutes(app: FastifyInstance, options: { root: string; measures: MediaMeasures }): void {
-  const { root, measures } = options;
+export function registerMediaRoutes(app: FastifyInstance, options: { root: string; measures: MediaMeasures; proxies: MediaProxies }): void {
+  const { root, measures, proxies } = options;
 
   for (const [level, prefix] of LEVELS) {
     app.get(`${prefix}/media/*`, {
       schema: {
-        description: `What a client needs to draw a file of the ${level} small: its kind, length, size, rate, sound and bytes, and the addresses of its poster, sheet and peaks (MediaMeasure); ?part=poster|sheet|peaks is one of those. Measured at the first ask and kept by the file's hash.`,
+        description: `What a client needs to draw a file of the ${level} small: its kind, length, size, rate, sound and bytes, and the addresses of its poster, sheet and peaks (MediaMeasure); ?part=poster|sheet|peaks is one of those. Measured at the first ask and kept by the file's hash. It says where the file's proxy stands, the light copy a page scrubs (MediaProxy, ADR-0111); ?part=proxy asks for it, answers at once (202 while it waits or is made), and it is made in the background.`,
         tags: ["editor"],
         querystring: {
           type: "object",
@@ -173,9 +199,22 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         const asked = tagged(request.headers["if-none-match"], tag);
         // Read from what is kept, which measures nothing while it stands: a tag is answered only of a measure that is there.
         const { measure, dir } = await measures.measure(place.real, realStore, { media, signal, hash: hex });
+        const wanted = { file: place.real, store: realStore, hex, measure, name: filePath, project: params.channel };
+        if (part === "proxy") {
+          // Asked for, and answered where it stands: no request waits for FFmpeg.
+          const status = await proxies.ask(wanted);
+          const answer = proxyOf(params.channel, hex, status);
+          reply.header("Cache-Control", "no-store");
+          // Accepted, while it waits or is made; where it stands, otherwise.
+          return status.state === "queued" || status.state === "making" ? reply.code(202).send(answer) : reply.code(200).send(answer);
+        }
         if (!part) {
-          if (asked) return unchanged();
-          return reply.header("ETag", tag).header("Cache-Control", "private, no-cache").send(answerOf(params, filePath, measure));
+          // Said, never asked for, by a measure. Where the proxy stands is in the tag: a client that kept the answer learns when it moved.
+          const proxy = proxyOf(params.channel, hex, await proxies.status(wanted));
+          const moved = proxy.state === "none" || proxy.state === "absent" ? "" : `-${proxy.state}${proxy.progress === undefined ? "" : Math.round(proxy.progress * 100)}`;
+          const whole = `W/"${hex}${moved}"`;
+          if (tagged(request.headers["if-none-match"], whole)) return reply.code(304).header("ETag", whole).header("Cache-Control", "private, no-cache").send();
+          return reply.header("ETag", whole).header("Cache-Control", "private, no-cache").send(answerOf(params, filePath, measure, proxy));
         }
 
         let file: string | null = null;

@@ -63,6 +63,34 @@
       }
     }
   ],
+  "ProxyReady": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800140-140-k3x9qa",
+      "channel": "workspace",
+      "type": "proxy-ready",
+      "timestamp": "2026-12-10T10:02:10.000Z",
+      "data": {
+        "project": "lighthouse",
+        "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "url": "/library/lighthouse/.cache/media/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/proxy.mp4"
+      }
+    }
+  ],
+  "ProxyFailed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800141-141-k3x9qa",
+      "channel": "workspace",
+      "type": "proxy-failed",
+      "timestamp": "2026-12-10T10:02:11.000Z",
+      "data": {
+        "project": "lighthouse",
+        "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "reason": "FFmpeg could not make it: Conversion failed!"
+      }
+    }
+  ],
   "FileChanged": [
     {
       "schema": "gateway-event/v1alpha1",

@@ -137,7 +137,9 @@ none). `403 FORBIDDEN` for a signature that does not open the path
 (a doubled or trailing slash) or a slash, a backslash or a NUL inside a
 segment. `404 NOT_FOUND`, once the credential holds, for no such file, a
 folder, a dot file or a file in a dot folder (but for a kept version of a file it
-serves, `<unit>/.revisions/<path>/<id>`, ADR-0106), a link that leads out of the
+serves, `<unit>/.revisions/<path>/<id>`, ADR-0106, and for a file's proxy,
+`<project>/.cache/media/<hash>/proxy.mp4`, ADR-0111, each by its exact name and
+through no link), a link that leads out of the
 library or to a dot file, and a file a disk that folds case found under
 another case than the one signed. The log shows `exp` and hides `sig`.
 
@@ -332,7 +334,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 
 | Channel | Types |
 |---|---|
-| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098) |
+| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098), `proxy-ready`, `proxy-failed` (a file's proxy that was asked for, ADR-0111) |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`, `review.invalidated`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed`, `pin.changed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits, in `phase` `recording` for what its last turn changed to be recorded, in `phase` `preparing` for the unit's files to be noted before it has the words, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
@@ -965,6 +967,7 @@ without loading it: `MediaMeasure` of `level-files.schema.json`.
   "posterUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=poster",
   "sheetUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=sheet",
   "peaksUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=peaks",
+  "proxy": { "state": "absent", "url": "/library/acme/.cache/media/9f2c…/proxy.mp4" },
   "measuredAt": "2026-12-18T10:00:00.000Z"
 }
 ```
@@ -1030,6 +1033,66 @@ client waiting for it goes away or the gateway stops. A measure is made in a
 folder of its own and renamed into place whole: one that is ended leaves
 nothing kept. The peaks are read from FFmpeg as a stream, and what is held
 grows with the windows, never with the sound's length.
+
+#### A file's proxy
+
+A page that plays a cut's draft seeks in every file the cut names at each
+move of the playhead
+([ADR-0111](../../../docs/adr/0111-a-cuts-draft-is-played-by-the-page-from-proxies-the-engine-makes.md)).
+A **proxy** is the light copy it seeks in: the same film at 540 pixels high
+at most (never enlarged, an odd size made even), H.264 with a key frame every
+12 frames exactly and no B-frame, the film's frame rate held constant, AAC
+stereo when it has sound, its index first. A browser shows the frame asked
+of it within a frame's time; an original with long groups of pictures takes
+a tenth of a second, when it decodes at all.
+
+`proxy` in the measure says where it stands, and asks for nothing:
+
+| `state` | |
+|---|---|
+| `none` | No proxy is made of such a file; `url` is null and `reason` says why: a picture, anything that is not media, and a sound a page plays as it is (by its name: `.mp3`, `.wav`, `.m4a`, `.aac`, `.mp4`, `.ogg`, `.oga`, `.opus`, `.flac`, `.weba`, `.webm`). Any other sound gets one, sound alone |
+| `absent` | None was asked for yet |
+| `queued` | Asked for, waiting its turn |
+| `making` | FFmpeg is making it; `progress`, 0 to 1, once FFmpeg has said and the film's length is known |
+| `ready` | It is at `url` |
+| `failed` | It could not be made; `reason` says why, by the file's name |
+
+`GET {level}/media/<path>?part=proxy` asks for it and answers `MediaProxy`,
+the same object, at once: `202` while it is `queued` or `making`, `200`
+otherwise, `Cache-Control: no-store`. No request waits for FFmpeg.
+
+```json
+{ "state": "making", "url": "/library/acme/.cache/media/162a…/proxy.mp4", "progress": 0.5 }
+```
+
+`url` is a path under `/library/`, there from the first answer: a media
+element sends no header, so a client signs it as any library path (`POST
+/api/library/signatures`) and plays it by ranges. Something is at it only
+when the state is `ready`. The mount serves that one name of the measures'
+folder, through no link, and nothing else of it.
+
+Proxies are made in the background, **one at a time for the whole gateway**,
+in the order asked. Each may take 10 minutes and 4 seconds for each second of
+the film. Its end is said on the event stream, to every client: `workspace`
+`proxy-ready` with `{ project, hash, url }` and `proxy-failed` with `{
+project, hash, reason }`, `project` the channel or the film and `hash` the
+measure's. A client that does not follow the stream asks the measure again:
+its `ETag` carries the proxy's state once one was asked for
+(`W/"<hex>-making50"`, `W/"<hex>-ready"`), so a kept answer is told when it
+moved, and reading it costs a read of what is kept.
+
+A proxy is kept beside the measure, `.cache/media/<hash>/proxy.mp4`, by the
+file's bytes: a changed file has another, and the same bytes anywhere in the
+project have one. It is written under a name of its own and renamed into
+place whole; a file that changed while its proxy was made keeps none (`failed`,
+and the next ask makes the new bytes'). The gateway's stop ends the one being
+made and says nothing of it; what a gateway that died left half-made is
+removed the next time a proxy is made in that project. A film FFmpeg cannot
+decode is `failed` and is not tried again while the gateway runs; a failure
+of the moment (a time-out, the file changed) is tried again at the next ask.
+The route refuses as the measure does. A project whose `.cache` is a link
+has its proxies made and not served: the mount follows none. Footage keeps
+its own copy (`footage/proxies/`), which this does not replace.
 
 ### A unit's pipeline (authenticated)
 

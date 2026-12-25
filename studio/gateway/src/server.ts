@@ -18,8 +18,9 @@ import { registerReviewRoutes } from "./routes/reviews.js";
 import fastifyStatic from "@fastify/static";
 import fastifyMultipart from "@fastify/multipart";
 import { registerUnreadGuard, registerWorkspaceFileRoutes } from "./routes/workspace-files.js";
-import { registerMediaRoutes } from "./routes/media.js";
+import { proxyUrl, registerMediaRoutes } from "./routes/media.js";
 import { MediaMeasures } from "./workspace/media-measures.js";
+import { MediaProxies } from "./workspace/media-proxies.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
@@ -501,7 +502,16 @@ export async function createGateway(
   registerSeriesFileRoutes(app, libraryRoot);
   // A file of a level measured to be drawn small, kept by its hash (#220, ADR-0081).
   const measures = new MediaMeasures();
-  registerMediaRoutes(app, { root: libraryRoot, measures });
+  // Its proxy, the light copy a page scrubs, made one at a time and said on the stream when it is ready or failed (ADR-0111).
+  const proxies = new MediaProxies({
+    onSettled: ({ project, hash, state, reason }) => {
+      const data = { project, hash: `sha256:${hash}` };
+      events.bus.publish(state === "ready"
+        ? createEvent("workspace", "proxy-ready", { ...data, url: proxyUrl(project, hash) })
+        : createEvent("workspace", "proxy-failed", { ...data, reason: reason ?? "it could not be made" }));
+    },
+  });
+  registerMediaRoutes(app, { root: libraryRoot, measures, proxies });
 
   // ── Workspace file API ───────────────────────────────────────────────────
   // One implementation per level: list, create, upload, move, delete. This is
@@ -632,8 +642,9 @@ export async function createGateway(
       clearTimeout(lookAgain);
       await space.stop();
       productionWatch.close();
-      // A measure's FFmpeg does not outlive the gateway.
+      // A measure's FFmpeg does not outlive the gateway, nor a proxy's.
       measures.stop();
+      await proxies.stop();
       journalFeed.close();
       publisher.stop();
       // Shut down Pi sessions before the gateway goes away, or they outlive it

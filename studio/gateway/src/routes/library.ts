@@ -15,11 +15,13 @@
 // decoded once (contracts' `canonicalLibraryPath`), and the file served is
 // the one under the library with exactly those names, refused when a link
 // leads out of the library or through a dot file, or when the disk found it
-// under another case. Of the engine's own dot folders two things are served,
-// by their exact names and through no link at all: a frame the editor shows
-// (`<unit>/.cache/previews/`), and a kept version of a file the mount would
+// under another case. Of the engine's own dot folders three things are
+// served, by their exact names and through no link at all: a frame the editor
+// shows (`<unit>/.cache/previews/`), a kept version of a file the mount would
 // serve (`<unit>/.revisions/<path>/<id>`, ADR-0106), so that a clip that is
-// not in place is played, from any point, as one that is.
+// not in place is played, from any point, as one that is, and the proxy of a
+// file, the light copy a page scrubs
+// (`<project>/.cache/media/<hash>/proxy.mp4`, ADR-0111).
 //
 // One name at the top of the mount is no folder of the library:
 // `/library/.archive-previews/<name>` is the small picture of a result of a
@@ -42,6 +44,8 @@ import { PREVIEWS } from "@studio/film";
 import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
 import { PreviewRefused, type Previews } from "../previews/previews.js";
 import { contentTypeFor } from "./workspace-files.js";
+import { MEASURES_DIR } from "../workspace/media-measures.js";
+import { PROXY_FILE } from "../workspace/media-proxies.js";
 import type { LibrarySigner } from "../auth/library-signature.js";
 
 /** The most paths one request may ask to be signed. */
@@ -97,8 +101,16 @@ const keptVersionOf = (segments: readonly string[]): readonly string[] | null =>
   return at > 0 && file.length > 0 && isRevisionId(segments.at(-1)!) && [...segments.slice(0, at), ...file].every((name) => !name.startsWith(".")) ? file : null;
 };
 
+/** Whether a path is a file's proxy, where the measures keep one (workspace/media-proxies.ts): in a project that is no dot folder, under its hash. Nothing else of that folder is. */
+const isProxy = (segments: readonly string[]): boolean => {
+  const [project = "", ...rest] = segments;
+  const kept = MEASURES_DIR.split(path.sep);
+  return rest.length === kept.length + 2 && !project.startsWith(".") && kept.every((name, at) => rest[at] === name)
+    && /^[0-9a-f]{64}$/.test(rest[kept.length]!) && rest[kept.length + 1] === PROXY_FILE;
+};
+
 /** What the mount serves of the engine's own folders, by its exact name alone. */
-const isOwn = (segments: readonly string[]): boolean => isPreview(segments) || keptVersionOf(segments) !== null;
+const isOwn = (segments: readonly string[]): boolean => isPreview(segments) || keptVersionOf(segments) !== null || isProxy(segments);
 
 /**
  * The file under `root` named by `segments`, as a path relative to the
@@ -207,7 +219,7 @@ export function registerLibraryMount(app: FastifyInstance, options: LibraryMount
     const segments = canonical.slice("/library/".length).split("/");
     const file = await servedFile(options.root, segments, fs);
     if (!file) throw refusal(request, 404, "The requested resource was not found.");
-    // A dot name gets here only as a preview or a kept version, which `servedFile` let through by its exact name.
+    // A dot name gets here only as a preview, a kept version or a proxy, which `servedFile` let through by its exact name.
     // @fastify/static takes an address, and decodes it: the path checked is given encoded, so that
     // the file sent is the one checked, and not the one its name decoded again would be (`50%.png`, `a%2eb`).
     const address = file.relative.split(path.sep).map(encodeURIComponent).join("/");

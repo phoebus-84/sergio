@@ -1,0 +1,121 @@
+# ADR-0111: A cut's draft is played by the page, from proxies the engine makes
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0081](0081-a-files-measures-are-kept-by-its-hash-in-its-projects-cache.md)
+(what is made of a file to draw it is kept by its hash in its project's
+`.cache`) and on
+[ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md)
+(the answer is a schema). Amends
+[ADR-0071](0071-a-library-file-is-served-to-a-signed-address.md): one more
+file of the engine's own folders is served under `/library/`, by its exact
+name. Supersedes nothing.
+
+## Context
+
+A person who edits a cut moves the playhead and wants the frame under it now,
+and presses play and wants the cut as it stands, before any render. The
+engine renders a cut with FFmpeg: exact, and seconds to minutes long. A
+client had the unit's last render to play, never the cut as it was being
+changed.
+
+Three ways to show the draft were weighed.
+
+- **The engine renders the draft in pieces as it changes**, and the page
+  plays the pieces. Exact, but every edit waits for FFmpeg before it is seen,
+  and a scrub is a seek in a file that is being replaced.
+- **The page decodes the files itself** (WebCodecs) and draws them. Fast and
+  exact, but the files' bytes are fetched into the page and demuxed by code a
+  client would own, on the least tried decoder of the web views.
+- **The page lays one media element a source over another and drives them
+  from one clock.** Nothing waits, and each web view decodes with what it
+  already plays renders with. Only what an element can do is shown: a
+  dissolve and a fade as an opacity, a gain as a volume.
+
+The third is what a client builds. It asks one thing of the files: that an
+element seeks in them within a frame. Measured on one machine (4 cores, no
+GPU), 960×540 H.264 with AAC, 120 seeks a file, the frame shown read back and
+compared with the frame asked:
+
+| A key frame | Chromium 159, median / worst | WebKitGTK 2.52, median / worst |
+|---|---|---|
+| every frame | 5 / 15 ms | 12 / 33 ms |
+| every 12 frames, no B-frame | 6 / 10 ms | 8 / 16 ms |
+| every 250 frames (an encoder's default) | 52 / 108 ms | 60 / 120 ms |
+
+The frame shown was the frame asked in every seek of every file. So a file
+with a key frame every 12 frames answers a scrub within a frame at 25 frames a
+second in both; a
+camera original or an encoder's default does not, and some originals no
+browser decodes at all. Footage had a 540-pixel copy, made when it was
+brought in, with a key frame every 24 frames; a generated clip, a take, a
+child unit's render had none.
+
+## Decision
+
+1. **The engine makes a proxy of any file a cut can name**: the same film at
+   540 pixels high at most (a smaller one keeps its size, an odd size is made
+   even), H.264 (`libx264`, `veryfast`, CRF 26, `yuv420p`), a key frame every
+   12 frames exactly and no B-frame, the source's frame rate held constant,
+   AAC stereo at 128 kb/s when the film has sound, its index first
+   (`+faststart`). `makeProxy` of `@av/video-composer` makes it, as it makes
+   the footage's.
+2. **None of what a page shows as it is.** A picture has none. A sound has
+   none when a page plays its container (by the file's name: MP3, WAV, M4A,
+   AAC, Ogg, Opus, FLAC, WebM); any other sound gets one, sound alone.
+3. **Kept by the file's content hash, beside its measure**:
+   `<project>/.cache/media/<sha256>/proxy.mp4` (ADR-0081). A changed file is
+   another hash and gets another; the same bytes anywhere in the project have
+   one. Never beside the file. Written under a name of its own in the store
+   and renamed into place whole; a file that changed while its proxy was made
+   keeps none under the old hash.
+4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
+   asks for it and answers at once where it stands (`MediaProxy`: `absent`,
+   `queued`, `making` with how far, `ready`, `failed` with why, or `none`
+   with why), `202` while it waits or is made. The file's measure
+   (`MediaMeasure.proxy`) says the same and starts nothing, so a grid of a
+   thousand files starts no FFmpeg. The route is the measure's: its
+   credential, its place checks, its refusals.
+5. **One at a time, in the background.** One FFmpeg makes proxies for the
+   whole gateway; the others wait in a queue. No request waits for one. Each
+   has a time-out (10 minutes and 4 seconds for each second of the film). The
+   gateway's stop ends the one being made and leaves nothing half-made; what a
+   gateway that died left is removed the next time its store is used.
+6. **Said on the event stream**: `workspace` `proxy-ready` and
+   `proxy-failed`, with the project and the file's hash. A client that does
+   not follow the stream asks the measure again, which costs a read of what
+   is kept.
+7. **Played from a signed address.** A media element sends no header, so the
+   proxy is served where a library file is (ADR-0071): its `url` is a path
+   under `/library/`, signed as any other. The mount serves it by its exact
+   name, `<project>/.cache/media/<64 hex digits>/proxy.mp4`, through no link,
+   and nothing else of that folder. It gives no credential anything it could
+   not read: who can ask for a file's measure can read the file.
+8. **A film FFmpeg cannot decode has none**, said `failed` with FFmpeg's last
+   words, by the file's name. It is not tried again while the gateway runs: the
+   same bytes fail the same way. A failure of the moment (a time-out, the file
+   changed meanwhile) is tried again at the next ask.
+
+The footage's own copy (`footage/proxies/<id>.mp4`) stays as it is. A child
+unit's render and a footage clip are files like any other here.
+
+## Consequences
+
+- The draft is not the render. Effects, wipes, a gain above 0 dB, ducking and
+  the master's loudness are the render's alone; a client says which of the two
+  it shows. `Preview` and the final render stay the engine's.
+- Until a proxy is ready a client plays the original, which may scrub slowly
+  or not play.
+- A proxy takes time: 3.7 seconds for 10 seconds of a 1080p test picture on
+  the machine above, while it was busy with other work; a camera original
+  takes longer, and a queue of long ones a long time. They are made in the
+  order asked, and nothing puts one ahead.
+- `.cache/media/` grows by a proxy for every version of every film asked for;
+  nothing removes one whose file is gone. Removing `.cache/` loses nothing but
+  the time to make them again (ADR-0081).
+- A proxy is the machine's: another machine makes its own.
+- Which proxies failed is the running gateway's memory: after a restart the
+  first ask tries once more.
+- Two tracks of a draft may be a frame apart while they play: the elements
+  are driven, not composited. Paused, each shows the frame asked.

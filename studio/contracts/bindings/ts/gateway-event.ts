@@ -9,7 +9,7 @@ import type { StageState, RenderQuality } from "./library-answers.js";
 import type { Origin, JournalEvent } from "./journal-event.js";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs.js";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | ProxyReady | ProxyFailed | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 
 export type EventId = string;
 
@@ -47,6 +47,24 @@ export interface UnitCreatedData {
   episode?: string;
   /** What was made, as the library names it: `channel`, `channel/series`, or an episode's key, `channel/series/episode`. */
   unit: string;
+}
+
+export interface ProxyReadyData {
+  /** The channel, or the film, the file is in: the first name of its path in the library. */
+  project: string;
+  /** The SHA-256 of the file's bytes, as its measure's `hash` (level-files.schema.json's MediaMeasure). */
+  hash: string;
+  /** Where the proxy is: a path under `/library/`, to be signed as any library path is. The measure's `proxy.url`. */
+  url: string;
+}
+
+export interface ProxyFailedData {
+  /** As ProxyReadyData's. */
+  project: string;
+  /** As ProxyReadyData's. */
+  hash: string;
+  /** Why: what FFmpeg said, by the file's name, or that it took too long, or that the file changed meanwhile. */
+  reason: string;
 }
 
 export interface ArtifactWrittenData {
@@ -508,6 +526,24 @@ export interface FileChanged {
   data: FileChangedData;
   /** The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231). */
   episodeSlug?: string;
+}
+
+export interface ProxyReady {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "proxy-ready";
+  timestamp: Timestamp;
+  data: ProxyReadyData;
+}
+
+export interface ProxyFailed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "proxy-failed";
+  timestamp: Timestamp;
+  data: ProxyFailedData;
 }
 
 export interface UnitCreated {
