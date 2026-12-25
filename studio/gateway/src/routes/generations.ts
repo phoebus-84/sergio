@@ -131,7 +131,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     });
     if (chosen.outcome === "in-place") return { asset, run, result, step: null, files: [], takes: [], takesLeft: null } satisfies GenerationChosen;
     if (chosen.outcome !== "chosen") return refused(reply, chosen);
-    noteCutWrites(root, request, chosen.files.map((file) => join(call.dir, file.path)), request.log);
+    await noteCutWrites(root, request, chosen.files.map((file) => join(call.dir, file.path)), request.log);
     return { asset, run, result, step: chosen.step, files: chosen.files, takes: chosen.said?.takes ?? [], takesLeft: chosen.said?.left ?? null } satisfies GenerationChosen;
   });
 
@@ -147,7 +147,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (!call) return reply;
     const undone = await undoStep(call.history, call.body.step);
     if (undone.outcome !== "undone") return refused(reply, undone);
-    noteCutWrites(root, request, undone.files.map((file) => join(call.dir, file.path)), request.log);
+    await noteCutWrites(root, request, undone.files.map((file) => join(call.dir, file.path)), request.log);
     return { undone: call.body.step, step: undone.step, files: undone.files } satisfies StepUndone;
   });
 
@@ -163,7 +163,7 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (!call) return reply;
     const finished = await finishStep(call.history, call.body.step);
     if (finished.outcome !== "finished") return refused(reply, finished);
-    noteCutWrites(root, request, finished.files.map((file) => join(call.dir, file.path)), request.log);
+    await noteCutWrites(root, request, finished.files.map((file) => join(call.dir, file.path)), request.log);
     return { step: finished.step, files: finished.files } satisfies StepFinished;
   });
 
