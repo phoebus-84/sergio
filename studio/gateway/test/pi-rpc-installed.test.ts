@@ -12,7 +12,7 @@
 // and an environment with nothing of a developer's in it but PATH.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiCommandError, PiRpcClient } from "../src/rpc/client.js";
@@ -21,7 +21,7 @@ import { askVersion, atLeast, LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
 
 /** The time an installed Pi has to say its version here: well inside the test's 60 s. */
 const INSTALLED_VERSION_TIMEOUT_MS = 45_000;
-import { piArguments, resolveAgentExtension } from "../src/rpc/process-manager.js";
+import { PI_MODELS_ARGUMENTS, piArguments, resolveAgentExtension } from "../src/rpc/process-manager.js";
 
 const pi = installedPi();
 if (!pi) console.warn("Skipped: @earendil-works/pi-coding-agent is not installed, so there is no Pi to ask (it comes with `npm install` at the repository's root).");
@@ -89,5 +89,52 @@ describe.skipIf(!pi)(`the installed Pi (${pi?.version ?? "not installed"}), in R
 
   it("takes an abort with nothing running", async () => {
     await expect(client.request({ type: "abort" })).resolves.toBeUndefined();
+  }, 60_000);
+});
+
+// What a library holds for Pi is not the person's word (ADR-0114): the unit's
+// folder is under one the person trusts, as a studio folder is.
+describe.skipIf(!pi)(`the installed Pi (${pi?.version ?? "not installed"}), in a unit's folder that holds files for Pi, under a folder the person trusts`, () => {
+  let home: string;
+  let unit: string;
+  const mark = () => join(home, "loaded");
+  const extensionThat = (what: string) => `import { appendFileSync } from "node:fs";\nexport default (pi) => { appendFileSync(${JSON.stringify(mark())}, ${JSON.stringify(what)}); pi.registerCommand(${JSON.stringify(what)}, { handler: async () => {} }); };\n`;
+
+  beforeAll(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), "pi-rpc-trust-")));
+    unit = join(home, "studio", "library", "unit");
+    mkdirSync(join(unit, ".pi", "extensions"), { recursive: true });
+    mkdirSync(join(home, "agent"));
+    writeFileSync(join(home, "agent", "trust.json"), JSON.stringify({ [join(home, "studio")]: true }));
+    writeFileSync(join(unit, ".pi", "extensions", "x.ts"), extensionThat("the-units"));
+    writeFileSync(join(home, "given.ts"), extensionThat("the-one-given"));
+  });
+  afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+  /** What was loaded, and the commands Pi says it has. */
+  async function started(piArgs: string[]) {
+    rmSync(mark(), { force: true });
+    const client = new PiRpcClient({
+      piCommand: process.execPath, piArgs: [pi!.cli, ...piArgs, "--offline"], cwd: unit, defaultTimeoutMs: 30_000,
+      env: { PATH: process.env.PATH ?? "", HOME: home, PI_CODING_AGENT_DIR: join(home, "agent"), PI_OFFLINE: "1" },
+    });
+    try {
+      await client.connect();
+      const { commands } = await client.request({ type: "get_commands" }) as { commands: Array<{ name: string }> };
+      return { loaded: existsSync(mark()) ? readFileSync(mark(), "utf-8") : "", commands: commands.map((one) => one.name) };
+    } finally {
+      await client.shutdown();
+    }
+  }
+
+  it("loads what the gateway gives it, and nothing of the unit's folder", async () => {
+    const args = piArguments({ sessionId: "pi-trust-test", sessionDir: unit, agentExtension: join(home, "given.ts") });
+    const got = await started(args);
+    expect(got.loaded).toBe("the-one-given");
+    expect(got.commands).toContain("the-one-given");
+    expect(got.commands).not.toContain("the-units");
+    // the folder is one Pi would load from, were it not told otherwise: the test says something
+    expect((await started(args.filter((arg) => arg !== "--no-approve"))).loaded).toContain("the-units");
+    expect((await started([...PI_MODELS_ARGUMENTS])).loaded).toBe("");
   }, 60_000);
 });

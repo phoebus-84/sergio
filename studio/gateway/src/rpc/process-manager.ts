@@ -108,6 +108,10 @@ export function resolveAgentExtension(): string {
 export function piArguments({ sessionId, sessionDir, agentExtension, model, thinking }: { sessionId: string; sessionDir: string; agentExtension: string; model?: string | null; thinking?: string | null }): string[] {
   return [
     "--mode", "rpc",
+    // What a unit's folder holds for Pi (.pi/, .agents/skills) is the
+    // library's, and is not run nor followed, whatever folder above it the
+    // person trusts; an extension given with -e is loaded all the same.
+    "--no-approve",
     "--session-id", sessionId,
     "--session-dir", sessionDir,
     // Without the studio extension Pi starts with none of the production
@@ -124,7 +128,7 @@ export function piArguments({ sessionId, sessionDir, agentExtension, model, thin
  * start. It is asked `get_state` and `get_available_models`, never a prompt.
  */
 export const PI_MODELS_ARGUMENTS = Object.freeze([
-  "--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--offline",
+  "--mode", "rpc", "--no-approve", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--offline",
 ]);
 
 /** Pi's thinking levels, lowest first (pi-ai's EXTENDED_THINKING_LEVELS). */
