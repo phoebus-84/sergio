@@ -28,6 +28,8 @@ function inStore<T>(root: string, store: string, work: () => T): Promise<T> {
 /** Whether a folder is there, one of its own and no link. */
 const isFolderNow = (dir: string): boolean => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
+const isLinkNow = (at: string): boolean => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+
 /** The folder it goes in went, or was moved, while it was made: nothing is made again in its place. */
 export class StoreGone extends Error {}
 function stillThere(dir: string): void {
@@ -56,7 +58,8 @@ export const putPart = (root: string, store: string, made: string, file: string)
 /** Give a proxy its name, and say beside it, in `proof`, which file it is, by `proofOf` the file at its name. */
 export const putProxy = (root: string, store: string, made: string, file: string, proof: string, proofOf: (file: string) => string): Promise<void> => inStore(root, store, () => {
   stillThere(path.dirname(file));
-  for (const at of [file, proof]) placeAsked(at, OWN);
+  // A link planted at either name is taken away, never its target; both are asked for before either is made.
+  for (const at of [file, proof]) (isLinkNow(at) ? takeAway : placeAsked)(at, OWN);
   putMade(made, file, OWN);
   putFile(proof, proofOf(file), OWN);
 });

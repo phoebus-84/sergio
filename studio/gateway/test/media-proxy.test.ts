@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -419,11 +419,15 @@ describe.skipIf(!hasFfmpeg)("a proxy of a file of a level", () => {
     const before = await measured("assets/take.mp4");
     await writeFile(join(outside, "secret.mp4"), "outside");
     await symlink(join(outside, "secret.mp4"), onDisk(before.proxy.url));
+    const proof = join(onDisk(before.proxy.url), "..", "proxy.json");
+    await writeFile(join(outside, "secret.json"), "outside");
+    await symlink(join(outside, "secret.json"), proof);
     expect((await measured("assets/take.mp4")).proxy.state).toBe("absent");
     await asked("assets/take.mp4", 202);
     await proxies.idle();
     expect((await asked("assets/take.mp4", 200)).state).toBe("ready");
-    expect(await readFile(join(outside, "secret.mp4"), "utf8")).toBe("outside");
+    for (const name of ["secret.mp4", "secret.json"]) expect(await readFile(join(outside, name), "utf8")).toBe("outside");
+    expect((await lstat(proof)).isFile()).toBe(true);
     expect(streams(onDisk(before.proxy.url))[0]).toMatchObject({ codec_name: "h264" });
   }, 120_000);
 
