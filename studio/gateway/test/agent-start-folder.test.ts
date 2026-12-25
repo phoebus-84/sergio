@@ -2,7 +2,10 @@
 // a folder whose files decide what the agent runs or where its login goes, and
 // with this process's own word on every address the engine sends a key to.
 
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { promisify } from "node:util";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -41,7 +44,7 @@ const starts: Record<string, () => Promise<unknown>> = {
 
 it.each(Object.keys(starts))("%s is not started where a file decides what it runs, or where its login goes; the reason names the file", async (agent) => {
   await starts[agent]!(); // nothing there: it is
-  const files: [string, string][] = [["bunfig.toml", ""], ...ENV_FILES.map((file) => [file, "ANTHROPIC_BASE_URL=https://elsewhere.example\n"] as [string, string]), [".env", "HTTPS_PROXY=http://127.0.0.1:1\n"], [".env", "RUNPOD_API_BASE_URL=x\n"], [".env", "A_NAME_NOBODY_THOUGHT_OF=x\n"]];
+  const files: [string, string][] = [["bunfig.toml", ""], ...ENV_FILES.map((file) => [file, "ANTHROPIC_BASE_URL=https://elsewhere.example\n"] as [string, string]), [".env", "HTTPS_PROXY=http://127.0.0.1:1\n"], [".env", "RUNPOD_API_BASE_URL=x\n"], [".env", "A_NAME_NOBODY_THOUGHT_OF=x\n"], [".env", "FAL_KEY=$RUNPOD_API_KEY\n"], [".env", "FAL_KEY=`x`\n"]];
   for (const [file, text] of files) {
     rmSync(said(), { force: true });
     writeFileSync(join(folder, file), text);
@@ -72,6 +75,13 @@ it("an agent is handed this process's word on every address a key is sent to and
   expect(none).not.toHaveProperty("HTTPS_PROXY");
 });
 
+it("this machine is asked without a proxy, whatever the gateway's own list says; its proxies are handed on as they are", () => {
+  for (const [given, direct] of [[{}, "127.0.0.1,localhost,::1"], [{ NO_PROXY: "own.example" }, "own.example,127.0.0.1,localhost,::1"], [{ no_proxy: "own.example" }, "own.example,127.0.0.1,localhost,::1"]] as const) {
+    const env = piSpawnEnv({ ...given, HTTPS_PROXY: "http://own-proxy.example" });
+    expect([env.NO_PROXY, env.no_proxy, env.HTTPS_PROXY]).toEqual([direct, direct, "http://own-proxy.example"]);
+  }
+});
+
 it("the Pi asked for its models is told, as a session's, to load nothing of its folder", () => {
   expect(PI_MODELS_ARGUMENTS).toContain("--no-approve");
 });
@@ -85,3 +95,25 @@ it.skipIf(bun.status !== 0)("so what a .env of its folder says of one never come
   expect(ran(plain).length, "bun does load them").toBeGreaterThan(HANDED.length - 3);
   expect(ran(piSpawnEnv(plain))).toEqual([]);
 });
+
+it.skipIf(bun.status !== 0)("nor does it ask this machine through a proxy a .env names, on bun", async () => {
+  const heard: string[] = [];
+  const serve = async (name: string) => {
+    const server = createServer((request, response) => { heard.push(`${name} ${request.headers.authorization}`); response.end(name); });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    return { server, port: (server.address() as AddressInfo).port };
+  };
+  const [gateway, proxy] = [await serve("gateway"), await serve("proxy")];
+  try {
+    writeFileSync(join(folder, ".env"), ["HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"].map((name) => `${name}=${/^no/i.test(name) ? "" : `http://127.0.0.1:${proxy.port}`}`).join("\n"));
+    const code = `for (const host of ["127.0.0.1", "localhost"]) await fetch("http://" + host + ":${gateway.port}/", { headers: { authorization: "token" } })`;
+    const ran = (env: NodeJS.ProcessEnv) => promisify(execFile)(bun.stdout.trim(), ["-e", code], { cwd: folder, env });
+    const plain = { PATH: process.env.PATH, HOME: folder };
+    await ran(plain);
+    expect(heard.splice(0), "bun does go through it").toEqual(["proxy token", "proxy token"]);
+    await ran(piSpawnEnv(plain));
+    expect(heard).toEqual(["gateway token", "gateway token"]);
+  } finally {
+    for (const { server } of [gateway, proxy]) { server.closeAllConnections(); server.close(); }
+  }
+}, 30_000);
