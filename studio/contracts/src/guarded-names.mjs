@@ -134,6 +134,9 @@ class Disk {
     const known = this.known?.kinds.has(file) ? this.known.kinds.get(file) : this.known?.disk.kinds.get(file);
     if (known !== undefined) return known;
     const origin = this.origin(file);
+    // What the change does not touch is as the look before it has just seen it.
+    const seen = origin === file && !this.isAbovePut(file) ? this.seen?.kinds.get(file) : undefined;
+    if (seen !== undefined) return seen;
     let kind = null;
     if (origin !== null) {
       this.asked += 1;
@@ -160,6 +163,7 @@ class Disk {
     // Said once in a look: what it is made of is what the next one asks again.
     if (!this.links.has(file)) {
       let to = this.known?.links.has(file) ? this.known.links.get(file) : this.known?.disk.links.get(file);
+      if (to === undefined) to = this.seen?.links.get(this.origin(file));
       if (to === undefined) {
         this.asked += 1;
         to = await this.ask.link(this.origin(file));
@@ -191,7 +195,7 @@ class Disk {
         continue;
       }
       const known = this.seen?.listed.get(folder);
-      if (known && this.origin(folder) === folder && folder !== path.dirname(taken) && !this.isAbovePut(folder)) this.listed.set(folder, known);
+      if (known && this.origin(folder) === folder && (!taken || folder !== path.dirname(taken)) && !this.isAbovePut(folder)) this.listed.set(folder, known);
       else left.push(folder);
     }
     if (left.length === 0) return;
@@ -720,6 +724,9 @@ function ofNewLevel(kind, [level, ...parts]) {
 const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
 export const isPersons = (record) => A_PERSONS.has(record);
 
+/** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */
+export const isSettings = (library, real) => [...library.names.values()].some((name) => name.record === "settings" && library.disk.key(name.real) === library.disk.key(real));
+
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */
 export function guardedAt(library, real) {
   const { disk } = library;
@@ -777,6 +784,12 @@ export function madeAt(library, real) {
 export const keptThroughLinks = (library, project) =>
   [...library.names.values()].filter((name) => name.linked && name.origin !== null && !isPersons(name.record) && name.level.startsWith(project + path.sep));
 
+/** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. */
+export const isUntouchedBy = (library, place) =>
+  guardedAt(library, place).length === 0 && madeAt(library, place) === null && !REFERENCE_NAMES.has(guardedName(path.basename(place))) && !isReferencePicture(place);
+
+const isReferencePicture = (place) => guardedName(path.basename(place)).endsWith(REFERENCE_SUFFIX);
+
 /** The cut's record of a level, with no link on its way. */
 const recordOf = (level) => {
   const real = path.join(level.real, ...CUT_RECORD);
@@ -785,7 +798,7 @@ const recordOf = (level) => {
 
 /** The first guarded thing a level has, by a link or not: what it is; null for none. */
 async function heldIn(library, level) {
-  const { disk } = level;
+  const disk = besideLooks(level);
   for (const name of library.names.values()) if (name.level === level.place && name.origin !== null && name.record !== "settings") return name.record;
   if (level.record) return "cut-record";
   for (const [record, parts] of [...RECORDS, ...FOLDERS]) if ((await disk.resolve(level.real, parts)).kind !== null) return record;
@@ -802,13 +815,19 @@ async function heldIn(library, level) {
   return null;
 }
 
+/**
+ * The disk of a level, to ask it more than its look did: by questions of its
+ * own, which wait behind no look that began since, and are kept by none.
+ */
+const besideLooks = ({ disk }) => (disk.memory === undefined ? disk : new Disk(disk.folds, null, { ask: askThread({ key: disk.lane.key, leads: disk.lane.leads }), seen: disk }));
+
 /** What is read by the name at `place`, of the level at `level`, in a library: the file on the disk as it is, or null. */
 async function readBy(library, level, place) {
   const name = library.names.get(place);
   if (name) return name.origin;
   const at = library.levels.get(level);
   if (!at) return null;
-  const found = await at.disk.resolve(at.real, path.relative(level, place).split(path.sep));
+  const found = await besideLooks(at).resolve(at.real, path.relative(level, place).split(path.sep));
   return found.kind === null ? null : at.disk.origin(found.real);
 }
 

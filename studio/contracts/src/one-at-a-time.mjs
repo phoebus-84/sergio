@@ -46,13 +46,32 @@ export function madeSoFar(root) {
   return { alone, beside };
 }
 
+/** How many of the last writes are told by their places. */
+const MOST_TOLD = 1_000;
+
+/** The places of the files and folders written in the library since `beside` of its writes were; null when they are not all told. */
+export function madeSince(root, beside) {
+  const library = of(root);
+  const n = library.beside - beside;
+  const places = n > library.made.length ? [null] : library.made.slice(library.made.length - n).flat();
+  return places.includes(null) ? null : places;
+}
+
+/** `places`, or null when they are not told. */
+function isWritten(library, places) {
+  library.beside += 1;
+  library.made.push(places);
+  if (library.made.length > MOST_TOLD) library.made.splice(0, MOST_TOLD / 2);
+}
+
 /** Say that a change of the library at `root` is made at once, by what does not make it here; `alone`, one that moves or takes something away. */
 export function madeAtOnce(root, { alone = false } = {}) {
-  of(root)[alone ? "alone" : "beside"] += 1;
+  if (alone) of(root).alone += 1;
+  else isWritten(of(root), null);
 }
 
 function of(root) {
-  if (!libraries.has(root)) libraries.set(root, { alone: 0, beside: 0, at: 0, line: [] });
+  if (!libraries.has(root)) libraries.set(root, { alone: 0, beside: 0, made: [], at: 0, line: [] });
   return libraries.get(root);
 }
 
@@ -70,9 +89,11 @@ function letIn(library) {
 /**
  * Make a change of the library at `root` (its real path): `work`, which does it
  * and may judge it first. `alone`: nothing else is made meanwhile. Throws
- * TurnBusy, with nothing done, when the turn does not come in time.
+ * TurnBusy, with nothing done, when the turn does not come in time. `work`
+ * answers false when it made nothing. `places`, the files and folders a write
+ * is of (`madeSince`); null when what they say is what others are judged by.
  */
-export async function madeInTurn(root, { alone = false }, work) {
+export async function madeInTurn(root, { alone = false, places = null }, work) {
   if (inside.getStore()?.has(root)) throw new Error("a change of the library was asked inside the turn of another: it would wait for itself. It is a fault of the engine's, to be reported");
   const library = of(root);
   await new Promise((enter, giveUp) => {
@@ -86,10 +107,15 @@ export async function madeInTurn(root, { alone = false }, work) {
     library.line.push(one);
     letIn(library);
   });
+  // One that fails may have made some of it.
+  let made = true;
   try {
-    return await inside.run(new Set([...(inside.getStore() ?? []), root]), work);
+    const done = await inside.run(new Set([...(inside.getStore() ?? []), root]), work);
+    made = done !== false;
+    return done;
   } finally {
-    library[alone ? "alone" : "beside"] += 1;
+    if (made && alone) library.alone += 1;
+    else if (made) isWritten(library, places);
     library.at -= alone ? -1 : 1;
     letIn(library);
   }

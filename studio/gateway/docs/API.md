@@ -881,9 +881,10 @@ longer kept: `410 REVISION_NOT_KEPT` with `details: { path, id, droppedAt }`, th
 date null when nothing says when it went.
 
 A change is judged by the whole library as it is just before it is made (ADR-0073), and `409
-FILE_BUSY` says three things more, in `message`, each `retryable` with nothing changed: another
-change of the library is not done, 10 seconds after this one asked for its turn; something was
-moved while the request was served; and, to the agent's credential, a project of the library is on
+FILE_BUSY` says more, in `message`, each `retryable` with nothing changed: another
+change of the library is not done, 10 seconds after this one asked for its turn; the library was
+changed by others each time this change was judged, three times, or something was moved while the
+request was served; and, to the agent's credential, a project of the library is on
 a disk that does not answer. Then the agent changes nothing in the library until the disk answers,
 or the project's link is taken out of it; a person's changes elsewhere are made.
 

@@ -71,6 +71,10 @@ export declare class NotAnsweringYet extends FilesBusyError {
 export declare function refuseWhileUnknown(look: GuardedLibrary): void;
 /** Whether a guarded name is a person's, held to the agent alone, and not the engine's. */
 export declare function isPersons(record: Guarded): boolean;
+/** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it. */
+export declare function isUntouchedBy(library: GuardedLibrary, place: string): boolean;
+/** Whether a level's settings are read from the file at `real`, by whatever name. */
+export declare function isSettings(library: GuardedLibrary, real: string): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */
 export declare function guardedAt(library: GuardedLibrary, real: string): GuardedName[];
 /** What a file or a folder made at `real`, where nothing is, would change beside being a guarded name: a channel made a film (`mark`), or a file of a level that a link, leading to nothing yet, would then make (`lost`). */

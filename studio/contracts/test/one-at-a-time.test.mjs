@@ -2,12 +2,12 @@
 // (one-at-a-time.mjs): a move alone, writes side by side, in the order asked.
 
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { moveFile, restoreFile, writeFiles } from "../src/file-history.mjs";
+import { judgements, moveFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { TurnBusy, madeAtOnce, madeInTurn, madeSoFar, waits } from "../src/one-at-a-time.mjs";
 
 /** Works that end when told to, and what is under way. */
@@ -163,4 +163,42 @@ test("what is long of a change, a copy, is made before its turn: other changes a
   assert.equal((await moved).outcome, "moved");
   assert.equal(existsSync(join(root, "c", "long.mov")), false);
   assert.equal(readFileSync(join(root, "c", "there", "long.mov"), "utf-8"), "one");
+});
+
+test("a file made while a move is judged has it judged again when it would be a guarded one by then, and else not", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "one-at-a-time-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "f", "scenes", "a", "shots"), { recursive: true });
+  writeFileSync(join(root, "f", "film.yaml"), "");
+  mkdirSync(join(root, "f", "kept", "artifacts"), { recursive: true });
+  symlinkSync(join(root, "f", "kept"), join(root, "f", "alias"));
+  const history = { root, levelDir: join(root, "f"), unit: null, origin: "agent", writer: "pi" };
+  for (const [path, outcome, times] of [["kept/notes.md", "moved", 1], ["kept/artifacts/cut-record.json", "busy", 2]]) {
+    let asked = 0;
+    const done = await moveFile(history, {
+      from: "alias", to: "scenes/a/shots/x",
+      // Judged, and then, before it is made, a file is written where the link leads.
+      allow: async () => {
+        asked += 1;
+        if (asked === 1) assert.equal((await writeFiles(history, [{ path, content: Buffer.from("x") }])).outcome, "written");
+        else return existsSync(join(root, "f", path)) && "a record is there";
+        return null;
+      },
+    });
+    assert.equal(asked >= times, true, path);
+    assert.equal(done.outcome === "moved", outcome === "moved", `${path}: ${done.outcome}`);
+    if (done.outcome === "moved") await moveFile({ ...history, origin: "human" }, { from: "scenes/a/shots/x", to: "alias" });
+  }
+});
+
+test("a step of many files is judged as often as it takes while it goes on: what is made is not counted against the next", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "one-at-a-time-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "c"));
+  const files = Array.from({ length: judgements.most * 3 }, (_, i) => ({ path: `${i}.md`, content: Buffer.from("x") }));
+  // Something is moved in the library as each is put.
+  const placed = () => madeAtOnce(root, { alone: true });
+  const { outcome, files: written } = await writeFiles({ root, levelDir: join(root, "c"), unit: null, origin: "agent", writer: "pi", placed }, files);
+  assert.equal(outcome, "written");
+  assert.equal(written.length, files.length);
 });

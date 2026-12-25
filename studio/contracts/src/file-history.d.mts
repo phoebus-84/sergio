@@ -120,6 +120,9 @@ export declare function writeFiles<R = never>(history: FileHistory, files: reado
   allow?: ((at: { looks: Looks; files: { named: string; real: string }[] }) => R | null | Promise<R | null>) | undefined;
 }): Promise<FilesWritten<R>>;
 
+/** How often a change is judged before it is made: after that it is refused as busy, since others change the library each time. A test may give its own. */
+export declare const judgements: { most: number };
+
 /** Why files, each by its one key (FilePlace.lock), cannot all be written in one step; null when they can. */
 export declare function overlapOf(files: readonly { named: string; lock: string }[]): { outcome: "overlap"; path: string; other: string } | null;
 

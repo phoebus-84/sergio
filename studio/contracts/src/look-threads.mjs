@@ -94,20 +94,30 @@ export async function isSilent(key, leads) {
   return was !== undefined && was.leads === await leads();
 }
 
+function begunFor(far) {
+  const host = { thread: threads.begin(), line: [], at: null, far, slow: false };
+  pool.add(host);
+  return host;
+}
+
 /** Whether a part waits behind the slow question of another. */
 const isHeldUp = (host, lane) => host.slow && host.at?.lane.key !== lane.key;
 const waitingOn = (host) => host.line.length + (host.at ? 1 : 0);
 
-function hostFor(lane) {
+function hostFor(lane, keeps) {
   const far = lane.leads !== "";
+  if (!keeps) {
+    // Asked beside the looks: of a thread that none of them holds, while there may be one.
+    const free = [...pool].find((host) => host.far === far && waitingOn(host) === 0);
+    if (free) return free;
+    if ([...pool].filter((host) => host.far === far).length < AT_ONCE && !(far && held >= MOST_SILENT)) return begunFor(far);
+  }
   if (lane.host && pool.has(lane.host) && !isHeldUp(lane.host, lane)) return lane.host;
   const kin = [...pool].filter((host) => host.far === far);
   const idle = kin.filter((host) => !isHeldUp(host, lane)).sort((a, b) => waitingOn(a) - waitingOn(b))[0] ?? (kin.length < AT_ONCE ? undefined : kin.sort((a, b) => waitingOn(a) - waitingOn(b))[0]);
   if (!idle || (waitingOn(idle) > 0 && (held > 0 || kin.some((host) => host.slow)) && kin.length < AT_ONCE)) {
     if (held >= MOST_SILENT && far) throw new Silent();
-    const host = { thread: threads.begin(), line: [], at: null, far, slow: false };
-    pool.add(host);
-    return (lane.host = host);
+    return (lane.host = begunFor(far));
   }
   return (lane.host = idle);
 }
@@ -131,7 +141,7 @@ async function askOnce(lane, question) {
   const keeps = question.memory !== undefined && lane.host !== undefined;
   if (keeps && !pool.has(lane.host)) throw new Lost("the thread that kept it is gone");
   if (keeps && isHeldUp(lane.host, lane) && canBegin(lane.host)) throw new Lost("the thread that kept it is held up");
-  const host = hostFor(lane);
+  const host = hostFor(lane, question.memory !== undefined);
   return new Promise((resolve, reject) => {
     host.line.push({ lane, question, resolve, reject });
     if (!host.at) next(host);

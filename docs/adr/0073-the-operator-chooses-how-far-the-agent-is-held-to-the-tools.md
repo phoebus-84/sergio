@@ -113,9 +113,13 @@ Rules that follow:
   - **The place that is judged is the place that is written.** A path is followed once, and
     judged under its lock, by its names and by the look; just before the change is made it
     is asked whether the path leads there still. The gateway makes a move or a delete with
-    nothing beside it, and judges again what was judged before one
-    (`studio/contracts/src/one-at-a-time.mjs`): so two requests at once are answered as if
-    one came after the other.
+    nothing beside it (`studio/contracts/src/one-at-a-time.mjs`): so two requests at once are
+    answered as if one came after the other. **Nothing is judged in that turn**: it is only
+    told, from memory, whether anything a change was judged by is not so any more: something
+    moved, settings written, or a file written that would be a guarded one before the change or after
+    it. Then the turn is left and the change is judged again. It is judged three times at most,
+    and is then refused as busy, a person's as the agent's: the library was changed by others each
+    time, and it can be asked again (`409 FILE_BUSY`).
   - **What writes a level's files beside the history asks the same doors**, by one helper
     (`studio/contracts/src/guarded-write.mjs`): the styles, a film's documents and
     footage, an episode's record and spec, its pins and takes, reviews, assets, a channel's
@@ -157,7 +161,9 @@ Rules that follow:
     keeps elsewhere, and where, is not known. When it answers, the next look is whole.
   - What was last seen holds if it was seen: of a project whose disk has been silent, or slow,
     since the process began, a person's change is judged by the names of its own path alone. The
-    gateway looks at the library as it begins.
+    gateway looks at the library as it begins. And it holds as it was seen: a link made by
+    hand there may go unseen by a person's next changes until the look under way ends. The agent's
+    never go by it.
   - Such a disk was tried on Linux, as a FUSE mount that stops answering; no real network share,
     macOS or Windows was. A process, the gateway or a tool's, does not end while a thread of its
     waits for a disk that does not answer: Node waits for its threads.
@@ -168,9 +174,14 @@ Rules that follow:
     in 100 where it was 28; the first write of a process in some 350. With four writers at
     once the median write is 129 ms where it was 36. A look holds the process for no more
     than some 11 ms at once.
-  - A project of 100 episodes on a disk that takes 1 ms a call adds about a second to each of the
-    agent's changes and to each call of its tools, and two to three to a move; at 5 ms a call, about 5
-    and 9 to 14 seconds. A person's change elsewhere costs what it did.
+  - One judgement of the agent's waits for two looks at most of a slow project: the one under
+    way, and its own. So a change of its is answered within six, whatever others do meanwhile,
+    and most within one or two. A look of a project of 100 episodes, on a disk that takes 1 ms a
+    call, is about 1 second, and 5 at 5 ms a call: measured so, a move or a delete of the agent's
+    took 1 and 5 seconds alone, and 2 and 9 beside a person writing five times a second, whose own writes
+    took 18 ms at most. Through a FUSE mount, which has a cost of its own, a write of the agent's
+    before that last change took 2.7 and 9 seconds alone, and 2.8 and 16.6 beside such writes. A
+    person's change elsewhere costs what it did.
 
 ## Consequences
 
