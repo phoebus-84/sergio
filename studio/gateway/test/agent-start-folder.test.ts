@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { EMPTY_WHEN_UNSET, ENV_FILES } from "@av/start-environment";
 import { PiRpcClient, piSpawnEnv } from "../src/rpc/client.js";
-import { ENGINE_ADDRESSES } from "../src/rpc/start-folder.js";
+import { ENGINE_ADDRESSES, PI_LOADS_BY, PI_SENDS_BY } from "../src/rpc/start-folder.js";
 import { PI_MODELS_ARGUMENTS } from "../src/rpc/process-manager.js";
 import { CodexClient } from "../src/rpc/codex-client.js";
 // plain JavaScript, with its types in its comments
@@ -80,7 +80,7 @@ it.each(Object.keys(NOT_PLAIN))("no agent is started where a .env cannot be judg
   }
 }, 30_000);
 
-const HANDED = [...ENGINE_ADDRESSES, ...EMPTY_WHEN_UNSET];
+const HANDED = [...ENGINE_ADDRESSES, ...EMPTY_WHEN_UNSET, ...PI_LOADS_BY, ...PI_SENDS_BY];
 
 it("an agent is handed this process's word on every address a key is sent to and on what a program loads, also that there is none", () => {
   const none = piSpawnEnv({ PATH: "/usr/bin" });

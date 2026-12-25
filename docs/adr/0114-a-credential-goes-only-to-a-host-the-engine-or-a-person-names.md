@@ -73,10 +73,10 @@ say by itself that a person put it there.
 9. **The gateway starts an agent only where no file decides what the agent runs or where its
    login goes.** It looks each time, before it starts one: a folder with a `bunfig.toml`, or
    with a `.env` that names what point 2 does not let it, is refused as `AGENT_START_FOLDER`,
-   with the file's name. What cannot be judged is such a file, a link among them. The agent is handed the gateway's own word on the
-   addresses of point 4 and on what a program loads or whom it believes, also that there is
-   none: what is in an agent's environment no file replaces. Its proxies are the gateway's own, and
-   this machine is asked without one. Pi is started with
+   with the file's name. What cannot be judged is such a file, a link among them. The agent is
+   handed the gateway's own word on the addresses of point 4, on what Pi and any program load
+   or whom they believe, also that there is none: what is in an agent's environment no file
+   replaces. Its proxies are the gateway's own, and this machine is asked without one. Pi is started with
    `--no-approve`: what a unit's folder holds for Pi is not loaded, whatever folder above it
    is trusted. What each reads of the folder it starts in, as the gateway starts it:
 
@@ -101,15 +101,14 @@ also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
 Two limits:
 
-- **A file written between the gateway's look and the agent's start.** The gateway looks, then
-  starts the agent, and a runtime reads its files some milliseconds later. What the agent is
-  handed explicitly no such file replaces: the addresses of point 4, the names that decide
-  what a program loads or whom it believes, the keys and the proxies the gateway has, and that
-  this machine is asked without a proxy. Where the gateway has no proxy, one named in that
-  moment would be used by the agent's harness: it would see the name of each host asked for,
-  not what is sent there, since the certificates believed are not the file's to say. A plain
-  `http://` address on another machine (a voice worker, a ComfyUI) it would see whole.
-  Sergio's own tools look at the folder again as they start, and refuse.
+- **What the agent is handed, and what it is not.** The gateway looks at the folder, then
+  starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
+  the folder replaces, whenever it is written: by what Pi finds its home, its extensions and
+  its packages; the folder for temporary files; the addresses of point 4 and those Pi's own
+  source sends a login to; what a program loads or whom it believes; and that this machine is
+  asked without a proxy. A test holds that list to what the installed Pi reads, so that a new
+  variable is judged before it is used. Sergio's own tools look at the folder again as they
+  start. Any other name is held by the look alone.
 - **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
   does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
   does not. The gateway does not look for that folder, which a channel may well have.
