@@ -124,6 +124,8 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
       const got = await ask(runtime, `FAL_KEY=made-up\n${line}\n`, whole ? { TEST_SERGIO: "1" } : {});
       expect([got.elsewhere, got.ran], line).toEqual([[], []]);
       for (const call of EVERY) expect(got.said[call], `${line}: ${call}`).toContain(got.file);
+      // the gateway is asked as before: its token is the agent's own, and no such name is its address
+      expect(got.said.gateway, line).not.toContain(got.file);
       if (!whole) return;
       // Sergio as a harness loads it: its tools are held, and those that only read are not
       expect(got.said["a tool of Sergio's"]).toContain(got.file);
