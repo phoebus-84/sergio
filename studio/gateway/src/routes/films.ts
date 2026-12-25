@@ -24,10 +24,10 @@ import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
-import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
+import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, CutStepBack, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
-  FilmError, acceptOutsideCut, assembleCut, assertSlug, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
-  nextSteps, readCut, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
+  FilmError, acceptOutsideCut, assembleCut, assertSlug, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutHistory, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
+  nextSteps, readCut, readManifest, readRenderLease, redoCut, renderUnit, revisionOf, undoCut, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
   filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
@@ -58,7 +58,7 @@ const STATUS_OF: Record<string, number> = {
   "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
   // A picture kept as a reference only, asked for as material (ADR-0095).
   "reference-only": 409,
-  "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "cut-exists": 409,
+  "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "nothing-to-undo": 409, "nothing-to-redo": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
   "cut-busy": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
 };
@@ -415,7 +415,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   /**
    * The cut just written, journaled (#229, ADR-0070): how, the revision
    * before and after, its clips and tracks, and whose credential asked. The
-   * cut before is not kept, so nothing here can put it back.
+   * cut before is kept by the cut's own history (ADR-0112).
    */
   const journalCut = (request: FastifyRequest, ref: UnitRef, change: "edit" | "assemble", cut: CutTimeline) =>
     journalEdit(root, ref, {
@@ -433,7 +433,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
   const cutView = (ref: UnitRef): CutAnswer => {
     const stored = readCut(root, ref);
-    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, status: cutStatus(root, ref) };
+    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref), status: cutStatus(root, ref) };
   };
 
   app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json; `exists: false` for a unit with no cut, 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
@@ -519,6 +519,46 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       return sendError(reply, error, root);
     }
   });
+
+  // A step of the cut's history taken back, or done again (ADR-0112): by
+  // whose credential asks, as an edit is, and written as a new revision.
+  for (const way of ["undo", "redo"] as const) {
+    app.post(`${UNIT}/cut/${way}`, {
+      schema: {
+        description: way === "undo"
+          ? "Take back the last step of the unit's cut, whoever made it: CutStepBack in film-cut.schema.json, { expectedRevision }. The cut before the step is written as a new revision. 409 nothing-to-undo, revision-conflict, or outside-change for a cut held; with the gateway token, the agent's: 400 bad-edit when the step back would change what a person locked. Answers CutAnswer, whose `history` says what can be taken back next."
+          : "Do again the step of the unit's cut last taken back: CutStepBack in film-cut.schema.json, { expectedRevision }. Written as a new revision. 409 nothing-to-redo once the cut was written otherwise. Refused as an undo is. Answers CutAnswer.",
+        tags: ["films"],
+      } as any,
+    }, async (request, reply) => {
+      try {
+        const ref = existingUnitFrom(request);
+        const body = request.body ?? {};
+        const problems = validateFilmCut("CutStepBack", body);
+        if (problems.length > 0) {
+          return refuse(reply, 400, "bad-input", `the body is not one the ${way} takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
+        }
+        const by = originOf(request) === "human" ? "person" : "agent";
+        const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision });
+        await journalEdit(root, ref, {
+          type: "cut-changed",
+          data: {
+            change: way,
+            revision: taken.cut.revision,
+            previousRevision: taken.cut.revision - 1,
+            clips: taken.cut.tracks.reduce((count, track) => count + track.clips.length, 0),
+            tracks: taken.cut.tracks.length,
+            step: { revision: taken.step.revision, by: taken.step.by },
+            origin: originOf(request),
+          },
+        }, request.log);
+        publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
+        return cutView(ref);
+      } catch (error) {
+        return sendError(reply, error, root);
+      }
+    });
+  }
 
   app.post(`${UNIT}/cut/assemble`, {
     schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes. Body: CutAssemble in film-cut.schema.json, { media?, in?, seconds?, replace?, transition?, expectedRevision? }; expectedRevision 0 stands for no cut, or one with no revision. 404 no-unit for a unit that is not there.", tags: ["films"] } as any,

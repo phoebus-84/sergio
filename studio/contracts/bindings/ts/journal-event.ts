@@ -21,8 +21,8 @@ export type Origin = "human" | "agent";
 export type ChangedBy = "human" | "agent" | "unknown";
 
 export interface CutChangedData {
-  /** An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record). */
-  change: "edit" | "assemble" | "accept";
+  /** An edit of the cut, an assembly from what is under the unit, a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record), or a step of the cut's history taken back (`undo`) or done again (`redo`), written as a new revision (ADR-0112). */
+  change: "edit" | "assemble" | "accept" | "undo" | "redo";
   /** The cut's revision once written; for `accept`, the revision of the cut kept. */
   revision: number;
   /** The revision it had before; 0 when there was no cut, or one with no revision a cut can have. For `accept`, the revision the studio had last stored. */
@@ -33,6 +33,11 @@ export interface CutChangedData {
   tracks: number;
   /** Only on `accept`: what a person had locked that the kept change went against, a phrase each; empty when it touched nothing locked. */
   touched?: string[];
+  /** Only on `undo` and `redo` (ADR-0112): the step taken back or done again, by the revision it gave the cut when it was made and who made it (film-cut.schema.json's CutHistoryEntry). */
+  step?: {
+    revision: number;
+    by: "person" | "agent" | "assemble" | "outside" | "unknown";
+  };
   origin: Origin;
 }
 

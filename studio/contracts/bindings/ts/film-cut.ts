@@ -24,6 +24,48 @@ export interface CutAssemble {
   expectedRevision?: CutRevisionExpected;
 }
 
+export interface CutStepBack {
+  expectedRevision: CutRevisionExpected;
+}
+
+export interface CutChange {
+  /** Clips, by their ids, on every track. `moved`: at another frame or on another track, and nothing else of it changed; `changed`: anything else of the clip, moved or not. */
+  clips: {
+    added: number;
+    removed: number;
+    moved: number;
+    changed: number;
+  };
+  /** Tracks, by their ids. `moved`: at another place among the tracks both cuts have; `changed`: anything of the track but its clips. */
+  tracks: {
+    added: number;
+    removed: number;
+    moved: number;
+    changed: number;
+  };
+  markers: {
+    added: number;
+    removed: number;
+    changed: number;
+  };
+  /** Whether anything else of the cut changed: its master, its format. */
+  other: boolean;
+}
+
+export interface CutHistoryEntry {
+  /** The revision the step gave the cut when it was made. A step taken back or done again gives the cut a new revision, not this one. */
+  revision: number;
+  /** Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073). */
+  by: "person" | "agent" | "assemble" | "outside" | "unknown";
+  at: string;
+  change: CutChange;
+}
+
+export interface CutHistory {
+  undo: CutHistoryEntry[];
+  redo: CutHistoryEntry[];
+}
+
 export type StoredCut = {
     tracks: unknown[];
   } | null;
@@ -39,6 +81,7 @@ export interface CutAnswer {
   hash: CutHash;
   /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
+  history: CutHistory;
   status: CutStatus;
 }
 
@@ -51,6 +94,7 @@ export interface CutAssembled {
   hash: CutHash;
   /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
+  history: CutHistory;
   status: CutStatus;
   /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say. */
   notes: string[];

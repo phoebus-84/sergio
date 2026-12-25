@@ -359,6 +359,14 @@ end, `workspace` `proxy-ready` and `proxy-failed` (`gateway-event.schema.json`),
 **What breaks for a client**, the schemas being closed: a `MediaMeasure` has `proxy`, required, and the event stream has
 two kinds more.
 
+**0.36.0** (ADR-0112) has a cut's own history: what can be taken back and what can be done again. `CutHistory`
+(`film-cut.schema.json`) is two lists of steps, the nearest first, each a `CutHistoryEntry`: the revision it gave the
+cut, who made it (`person`, `agent`, `assemble`, `outside`), when, and `CutChange`, what it changed, counted. `POST
+…/cut/undo` and `POST …/cut/redo` take `CutStepBack`, `{ expectedRevision }`, and answer `CutAnswer`. A `cut-changed`
+line of the journal may say `change: "undo"` or `"redo"`, then with `step`, and so may the stream's `cut.changed`.
+**What breaks for a client**, the schemas being closed: a `CutAnswer` and a `CutAssembled` have `history`, required, and
+the two `change`s have two values more.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

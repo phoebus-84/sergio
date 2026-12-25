@@ -545,6 +545,7 @@ works on a film's unit.
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
+| `POST …/cut/undo` · `POST …/cut/redo` | Take back the last step of the cut, whoever made it · do again the step last taken back ([ADR-0112](../../../docs/adr/0112-a-cuts-history-is-its-own.md)): `{ expectedRevision }`, `CutStepBack` in `film-cut.schema.json`. The cut the step leads to is written as a new revision, one more than the cut's. By the credential, as an edit: the operator's key a person's, the gateway's token the agent's, refused `400 bad-edit` when the step would change what a person locked. `409 nothing-to-undo` / `nothing-to-redo`, `409 revision-conflict`, `409 outside-change` for a cut held, `422 invalid-cut` when the cut it leads to no longer holds. Answers `CutAnswer` |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
 | `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }`, answered `{ path, frame, url }`. A preview, written over in the unit's `.cache/previews/`: a cache, in no history and no listing (ADR-0088); `url` is under `/library/` as any file's, signed the same |
@@ -669,13 +670,40 @@ quality and a start is read the same way.
 An edit of the cut (`PUT …/cut`, `POST …/cut/assemble`) and a change of the
 manifest or the control (`PUT …/manifest`, `PUT …/control`) that changed a
 value append a line to the unit's journal once made (#229, ADR-0070):
-`cut-changed` (`change`, `edit` or `assemble`; `revision` and
+`cut-changed` (`change`, `edit` or `assemble`, and `undo` or `redo` for a
+step of the cut's history, with `step`, the revision it had given the cut
+and who had made it; `revision` and
 `previousRevision`; how many `clips` and `tracks`) or `manifest-changed`
 (`document`, `manifest` or `control`; the `keys` that changed), each with
 `origin`, `human` for the operator's key and `agent` for the gateway's token.
-The cut before is not kept: nothing puts it back. A line that cannot be
+A line that cannot be
 appended is said in the gateway's log; the change stands and its answer is
 the same.
+
+**A cut's history.** Every write of a cut keeps the cut it replaced, whoever
+wrote it: an edit, a whole cut, an assembly, the agent's own tool, a write
+through a file route, a change made outside the tools once it is accepted.
+The last 200 steps are kept, in the unit's `.cut/history/`. `history` in the
+cut's answer says what can be taken back and what can be done again, the
+nearest first, at most 20 of each:
+
+```json
+{ "undo": [{ "revision": 3, "by": "agent", "at": "2026-12-25T02:10:00.000Z",
+             "change": { "clips": { "added": 1, "removed": 0, "moved": 1, "changed": 0 },
+                         "tracks": { "added": 0, "removed": 0, "moved": 0, "changed": 0 },
+                         "markers": { "added": 0, "removed": 0, "changed": 0 }, "other": false } }],
+  "redo": [] }
+```
+
+`by` is `person`, `agent`, `assemble`, or `outside` for a change found on
+disk; `change` counts what the step did, by comparing the two cuts, for a
+client to say in its own words. `POST …/cut/undo` takes `undo[0]` back and
+`POST …/cut/redo` does `redo[0]` again; each writes a new revision, a line
+of the journal and `cut.changed` (`change: "undo"` or `"redo"`). Any other
+write empties `redo`. The first cut of a unit is no step. A cut changed
+outside the tools and not held is taken as a step first, so it is the one
+taken back; a cut held is refused until a person keeps it. The agent has the
+same through `pva_edit_cut` (`step`).
 
 What is not journaled yet (#229): through the gateway, a style's change
 (`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
@@ -696,7 +724,7 @@ The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 its file holds it, null when there is none or it is not a cut; `hash` the
 SHA-256 of the stored file, null with no file; `status` where its renders
 stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
-`CutAssembled`, the same with `notes`; `GET …/cut/check` `CutCheck`, `{
+`CutAssembled`, the same with `notes`; each with `history`, below; `GET …/cut/check` `CutCheck`, `{
 problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
 startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 }`.

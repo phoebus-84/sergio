@@ -1,0 +1,106 @@
+# ADR-0112: A cut's history is its own, and an undo is a new revision
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Amends
+[ADR-0070](0070-what-is-edited-through-the-gateway-is-journaled.md) (the cut
+before an edit was not kept, and nothing could put it back). Builds on
+[ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)
+(the cut's record, a person's locks, a change made outside the tools) and on
+[ADR-0111](0111-a-cuts-draft-is-played-by-the-page-from-proxies-the-engine-makes.md)
+(a cut edited by hand, at a person's pace). Supersedes nothing.
+
+## Context
+
+A cut is edited by a person and by the agent, sometimes in the same hour.
+Each write replaced the cut before it. The record beside the cut holds the
+current one; the journal's `cut-changed` says who wrote which revision, not
+what. A client that wanted an undo kept the inverse of each of its own edits
+in a window's memory: it was lost with the window, it could not take back
+what the agent did, and it stopped holding the moment anyone else wrote.
+
+The engine keeps earlier contents of a file already (`.revisions/`), and the
+journal's undo of a `file-changed` restores one. That is not an undo of a
+cut:
+
+- A restored file is the old document, with its old revision number. The
+  cut's revision is what a writer names to say which cut it read; a cut that
+  goes back to revision 5 after 7 makes two different cuts of one number,
+  and a writer that read the first 5 passes the guard on the second.
+- A cut is written by the store, which holds it to its contract, to a
+  person's locks and to the references it may use, under its lock. A file
+  put back goes round all of that, and is then seen as a change made outside
+  the tools.
+- The agent's own tool writes the cut directly, through no file route: its
+  edits have no kept content there at all.
+
+## Decision
+
+1. **Every cut the store writes keeps the one it replaced**, whoever wrote
+   it: an edit by operations, a whole cut, an assembly, the agent's tool, an
+   undo. A cut written past the store is kept too, when the store takes note
+   of it: a file route's write, by the credential that asked, and a change
+   made outside the tools once it is accepted, as `outside`.
+2. **In the unit, in the engine's own folder for the cut**:
+   `.cut/history/<n>.json` is one state of the cut, `index.json` the steps
+   between states. A step says the two states it goes between, the revision
+   it gave the cut, who made it, when, and what it changed, counted by
+   comparing the two cuts: clips added, removed, moved, changed; tracks;
+   markers; anything else. No sentence: a client says it in its own words.
+   Written whole and renamed into place; through no link.
+3. **Two lists**: the steps that can be taken back, and those taken back
+   that can be done again. The last 200 steps are kept; the oldest go first,
+   and a state no step names any more is removed. The first cut of a unit is
+   no step: nothing is before it.
+4. **An undo writes the cut before the last step as a new revision**, one
+   more than the cut's, never a number that existed, and moves the step to
+   what can be done again. A redo is the other way. Any other write empties
+   what can be done again.
+5. **It is a write like any other.** Under the cut's lock; refused when the
+   asker names a revision the cut is no longer at (`revision-conflict`),
+   when the cut it leads to no longer holds to the contract (`invalid-cut`)
+   or would use a picture kept as a reference only; and to the agent when it
+   would not keep what a person locked as it is (`bad-edit`), by the rule an
+   edit of the agent's is held to. Nothing to take is `nothing-to-undo` or
+   `nothing-to-redo`.
+6. **Anyone takes back anyone's step.** A person takes back the agent's
+   edit; the agent may take back a person's, where no lock is in the way.
+   Who asked is in the journal.
+7. **A cut changed outside the tools.** One that is not held is taken as a
+   step when the next step is asked for, so it is the one taken back. One
+   that is held, against a person's lock, is refused (`outside-change`) to
+   everyone until a person keeps it or what was locked is put back: an undo
+   is neither.
+8. **The history follows the cut, never leads it.** It is written after the
+   cut is. One that cannot be written (a full disk, a link where its folder
+   goes) loses a step back, not the edit. It knows the cut it last saw by a
+   hash of its content; a cut that is not that one is taken as a step of its
+   own before anything else.
+9. **One function for both.** `undoCut` and `redoCut` of `@studio/film`.
+   The gateway: `POST {unit}/cut/undo` and `…/cut/redo`, `{
+   expectedRevision }`, by the credential as `PUT …/cut` is, answering the
+   cut's answer; journaled as `cut-changed` with `change: "undo"` or
+   `"redo"` and the step it was; said as `cut.changed`. `GET {unit}/cut`
+   has `history`, the nearest 20 of each list. The agent: `pva_edit_cut`
+   with `step`, in place of `ops`: one tool edits a cut, and taking an edit
+   back is editing it.
+
+## Consequences
+
+- A client keeps no list of inverses. Its undo outlives the window, and
+  holds what the agent did.
+- A revision is never reused: after an undo the cut's number goes on. Two
+  revisions may hold the same content.
+- The agent's undo and redo through its tool write no line in the journal,
+  as its edits do not (#229): the stream says `cut.changed` with `by:
+  "file"`. The history itself says who made each step.
+- An undo takes back the whole of the last write. An edit of many operations
+  is one step; a ripple a client composes of several operations in one
+  request is one step.
+- Up to 201 copies of a cut are kept beside it. A cut is some kilobytes to
+  some hundreds; removing `.cut/history/` loses the steps back and nothing
+  else.
+- What is not the cut's is not taken back: a render, a file a clip names, a
+  unit's manifest.
+- A history that lost a write (point 8) shows the change as `outside` the
+  next time it is read.

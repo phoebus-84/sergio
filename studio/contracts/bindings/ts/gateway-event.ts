@@ -175,8 +175,8 @@ export interface CutChangedData {
   previousRevision?: number;
   /** Whose credential wrote it through the gateway (#229, ADR-0070): `human` the operator's key, `agent` the gateway's token; `file` when another process wrote it (the agent's tools, the CLI). It was `person` for every edit through the gateway and `assemble` for every assembly, whoever asked. */
   by: "human" | "agent" | "file";
-  /** How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: "file"`. */
-  change?: "edit" | "assemble";
+  /** How the gateway wrote it: an edit of the cut, an assembly from what is under the unit, or a step of its history taken back or done again (ADR-0112). Absent with `by: "file"`. */
+  change?: "edit" | "assemble" | "undo" | "redo";
 }
 
 export interface UnitChangedData {

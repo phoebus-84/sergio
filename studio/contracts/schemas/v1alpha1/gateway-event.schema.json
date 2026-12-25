@@ -714,9 +714,11 @@
           "type": "string",
           "enum": [
             "edit",
-            "assemble"
+            "assemble",
+            "undo",
+            "redo"
           ],
-          "description": "How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: \"file\"`."
+          "description": "How the gateway wrote it: an edit of the cut, an assembly from what is under the unit, or a step of its history taken back or done again (ADR-0112). Absent with `by: \"file\"`."
         }
       },
       "if": {

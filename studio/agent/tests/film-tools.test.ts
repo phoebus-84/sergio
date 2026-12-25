@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
+import { editCut, readCut, sceneUnit } from "@studio/film";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
@@ -181,6 +182,39 @@ describe("film tools", () => {
       rmSync(camera, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("takes back the last write of a cut and does it again, as new revisions, and is refused a step over a person's lock", async () => {
+    const library = root;
+    {
+      const at = { film: "undo", scene: "010-shore" };
+      await run("pva_create_film", { slug: "undo", title: "Undo", format: "hd-24" });
+      await run("pva_create_scene", { film: "undo", slug: "010-shore", title: "The shore" });
+      const clip = (id: string) => ({ op: "add-clip", track: "v1", clip: { id, source: { color: "#203050" }, duration: 24 } });
+      await run("pva_edit_cut", { ...at, expectedRevision: 0, ops: [clip("a")] });
+      await run("pva_edit_cut", { ...at, expectedRevision: 1, ops: [clip("b")] });
+      const ref = sceneUnit("undo", "010-shore");
+      const ids = () => readCut(library, ref).cut!.tracks.flatMap((track) => track.clips.map((c) => c.id));
+
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 2 })).text).toMatch(/bad-input: pva_edit_cut takes ops, the operations of an edit, or step/);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 2, step: "undo", ops: [clip("c")] })).text).toMatch(/one of the two/);
+      expect((await run("pva_edit_cut", { ...at, step: "undo" })).text).toMatch(/revision-required/);
+      const back = await run("pva_edit_cut", { ...at, expectedRevision: 2, step: "undo" });
+      expect(back.text).toMatch(/took back the write that made revision 2, your own \(1 clip\(s\) added\)/);
+      expect(back.text).toMatch(/cut revision 3/);
+      expect(ids()).toEqual(["a"]);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 3, step: "undo" })).text).toMatch(/nothing-to-undo/);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 2, step: "redo" })).text).toMatch(/revision-conflict/);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 3, step: "redo" })).text).toMatch(/did again the write that made revision 2/);
+      expect(ids()).toEqual(["a", "b"]);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 4, step: "redo" })).text).toMatch(/nothing-to-redo/);
+
+      // A person's lock: the step that set it is not the agent's to take back.
+      editCut(library, ref, [{ op: "set-clip", clip: "a", set: { locked: true } }], { editor: "person" });
+      const refused = await run("pva_edit_cut", { ...at, expectedRevision: 5, step: "undo" });
+      expect(refused.text).toMatch(/bad-edit: the agent.s cut was not written: clip "a" is locked by a person/);
+      expect(readCut(library, ref).cut).toMatchObject({ revision: 5 });
+    }
+  });
 });
 
 describe("how a film is meant to be made, through the agent's tools (#300)", () => {

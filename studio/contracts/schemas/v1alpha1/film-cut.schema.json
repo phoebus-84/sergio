@@ -43,6 +43,97 @@
         }
       }
     },
+    "CutStepBack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expectedRevision"],
+      "description": "POST …/cut/undo and POST …/cut/redo (ADR-0112): take back the last step of the cut, or do again the step last taken back. The cut the step leads to is written as a new revision, one more than the cut's, never a revision that existed. Refused 409 `nothing-to-undo` or `nothing-to-redo` when there is no such step, 409 `revision-conflict` when the cut moved on since it was read, 409 `outside-change` for a cut held after a change against a lock, 422 `invalid-cut` when the cut it leads to no longer holds, and to the agent's credential 400 `bad-edit` when the step would change what a person locked. Nothing is written by a refusal. Answers CutAnswer.",
+      "properties": {
+        "expectedRevision": {
+          "$ref": "#/$defs/CutRevisionExpected"
+        }
+      }
+    },
+    "CutChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clips", "tracks", "markers", "other"],
+      "description": "What a step changed of a cut, counted by comparing the cut before it and after (ADR-0112): numbers a client makes its own sentence of.",
+      "properties": {
+        "clips": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["added", "removed", "moved", "changed"],
+          "description": "Clips, by their ids, on every track. `moved`: at another frame or on another track, and nothing else of it changed; `changed`: anything else of the clip, moved or not.",
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "moved": { "type": "integer", "minimum": 0 },
+            "changed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "tracks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["added", "removed", "moved", "changed"],
+          "description": "Tracks, by their ids. `moved`: at another place among the tracks both cuts have; `changed`: anything of the track but its clips.",
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "moved": { "type": "integer", "minimum": 0 },
+            "changed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "markers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["added", "removed", "changed"],
+          "properties": {
+            "added": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 },
+            "changed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "other": {
+          "type": "boolean",
+          "description": "Whether anything else of the cut changed: its master, its format."
+        }
+      }
+    },
+    "CutHistoryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "by", "at", "change"],
+      "description": "One step of a cut's history (ADR-0112): a write of the cut, by whoever made it.",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The revision the step gave the cut when it was made. A step taken back or done again gives the cut a new revision, not this one."
+        },
+        "by": {
+          "enum": ["person", "agent", "assemble", "outside", "unknown"],
+          "description": "Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073)."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "change": {
+          "$ref": "#/$defs/CutChange"
+        }
+      }
+    },
+    "CutHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["undo", "redo"],
+      "description": "What can be taken back of a cut, and what can be done again (ADR-0112): the nearest step first, at most 20 of each; the engine keeps the last 200. `undo[0]` is the step POST …/cut/undo takes back, `redo[0]` the one POST …/cut/redo does again. The first cut of a unit is no step: nothing is before it. Any write that is neither empties `redo`.",
+      "properties": {
+        "undo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } },
+        "redo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } }
+      }
+    },
     "StoredCut": {
       "oneOf": [
         {
@@ -85,9 +176,10 @@
         "exists",
         "hash",
         "outside",
+        "history",
         "status"
       ],
-      "description": "GET …/cut, PUT …/cut once written, and POST …/cut/accept once kept: the unit's cut, whether its file is there, its file's hash, how it differs from what the studio last stored (`outside`), and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0). `exists: false` is a unit that is there with no cut; a unit that is not there is 404 `no-unit` (#254).",
+      "description": "GET …/cut, PUT …/cut once written, POST …/cut/accept once kept, and POST …/cut/undo and …/cut/redo once the step is taken: the unit's cut, whether its file is there, its file's hash, how it differs from what the studio last stored (`outside`), and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0). `exists: false` is a unit that is there with no cut; a unit that is not there is 404 `no-unit` (#254).",
       "properties": {
         "unit": {
           "$ref": "library-answers.schema.json#/$defs/UnitRef"
@@ -109,6 +201,9 @@
           "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
           "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
         },
+        "history": {
+          "$ref": "#/$defs/CutHistory"
+        },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"
         }
@@ -124,6 +219,7 @@
         "exists",
         "hash",
         "outside",
+        "history",
         "status",
         "notes"
       ],
@@ -148,6 +244,9 @@
         "outside": {
           "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
           "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
+        },
+        "history": {
+          "$ref": "#/$defs/CutHistory"
         },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"
