@@ -357,7 +357,8 @@ a level's files asks for its place, so these routes may answer a code where they
 `403 operator` to the agent and `403 ENGINE_RECORD` to anyone where one of the files the unit is made with would be such a
 file, and `409 FILE_BUSY`; `POST …/episodes/:episode/init` the same three. In `src/`: `library-moves.mjs` and `move-at-once.mjs`,
 the count of a library's moves, which every process of the engine tells and reads; `folderNow` (`unit-outputs.mjs`), for what works
-for a while before it writes; `isRefusal` and `lookedAt` (`doors.mjs`); and in `guarded-write.mjs` `takeFolder`, `fresh`
+for a while before it writes; `inOneGo`, `MovedMeanwhile`,
+`isRefusal` and `lookedAt` (`doors.mjs`); and in `guarded-write.mjs` `takeFolder`, `fresh`
 and `own` for `putMade`, and `own` for the others, which holds at that record's own name alone.
 
 **0.35.0** (ADR-0073, amended) changes no shape: an answer valid at 0.34.0 is valid, and none has a new code. What a

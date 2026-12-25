@@ -899,7 +899,8 @@ in the file routes: it is not the operator's to write either. A unit is asked fo
 made with: refused, nothing of it is made. A stage that is refused one of its files ends as failed, with
 the refusal as its `reason`. `409 FILE_BUSY` is also the agent's when something of the library was moved
 while its request was served, by any process of the engine; asked again, it is judged by the library as
-it is then.
+it is then. And it is the agent's, in the whole library, where the engine's count of moves
+(`.locks/moves`) is no file it can write: the message says so, and it is a person's to mend.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
 `artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change

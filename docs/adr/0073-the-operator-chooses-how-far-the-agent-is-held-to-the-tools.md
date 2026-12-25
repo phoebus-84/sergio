@@ -133,16 +133,23 @@ Rules that follow:
     the history: a release, a job's results, the note of a paid job. What is made in a
     folder of its own, hidden until it is whole, is asked for with all it holds as it is
     given its name. A record of the engine's is written by the writer that keeps it, at that
-    record's own name, and by no other. A place is asked for and written with nothing
-    awaited between; no writer took a lock for it that it did not take before, so of two
+    record's own name, and by no other. The work is done in one go (`inOneGo`): each place is
+    asked for and written with nothing awaited between; of several files, all are asked for
+    before the first is written, and what follows it goes by the same look; no writer took a lock for it that it did not take before, so of two
     processes that write one file the last wins, as before.
   - What works for a while before it writes, a fetch, a comparison, an alignment, a job,
     looks again just before it does (`folderNow`). What was moved elsewhere meanwhile stops
-    nothing; a folder that was moved itself is not made again where it was, and whoever
-    asked is told to try again. What was paid for is not lost by it: a place is
-    asked for before anything is sent; a job's result that may not have its place is kept
-    in the run's folder, an alignment as ADR-0088 keeps what has no place, and the answer says where; a
-    job a provider has taken is waited for, though its note could not be written.
+    nothing; and while something is moved during that very look, by any process, the library is
+    looked at again, twenty times at most, until nothing was. A folder that was moved
+    itself is not made again where it was, and whoever asked is told to try again.
+  - What was paid for is not lost by it. The note of a paid job is written before anything is
+    sent, with the whole request: refused there, nothing is spent. Once a provider has the
+    job it is waited for, whatever could not be written of it, and that is said; asked again,
+    the provider is sent the same request under the same key, answers with the job it has, and
+    nothing more is reserved. A job's result that may not have its place is kept in the run's
+    folder, an alignment as ADR-0088 keeps what has no place, and the answer says where. The
+    record of a run is the engine's own, in the library's `.render`, and is written without a
+    look: a run that ended is not left as one that runs.
   - A test lists what writes files in `studio/` and `integrations/`
     (`studio/gateway/test/library-writers.test.ts`): each that does so by its own call is
     there with its reason and its count, and it fails on one that is not. The libraries under
@@ -158,12 +165,17 @@ Rules that follow:
     refused to everybody, by any name (`ENGINE_RECORD`; through a link of a level, the file routes
     refuse it as what leads out of the level). It is compared by which file it is, its size and when
     it was last changed, so one that is gone, shorter or another is not the one that was
-    read. The history function then looks again by itself; a writer beside it answers
-    `409 FILE_BUSY`, to be asked again. A person is not stopped by the count. In a library
-    whose `.locks` cannot be written, each process goes by the moves it made itself, and
-    no answer says so. A write reads the count for some microseconds. Beside moves made one
-    after the other without a pause, one of the agent's writes by the helper in 14 was told to
-    ask again in a library of 50 episodes, and one in 4 to 5 in one of 2,000.
+    read. The history function then looks again by itself, and so does what is done in one
+    go; what is left answers `409 FILE_BUSY`, to be asked again. A person is not stopped by the count.
+    Where what has its name is no file the engine can write, a folder, a link, a pipe, or
+    a library whose `.locks` cannot be written, what was moved cannot be told: the agent
+    changes nothing, and the answer names the file and says that a person is to look at it.
+  - A move is told of twice. The first time is enough for a look begun before it, also when
+    the process ends before it tells again. The second is for a look begun between the
+    first and the move. A process that ends in that instant, with such a look under way,
+    is not heard of.
+  - Beside moves made one after the other without a pause by another process, nothing done in
+    one go was refused, in 7,334 writes of a library of 50 episodes and 638 of one of 2,000.
   - Not in this change: a program or a hand that moves things without the engine is not
     heard of, but seen by the next look.
   - Names are compared as the widest of the disks that do not tell names apart may take
@@ -210,8 +222,20 @@ Rules that follow:
     without pause, the median write was 143 to 165 ms measured in process, and through the
     gateway on another machine of four cores 295, and the move 328; at an ordinary pace there, 65 and 106, and
     none was refused.
-  - An episode is made by the gateway in some 48 ms in a library of 2,000, as it was, and in 13
-    where it was 11 in one of 50: the asking for each of its files, some 2 ms. What takes a look of its own before it writes, as a stage's
+  - What the asking costs, in ms, the medians of two runs through the gateway, before every
+    writer asked and since, for the agent and for a person:
+
+    | | 50 episodes, agent | a person | 2,000 episodes, agent | a person |
+    | --- | --- | --- | --- | --- |
+    | an episode made | 11, 11 → 12, 13 | 12, 13 → 14, 13 | 46, 42 → 42, 48 | 43, 48 → 45, 48 |
+    | a channel made | 9, 8 → 9, 8 | 9, 10 → 10, 9 | 39, 40 → 35, 41 | 42, 42 → 39, 41 |
+    | a file written | 16, 11 → 13, 13 | 15, 14 → 13, 13 | 49, 49 → 44, 47 | 52, 49 → 46, 48 |
+    | a file moved | 19, 17 → 17, 19 | 21, 20 → 20, 21 | 95, 85 → 85, 94 | 93, 94 → 92, 95 |
+    | an episode renamed | 19, 17 → 16, 17 | 19, 20 → 18, 18 | 84, 85 → 83, 93 | 82, 89 → 82, 86 |
+
+    An episode is asked for by each of its files, some 2 ms in all, where the names of the
+    library's channels are folded once for the look. The agent and a person are asked the same,
+    but for what only the agent is refused. What takes a look of its own before it writes, as a stage's
     report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.
