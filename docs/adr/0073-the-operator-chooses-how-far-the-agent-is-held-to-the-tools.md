@@ -272,9 +272,10 @@ Rules that follow:
     report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
   - Every writer of a level's files looks, whoever asks: a fetch into a unit does so too, where it took
     no look before. A look asks about every project of the library, three or four calls on the disk each,
-    since any of them may keep a file through a link: some 2 ms beside 10 projects, 15 to 30 beside
-    1,000, 0.1 s beside 5,000 and 0.4 to 0.5 beside 20,000, the first four to six times that; of which the
-    process itself is held some 10, 50 and 200 ms at a time beside the last three. The projects that are
+    since any of them may keep a file through a link: some 2 ms beside 10 projects, 26 beside
+    1,000, 121 beside 5,000 and 533 beside 20,000 (62, 257 and 1,191 while each was asked of in a message of
+    its own), the first four to six times that. Beside 20,000 the process itself is held about 310 ms at a
+    time. The projects that are
     no links are asked of the look's thread many in one message; which of them is slow, or on a disk that
     does not answer, is known all the same, and the others are asked of another thread. What lies beside
     the library's root is asked nothing. A folder a channel is in is its library, whatever else it holds;
