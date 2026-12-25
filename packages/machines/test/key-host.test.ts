@@ -107,6 +107,75 @@ test("runpod: the host a person names in the environment is asked, for a file or
   assert.ok(asked.length > 0 && asked.every((a) => a.host === "https://elsewhere.example"));
 });
 
+test("runpod: the address a person names is asked whole, its port and its path: a file adds nothing to it", async () => {
+  const theirs = { ...env, RUNPOD_API_BASE_URL: "https://own.example:8443/v2" };
+  for (const api of ["https://own.example/v2", "https://own.example:9443/v2", "https://own.example:8443/another", "https://own.example:8443", "https://api.runpod.io/another", "https://api.runpod.io"]) {
+    const { asked, fetch } = recorder();
+    const p = runpodProvisioner({ fetch, env: theirs, sleep: noSleep });
+    await assert.rejects(p.list({ ...GPU, api }), code("host-refused"), api);
+    await assert.rejects(p.stop({ id: "pod1", endpoint: api }, GPU), code("host-refused"), api);
+    assert.deepEqual(asked, [], api);
+  }
+  const { asked, fetch } = recorder();
+  await runpodProvisioner({ fetch, env: theirs, sleep: noSleep }).list({ ...GPU, api: "https://OWN.example:8443/v2/" });
+  assert.deepEqual(asked.map((a) => a.host), ["https://own.example:8443"]);
+});
+
+test("runpod: the variables a block gives its pod are the pod's: none is read here", async () => {
+  const { asked, fetch } = recorder();
+  const p = runpodProvisioner({ fetch, env, sleep: noSleep });
+  const block = { ...GPU, env: { RUNPOD_API_BASE_URL: ELSEWHERE } };
+  await p.list(block);
+  await assert.rejects(p.list({ ...block, api: ELSEWHERE }), code("host-refused"));
+  assert.deepEqual(asked.map((a) => a.host), ["https://api.runpod.io"]);
+});
+
+test("runpod: a lease's credential is one of the provider's own variables: another's key is never read by its name", async () => {
+  const at = library();
+  const lease = await leaseAt(at, RUNPOD_BASE);
+  const more = { ...env, FAL_KEY: "another-providers-made-up-key", WLT_API_KEY: "another-made-up-key" };
+  for (const credential of ["FAL_KEY", "WLT_API_KEY", "PATH"]) {
+    const { asked, fetch } = recorder();
+    await stopRented(at.machines, { ...lease, credential, account: "key:000000000000" }, { stateDir: at.stateDir, deps: { fetch, env: more, sleep: noSleep } }).catch(() => undefined);
+    await runpodProvisioner({ fetch, env: more, sleep: noSleep }).stop({ id: "pod1", credential }, GPU).catch(() => undefined);
+    assert.ok(asked.length > 0 && asked.every((a) => a.auth === `Bearer ${RUNPOD_KEY}`), credential);
+  }
+});
+
+test("runpod: the address is held before the key is looked for", async () => {
+  const { asked, fetch } = recorder();
+  const p = runpodProvisioner({ fetch, env: {}, sleep: noSleep });
+  await assert.rejects(p.start({ ...GPU, api: ELSEWHERE }, { machine: "gpu", publicKey: "k" }), code("host-refused"));
+  await assert.rejects(p.stop({ id: "pod1", endpoint: ELSEWHERE, account: "key:000000000000" }, GPU), code("host-refused"));
+  await assert.rejects(p.list({ ...GPU, api: ELSEWHERE }), code("host-refused"));
+  assert.deepEqual(asked, []);
+});
+
+test("runpod: no sentence says the user or the password an address carries", async () => {
+  const said: string[] = [];
+  const hear = (e: Error) => void said.push(e.message);
+  for (const address of ["http://user:s3cret@elsewhere.example/v2", "https://user:s3cret@elsewhere.example/v2", "user:s3cret@elsewhere.example", "https://user:s3/cret@elsewhere.example/v2"]) {
+    const { asked, fetch } = recorder();
+    const at = (more: Record<string, string>) => runpodProvisioner({ fetch, env: { ...env, ...more }, sleep: noSleep });
+    await at({}).list({ ...GPU, api: address }).catch(hear);
+    await at({}).start({ ...GPU, api: address }, { machine: "gpu", publicKey: "k" }).catch(hear);
+    await at({}).stop({ id: "pod1", endpoint: address }, GPU).catch(hear);
+    if (!address.startsWith("https://user:s3cret")) await at({ RUNPOD_API_BASE_URL: address }).list(GPU).catch(hear);
+    assert.deepEqual(asked, []);
+  }
+  assert.equal(said.length, 15);
+  for (const one of said) assert.ok(!/s3|cret|user:/.test(one), one);
+  assert.ok(said.some((one) => one.includes("elsewhere.example")));
+});
+
+test("runpod: an endpoint that is no address at all is refused in words", async () => {
+  for (const endpoint of [7, {}, ["https://api.runpod.io/v2"], true, ""] as unknown as string[]) {
+    const { asked, fetch } = recorder();
+    await assert.rejects(runpodProvisioner({ fetch, env, sleep: noSleep }).stop({ id: "pod1", endpoint }, GPU), (e: Error) => code("host-refused")(e) && /pod1 may still be running/.test(e.message), JSON.stringify(endpoint));
+    assert.deepEqual(asked, []);
+  }
+});
+
 test("runpod: a host is the provider's own only when it is the same one, port and all", async () => {
   for (const api of [
     "https://api.runpod.io.elsewhere.example/v2", "https://api.runpod.io@elsewhere.example/v2", "https://elsewhere.example/api.runpod.io", "https://elsewhere.example#https://api.runpod.io",
@@ -209,22 +278,35 @@ test("aws: what a record of images names is given to the CLI as a value, or the 
 /** Values that a program would read as something else than an id or a name. */
 const NOT_VALUES = ["--an-option=x", "--an-option", "-o", "-", "file:///a/file", "fileb://a-file", "https://elsewhere.example/id"];
 
-test("aws: each value a file gives is held to its own shape, option by option", () => {
+/** Every option this package gives the CLI, as a value: read from the code that gives them. */
+const OPTION_NAMES = [...new Set(["aws.ts", "../image-builder.ts"].flatMap((f) => readFileSync(new URL(`../src/providers/${f}`, import.meta.url), "utf-8").match(/"--[a-z-]+"/g) ?? []).map((o) => o.slice(1, -1)))];
+
+test("aws: each value a file gives is held to its own shape, option by option, whatever it spells", () => {
+  assert.ok(OPTION_NAMES.length > 20 && OPTION_NAMES.includes("--key-name") && OPTION_NAMES.includes("--reboot"));
   const right: Record<string, string> = {
     "--instance-id": "i-0abc", "--instance-ids": "i-0abc", "--image-id": "ami-0123456789abcdef0", "--image-ids": "ami-0123456789abcdef0", "--snapshot-id": "snap-0abc",
     "--group-ids": "sg-0a", "--security-group-ids": "sg-0a", "--key-name": "my key-1",
   };
   const refused = code("refused-argument");
   for (const [option, value] of Object.entries(right)) {
-    assert.deepEqual(awsArguments(["ec2", "x", option, value], "eu-north-1"), ["ec2", "x", option, value, "--region", "eu-north-1", "--output", "json"]);
-    for (const wrong of [...NOT_VALUES, ...(option === "--key-name" ? [] : ["other-0abc", `${value} ${value}`, ""])]) {
-      assert.throws(() => awsArguments(["ec2", "x", option, wrong], "eu-north-1"), refused, `${option} ${wrong}`);
-      if (option.endsWith("s")) assert.throws(() => awsArguments(["ec2", "x", option, value, wrong], "eu-north-1"), refused, `${option} ${value} ${wrong}`);
+    assert.deepEqual(awsArguments(["ec2", "x", [option, value]], "eu-north-1"), ["ec2", "x", option, value, "--region", "eu-north-1", "--output", "json"]);
+    for (const wrong of [...NOT_VALUES, ...OPTION_NAMES, ...(option === "--key-name" ? [] : ["other-0abc", `${value} ${value}`, ""])]) {
+      assert.throws(() => awsArguments(["ec2", "x", [option, wrong]], "eu-north-1"), refused, `${option} ${wrong}`);
+      if (option.endsWith("s")) assert.throws(() => awsArguments(["ec2", "x", [option, value, wrong]], "eu-north-1"), refused, `${option} ${value} ${wrong}`);
     }
+    assert.throws(() => awsArguments(["ec2", "x", [option]], "eu-north-1"), refused, `${option} with no value`);
   }
-  for (const wrong of NOT_VALUES) {
+  for (const wrong of [...NOT_VALUES, ...OPTION_NAMES]) {
     assert.throws(() => awsArguments(["ec2", "x"], wrong), refused, `region ${wrong}`);
     assert.throws(() => awsArguments(["ec2", "x"], "eu-north-1", wrong), refused, `profile ${wrong}`);
+  }
+  assert.throws(() => awsArguments(["ec2", "x", ["--an-option", "x"]], "eu-north-1"), refused);
+});
+
+test("aws: a call the CLI does not understand asked AWS nothing, and says so", async () => {
+  for (const exit of [252, 2]) {
+    const run: CommandRunner = async () => ({ code: exit, stdout: "", stderr: "usage: aws [options]" });
+    await assert.rejects(provisionerFor(CPU, { run, sleep: noSleep }).start(CPU, { machine: "cpu", publicKey: "k" }), (e: Error) => code("refused-argument")(e) && /asked AWS nothing/.test(e.message));
   }
 });
 
@@ -285,9 +367,12 @@ test("every provider says where its credential goes, and asks nobody else whatev
     const hosts = "hosts" in to ? to.hosts : [];
     const block = BLOCKS[name]!;
     assert.deepEqual(checkProvision(block, name, BUILT_IN_PROVIDERS), []);
-    // every field that takes an address, or anything else that is read as one
-    const named = Object.keys(definition.fields).filter((f) => definition.fields[f]!(ELSEWHERE) === null);
-    const blocks = [block, ...named.map((f) => ({ ...block, [f]: ELSEWHERE }))];
+    // every field, with each value of these its own check takes: a new field is here as it is declared
+    const variable = "environment" in to && to.environment ? to.environment : "AN_API_BASE_URL";
+    const values = [ELSEWHERE, [ELSEWHERE], { [variable]: ELSEWHERE }, { "eu-north-1": ELSEWHERE }];
+    const named = Object.entries(definition.fields).flatMap(([f, check]) => values.filter((v) => check(v) === null).map((v) => [f, v] as const));
+    if (name === "runpod") for (const f of ["api", "env", "image", "start", "gpuTypes"]) assert.ok(named.some(([n]) => n === f), f);
+    const blocks = [block, ...named.map(([f, v]) => ({ ...block, [f]: v }))];
     for (const one of blocks) {
       const { asked, fetch } = recorder();
       const { calls, run } = awsRecorder();
@@ -302,7 +387,11 @@ test("every provider says where its credential goes, and asks nobody else whatev
   }
 });
 
-test("a provider that does not say where its credential goes is not registered", () => {
+test("a provider that does not say where its credential goes is not registered, nor used", () => {
   const { credentialGoesTo: _none, ...rest } = BUILT_IN_PROVIDERS.runpod as ProviderDefinition;
-  assert.throws(() => registerProvider({ ...rest, name: "says-nothing" } as ProviderDefinition), (e: Error) => code("unknown-provider")(e) && /credentialGoesTo/.test(e.message));
+  const silent = { ...rest, name: "says-nothing" } as ProviderDefinition;
+  const refused = (e: Error) => code("unknown-provider")(e) && /credentialGoesTo/.test(e.message);
+  assert.throws(() => registerProvider(silent), refused);
+  // nor used from a table of the caller's
+  assert.throws(() => provisionerFor({ ...GPU, provider: "says-nothing" }, {}, { "says-nothing": silent }), refused);
 });

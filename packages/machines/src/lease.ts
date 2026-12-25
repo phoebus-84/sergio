@@ -14,7 +14,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
 import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
-import { DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { closeIt, DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
 
@@ -57,6 +57,8 @@ export interface LeaseOptions {
   deps?: ProvisionerDeps;
   providers?: Providers;
   now?: () => number;
+  /** How the caller lets a person close the lease of a machine they saw gone (a command), said where no stop can be made; default: its file deleted. */
+  closeIt?: (lease: Lease) => string;
 }
 
 export interface RentOptions extends LeaseOptions {
@@ -206,7 +208,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
     const left = lease as Lease | null;
     if (left) {
       try {
-        await provisioner.stop(stopTarget(left), spec);
+        await provisioner.stop(stopTarget(left, options.closeIt), spec);
         rmSync(left.file, { force: true });
       } catch (stopError) {
         throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`, { cause: e });
@@ -240,10 +242,10 @@ export async function stopRented(machines: Machines, lease: Lease, options: Leas
   const machine = rentedMachine(machines, lease.machine);
   const provisioner = provisionerFor(machine.provision!, depsOf(machines, options), options.providers);
   try {
-    await provisioner.stop(stopTarget(lease), machine.provision!);
+    await provisioner.stop(stopTarget(lease, options.closeIt), machine.provision!);
   } catch (e) {
     if (e instanceof MachineError && e.code === "wrong-account") {
-      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, delete that file)`, { cause: e });
+      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, ${closeIt(stopTarget(lease, options.closeIt))})`, { cause: e });
     }
     throw e;
   }
@@ -257,10 +259,11 @@ export async function stopRented(machines: Machines, lease: Lease, options: Leas
 const depsOf = (machines: Machines, options: LeaseOptions): ProvisionerDeps => ({ ...options.deps, ...(machines.file ? { machinesFile: machines.file } : {}) });
 
 /** What a provider needs to stop a leased machine. */
-function stopTarget(lease: Lease): StopTarget {
+function stopTarget(lease: Lease, close?: (lease: Lease) => string): StopTarget {
   return {
     id: lease.id,
     file: lease.file,
+    ...(close ? { close: close(lease) } : {}),
     ...(lease.region ? { region: lease.region } : {}),
     ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
     ...(lease.started ? { started: lease.started } : {}),

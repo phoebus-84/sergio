@@ -61,12 +61,17 @@ export interface StopTarget {
   endpoint?: string;
   /** The lease's file, to name in what is refused of it. */
   file?: string;
+  /** What the person does once they have seen the machine gone, when no stop can: said in what is refused of it. */
+  close?: string;
   /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
   started?: string;
   /** The account and credential it was created with (`Created`), when the lease recorded them. */
   account?: string;
   credential?: string;
 }
+
+/** How a person closes the lease of a machine they saw gone: the caller's way, else its file deleted. */
+export const closeIt = (instance: StopTarget): string => instance.close ?? `delete ${instance.file ?? "its lease"}`;
 
 export interface Started extends Created {
   address: RentedAddress;

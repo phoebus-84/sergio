@@ -20,7 +20,7 @@ import { argument, either, isObject, matching, oneOf, positive, positiveInteger,
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
-  type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
+  closeIt, type CommandResult, type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
 
@@ -151,27 +151,51 @@ const OPTIONS: Record<string, (value: string) => boolean> = {
   // cloud-init's text, made here: of several lines, which a name never is
   "--user-data": matches(/^#cloud-config\n/),
 };
+/** Those that take no value. */
+const FLAGS = new Set(["--reboot"]);
+
+/** One call of the CLI: its words, and each option with its values. */
+export type AwsCall = readonly (string | readonly [option: string, ...values: string[]])[];
+/** The CLI's own exits for arguments it did not take, its version 2's and version 1's: nothing was asked of AWS. */
+const BAD_USAGE = new Set([252, 2]);
 
 /**
  * The aws CLI's arguments for one call in `region`. The CLI says where its
  * credentials go: what a file gives (an id, a name, a region) is a value here,
- * and one that is not is refused before the CLI is run.
+ * of the shape of the option it is given to, and one that is not is refused
+ * before the CLI is run.
  */
-export function awsArguments(args: string[], region: string, profile?: string): string[] {
+export function awsArguments(call: AwsCall, region: string, profile?: string): string[] {
+  const refuse = (what: string) => new MachineError("refused-argument", `${what}: the aws CLI was not run. It is from the machines file, a lease or the record of images: correct it there`);
+  if (!REGION.test(region)) throw refuse(`${said(region, 80) || "nothing"} is not an AWS region`);
+  const args: string[] = [];
+  for (const part of call) {
+    if (typeof part === "string") {
+      args.push(part);
+      continue;
+    }
+    const [option, ...values] = part;
+    const fits = Object.hasOwn(OPTIONS, option) ? OPTIONS[option]! : undefined;
+    if (!fits) throw new MachineError("refused-argument", `${option} is not an option this package gives the aws CLI`);
+    if (values.length === 0 && !FLAGS.has(option)) throw refuse(`${option} is given no value`);
+    for (const value of values) if (!fits(value)) throw refuse(`${said(value, 80) || "nothing"} is not a value of ${option}`);
+    args.push(option, ...values);
+  }
+  if (profile !== undefined && !isName(profile)) throw refuse(`${said(profile, 80)} is not the name of a profile`);
+  return [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])];
+}
+
+/** Runs the CLI for one call, in the person's own environment alone. One it does not understand asked AWS nothing. */
+export async function awsRun(run: CommandRunner, call: AwsCall, region: string, profile: string | undefined, options: { signal?: AbortSignal; timeoutMs?: number }): Promise<CommandResult> {
+  const args = awsArguments(call, region, profile);
   try {
     holdStart();
   } catch (e) {
     throw asMachineError(e);
   }
-  const refuse = (what: string) => new MachineError("refused-argument", `${what}: the aws CLI was not run. It is from the machines file, a lease or the record of images: correct it there`);
-  if (!REGION.test(region)) throw refuse(`${said(region, 80)} is not an AWS region`);
-  let shape = isName;
-  for (const arg of args) {
-    if (Object.hasOwn(OPTIONS, arg)) shape = OPTIONS[arg]!;
-    else if (!shape(arg)) throw refuse(`${said(arg, 80) || "nothing"} is not an id or a name that can stand there`);
-  }
-  if (profile !== undefined && !isName(profile)) throw refuse(`${said(profile, 80)} is not the name of a profile`);
-  return [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])];
+  const result = await run("aws", args, options);
+  if (BAD_USAGE.has(result.code) && !result.timedOut) throw new MachineError("refused-argument", `the aws CLI did not take its arguments, and asked AWS nothing: ${said(result.stderr)}`);
+  return result;
 }
 
 export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
@@ -181,8 +205,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const clock = deps.now ?? Date.now;
   const launchTimeout = deps.requestTimeoutMs ?? 2 * REQUEST_TIMEOUT_MS;
 
-  const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
-    const result = await run("aws", awsArguments(args, region, spec.profile), { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+  const aws = async (spec: AwsProvision, region: string, args: AwsCall, signal?: AbortSignal, timeoutMs?: number) => {
+    const result = await awsRun(run, args, region, spec.profile, { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
     if (result.code !== 0 && NO_CREDENTIALS.test(result.stderr)) {
       throw new MachineError("no-credentials", `the aws CLI has no usable credentials for ${region}: ${said(result.stderr)}`);
     }
@@ -198,7 +222,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       return undefined;
     }
   };
-  const must = async <T>(spec: AwsProvision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
+  const must = async <T>(spec: AwsProvision, region: string, args: AwsCall, signal?: AbortSignal): Promise<T> => {
     const result = await aws(spec, region, args, signal);
     if (result.code !== 0) throw new MachineError("provider-failed", `aws ${args.slice(0, 2).join(" ")} failed in ${region}: ${said(result.stderr)}`);
     return parse<T>(result.stdout);
@@ -207,7 +231,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   /** The latest spot price of `type` in each zone of `region`. */
   const spotPrices = async (spec: AwsProvision, region: string, type: string): Promise<Map<string, number>> => {
     const history = await must<{ SpotPriceHistory?: { AvailabilityZone?: string; SpotPrice?: string; Timestamp?: string }[] }>(spec, region, [
-      "ec2", "describe-spot-price-history", "--instance-types", type, "--product-descriptions", "Linux/UNIX", "--start-time", new Date().toISOString(),
+      "ec2", "describe-spot-price-history", ["--instance-types", type], ["--product-descriptions", "Linux/UNIX"], ["--start-time", new Date().toISOString()],
     ]);
     const latest = new Map<string, { price: number; at: string }>();
     for (const h of history.SpotPriceHistory ?? []) {
@@ -228,8 +252,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const key = `${region}/${archOf(type)}`;
     if (!ubuntu.has(key)) {
       const found = await must<{ Images?: { ImageId?: string; CreationDate?: string }[] }>(spec, region, [
-        "ec2", "describe-images", "--owners", AWS_BASE_IMAGE.owner,
-        "--filters", `Name=name,Values=${AWS_BASE_IMAGE.name(archOf(type))}`, "Name=state,Values=available",
+        "ec2", "describe-images", ["--owners", AWS_BASE_IMAGE.owner],
+        ["--filters", `Name=name,Values=${AWS_BASE_IMAGE.name(archOf(type))}`, "Name=state,Values=available"],
       ]);
       const latest = (found.Images ?? []).filter((i) => i.ImageId).sort((a, b) => (a.CreationDate ?? "").localeCompare(b.CreationDate ?? "")).pop();
       if (!latest) throw new MachineError("provider-failed", `no Ubuntu 24.04 image for ${archOf(type)} in ${region}: name baseImage`);
@@ -242,7 +266,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const rootDeviceOf = async (spec: AwsProvision, region: string, ami: string) => {
     const key = `${region}/${ami}`;
     if (!rootDevice.has(key)) {
-      const images = await must<{ Images?: { RootDeviceName?: string }[] }>(spec, region, ["ec2", "describe-images", "--image-ids", ami]);
+      const images = await must<{ Images?: { RootDeviceName?: string }[] }>(spec, region, ["ec2", "describe-images", ["--image-ids", ami]]);
       const name = images.Images?.[0]?.RootDeviceName;
       if (!name) throw new MachineError("provider-failed", `${ami} is not an image AWS knows in ${region}`);
       rootDevice.set(key, name);
@@ -252,7 +276,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   /** Its state, or "not-found" when EC2 does not know the id (gone long ago, or launched a moment ago). */
   const state = async (spec: AwsProvision, region: string, id: string): Promise<string> => {
-    const result = await aws(spec, region, ["ec2", "describe-instances", "--instance-ids", id]);
+    const result = await aws(spec, region, ["ec2", "describe-instances", ["--instance-ids", id]]);
     if (result.code !== 0) {
       if (NOT_FOUND.test(result.stderr)) return "not-found";
       throw new MachineError("provider-failed", `aws ec2 describe-instances failed in ${region}: ${said(result.stderr)}`);
@@ -267,7 +291,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const key = `${region}/${spec.securityGroups.join(",")}`;
     if (sshChecked.has(key)) return;
     const groups = await must<{ SecurityGroups?: { GroupId?: string; IpPermissions?: Permission[] }[] }>(spec, region, [
-      "ec2", "describe-security-groups", "--group-ids", ...spec.securityGroups,
+      "ec2", "describe-security-groups", ["--group-ids", ...spec.securityGroups],
     ]);
     if (!(groups.SecurityGroups ?? []).some((g) => (g.IpPermissions ?? []).some(letsSshIn))) {
       throw new MachineError("provider-failed", `none of the security groups ${spec.securityGroups.join(", ")} lets SSH (tcp 22) in, in ${region}: add an inbound rule, or the machine could never be reached`);
@@ -280,7 +304,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     const wrong = !INSTANCE.test(instance.id) ? `${said(instance.id, 80)}, which is not an instance's id` : !REGION.test(region) ? `${said(region, 80)}, which is not a region` : null;
     if (wrong) {
       throw new MachineError("refused-argument", `${instance.file ?? "the lease"} names ${wrong}: the aws CLI was not run, and the machine may still be running. ` +
-        `Look for it in the EC2 console (it has the ${MACHINE_TAG} tag) and terminate it there, then delete ${instance.file ?? "the lease"}`);
+        `Look for it in the EC2 console (it has the ${MACHINE_TAG} tag) and terminate it there, then ${closeIt(instance)}`);
     }
     // a lease that recorded its account is stopped with its own profile (none when it had none), not the file's of today
     const { profile: _today, ...rest } = block as AwsProvision;
@@ -311,13 +335,13 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       return false;
     };
     for (;;) {
-      const ended = await aws(spec, region, ["ec2", "terminate-instances", "--instance-ids", instance.id]);
+      const ended = await aws(spec, region, ["ec2", "terminate-instances", ["--instance-ids", instance.id]]);
       if (ended.code === 0) break;
       if (!NOT_FOUND.test(ended.stderr)) throw new MachineError("provider-failed", `AWS did not terminate ${instance.id} in ${region}: ${said(ended.stderr)}`);
       if (await gone()) return;
     }
     // the CLI's waiter polls every 15 s for up to 10 minutes; its exit says only whether it saw the state
-    await aws(spec, region, ["ec2", "wait", "instance-terminated", "--instance-ids", instance.id]);
+    await aws(spec, region, ["ec2", "wait", "instance-terminated", ["--instance-ids", instance.id]]);
     for (;;) {
       const now = await state(spec, region, instance.id);
       if (now === "terminated") return;
@@ -380,21 +404,21 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             }
             // idempotent: asked again with the same token, EC2 answers with the instance it already made
             const token = randomUUID();
-            const args = [
-              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1", "--client-token", token,
-              ...(spec.keyName ? ["--key-name", spec.keyName] : []),
-              "--security-group-ids", ...spec.securityGroups,
+            const args: AwsCall = [
+              "ec2", "run-instances", ["--image-id", ami], ["--instance-type", type], ["--count", "1"], ["--client-token", token],
+              ...(spec.keyName ? [["--key-name", spec.keyName] as const] : []),
+              ["--security-group-ids", ...spec.securityGroups],
               // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
-              "--instance-initiated-shutdown-behavior", "terminate",
-              "--user-data", userData,
-              ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
+              ["--instance-initiated-shutdown-behavior", "terminate"],
+              ["--user-data", userData],
+              ...(zone ? [["--placement", `AvailabilityZone=${zone}`] as const] : []),
               ...(market === "spot"
-                ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]
+                ? [["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })] as const]
                 : []),
               ...(spec.diskGb
-                ? ["--block-device-mappings", JSON.stringify([{ DeviceName: await rootDeviceOf(spec, region, ami), Ebs: { VolumeSize: spec.diskGb, VolumeType: "gp3", DeleteOnTermination: true } }])]
+                ? [["--block-device-mappings", JSON.stringify([{ DeviceName: await rootDeviceOf(spec, region, ami), Ebs: { VolumeSize: spec.diskGb, VolumeType: "gp3", DeleteOnTermination: true } }])] as const]
                 : []),
-              "--tag-specifications", tags,
+              ["--tag-specifications", tags],
             ];
             if (account === null) account = await callerAccount(spec, region);
             log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
@@ -434,8 +458,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               await options.onCreated?.(created);
               leased = options.onCreated !== undefined;
               options.signal?.throwIfAborted();
-              await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
-              const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
+              await must(spec, region, ["ec2", "wait", "instance-running", ["--instance-ids", id]], options.signal);
+              const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", ["--instance-ids", id]], options.signal);
               const host = described.Reservations?.[0]?.Instances?.[0]?.PublicIpAddress;
               if (!host) throw new MachineError("provider-failed", `AWS instance ${id} has no public address (the subnet gives none?); it was terminated`);
               log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
@@ -466,7 +490,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const found: RentedInstance[] = [];
       for (const region of regionsOf(spec)) {
         const listed = await must<{ Reservations?: { Instances?: { InstanceId?: string; InstanceType?: string; State?: { Name?: string }; Tags?: { Key?: string; Value?: string }[] }[] }[] }>(
-          spec, region, ["ec2", "describe-instances", "--filters", `Name=tag-key,Values=${MACHINE_TAG}`, `Name=instance-state-name,Values=${STATES_ALIVE}`],
+          spec, region, ["ec2", "describe-instances", ["--filters", `Name=tag-key,Values=${MACHINE_TAG}`, `Name=instance-state-name,Values=${STATES_ALIVE}`]],
         );
         for (const r of listed.Reservations ?? []) {
           for (const i of r.Instances ?? []) {

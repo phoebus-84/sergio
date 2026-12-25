@@ -27,7 +27,7 @@ import {
   type ImageRecord, type RetiredImage,
 } from "./images.js";
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
-import { awsArguments, type AwsProvision } from "./providers/aws.js";
+import { type AwsCall, type AwsProvision, awsRun } from "./providers/aws.js";
 import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
 import { realSleep, runCommand, said, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
 import { shellPath, type ExecInput, type ExecResult } from "./ssh.js";
@@ -172,14 +172,14 @@ const AWS_IMAGE_NAME_BAD = /[^A-Za-z0-9()[\] ./'@_-]/g;
 export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   const run: CommandRunner = deps.run ?? runCommand;
   const sleep = deps.sleep ?? realSleep;
-  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
+  const call = async (spec: Provision, region: string, args: AwsCall, signal?: AbortSignal, timeoutMs?: number) => {
     const profile = (spec as AwsProvision).profile;
-    return run("aws", awsArguments(args, region, profile), {
+    return awsRun(run, args, region, profile, {
       ...(signal ? { signal } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
   };
-  const must = async <T>(spec: Provision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
+  const must = async <T>(spec: Provision, region: string, args: AwsCall, signal?: AbortSignal): Promise<T> => {
     const r = await call(spec, region, args, signal);
     if (r.code !== 0) throw new MachineError("provider-failed", `aws ${args.slice(0, 2).join(" ")} failed in ${region}: ${said(r.stderr)}`);
     const clean = r.stdout.replace(/\r/g, "").trim();
@@ -195,7 +195,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     }[];
   };
   const describe = async (spec: Provision, region: string, id: string) => {
-    const r = await call(spec, region, ["ec2", "describe-images", "--image-ids", id]);
+    const r = await call(spec, region, ["ec2", "describe-images", ["--image-ids", id]]);
     if (r.code !== 0) {
       if (/InvalidAMIID\.(NotFound|Unavailable)/.test(r.stderr)) return undefined;
       throw new MachineError("provider-failed", `aws ec2 describe-images failed in ${region}: ${said(r.stderr)}`);
@@ -205,7 +205,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   /** Deletes a snapshot: one still in use right after its image went is asked again for a minute; one not found is gone. */
   const deleteSnapshot = async (spec: Provision, region: string, id: string) => {
     for (let tries = 1; ; tries++) {
-      const r = await call(spec, region, ["ec2", "delete-snapshot", "--snapshot-id", id]);
+      const r = await call(spec, region, ["ec2", "delete-snapshot", ["--snapshot-id", id]]);
       if (r.code === 0 || /InvalidSnapshot\.NotFound/.test(r.stderr)) return;
       if (/InvalidSnapshot\.InUse/.test(r.stderr) && tries < SNAPSHOT_IN_USE_TRIES) {
         await sleep(5_000);
@@ -250,7 +250,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     const all = [...new Set([...recorded, ...(found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s))])];
     // recorded before the image goes: should a snapshot's delete fail, it is still known
     onSnapshots?.(all);
-    await must(spec, image.place, ["ec2", "deregister-image", "--image-id", image.id]);
+    await must(spec, image.place, ["ec2", "deregister-image", ["--image-id", image.id]]);
     return all;
   };
   return {
@@ -261,18 +261,18 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
       const name = request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128);
       const timeoutMs = deps.requestTimeoutMs ?? CREATE_IMAGE_TIMEOUT_MS;
       const r = await call(spec, request.place, [
-        "ec2", "create-image", "--instance-id", request.instance,
-        "--name", name,
-        "--description", request.description.slice(0, 255),
+        "ec2", "create-image", ["--instance-id", request.instance],
+        ["--name", name],
+        ["--description", request.description.slice(0, 255)],
         // a consistent disk: AWS stops the system cleanly before the snapshot (an image of a running disk was corrupt)
-        "--reboot",
-        "--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags }))),
+        ["--reboot"],
+        ["--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags })))],
       ], undefined, timeoutMs);
       if (r.timedOut) {
         // the answer is lost, not necessarily the image: the name is unique to this build, so look for it
         for (let tries = 0; tries < 3; tries++) {
           if (tries > 0) await sleep(5_000);
-          const found = await call(spec, request.place, ["ec2", "describe-images", "--owners", "self", "--filters", `Name=name,Values=${name}`]);
+          const found = await call(spec, request.place, ["ec2", "describe-images", ["--owners", "self"], ["--filters", `Name=name,Values=${name}`]]);
           const id = found.code === 0 ? (JSON.parse(found.stdout.trim() || "{}") as { Images?: { ImageId?: string }[] }).Images?.[0]?.ImageId : undefined;
           if (id) return id;
         }
@@ -287,7 +287,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
       // the CLI's waiter gives up after 10 minutes; a large disk takes longer, so wait in rounds (an hour at most)
       for (let round = 0; round < 6; round++) {
         signal?.throwIfAborted();
-        await call(spec, image.place, ["ec2", "wait", "image-available", "--image-ids", image.id], signal);
+        await call(spec, image.place, ["ec2", "wait", "image-available", ["--image-ids", image.id]], signal);
         const found = await describe(spec, image.place, image.id);
         const state = found?.State ?? "missing";
         if (state === "available") {

@@ -9,12 +9,12 @@
 // a lease may name either of the two, and no other.
 
 import { createHash, randomUUID } from "node:crypto";
-import { ownAddress } from "@av/start-environment";
+import { ownAddress, shownAddress } from "@av/start-environment";
 import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, closeIt, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
   type Created, type CredentialDestination, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
@@ -108,33 +108,41 @@ const httpsUrl = (url: string): URL | undefined => {
   return parsed?.protocol === "https:" ? parsed : undefined;
 };
 
-/** The API base the environment names, or undefined when it names none. */
-function environmentBase(env: Record<string, string | undefined>): URL | undefined {
+/** An address without a slash at its end, nor a user, a query or a fragment. */
+const plain = (url: URL) => `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+/** An address as a sentence says it. */
+const said80 = (address: unknown) => said(shownAddress(address), 80);
+
+/** The API base the person's environment names, or undefined when it names none. */
+function environmentBase(env: Record<string, string | undefined>): string | undefined {
   const named = ownAddress(RUNPOD_API_ENV, env);
   if (!named) return undefined;
   const url = httpsUrl(named);
-  if (!url) throw new MachineError("host-refused", `${RUNPOD_API_ENV} in the environment must be an https URL (the RunPod key is sent to it), not ${said(named, 80)}: nothing was asked`);
-  return url;
+  if (!url) throw new MachineError("host-refused", `${RUNPOD_API_ENV} in the environment must be an https URL (the RunPod key is sent to it), not ${said80(named)}: nothing was asked`);
+  return plain(url);
 }
 
 /**
- * `named` as a base the key may be sent to: at RunPod's own host, or at the
- * one the environment names. Any other is refused before the key is read, with
- * `where` it is named (a file) and what can be done.
+ * `named` as a base the key may be sent to: RunPod's own, or the one the
+ * environment names, whole (its host, its port and its path). Any other is
+ * refused before the key is read, with `where` it is named (a file) and what
+ * can be done.
  */
-function heldBase(env: Record<string, string | undefined>, named: string | undefined, where: string, otherwise = ""): HeldBase {
-  let theirs: URL | undefined;
+function heldBase(env: Record<string, string | undefined>, named: unknown, where: string, otherwise = ""): HeldBase {
+  let theirs: string | undefined;
   try {
     theirs = environmentBase(env);
   } catch (e) {
     throw asMachineError(e, otherwise);
   }
-  const url = named === undefined ? theirs ?? new URL(RUNPOD_API) : httpsUrl(named);
-  if (!url) throw new MachineError("host-refused", `${where} names ${said(named!, 80)}, and RunPod's API must be an https URL (the key is sent to it): nothing was asked${otherwise}`);
-  if (!KEY_GOES_TO.hosts.includes(url.host) && url.host !== theirs?.host) {
-    throw new MachineError("host-refused", `${where} names ${url.host}, and the RunPod key is sent only to ${KEY_GOES_TO.hosts.join(", ")} or to the host ${RUNPOD_API_ENV} names in the environment: nothing was asked${otherwise}`);
+  if (named === undefined) return (theirs ?? RUNPOD_API) as HeldBase;
+  const url = typeof named === "string" ? httpsUrl(named) : undefined;
+  if (!url) throw new MachineError("host-refused", `${where} names ${typeof named === "string" ? said80(named) : "what is no address"}, and RunPod's API must be an https URL (the key is sent to it): nothing was asked${otherwise}`);
+  const base = plain(url);
+  if (base !== RUNPOD_API && base !== theirs) {
+    throw new MachineError("host-refused", `${where} names ${said80(base)}, and the RunPod key is sent only to ${RUNPOD_API} or to the address ${RUNPOD_API_ENV} names in the environment: nothing was asked${otherwise}`);
   }
-  return `${url.origin}${url.pathname}`.replace(/\/+$/, "") as HeldBase;
+  return base as HeldBase;
 }
 
 /** A request RunPod did not answer in time: a create's pod may exist all the same. */
@@ -335,8 +343,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     // the address it was created through, as its lease recorded it; the file's only for a lease from before
     const base = instance.endpoint === undefined ? baseOf(spec) : heldBase(
       env, instance.endpoint, `${instance.file ?? `the lease of ${instance.id}`} (endpoint)`,
-      `, and pod ${instance.id} may still be running: look for it in RunPod's console and delete it there, then delete ${instance.file ?? "its lease"}; ` +
-        `or, if it was made at that host and the host is yours, name it in ${RUNPOD_API_ENV} and stop it again`,
+      `. Pod ${instance.id} may still be running: look for it in RunPod's console and delete it there, then ${closeIt(instance)}; ` +
+        `or, if it was made at another address and that address is yours, name it in ${RUNPOD_API_ENV} in the environment and stop it again`,
     );
     const path = `/pods/${encodeURIComponent(instance.id)}`;
     // the key it was created with: its variable first, and refused when the key now is another account's
