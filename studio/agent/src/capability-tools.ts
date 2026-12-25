@@ -5,6 +5,7 @@
 // Each tool calls the underlying service directly — Pi is a trusted local process.
 // ---------------------------------------------------------------------------
 
+import { shownIn } from "@av/start-environment";
 import { fetchFrom } from "@av/public-fetch";
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -1721,7 +1722,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         } catch (e) {
           // Without a ComfyUI server to list, the worker's failure is the answer, as before.
           if (!comfy || "error" in comfy) throw e;
-          text = `voice worker: ${e instanceof Error ? e.message : String(e)}`;
+          text = `voice worker: ${shownIn(e instanceof Error ? e.message : String(e))}`;
         }
         if (comfy) text = `${text}\n${comfy.text}`;
         return { content: [{ type: "text" as const, text }], details: { voices, ...(comfy ? { comfyUi: { speakers: comfy.speakers, savedVoices: comfy.savedVoices } } : {}) } as Record<string, unknown> };

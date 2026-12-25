@@ -13,6 +13,7 @@
 // channel's rule, not the studio's.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
@@ -363,11 +364,11 @@ export function workerTranscriber(workerUrl: string): Transcribe {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ audio_path: audioPath, language }),
       });
     } catch {
-      throw new VerifyError("worker-unreachable", `the voice worker at ${workerUrl} does not answer: start it (mise run voice-serve)`);
+      throw new VerifyError("worker-unreachable", `the voice worker at ${shownAddress(workerUrl)} does not answer: start it (mise run voice-serve)`);
     }
     const body = await response.json().catch(() => undefined) as { text?: string; words?: HeardWord[]; model?: string; detail?: { msg?: string }[] } | undefined;
     if (response.status === 404 || response.status === 405) {
-      throw new VerifyError("worker-unreachable", `the voice worker at ${workerUrl} has no /transcribe: it predates take verification, restart it from this checkout`);
+      throw new VerifyError("worker-unreachable", `the voice worker at ${shownAddress(workerUrl)} has no /transcribe: it predates take verification, restart it from this checkout`);
     }
     if (!response.ok || !Array.isArray(body?.words)) {
       throw new VerifyError("transcriber-failed", `the voice worker could not transcribe: ${body?.detail?.[0]?.msg ?? `HTTP ${response.status}`}`);

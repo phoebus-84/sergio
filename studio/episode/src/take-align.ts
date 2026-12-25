@@ -14,6 +14,7 @@
 // the ElevenLabs key and the spend function that pays for its calls.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { editRecordFor } from "./audio-edit.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
@@ -153,7 +154,7 @@ async function alignLocally(workerUrl: string | undefined, audioPath: string, te
       body: JSON.stringify({ audio_path: audioPath, text, language }),
     });
   } catch {
-    throw new AlignError("worker-unreachable", `the voice worker at ${workerUrl} does not answer: start it (mise run voice-serve)`);
+    throw new AlignError("worker-unreachable", `the voice worker at ${shownAddress(workerUrl)} does not answer: start it (mise run voice-serve)`);
   }
   const body = await response.json().catch(() => undefined) as { words?: RawWord[]; model?: string; detail?: { type?: string; msg?: string }[] } | undefined;
   if (!response.ok) {

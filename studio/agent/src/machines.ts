@@ -8,6 +8,7 @@
 // never opens a tunnel, copies code or runs a script on a machine by hand.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { blenderVersionSupport } from "@av/blender";
@@ -221,7 +222,7 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
       }
       if (role === "comfyui") {
         const s = settings as { url?: string; host?: string; port?: number };
-        facts.push(s.url ? s.url : `tunnel to ${s.host ?? "127.0.0.1"}:${s.port ?? 8188}`);
+        facts.push(s.url ? shownAddress(s.url) : `tunnel to ${s.host ?? "127.0.0.1"}:${s.port ?? 8188}`);
       }
       const lock = (settings as { gpuLock?: string }).gpuLock;
       if (lock) facts.push(`GPU lock ${lock}`);

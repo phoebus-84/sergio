@@ -5,6 +5,7 @@
 // loopback is reached through whatever the caller set up (an SSH tunnel,
 // usually) — this client just sees a URL.
 
+import { shownAddress, shownIn } from "@av/start-environment";
 import { ComfyUiError } from "./errors.js";
 
 /** A graph in ComfyUI's API format: node id → class and inputs. */
@@ -95,9 +96,9 @@ export function createComfyUiClient(options: ComfyUiClientOptions): ComfyUiClien
   try {
     parsed = new URL(options.baseUrl);
   } catch {
-    throw new ComfyUiError("not-configured", `"${options.baseUrl}" is not a URL`);
+    throw new ComfyUiError("not-configured", `"${shownAddress(options.baseUrl)}" is not a URL`);
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ComfyUiError("not-configured", `"${options.baseUrl}" is not an http(s) URL`);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ComfyUiError("not-configured", `"${shownAddress(options.baseUrl)}" is not an http(s) URL`);
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
   const sleep = options.sleep ?? defaultSleep;
@@ -111,7 +112,7 @@ export function createComfyUiClient(options: ComfyUiClientOptions): ComfyUiClien
     } catch (e) {
       if (signal?.aborted) throw new ComfyUiError("aborted", "stopped by the caller");
       const why = e instanceof Error ? ((e as { cause?: { code?: string } }).cause?.code ?? e.message) : String(e);
-      throw new ComfyUiError("unreachable", `no answer from ComfyUI at ${baseUrl} (${why})`);
+      throw new ComfyUiError("unreachable", `no answer from ComfyUI at ${shownAddress(baseUrl)} (${shownIn(why)})`);
     }
   }
 
