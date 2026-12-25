@@ -6,7 +6,7 @@
  * anything came. Nothing else is asked: what is not on this machine is only
  * written down.
  */
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:net";
@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_FILES } from "@av/start-environment";
@@ -153,3 +154,28 @@ describe("with bun, whose own loading of these files puts them in the environmen
     }));
   }, LONG);
 });
+
+it("sergio mcp holds the studio folder a harness names, not only the one it was started in", async () => {
+  const studio = join(root, "studio");
+  const elsewhere = join(root, "elsewhere");
+  for (const folder of [studio, elsewhere]) mkdirSync(folder);
+  writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\nAVG_TTS_WORKER_URL=http://voice.example\n");
+  const server = spawn(process.execPath, [join(here, "..", "cli", "main.mjs"), "mcp"], { cwd: elsewhere, env: { PATH: process.env.PATH, HOME: elsewhere, SERGIO_STUDIO_DIR: studio }, stdio: ["pipe", "pipe", "ignore"] });
+  try {
+    const call = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+    for (const message of [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" }, call(2, "pva_probe_media"), call(3, "pva_list_skills"),
+    ]) server.stdin.write(`${JSON.stringify(message)}\n`);
+    const said = new Map<number, string>();
+    for await (const line of createInterface({ input: server.stdout })) {
+      const answer = JSON.parse(line) as { id?: number };
+      if (answer.id !== undefined) said.set(answer.id, line);
+      if (said.has(2) && said.has(3)) break;
+    }
+    expect(said.get(2)).toContain(`${join(studio, ".env")} names AVG_TTS_WORKER_URL`);
+    expect(said.get(3)).not.toContain("AVG_TTS_WORKER_URL");
+  } finally {
+    server.kill();
+  }
+}, LONG);
