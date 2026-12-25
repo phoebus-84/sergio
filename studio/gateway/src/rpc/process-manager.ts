@@ -16,6 +16,7 @@
 // output, and every streamed word, stay between the gateway and Pi.
 // ---------------------------------------------------------------------------
 
+import { GatewayError } from "../errors/index.js";
 import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
 import { boundWords, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
@@ -462,6 +463,11 @@ export class PiProcessManager implements AgentSessionManager {
       const reason = err instanceof Error ? err.message : String(err);
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
+      // refused before it was started, in the gateway's own words
+      if (err instanceof GatewayError) {
+        this.startFailure = reason;
+        throw err;
+      }
       this.startFailure = `Pi did not start: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}`;
       throw new Error(this.startFailure);
     }

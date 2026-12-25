@@ -22,7 +22,9 @@ export function holdStartFolder(agent: string, folder: string): void {
     code: ErrorCode.AGENT_START_FOLDER, statusCode: 409,
     // no path of the machine: the folder is the unit's, or the library
     message: `${agent} was not started: ${basename(folder)}/${problem.file} is in the folder it starts in, and ${problem.why}. ` +
-      "Move that file out of the library, then send the message again",
+      (problem.name
+        ? `Take ${problem.name} out of that file, then send the message again; if it is yours, \`export ${problem.name}=…\` in the shell you start the gateway from, and start it again`
+        : "Move that file out of the library, then send the message again"),
     details: { file: problem.file },
   });
 }

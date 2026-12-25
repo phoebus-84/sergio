@@ -37,6 +37,7 @@ const EPISODE = "ep";
 const SLUG = `${CHANNEL}/${SERIES}/${EPISODE}`;
 const UNIT = `/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/agent`;
 const SESSION_ROUTE = "GET /api/channels/:channel/series/:series/episodes/:episode/agent/session";
+const MESSAGES_ROUTE = "POST /api/channels/:channel/series/:series/episodes/:episode/agent/messages";
 
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 beforeAll(() => {
@@ -723,11 +724,13 @@ function scriptedCodex() {
   const lines = (name: string) => existsSync(join(dir, name))
     ? readFileSync(join(dir, name), "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as any)
     : [];
+  const codexOptions = (libraryRoot: string, bus: EventBus) => ({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } });
   return {
     dir,
     lines,
     requests: (method: string) => lines("requests.jsonl").filter((request) => request.method === method).map((request) => request.params),
-    make: (libraryRoot: string, bus: EventBus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } }),
+    options: codexOptions,
+    make: (libraryRoot: string, bus: EventBus) => new CodexSessionManager(codexOptions(libraryRoot, bus)),
   };
 }
 
@@ -824,4 +827,38 @@ describe("the choice of Codex's model and effort", () => {
     const running = await gatewayOver(library(), codex.make);
     refused(await choose(running, { model: "gpt-6.2-sol", effort: "xhigh" }), 422, "EFFORT_NOT_OFFERED");
   });
+});
+
+describe("a message to an agent whose folder decides what it runs (ADR-0114)", () => {
+  const SAID = /(Claude Code|Pi|Codex) was not started: \S+\/\.env is in the folder it starts in, and it names AVG_TTS_WORKER_URL, .*Take AVG_TTS_WORKER_URL out of that file, then send the message again; if it is yours, `export AVG_TTS_WORKER_URL=…` in the shell you start the gateway from, and start it again$/;
+
+  it("Codex, asked of its login in the library before any message, is not available for that reason, in the same words, until the file is mended", async () => {
+    const root = library();
+    writeFileSync(join(root, ".env"), "AVG_TTS_WORKER_URL=http://voice.example\n");
+    const codex = scriptedCodex();
+    const running = await gatewayOver(root, (libraryRoot, bus) => new CodexSessionManager({ ...codex.options(libraryRoot, bus), loginRecheckMs: 0 }));
+    const answer = await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } });
+    expect([answer.status, answer.body.error]).toEqual([503, "AGENT_NOT_WIRED"]);
+    expect(answer.body.message).toMatch(SAID);
+    expect(answer.body.message).toMatch(/^Codex was not started/);
+    writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
+    for (let i = 0; i < 500 && (await running.request("/health")).body.pi.status !== "ready"; i++) await tick();
+    await say(running, "Hello.");
+  }, 30_000);
+
+  it.each(["claude", "pi", "codex"] as const)("%s: is not taken, and the unit's record says which file, why and what to do, in the gateway's words", async (agent) => {
+    const root = library();
+    const makes = { claude: () => claude(), pi: () => scriptedPi().make, codex: () => scriptedCodex().make };
+    const running = await gatewayOver(root, makes[agent]());
+    // in each folder it may be started in: the library, and the unit's own
+    for (const folder of [...(agent === "codex" ? [] : [root]), join(root, CHANNEL, "series", SERIES, "episodes", EPISODE)]) writeFileSync(join(folder, ".env"), "AVG_TTS_WORKER_URL=http://voice.example\n");
+    const answer = await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(502);
+    expect(validateAgentSession(AGENT_SESSION_ROUTES[MESSAGES_ROUTE] as "AgentMessageAnswer", answer.body)).toEqual([]);
+    expect(answer.body.handedOver).toBe(false);
+    expect(answer.body.failure.error).toMatch(SAID);
+    expect(answer.body.failure.error).toMatch(/^(Claude|Pi|Codex) did not take the message: (Claude Code|Pi|Codex) was not started/);
+    // and read again it says the same
+    expect(JSON.stringify(await page(running))).toContain("was not started: ");
+  }, 30_000);
 });

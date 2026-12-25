@@ -25,6 +25,7 @@
 // `costKnown: false` and its tokens.
 // ---------------------------------------------------------------------------
 
+import { GatewayError } from "../errors/index.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -1052,7 +1053,8 @@ export class CodexSessionManager implements AgentSessionManager {
         const said = client.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
         const named = this.given ? ", named by AVG_CODEX_COMMAND" : "";
-        this.login = { state: "failed", words: `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
+        // refused before it was started: in the gateway's own words, and it is not about the login
+        this.login = { state: "failed", words: error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
         await client.shutdown().catch(() => {});
         this.asking = null;
@@ -1222,6 +1224,11 @@ export class CodexSessionManager implements AgentSessionManager {
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
       rmSync(stateDir, { recursive: true, force: true });
+      // Refused before it was started, in the gateway's own words.
+      if (error instanceof GatewayError) {
+        this.startFailure = reason;
+        throw error;
+      }
       // Why, said once: the client's own failure to start already says "Codex did not start".
       const why = reason.replace(/^Codex did not start: /, "");
       this.startFailure = `${why}${said && !why.includes(said) ? `; Codex said last on stderr: ${said}` : ""}`;
