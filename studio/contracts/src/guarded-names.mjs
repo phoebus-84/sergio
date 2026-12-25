@@ -762,6 +762,16 @@ export function guardedAt(library, real) {
 
 const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
 
+/** A path with each of its names as the widest of the disks takes it. */
+const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
+
+/** The marks of a library so taken, once for a look: a unit is asked for by each file it is made with. */
+const wideMarks = new WeakMap();
+function marksOf(library) {
+  if (!wideMarks.has(library)) wideMarks.set(library, library.marks.map(({ level, at }) => ({ level, at: at.map(wide) })));
+  return wideMarks.get(library);
+}
+
 /**
  * What a file or a folder made at `real`, where nothing is, would change of the
  * guarded things beside being one of them by a name there is (`guardedAt`). A
@@ -773,9 +783,8 @@ const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
  */
 export function madeAt(library, real) {
   const { disk } = library;
-  const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
-  const isIn = (folder, file) => wide(file) === wide(folder) || wide(file).startsWith(wide(folder) + path.sep);
-  for (const { level, at } of library.marks) if (at.some((mark) => isIn(mark, real))) return { mark: level };
+  const made = wide(real);
+  for (const { level, at } of marksOf(library)) if (at.some((mark) => made === mark || made.startsWith(mark + path.sep))) return { mark: level };
   if (REFERENCE_NAMES.has(guardedName(path.basename(real))) && library.lost.some((folder) => disk.holds(folder, real))) return { lost: true };
   return null;
 }

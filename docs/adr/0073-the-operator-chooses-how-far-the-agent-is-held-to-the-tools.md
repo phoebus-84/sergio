@@ -155,7 +155,8 @@ Rules that follow:
     command line count each move, each removal and each link they make in a file of the library's
     `.locks` (`studio/contracts/src/library-moves.mjs`), before it and after it. The count is
     read before a look and again as the change is made, and is one of the engine's records:
-    refused to everybody, by any name. It is compared by which file it is, its size and when
+    refused to everybody, by any name (`ENGINE_RECORD`; through a link of a level, the file routes
+    refuse it as what leads out of the level). It is compared by which file it is, its size and when
     it was last changed, so one that is gone, shorter or another is not the one that was
     read. The history function then looks again by itself; a writer beside it answers
     `409 FILE_BUSY`, to be asked again. A person is not stopped by the count. In a library
@@ -209,8 +210,8 @@ Rules that follow:
     without pause, the median write was 143 to 165 ms measured in process, and through the
     gateway on another machine of four cores 295, and the move 328; at an ordinary pace there, 65 and 106, and
     none was refused.
-  - An episode is made by the gateway in some 60 ms in a library of 2,000 where it was 48, and in 22
-    where it was 10 in one of 50. What takes a look of its own before it writes, as a stage's
+  - An episode is made by the gateway in some 48 ms in a library of 2,000, as it was, and in 13
+    where it was 11 in one of 50: the asking for each of its files, some 2 ms. What takes a look of its own before it writes, as a stage's
     report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.

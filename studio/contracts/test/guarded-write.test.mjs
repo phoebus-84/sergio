@@ -117,3 +117,31 @@ test("a write judged before a move was made beside it is not made by that look: 
   await as("agent", root, () => { moveFolder(at("c/two"), at("c/three"), []); putFile(at("c/notes.md"), "x"); });
   assert.equal(existsSync(at("c/notes.md")), true);
 });
+
+test("the names of the library's channels are folded once for a look, however many files are asked for by it", async (t) => {
+  /** How many names are folded while `n` files are asked for, by one look, in a library of `channels`. */
+  const folded = async (channels, n) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "folded-once-")));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    for (let i = 0; i < channels; i += 1) mkdirSync(join(root, `c${i}/series`), { recursive: true });
+    return as("agent", root, () => {
+      const { normalize } = String.prototype;
+      let count = 0;
+      String.prototype.normalize = function counted(form) {
+        if (form === "NFD") count += 1;
+        return normalize.call(this, form);
+      };
+      try {
+        for (let i = 0; i < n; i += 1) putFile(join(root, `c0/${i}.md`), "x");
+      } finally {
+        String.prototype.normalize = normalize;
+      }
+      return count;
+    });
+  };
+  // What twenty more files cost is the same beside two channels as beside forty.
+  const more = async (channels) => (await folded(channels, 24)) - (await folded(channels, 4));
+  const few = await more(2);
+  assert.ok(few > 0, "it counts the folding");
+  assert.equal(await more(40), few);
+});
