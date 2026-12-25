@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import { moveFolder, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { filesOf, orKept } from "./or-kept.js";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateSeriesReference } from "@studio/contracts/src/series-templates.mjs";
 import {
@@ -399,7 +400,7 @@ export async function compareVersions(episodeDir: string, options: CompareOption
     };
     writeFileSync(join(temp, "report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
     // Looked at now: drawing the pairs takes a while.
-    await here(() => {
+    await orKept(here, episodeDir, filesOf(temp, `${COMPARE_DIR}/${name}`), () => {
       if (existsSync(final)) moveFolder(final, old, []);
       putMade(temp, final);
     });

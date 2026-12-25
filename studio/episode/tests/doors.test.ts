@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { everyPlace } from "../../contracts/scripts/lib/every-place.mjs";
 import { askedThrough, atTheDoors, inOneGo, looks } from "@studio/contracts/src/doors.mjs";
 import { moveFile } from "@studio/contracts/src/file-history.mjs";
@@ -79,7 +79,7 @@ describe("what works for a while before it writes", () => {
   it("is told to try again when its own place was moved, and makes no other where it was", async () => {
     for (const [make, run] of [[spoken, heard], [() => { const root = library(); mkdirSync(dir(root), { recursive: true }); return root; }, fetched]] as const) {
       const root = make();
-      await expect(as("agent", root, () => run(root, move(root, "episodes/morning", "episodes/evening", series(root))))).rejects.toMatchObject({ code: "FILE_BUSY", message: expect.stringMatching(/^morning was renamed.*try again$/) });
+      await expect(as("agent", root, () => run(root, move(root, "episodes/morning", "episodes/evening", series(root))))).rejects.toMatchObject({ code: "FILE_BUSY", message: expect.stringMatching(/^morning was renamed.*try again; .* is kept at /) });
       expect(existsSync(dir(root))).toBe(false);
     }
   });
@@ -99,6 +99,31 @@ describe("what works for a while before it writes", () => {
       const { takes } = JSON.parse(readFileSync(join(dir(root), "artifacts/narration/takes.json"), "utf-8"));
       expect(existsSync(join(dir(root), takes.find((take: { id: string }) => take.id === "again").audio.path))).toBe(true);
       expect({ by, stays: existsSync(old) }).toEqual({ by, stays: by === "agent" });
+    }
+  });
+
+  it("is not lost when it may not be put in its place: kept beside the unit, and said", async () => {
+    for (const [what, name, places] of [
+      ["two versions compared", /report\.json is kept at (\S+?)[,;]?(\s|$)/, "reviews/compare/render-1-aaaaaaaa--render-2-bbbbbbbb/report.json"],
+      ["a take heard", /one\.verification\.json is kept at (\S+?)[,;]?(\s|$)/, "artifacts/takes/one.verification.json"],
+      ["an archive's file", /wave\.png is kept at (\S+?)[,;]?(\s|$)/, "assets/images/wave.png"],
+      ["media made here", /made\.png is kept at (\S+?)[,;]?(\s|$)/, "assets/images/made.png"],
+    ] as const) {
+      const root = await WRITERS[what]!.make();
+      const place = join(dir(root), places);
+      const was = existsSync(place) ? readFileSync(place) : null;
+      const refused: Error & { code?: string } = await as("agent", root, async () => {
+        // What is moved in the library can no longer be told.
+        rmSync(join(root, ".locks/moves"), { force: true });
+        mkdirSync(join(root, ".locks/moves"), { recursive: true });
+        await WRITERS[what]!.run(root);
+      }).then(() => expect.fail(`${what}: written`), (error) => error);
+      expect(refused.code, what).toBe("FILE_BUSY");
+      const kept = name.exec(refused.message)?.[1];
+      expect(kept, `${what}: ${refused.message}`).toBeDefined();
+      expect(readFileSync(resolve(root, kept!)).length, what).toBeGreaterThan(0);
+      expect(existsSync(place) ? readFileSync(place) : null, what).toEqual(was);
+      if (existsSync(dirname(place))) expect(readdirSync(dirname(place)).filter((each) => each.startsWith(".")), what).toEqual([]);
     }
   });
 

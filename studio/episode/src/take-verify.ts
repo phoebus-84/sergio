@@ -18,6 +18,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { orKept } from "./or-kept.js";
 import { TAKES_PATH } from "./take-align.js";
 import { notWritable } from "./inside.js";
 
@@ -438,6 +439,7 @@ export async function verifyTake(workspaceDir: string, takeId: string, options: 
     createdAt: (options.now?.() ?? new Date()).toISOString(),
   };
   // Looked at now: hearing a take takes a while.
-  await here(() => putFile(full, `${JSON.stringify(report, null, 2)}\n`));
+  const content = `${JSON.stringify(report, null, 2)}\n`;
+  await orKept(here, dir, [{ path, content }], () => putFile(full, content));
   return { path, report };
 }

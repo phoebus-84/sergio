@@ -17,6 +17,7 @@ import {
 } from "@studio/contracts/src/media-provenance.mjs";
 import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { orKept } from "./or-kept.js";
 import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { notWritable } from "./inside.js";
 
@@ -123,13 +124,14 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
     if (problems.length > 0) throw new ArchiveError("bad-response", `the provider's record does not make a valid provenance: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
     const recordPath = `${folder}/${options.name}${PROVENANCE_SUFFIX}`;
     // Looked at now, not when the file was asked for: it may have taken a while to come.
-    await here(() => {
+    const recordText = `${JSON.stringify(record, null, 2)}\n`;
+    await orKept(here, workspaceDir, [{ path: record.file.path, temporary: got.file }, { path: recordPath, content: recordText }, { path: evidencePath, content: evidenceText }], () => {
       // Each is asked for before the first is written.
       for (const file of [evidencePath, recordPath, record.file.path, ATTRIBUTIONS_FILE]) placeAsked(join(workspaceDir, file));
       putFile(join(workspaceDir, evidencePath), evidenceText);
       // The new file and its record first; the old one goes only once they are in place.
       putMade(got.file, join(dir, fileName));
-      putFile(join(workspaceDir, recordPath), `${JSON.stringify(record, null, 2)}\n`);
+      putFile(join(workspaceDir, recordPath), recordText);
       for (const old of taken) if (old !== fileName) takeAway(join(dir, old));
       writeAttributions(workspaceDir);
     });

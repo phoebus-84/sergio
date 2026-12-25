@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { orKept } from "./or-kept.js";
 import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAttributions } from "./archive-media.js";
 import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, verifyMediaEvidence, type MediaRules } from "./media-integrity.js";
@@ -36,7 +37,8 @@ export async function publishMedia(workspace: string, folder: string, name: stri
     verifyMediaEvidence(record, evidenceText);
     const evidence = mediaPath(workspace, record.evidence.path);
     // Looked at now, not when the making began. Each is given its name only where nothing is.
-    await here(() => {
+    const recordText = `${JSON.stringify(record, null, 2)}\n`;
+    await orKept(here, workspace, [{ path, temporary: file }, { path: recordPath, content: recordText }, { path: record.evidence.path, content: evidenceText }], () => {
       for (const each of [evidence, sidecar, target, mediaPath(workspace, ATTRIBUTIONS_FILE)]) placeAsked(each);
       if (existsSync(evidence)) {
         if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
@@ -46,7 +48,7 @@ export async function publishMedia(workspace: string, folder: string, name: stri
       }
       try {
         putMade(file, target, { fresh: true }); published = true;
-        putFile(sidecar, `${JSON.stringify(record, null, 2)}\n`, { fresh: true }); recorded = true;
+        putFile(sidecar, recordText, { fresh: true }); recorded = true;
         writeAttributions(workspace);
       } catch (error) {
         if (recorded) takeAway(sidecar);
