@@ -373,7 +373,13 @@ client meets more often, or anew:
 - `409 FILE_BUSY`, `retryable`, is answered by the same routes, and says in `message` what is waited for: another change
   of the file, or of the library; or, to the agent's credential, a project on a disk that does not answer.
 
-**0.37.0** (ADR-0111, ADR-0112, ADR-0113) is what an editor of cuts reads and asks.
+**0.37.0** (ADR-0111, ADR-0112, ADR-0113) is what an editor of cuts reads and asks. In short, each told below:
+
+- a file has a proxy: `?part=proxy`, a measure's `proxy`, the events `proxy-ready` and `proxy-failed`;
+- a cut has a history: `POST …/cut/undo` and `…/cut/redo`, `history` in its answers, `cutStep` and an undo in the journal;
+- a clip has `enabled` and `link`; a unit's space counts and frees `proxies` and `mediaMeasures`, and counts `cutHistory`;
+- **what breaks for a client**, the schemas being closed: required fields new in `MediaMeasure`, `CutAnswer`, `CutAssembled`,
+  `UnitJournal`, `FilmJournalEntry`, `UnitSpace` and `SpaceFreed`; and new values of kinds, changes, reasons and records.
 
 A file's proxy (ADR-0111) is the light copy a page scrubs and plays a cut's draft from: `MediaProxy`
 (`level-files.schema.json`) says where it stands (`none`, `absent`, `queued`, `making`, `ready`, `failed`), where it is
