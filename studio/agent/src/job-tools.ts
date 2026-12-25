@@ -366,6 +366,29 @@ export interface JobOutcome {
   cancelled?: true;
 }
 
+/** A result that could not be put in its place, and where in the library it is kept. */
+export interface KeptResult {
+  unit: string;
+  /** Where it was to be, in the library. */
+  file: string;
+  at: string;
+  why: string;
+}
+
+/** How many units a note names; the outcome has them all. */
+const NAMED = 10;
+
+/** Of a run that ended: what was done of it though it is not where it was to be, and where that is; undefined when there is nothing to say. */
+function doneAllTheSame(libraryRoot: string, kept: readonly KeptResult[], outcome?: JobOutcome): string | undefined {
+  const units = (outcome?.units ?? []).filter((unit) => unit.ok && (unit.final?.ok === false || kept.some((each) => each.unit === unit.id)));
+  const inLibrary = (file: string) => posix(isAbsolute(file) ? relative(libraryRoot, file) : file);
+  const at = [...new Set([...kept.map((each) => each.at), ...units.flatMap((unit) => unit.outputs.map(inLibrary))])];
+  if (at.length === 0) return undefined;
+  const some = (all: string[]) => `${all.slice(0, NAMED).join(", ")}${all.length > NAMED ? `, and ${all.length - NAMED} more` : ""}`;
+  const unfinished = units.filter((unit) => unit.final?.ok === false).map((unit) => `the final step of ${unit.id} was not done: ${unit.final!.error}`);
+  return [`the work was done: the results are at ${some(at)}`, ...(unfinished.length > 0 ? [some(unfinished)] : [])].join("; ");
+}
+
 /** A rented machine's estimate for a batch: this installation's runs of the job, else the shipped estimate for its planner unit, else the job's guess. */
 export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: JobDeclaration, amount: number): RentedEstimate {
   let seed: ExecutorProfile | undefined;
@@ -404,7 +427,6 @@ export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefi
  */
 async function finalStep(libraryRoot: string, job: JobDeclaration, unit: PreparedBatch["units"][number], staging: string, signal?: AbortSignal): Promise<FinalResult> {
   const final = job.final!;
-  mkdirSync(unit.outputDir, { recursive: true });
   const wanted = final.output ? fill(final.output, { id: unit.id }) : `${unit.id}-${job.name}`;
   // The output folder was placed in the library by batchUnits; the final file, and any folder it names, must stay in it.
   const file = writePlaceSync(unit.outputDir, unit.outputDir, uniquePath(join(unit.outputDir, ...wanted.split("/"))));
@@ -438,6 +460,8 @@ export async function runJobBatch(options: {
   /** A rented run: told its reservation, then its machine's lease. */
   onReserved?: (reserveId: string, ledger: string) => void;
   onLease?: (lease: Lease) => void;
+  /** Told of a result that could not be put in its place, and where it is. */
+  onKept?: (kept: KeptResult) => void;
 }): Promise<JobOutcome> {
   const { libraryRoot, found, batch, executor, runId } = options;
   const job = found.job;
@@ -464,6 +488,7 @@ export async function runJobBatch(options: {
       const kept = uniquePath(join(libraryRoot, JOB_RUNS_RELATIVE, runId, "kept", id, basename(file)));
       mkdirSync(dirname(kept), { recursive: true });
       renameSync(made, kept);
+      options.onKept?.({ unit: id, file: posix(relative(libraryRoot, file)), at: posix(relative(libraryRoot, kept)), why: (error as Error).message });
       log(`${id}: ${posix(relative(libraryRoot, file))} was not written, and is kept at ${posix(relative(libraryRoot, kept))}: ${(error as Error).message}`);
       return kept;
     } finally {
@@ -581,7 +606,9 @@ export interface JobRunRecord {
   approvedUsd?: number;
   outcome?: JobOutcome;
   error?: string;
-  /** What to do about a run in another process, or one whose process stopped. */
+  /** Its results that could not be put in their place, and where each is. */
+  kept?: KeptResult[];
+  /** What to do about a run in another process, or one whose process stopped; of one that ended, what was done though it is not in its place. */
   note?: string;
   /** For an unknown rented run: the leases on disk that are its (machines started and not seen gone). */
   leases?: { id: string; machine: string; provider: string; started: string }[];
@@ -861,14 +888,20 @@ export function registerJobTools(pi: ExtensionAPI): void {
           record.lease = { id: lease.id, machine: lease.machine, provider: lease.provider };
           save(libraryRoot, record);
         },
+        onKept: (kept) => {
+          (record.kept ??= []).push(kept);
+          save(libraryRoot, record);
+        },
       }).then((outcome) => {
         // a cancel after the executor's work (in a final step) still ends the run cancelled
         const state = outcome.cancelled || runSignal.aborted ? "cancelled" : outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done";
-        Object.assign(record, { state, finished: new Date().toISOString(), outcome });
+        const note = doneAllTheSame(libraryRoot, record.kept ?? [], outcome);
+        Object.assign(record, { state, finished: new Date().toISOString(), outcome, ...(note ? { note } : {}) });
         return record;
       }, (e: unknown) => {
         const said = e instanceof Error ? e.message : String(e);
-        Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
+        const note = doneAllTheSame(libraryRoot, record.kept ?? []);
+        Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said, ...(note ? { note } : {}) });
         return record;
       }).finally(() => {
         clearInterval(beat);
@@ -886,7 +919,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
       const final = await done;
-      if ((final.state === "failed" || final.state === "cancelled") && !final.outcome) throw new Error(final.error ?? `${found.job.name} ${final.state}`);
+      if ((final.state === "failed" || final.state === "cancelled") && !final.outcome) throw new Error([final.error ?? `${found.job.name} ${final.state}`, ...(final.note ? [final.note] : [])].join("; "));
       return { content: text(final), details: final as unknown as Record<string, unknown> };
     },
   });
