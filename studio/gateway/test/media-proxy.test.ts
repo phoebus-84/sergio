@@ -582,6 +582,33 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     expect((await measures.measure(file, store())).measure.kind).toBe("film");
   }, 60_000);
 
+  it("writes a measure and its drawing of the sound through nothing that stands at their names while they are made", async () => {
+    const file = film("take.mp4");
+    const person = join(root, "acme", "settings.yaml");
+    const beside = join(outside, "file");
+    for (const name of ["measure.json", "peaks.json"]) {
+      for (const [how, target] of [["ln -s", person], ["ln", person], ["ln -s", beside], ["ln -s", join(outside, "not-there")]] as const) {
+        const said = `${name}: ${how} ${target}`;
+        await writeFile(person, "agent: {}\n");
+        await writeFile(beside, "outside");
+        // Put there as the still is made, in the folder it is made in.
+        const planted = join(scratch, "planted");
+        const planting = join(scratch, "planting-ffmpeg");
+        await rm(planted, { force: true });
+        await writeFile(planting, `#!/bin/sh\nfor out; do :; done\ncase "$out" in */poster.jpg) if [ ! -e '${planted}' ]; then ${how} '${target}' "\${out%/*}/${name}" && : > '${planted}'; fi;; esac\nexec ffmpeg "$@"\n`);
+        await chmod(planting, 0o755);
+        const own = new MediaMeasures({ root, ffmpegPath: planting });
+        await expect(own.measure(file, store()), said).rejects.toMatchObject({ code: "EEXIST" });
+        expect(existsSync(planted), said).toBe(true);
+        expect([await readFile(person, "utf8"), await readFile(beside, "utf8"), await readdir(outside)], said).toEqual(["agent: {}\n", "outside", ["file"]]);
+        expect(await readdir(store()), said).toEqual([]);
+        // Nothing stands there the next time.
+        expect((await own.measure(file, store())).measure, said).toMatchObject({ kind: "film", peaks: true });
+        await rm(store(), { recursive: true });
+      }
+    }
+  }, 120_000);
+
   it("makes nothing again of a project that went between the look at its store and the measure", async () => {
     film("take.mp4");
     for (const part of ["", "?part=sheet", "?part=proxy"]) {
