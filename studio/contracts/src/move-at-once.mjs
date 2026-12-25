@@ -14,8 +14,8 @@ export function movesOf(root) {
   const file = movesFile(root);
   try {
     const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-    // One that could not be made then was told by the look.
-    if (!stat) return NONE;
+    // None is told of in a folder there is not, or that is one: a link to nothing has the name of one that cannot be made.
+    if (!stat) return lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(path.dirname(file)) ? uncounted() : NONE;
     const count = countOf(stat);
     if (count !== null) accessSync(file, constants.W_OK);
     return count ?? uncounted();

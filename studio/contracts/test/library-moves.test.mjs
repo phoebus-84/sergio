@@ -297,6 +297,52 @@ test("a library that is, or is under, a link that leads nowhere is made for a pe
   assert.equal(readFileSync(join(top, "gone/c/a.md"), "utf-8"), "a person's");
 });
 
+/** What .locks can be where the count cannot be told: by the error the disk answers, none of which needs a right that is missing. */
+const UNTOLD = [
+  ["a link that leads nowhere", (root) => symlinkSync(join(root, "nowhere"), join(root, ".locks"))],
+  ["a link that leads out of the library to nothing", (root) => symlinkSync(join(root, "..", "nowhere", "at", "all"), join(root, ".locks"))],
+  ["a link to itself", (root) => symlinkSync(".locks", join(root, ".locks"))],
+  ["a file (ENOTDIR)", (root) => writeFileSync(join(root, ".locks"), "")],
+  ["a link to a file (ENOTDIR)", (root) => { writeFileSync(join(root, "a-file"), ""); symlinkSync("a-file", join(root, ".locks")); }],
+  ["a folder whose count is a folder", (root) => mkdirSync(join(root, ".locks/moves"), { recursive: true })],
+  ["a folder whose count is a link", (root) => { mkdirSync(join(root, ".locks")); symlinkSync(join(root, "nowhere"), join(root, ".locks/moves")); }],
+];
+for (const [what, put] of UNTOLD) {
+  test(`.locks ${what}: the count cannot be told, which is not that there is none; the agent changes nothing, and a person does`, async (t) => {
+    const { root, history, text } = library(t);
+    // Looked at while there was none yet: a move that is not told, since, is not missed.
+    await assert.rejects(as("agent", root, async () => {
+      put(root);
+      renameSync(join(root, "c/aside/old"), join(root, "c/series/old"));
+      putFile(join(root, "c/notes/n.md"), "the agent's");
+    }), { code: "FILE_BUSY" });
+    assert.equal(text(), "a person's");
+    renameSync(join(root, "c/series/old"), join(root, "c/aside/old"));
+    for (const read of [movesRead, movesOf]) {
+      const [one, two] = [await read(root), await read(root)];
+      assert.match(one, /^unknown /, read.name);
+      assert.notEqual(one, two, read.name);
+    }
+    await assert.rejects(as("agent", root, () => putFile(join(root, "c/x.md"), "x")), { code: "FILE_BUSY", message: /cannot be told/ });
+    await as("human", root, () => { putFile(join(root, "c/x.md"), "x"); takeAway(join(root, "c/x.md")); });
+    // A person's move is told, or it is not made.
+    const moved = await moveFile(history, { from: "aside/old", to: "series/old" }).then(({ outcome }) => outcome, (error) => error.code ?? error.name);
+    if (moved === "moved") assert.match(await movesRead(root), /^unknown /);
+    else assert.equal(existsSync(join(root, "c/aside/old")), true, moved);
+    assert.deepEqual([existsSync(join(root, "nowhere")), existsSync(join(root, "../nowhere"))], [false, false]);
+  });
+}
+
+test("a library whose place is under a file, or cannot be asked for, has no count that can be told", async (t) => {
+  const { root } = library(t);
+  for (const at of [join(root, "c/notes/n.md"), join(root, "c/notes/n.md/library")]) {
+    assert.match(await movesRead(at), /^unknown /, at);
+    assert.match(movesOf(at), /^unknown /, at);
+  }
+  // One that is only not there yet has none.
+  assert.deepEqual([await movesRead(join(root, "new/library")), movesOf(join(root, "new/library")), await movesRead(root), movesOf(root)], Array(4).fill("none 0 0"));
+});
+
 test("a library whose .locks is no folder: the agent changes nothing, and a person does", async (t) => {
   const { root } = library(t);
   writeFileSync(join(root, ".locks"), "");

@@ -53,11 +53,13 @@ export const UNCOUNTED = `What was moved in the library cannot be told: ${LOCKS_
 /** No move was told of yet, where one can be. */
 export const NONE = "none 0 0";
 
+/** Whether anything has the name `at`, a link that leads nowhere too; only that nothing is there is an answer, and any other error is thrown. */
+const isThere = (at) => fs.lstat(at).then(() => true, (error) => (error.code === "ENOENT" ? false : Promise.reject(error)));
+
 /** Whether what is on the way to `file` is, as far as it is there, a link that leads nowhere: what is made by that name is made where it leads. */
 async function leadsNowhere(file) {
   for (let at = file; ; at = path.dirname(at)) {
-    const stat = await fs.lstat(at).catch(() => null);
-    if (stat) return stat.isSymbolicLink() && !(await fs.stat(at).then(() => true, () => false));
+    if (await isThere(at)) return (await fs.lstat(at)).isSymbolicLink() && !(await fs.stat(at).then(() => true, () => false));
     if (path.dirname(at) === at) return false;
   }
 }
@@ -78,11 +80,13 @@ export async function movesRead(root, named = root) {
     if (error.code !== "ENOENT") return uncounted();
   }
   try {
-    await fs.access(path.dirname(file), fs.constants.W_OK).catch((error) => (error.code === "ENOENT" ? fs.access(root, fs.constants.W_OK) : Promise.reject(error)));
+    const kept = path.dirname(file);
+    if (await isThere(kept)) await fs.access(kept, fs.constants.W_OK);
+    else await fs.access(root, fs.constants.W_OK);
     return NONE;
   } catch (error) {
     // The library is not there yet: nothing of it was moved, and the first thing made in it makes it.
-    return error.code === "ENOENT" && !(await leadsNowhere(named)) ? NONE : uncounted();
+    return error.code === "ENOENT" && !(await isThere(path.dirname(file))) && !(await leadsNowhere(named).catch(() => true)) ? NONE : uncounted();
   }
 }
 
