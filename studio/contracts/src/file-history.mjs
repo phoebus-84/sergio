@@ -518,7 +518,6 @@ async function judged(history, { alone = false, still = async () => true, looks 
   let folder = null;
   const ask = async () => {
     folder ??= await whichLibrary(root);
-    refuseWhereGone(root, folder);
     if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
     so.times += 1;
     at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root, path.resolve(history.root)) : "a person's" };
@@ -531,8 +530,8 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const make = async (work, how = {}) => {
     for (;;) {
       let done;
-      refuseWhereGone(root, folder);
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
+        // In the turn, just before it is made: the one place where this is asked, whatever was waited for.
         refuseWhereGone(root, folder);
         if (!isAsJudged() || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
         done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();

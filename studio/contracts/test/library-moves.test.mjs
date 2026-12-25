@@ -10,10 +10,14 @@ import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DoorRefused, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks } from "../src/doors.mjs";
+import { DoorRefused, LibraryGone, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks, reasonOf } from "../src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { makeFolder, moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
-import { movedLater, movesRead } from "../src/library-moves.mjs";
+import { FilesBusyError } from "../src/file-locks.mjs";
+import { NotAnsweringYet } from "../src/guarded-names.mjs";
+import { UNCOUNTED, movedLater, movesRead } from "../src/library-moves.mjs";
+import { Silent } from "../src/look-threads.mjs";
+import { TurnBusy } from "../src/one-at-a-time.mjs";
 import { movedAt, movesOf, movingIn } from "../src/move-at-once.mjs";
 
 const TOOL = fileURLToPath(new URL("../scripts/lib/tool-beside.mjs", import.meta.url));
@@ -268,7 +272,20 @@ for (const counted of [true, false]) {
         }
       }
     }
-    // By the history, in a process of its own.
+    // By the history: once the change is judged, before the folder it goes in is made.
+    for (const [how, go, isMade] of goes) {
+      for (const origin of ["agent", "human"]) {
+        begin();
+        let gone = false;
+        const { outcome } = await writeFiles({ root, levelDir: join(root, "c"), unit: null, origin, writer: "gateway" }, [{ path: "new/deep/a.md", content: Buffer.from("x") }], {
+          allow: async () => { if (!gone) go(); gone = true; return null; },
+        });
+        assert.notEqual(outcome, "written", `${how}, ${origin}`);
+        assert.equal(isMade(), false, `${how}, ${origin}, by the history`);
+        rmSync(join(top, "away"), { recursive: true, force: true });
+      }
+    }
+    // And in a process of its own.
     begin();
     const beside = await tool(t, root);
     assert.equal(await beside.write("history", "c/a.md"), "looked");
@@ -461,4 +478,14 @@ test("what moves something is told its library, and none is looked for: with non
     assert.deepEqual(everything().filter((name) => name.endsWith("moves")), [join("series/episodes/.locks/moves")]);
     rmSync(join(root, ".locks"), { recursive: true });
   }
+});
+
+test("why something was refused, said of what was made all the same, says neither that nothing was changed nor to ask again", () => {
+  const messages = [new MovedMeanwhile(), new LibraryGone(), new FilesBusyError(), new FilesBusyError(UNCOUNTED), new TurnBusy(), new Silent(), new NotAnsweringYet(["far"], []), new NotAnsweringYet(["far", "off"], [])].map(({ message }) => message);
+  for (const message of [...messages, "x/settings.yaml is where a person's settings are read (ADR-0073): it is a person's to change, not the agent's. Nothing was written"]) {
+    const why = reasonOf(message);
+    assert.doesNotMatch(why, /nothing (more )?was|again|  |[.,;:\s]$/i, why);
+    assert.ok(why.length > 20 && message.startsWith(why.slice(0, 20)), why);
+  }
+  assert.equal(reasonOf(UNCOUNTED), "What was moved in the library cannot be told: .locks/moves, where the engine counts it, is no file it can write. A person looks at what is there, takes it away or lets it be written");
 });

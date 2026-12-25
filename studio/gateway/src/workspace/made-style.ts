@@ -35,7 +35,7 @@ function stoppedBy(error: unknown, root: string, log: FastifyBaseLogger): { code
 /** Said of a unit that is made, and has no style of its own though one was asked for. */
 export function madeWithout(error: unknown, root: string, unit: string, log: FastifyBaseLogger): StyleNotApplied {
   const { code, why } = stoppedBy(error, root, log);
-  return { code, message: `${unit} is made, without its style: ${why}. ${code === "style-exists" ? "" : "Apply one to it."}`.trim() };
+  return { code, message: `${unit} is made, without its style: ${why}. ${code === "style-exists" ? "" : "Its style alone is to be asked for: apply one to it."}`.trim() };
 }
 
 /** Said of a film that was there: what was asked with it is not done to it. */

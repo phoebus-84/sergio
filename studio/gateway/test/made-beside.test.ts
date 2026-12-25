@@ -135,8 +135,8 @@ it.each<[string, (name: string) => string, (name: string) => [string, object]]>(
       const answer = made.json();
       expect([made.statusCode, answer.style, answer.styleNotApplied?.code], made.body).toEqual([201, null, "FILE_BUSY"]);
       expect(answer.createdFiles.length).toBeGreaterThan(0);
-      expect(answer.styleNotApplied.message).toMatch(new RegExp(`${name} is made, without its style: .*Apply one to it`));
-      expect(answer.styleNotApplied.message).not.toMatch(/nothing (more )?was|try again/i);
+      expect(answer.styleNotApplied.message).toMatch(new RegExp(`${name} is made, without its style: .*Its style alone is to be asked for: apply one to it\\.$`));
+      expect(answer.styleNotApplied.message).not.toMatch(/nothing (more )?was|try again|asked again| {2}/i);
       expect(what === "a film" ? validateFilmUnits("FilmCreated", answer) : validateLibraryAnswer(what === "a channel" ? "ChannelCreated" : "SeriesCreated", answer)).toEqual([]);
       expect([existsSync(at(dir(name), what === "a film" ? "film.yaml" : "README.md")), existsSync(at(dir(name), "style"))]).toEqual([true, false]);
       moves.left = 0;
