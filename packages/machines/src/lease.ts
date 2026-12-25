@@ -249,8 +249,7 @@ export async function stopRented(machines: Machines, lease: Lease, options: Leas
     }
     throw e;
   }
-  rmSync(lease.file, { force: true });
-  rmSync(knownHostsFile(lease), { force: true });
+  forgetLease(lease);
   const seconds = Math.max(0, ((options.now ?? Date.now)() - Date.parse(lease.started)) / 1000);
   return { seconds, cost: (seconds * lease.pricePerHour) / 3600 };
 }
@@ -270,6 +269,12 @@ function stopTarget(lease: Lease, close?: (lease: Lease) => string): StopTarget 
     ...(lease.account ? { account: lease.account } : {}),
     ...(lease.credential ? { credential: lease.credential } : {}),
   };
+}
+
+/** Takes a lease away, with the known-hosts file of its machine: once the machine is seen gone. */
+export function forgetLease(lease: Lease): void {
+  rmSync(lease.file, { force: true });
+  rmSync(knownHostsFile(lease), { force: true });
 }
 
 /** The known-hosts file a lease's ssh uses: a new machine, a new file. */

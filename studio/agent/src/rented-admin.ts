@@ -28,11 +28,11 @@
 // retired images this computer built that the provider still bills.
 // ---------------------------------------------------------------------------
 
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, knownHostsFile, leftovers, readLeases, readRetiredImages, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, readLeases, readRetiredImages, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
@@ -340,8 +340,7 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   const cost = costUsd ?? (seconds * lease.pricePerHour) / 3600;
   if (!Number.isFinite(cost) || cost < 0 || (costUsd === undefined && !Number.isFinite(started))) throw new Error(`what ${id} cost cannot be worked out from its lease: say it with --cost-usd`);
   const { report, budget } = await stopAndSettle(libraryRoot, lease, async () => {
-    rmSync(lease.file, { force: true });
-    rmSync(knownHostsFile(lease), { force: true });
+    forgetLease(lease);
     return { seconds, cost };
   });
   return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: round(report.cost), leaseRemoved: true, budget };
