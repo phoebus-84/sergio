@@ -199,7 +199,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         const asked = tagged(request.headers["if-none-match"], tag);
         // Read from what is kept, which measures nothing while it stands: a tag is answered only of a measure that is there.
         const { measure, dir } = await measures.measure(place.real, realStore, { media, signal, hash: hex });
-        const wanted = { file: place.real, store: realStore, hex, measure, name: filePath, project: params.channel };
+        const wanted = { root, file: place.real, store: realStore, hex, measure, name: filePath, project: params.channel };
         if (part === "proxy") {
           // Asked for, and answered where it stands: no request waits for FFmpeg.
           const status = await proxies.ask(wanted);

@@ -17,12 +17,16 @@
 // waits for it: an ask puts it in a queue and answers where it stands. One
 // FFmpeg at a time makes proxies, for the whole gateway. What it writes is a
 // file of its own in the store, renamed into place whole; one a gateway that
-// died left there is removed the next time the store is used.
+// died left there is removed the next time the store is used. Where FFmpeg
+// writes, and the name the proxy is given, are asked for as every writer of
+// a library's files asks (contracts guarded-write.mjs).
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { fileIdentity, makeProxy } from "@av/video-composer";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putMade } from "@studio/contracts/src/guarded-write.mjs";
 import type { KeptMeasure } from "./media-measures.js";
 
 /** The proxy's name in its hash's folder. */
@@ -77,8 +81,9 @@ export interface MediaProxiesOptions {
   onSettled?: (settled: ProxySettled) => void;
 }
 
-/** What an ask names: the file (its real path), its store (a project's MEASURES_DIR, its real path), its hash and measure, and the name it was asked by. */
+/** What an ask names: the library, the file (its real path), its store (a project's MEASURES_DIR, its real path), its hash and measure, and the name it was asked by. */
 export interface ProxyAsk {
+  root: string;
   file: string;
   store: string;
   hex: string;
@@ -256,7 +261,7 @@ export class MediaProxies {
   }
 
   private async make(job: Job): Promise<void> {
-    const { file, store, hex, measure, name } = job.ask;
+    const { root, file, store, hex, measure, name } = job.ask;
     const signal = job.controller.signal;
     this.started += 1;
     this.atOnce += 1;
@@ -268,6 +273,7 @@ export class MediaProxies {
       await this.sweep(store);
       // FFmpeg writes through a link: one planted at the partial's name is removed first, never its target.
       await fs.rm(partial, { force: true });
+      await atTheDoors(root, () => placeAsked(partial));
       if (signal.aborted) throw signal.reason;
       const length = measure.durationSeconds;
       await makeProxy(file, partial, {
@@ -282,7 +288,8 @@ export class MediaProxies {
       const dir = path.join(store, hex);
       // The measure's folder, made by the measure: one cleaned away meanwhile, or a link planted there, takes no proxy.
       if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) throw new Again("its measure was cleaned away while its proxy was made: ask again");
-      await fs.rename(partial, path.join(dir, PROXY_FILE));
+      // Given its name by the helper: a link planted there is replaced, never followed.
+      await atTheDoors(root, () => putMade(partial, path.join(dir, PROXY_FILE)));
     } finally {
       clearTimeout(timer);
       this.atOnce -= 1;

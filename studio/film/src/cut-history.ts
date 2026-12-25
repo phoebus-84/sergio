@@ -21,13 +21,16 @@
 // not that one was written past it, and is taken as a step of its own before
 // anything else is.
 //
-// Every function here is called under the cut's lock (cut-lock.ts).
+// Every function here is called under the cut's lock (cut-lock.ts). Its
+// files are written and taken away as the cut's record is, by the helper
+// every writer of a library's files asks (contracts guarded-write.mjs).
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
+import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { writeAtomically } from "./authoring.js";
 import type { CutRecord } from "./cut-record.js";
@@ -254,7 +257,7 @@ class Changing {
     if (this.index.head) named.add(this.index.head.state);
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
-      if (state !== undefined && !named.has(Number(state))) rmSync(join(this.dir, name), { force: true });
+      if (state !== undefined && !named.has(Number(state))) takeAway(join(this.dir, name));
     }
   }
 }
