@@ -97,6 +97,22 @@ child unit's render had none.
    same bytes fail the same way. A failure of the moment (a time-out, the file
    changed meanwhile) is tried again at the next ask.
 
+9. **A file of the library, the engine's own.** A proxy is under a folder
+   whose name begins with a dot: no listing of a level's files shows it, and
+   no cut names it. A clip's source is the file; a client plays the proxy in
+   its place and the cut's document does not change. A cut that comes to
+   name a file of one of the engine's own folders is refused when it is
+   written.
+10. **Its space is counted, and freed by a person.** A unit's space
+    (`GET {unit}/space`) has `proxies`: those of its channel's or its film's
+    files, one count for all the units, since a proxy is kept by a file's
+    bytes and not by where the file is. `POST {unit}/space/free` with
+    `proxies: true` drops them, a person's act as every drop is; each is made
+    again when it is next asked for.
+11. **No provider, no money.** A proxy is made by FFmpeg on the engine's
+    machine, when a client asks. No tool that pays a provider makes one, and
+    making one calls none.
+
 The footage's own copy (`footage/proxies/<id>.mp4`) stays as it is. A child
 unit's render and a footage clip are files like any other here.
 
@@ -111,9 +127,14 @@ unit's render and a footage clip are files like any other here.
   the machine above, while it was busy with other work; a camera original
   takes longer, and a queue of long ones a long time. They are made in the
   order asked, and nothing puts one ahead.
+- What it costs, from the one measure above (10 seconds of 1920×1080 at 25
+  frames a second: 3.7 seconds and 856 kB): an hour of such originals is
+  about 22 minutes of the queue and some 300 MB. A test pattern is hard to
+  compress; camera footage is usually smaller.
 - `.cache/media/` grows by a proxy for every version of every film asked for;
-  nothing removes one whose file is gone. Removing `.cache/` loses nothing but
-  the time to make them again (ADR-0081).
+  nothing removes one by itself, not even one whose file is gone. A person
+  frees them (point 10); removing `.cache/` loses nothing but the time to
+  make them again (ADR-0081).
 - A proxy is the machine's: another machine makes its own.
 - Which proxies failed is the running gateway's memory: after a restart the
   first ask tries once more.

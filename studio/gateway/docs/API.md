@@ -572,9 +572,21 @@ gives `{ kind: "delete", method: "DELETE", path:
 path: the delete made again, which keeps the file again. A
 `take-selected` line with the take the stage stood on before (`previous`)
 gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
-body: { attempt, expected } }`, refused when the take changed since. Every
-other entry has `undo: null`: a cut keeps no earlier state (the cut is
-overwritten), and the other kinds are the engine's own records: a spend's
+body: { attempt, expected } }`, refused when the take changed since. A
+`cut-changed` line that is the cut's **last step** gives `{ kind: "cut-undo",
+method: "POST", path: "/api/films/…/units/…/…/cut/undo", body: {
+expectedRevision } }`: the cut's own undo (ADR-0112), the same request the
+cut's routes take, at the revision the cut had when the page was read. A cut
+is taken back a step at a time, so every other `cut-changed` line has `undo:
+null` and `cutStep` beside it says why (null for every other entry; in a
+unit's journal a list, one for each of its `events`): `{ reason, last }`,
+`reason` one of `earlier` (a later step goes first; `last` is the revision
+that step made), `taken-back` (the cut's redo does it again), `not-a-step`
+(the line is itself an undo or a redo), `not-kept` (the cut before it is not
+kept, or it was the first cut), `changed-outside` and `held` (the cut was
+changed outside the tools since). The journal has no redo of its own: `POST
+…/cut/redo` is the cut's. Every
+other entry has `undo: null`; the other kinds are the engine's own records: a spend's
 line too, which says in its `note` that undoing what it paid for does not
 give the money back.
 
@@ -703,17 +715,21 @@ of the journal and `cut.changed` (`change: "undo"` or `"redo"`). Any other
 write empties `redo`. The first cut of a unit is no step. A cut changed
 outside the tools and not held is taken as a step first, so it is the one
 taken back; a cut held is refused until a person keeps it. The agent has the
-same through `pva_edit_cut` (`step`).
+same through `pva_edit_cut` (`step`). It is the journal's history, not one
+beside it: every step is a `cut-changed` line, whoever made it, and the
+journal's `undo` on the line of the last step is this request.
 
 What is not journaled yet (#229): through the gateway, a style's change
 (`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
 `POST …/renew`, and a style applied when a film is made), footage taken in
 or annotated (`POST /api/films/:film/footage`, `PATCH
 /api/films/:film/footage/:clip`, and an episode's), a music render (`POST …/music/render`) and
-an asset chosen (`POST …/assets/select`) write no line; outside it, a cut, a
+an asset chosen (`POST …/assets/select`) write no line; outside it, a
 file or a manifest changed by the agent's own tools or the CLI, which write
-the library directly, writes none either (a cut is said as `cut.changed`
-with `by: "file"`). `origin` is the credential, not a person: a person in the
+the library directly, writes none either. A cut changed by the agent's own
+tools (`pva_edit_cut`, `pva_assemble_cut`) has its `cut-changed` line, written
+by the same function with `origin: agent` (ADR-0112); the stream says it as
+`cut.changed` with `by: "file"`. `origin` is the credential, not a person: a person in the
 web studio who has not given it the operator's key sends the gateway's
 token, and is recorded as `agent`, and two people sharing one operator's key
 are one `human`.
@@ -1718,13 +1734,14 @@ and their shots, a scene with its shots.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a
 record still points at: `spared` says how many stay, and why. `previews: true` and
-`mediaIndex: true` drop those whole. A file being changed at that moment is left, and
+`mediaIndex: true` drop those whole; `proxies: true` drops every proxy of the channel's or
+the film's files, each made again when it is next asked for. A file being changed at that moment is left, and
 is in `skipped`. The journal of the unit asked has one line, `space-freed`; `journaled`
 is false when nothing went, or when the line could not be written, and it is then written
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with

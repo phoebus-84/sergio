@@ -193,6 +193,21 @@ function refuseReferences(root: string, ref: UnitRef, before: CutTimeline | null
   }
 }
 
+/**
+ * Refuse a cut that comes to name a file in one of the engine's own folders,
+ * whose names begin with a dot: a file's proxy, a kept version, a piece of a
+ * render (ADR-0111). They are made from the work and dropped to free space;
+ * a clip names the file itself. One that names such a file already can
+ * still be edited, as for a reference.
+ */
+function refuseEngineFiles(ref: UnitRef, before: CutTimeline | null, after: CutTimeline): void {
+  const sources = (cut: CutTimeline | null): string[] => (cut?.tracks ?? []).flatMap((track) => (Array.isArray(track?.clips) ? track.clips : []))
+    .flatMap(({ source }) => [source?.path, source?.project].filter((file): file is string => typeof file === "string"));
+  const had = new Set(sources(before));
+  const own = sources(after).find((file) => !had.has(file) && file.split("/").some((name) => name.startsWith(".")));
+  if (own) throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${own} is in one of the engine's own folders, not a file of the work. A clip names the file itself; its proxy is played in its place, and is never its source`, "bad-edit");
+}
+
 /** Check and write a cut, and record what was written. The caller holds the cut's lock. */
 function storeCut(
   root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter, way?: "undo" | "redo",
@@ -201,6 +216,7 @@ function storeCut(
   refuseHeld(ref, stored, by);
   if (by === "agent") refuseLockedToAgent(stored.cut, cut);
   refuseReferences(root, ref, stored.cut, cut);
+  refuseEngineFiles(ref, stored.cut, cut);
   const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(

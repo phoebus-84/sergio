@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FilmError, applyCutOps, createFilm, createScene, cutOrEmpty, editCut, readCut, renderUnitFrame, sceneUnit, undoCut, type CutOp, type CutTimeline } from "../src/index.js";
+import { FilmError, applyCutOps, createFilm, createScene, cutOrEmpty, editCut, readCut, renderUnitFrame, sceneUnit, undoCut, writeCut, type CutOp, type CutTimeline } from "../src/index.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const scene = sceneUnit("tide", "010");
@@ -84,6 +84,22 @@ describe("a cut for an editor", () => {
     editCut(root, scene, [{ op: "set-clip", clip: "picture", set: { link: null } }]);
     expect(links().picture).toBeUndefined();
     expect(refusal(() => editCut(root, scene, [{ op: "set-clip", clip: "alone", set: { link: "take 3 / sound" } }]))).toMatch(/^invalid-cut: /);
+  });
+
+  it("names no file of the engine's own folders as a clip's source: a proxy is played in a file's place, never cut in", () => {
+    editCut(root, scene, [colour("a", "#000000", 0)]);
+    const proxy = `.cache/media/${"ab".repeat(32)}/proxy.mp4`;
+    for (const source of [{ project: proxy }, { path: proxy }, { path: ".revisions/take.mp4/0000000000000000" }, { path: "assets/.hidden/take.mp4" }]) {
+      const refused = refusal(() => editCut(root, scene, [{ op: "add-clip", track: "v1", clip: { id: "p", source, duration: 24, at: 24 } }]));
+      expect(refused, JSON.stringify(source)).toMatch(/^bad-edit: .*is in one of the engine's own folders, not a file of the work/);
+    }
+    // A whole cut written, and the agent's: the same.
+    const cut = cutOrEmpty(root, scene);
+    cut.tracks[0]!.clips.push({ id: "p", source: { project: proxy }, at: 24, duration: 24 });
+    expect(refusal(() => writeCut(root, scene, cut, { by: "agent" }))).toMatch(/^bad-edit: /);
+    expect(readCut(root, scene).cut!.tracks[0]!.clips.map((clip) => clip.id)).toEqual(["a"]);
+    // A file of the work is named as ever.
+    editCut(root, scene, [{ op: "add-clip", track: "v1", clip: { id: "take", source: { path: "assets/video/take.mp4" }, duration: 24, at: 24 } }]);
   });
 
   it("moves a track among the tracks in one operation, with its clips, and leaves what a duck names alone", () => {

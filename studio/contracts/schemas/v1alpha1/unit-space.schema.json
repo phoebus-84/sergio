@@ -130,7 +130,8 @@
           "enum": [
             "keptVersions",
             "previews",
-            "mediaIndex"
+            "mediaIndex",
+            "proxies"
           ],
           "description": "Whose folder it is in."
         },
@@ -156,6 +157,7 @@
         "keptVersions",
         "previews",
         "mediaIndex",
+        "proxies",
         "turnRecords",
         "recovered",
         "notMeasured",
@@ -255,6 +257,35 @@
               "type": "string",
               "minLength": 1,
               "description": "The channel or the film whose index it is: one, for all its units."
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "proxies": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "files",
+            "bytes",
+            "again"
+          ],
+          "description": "The proxies of the files, the light copies a page scrubs and plays a cut's draft from (`.cache/media/<hash>/proxy.mp4`, ADR-0111).",
+          "properties": {
+            "of": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The channel or the film whose proxies they are: kept by a file's bytes, so one for all its units."
             },
             "files": {
               "type": "integer",
@@ -396,6 +427,11 @@
           "type": "boolean",
           "default": false,
           "description": "True: the channel's or the film's whole index goes, for all its units."
+        },
+        "proxies": {
+          "type": "boolean",
+          "default": false,
+          "description": "True: every proxy of the channel's or the film's files goes, for all its units. Each is made again when it is asked for."
         }
       }
     },
@@ -445,7 +481,8 @@
           "enum": [
             "unit",
             "keptVersions",
-            "mediaIndex"
+            "mediaIndex",
+            "proxies"
           ]
         },
         "unit": {
@@ -504,6 +541,7 @@
         "skipped",
         "previews",
         "mediaIndex",
+        "proxies",
         "note",
         "strays"
       ],
@@ -526,7 +564,8 @@
             "keepLast",
             "keptVersions",
             "previews",
-            "mediaIndex"
+            "mediaIndex",
+            "proxies"
           ],
           "description": "What was asked, the defaults filled in.",
           "properties": {
@@ -547,6 +586,9 @@
               "type": "boolean"
             },
             "mediaIndex": {
+              "type": "boolean"
+            },
+            "proxies": {
               "type": "boolean"
             }
           }
@@ -660,6 +702,36 @@
             }
           ],
           "description": "Null when it was not asked to go."
+        },
+        "proxies": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files",
+                "bytes",
+                "again"
+              ],
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "again": {
+                  "$ref": "#/$defs/Again"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when they were not asked to go."
         },
         "note": {
           "type": "string",

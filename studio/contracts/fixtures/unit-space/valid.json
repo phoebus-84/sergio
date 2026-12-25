@@ -50,6 +50,15 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "of": "lighthouse",
+        "files": 2,
+        "bytes": 1712330,
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
       "turnRecords": {
         "files": 1,
         "bytes": 1000,
@@ -117,6 +126,15 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "of": "lessons",
+        "files": 2,
+        "bytes": 1712330,
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
       "turnRecords": {
         "files": 0,
         "bytes": 0,
@@ -158,7 +176,8 @@
         "keepLast": 5,
         "keptVersions": true,
         "previews": false,
-        "mediaIndex": false
+        "mediaIndex": false,
+        "proxies": false
       },
       "bytes": 3000,
       "keptVersions": {
@@ -195,6 +214,7 @@
       "skipped": [],
       "previews": null,
       "mediaIndex": null,
+      "proxies": null,
       "note": "No undo brings it back",
       "strays": [
         {
@@ -213,7 +233,8 @@
         "keepLast": 5,
         "keptVersions": true,
         "previews": true,
-        "mediaIndex": true
+        "mediaIndex": true,
+        "proxies": true
       },
       "bytes": 3500,
       "keptVersions": {
@@ -279,6 +300,14 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "files": 1,
+        "bytes": 856165,
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
       "note": "No undo brings it back",
       "run": "space_01KCAW2Q000000000000000001",
       "stopped": false,
@@ -296,7 +325,8 @@
       "keepLast": 1,
       "keptVersions": true,
       "previews": true,
-      "mediaIndex": true
+      "mediaIndex": true,
+      "proxies": true
     }
   ],
   "SpaceRefusal": [

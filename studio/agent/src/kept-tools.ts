@@ -46,13 +46,14 @@ function describeStrays(strays: UnitSpace["strays"]): string[] {
 }
 
 export function describeSpace(space: UnitSpace): string {
-  const { unit, keptVersions: kept, previews, mediaIndex, turnRecords, recovered } = space;
+  const { unit, keptVersions: kept, previews, mediaIndex, proxies, turnRecords, recovered } = space;
   return [
     kept.count === 0 ? `${unit} keeps no earlier version of its files`
       : `${unit} keeps ${some(kept.count, "version")} of ${some(kept.files.length, "file")}: ${size(kept.bytes)}. None is removed by itself, and none can be made again`,
     ...named(unit, kept.files),
     ...(previews.files > 0 ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
     ...(mediaIndex.files > 0 ? [`The index of what the media of ${mediaIndex.of} show, one for all its units (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
+    ...(proxies.files > 0 ? [`${some(proxies.files, "proxy").replace(/proxys$/, "proxies")} of the files of ${proxies.of}, the light copies a cut's draft is played from, for all its units (${size(proxies.bytes)}). ${proxies.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
     ...describeStrays(space.strays),
@@ -66,13 +67,14 @@ const WHY: Record<SpaceFreed["spared"][number]["why"], string> = {
 };
 
 export function describePlan(plan: SpaceFreed): string {
-  const { unit, rule, keptVersions: kept, previews, mediaIndex } = plan;
+  const { unit, rule, keptVersions: kept, previews, mediaIndex, proxies } = plan;
   return [
     `Nothing was dropped. Asked by a person, this would free ${size(plan.bytes)} of ${unit}, for good:`,
     ...(rule.keptVersions ? [`${some(kept.count, "version")} of ${some(kept.files.length, "file")} (${size(kept.bytes)}), replaced over ${some(rule.olderThanDays, "day")} ago, the last ${rule.keepLast} of each file left`, ...named(unit, kept.files)] : []),
     ...plan.spared.map(({ why, count, bytes }) => `- ${count} ${count === 1 ? "stays" : "stay"} (${size(bytes)}): ${WHY[why]}`),
     ...(previews ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
     ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
+    ...(proxies ? [`${some(proxies.files, "proxy").replace(/proxys$/, "proxies")} of the files (${size(proxies.bytes)}). ${proxies.again.how}`] : []),
     ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit ?? "the media index"} is out of the library: left as it is`),
     ...describeStrays(plan.strays),
     "Only a person frees space, from the application",
@@ -107,7 +109,7 @@ export function registerKeptTools(pi: ExtensionAPI): void {
     label: "Plan Free Space",
     description:
       "What a person would drop by freeing space of a unit, a film with its scenes and shots: file by file, the kept versions replaced over olderThanDays ago, but the last keepLast of each file and any that an approval, a take, a release or another record still points at; " +
-      "with previews or mediaIndex, those too. Changes nothing: only a person frees space, from the application, and what goes cannot be brought back. Say so when you propose it.",
+      "with previews, mediaIndex or proxies, those too. Changes nothing: only a person frees space, from the application, and what goes cannot be brought back. Say so when you propose it.",
     parameters: Type.Object({
       channel: WORKSPACE_PARAMS.channel,
       series: Type.String({ description: "Series slug; in a film, the scene, or _ for the film itself" }),
@@ -117,6 +119,7 @@ export function registerKeptTools(pi: ExtensionAPI): void {
       keptVersions: Type.Optional(Type.Boolean({ description: "False to leave the kept versions alone. Default true" })),
       previews: Type.Optional(Type.Boolean({ description: "The editor's previews too. Default false" })),
       mediaIndex: Type.Optional(Type.Boolean({ description: "The channel's or the film's media index too. Default false" })),
+      proxies: Type.Optional(Type.Boolean({ description: "The proxies of the channel's or the film's files too, the light copies a cut's draft is played from: each is made again when asked for. Default false" })),
     }),
     async execute(_id, { channel, series, episode, ...asked }, signal) {
       const root = libraryRoot();

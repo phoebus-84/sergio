@@ -372,6 +372,14 @@ clip turned off, which keeps its place and is neither seen nor heard, and its `l
 together share. It only adds: a cut without them is as it was. A reader at an earlier version refuses a cut that has
 either, the schema being closed.
 
+**0.38.0** (ADR-0112, ADR-0111) makes the cut's undo the journal's, and gives the proxies their space. An `Undo`
+(`journal-answers.schema.json`) may be `UndoCutStep`, `kind: "cut-undo"`: the cut's own `POST …/cut/undo`, offered on
+the `cut-changed` entry of the cut's last step; every other `cut-changed` entry says why it has none in `cutStep`
+(`CutStepStanding`: `reason` and `last`). A `UnitSpace` has `proxies` (`unit-space.schema.json`), a `SpaceFreeRequest`
+takes `proxies`, a `SpaceFreed` and its `rule` say it, and a `space-freed` line may. **What breaks for a client**, the
+schemas being closed: a `UnitJournal` and a `FilmJournalEntry` (a series' too) have `cutStep`, required; a `UnitSpace`
+and a `SpaceFreed` have `proxies`, required; an `Undo` has one kind more.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

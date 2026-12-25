@@ -5,13 +5,16 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
+import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
+import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { loadConfig } from "../src/config/index.js";
-import { resolveToken } from "../src/auth/index.js";
+import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import type { GatewayEvent } from "../src/events/bus.js";
 
@@ -24,6 +27,7 @@ let library: string;
 let gateway: GatewayInstance;
 let base: string;
 let auth: Record<string, string>;
+let operator: string;
 const events: GatewayEvent[] = [];
 const unit = () => join(library, "acme", "series", "s1", "episodes", "ep-01");
 
@@ -58,6 +62,7 @@ beforeAll(async () => {
   gateway = await createGateway(config, resolveToken(config.token));
   base = await gateway.start();
   auth = { authorization: `Bearer ${gateway.token}` };
+  operator = resolveOperatorKey(config.operatorKey.file);
   gateway.events.bus.subscribe({ send: (event) => { events.push(event); }, close: () => undefined, isAlive: () => true });
 });
 
@@ -110,6 +115,53 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     }
     expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${hex.toUpperCase()}/proxy.mp4`)}`)).status).toBe(404);
     expect((await fetch(`${base}${await signed(`/library/acme/.cache/media/${hex}/more/proxy.mp4`)}`)).status).toBe(404);
+  }, 120_000);
+
+  it("is in no listing of the level's files, is counted in the unit's space, and is dropped by freeing it and made again when asked", async () => {
+    const measure = (await get(`${EPISODE}/media/assets/take.mp4`)).json();
+    expect(measure.proxy.state).toBe("ready");
+    const hex = measure.hash.slice(7);
+    const proxy = join(library, "acme", ".cache", "media", hex, "proxy.mp4");
+    const bytes = (await readFile(proxy)).length;
+    // A folder with a dot is the engine's own: no listing of the channel, the series or the episode names it.
+    for (const at of ["/api/channels/acme", "/api/channels/acme/series/s1", EPISODE]) {
+      for (const query of ["", "?recursive=true", "?path=.cache", "?path=.cache/media", `?path=.cache/media/${hex}`]) {
+        const listing = await get(`${at}/files${query}`);
+        expect(JSON.stringify(listing.json().entries ?? []), `${at}/files${query}`).not.toMatch(/proxy\.mp4|[0-9a-f]{64}|\.cache/);
+      }
+    }
+
+    // The unit's space counts it: the channel's, kept by a file's bytes, one for all its units.
+    const space = (await get(`${EPISODE}/space`)).json();
+    expect(validateUnitSpace("UnitSpace", space)).toEqual([]);
+    expect(space.proxies).toMatchObject({ of: "acme", files: 1, bytes, again: { possible: true } });
+    expect(space.bytes).toBeGreaterThanOrEqual(bytes);
+    expect(space.strays).toEqual([]);
+    const free = (key: string, body: object) => gateway.app.inject({ method: "POST", url: `${EPISODE}/space/free`, headers: { authorization: `Bearer ${key}` }, payload: body });
+    // What would go, to either credential; the drop is a person's.
+    const plan = (await free(gateway.token, { dryRun: true, keptVersions: false, proxies: true })).json();
+    expect(validateUnitSpace("SpaceFreed", plan)).toEqual([]);
+    expect(plan).toMatchObject({ dryRun: true, bytes, rule: { proxies: true }, proxies: { files: 1, bytes } });
+    expect((await free(gateway.token, { dryRun: false, keptVersions: false, proxies: true })).statusCode).toBe(403);
+    // Not asked for, it stays.
+    expect((await free(operator, { dryRun: false })).json().proxies).toBeNull();
+    expect(existsSync(proxy)).toBe(true);
+
+    const freed = await free(operator, { dryRun: false, keptVersions: false, proxies: true });
+    expect([freed.statusCode, validateUnitSpace("SpaceFreed", freed.json())], freed.body).toEqual([200, []]);
+    expect(freed.json()).toMatchObject({ dryRun: false, bytes, proxies: { files: 1, bytes }, journaled: true });
+    expect(existsSync(proxy)).toBe(false);
+    // The measure beside it is no proxy, and stays.
+    expect(existsSync(join(library, "acme", ".cache", "media", hex, "measure.json"))).toBe(true);
+    expect(parseJournal(await readFile(join(unit(), "journal", "events.jsonl"), "utf-8"), { type: "space-freed" }).at(-1)).toMatchObject({ actor: "human", data: { proxies: { files: 1, bytes } } });
+    expect((await get(`${EPISODE}/space`)).json().proxies).toMatchObject({ files: 0, bytes: 0 });
+
+    // Gone, it is absent again, and made again at the next ask.
+    expect((await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy.state).toBe("absent");
+    const before = events.length;
+    expect((await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).statusCode).toBe(202);
+    expect(await until(() => events.slice(before).some((event) => event.type === "proxy-ready"))).toBe(true);
+    expect((await readFile(proxy)).length).toBe(bytes);
   }, 120_000);
 
   it("serves no proxy that is a link, nor one through a linked folder", async () => {

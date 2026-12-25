@@ -41,7 +41,7 @@ export interface NotMeasured {
 
 export interface Stray {
   /** Whose folder it is in. */
-  what: "keptVersions" | "previews" | "mediaIndex";
+  what: "keptVersions" | "previews" | "mediaIndex" | "proxies";
   /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
   of: string;
   /** The file, from there. */
@@ -71,6 +71,14 @@ export interface UnitSpace {
   /** The index by which media are found by what they show (`.cache/media-index/`). */
   mediaIndex: {
     /** The channel or the film whose index it is: one, for all its units. */
+    of: string;
+    files: number;
+    bytes: number;
+    again: Again;
+  };
+  /** The proxies of the files, the light copies a page scrubs and plays a cut's draft from (`.cache/media/<hash>/proxy.mp4`, ADR-0111). */
+  proxies: {
+    /** The channel or the film whose proxies they are: kept by a file's bytes, so one for all its units. */
     of: string;
     files: number;
     bytes: number;
@@ -109,6 +117,8 @@ export interface SpaceFreeRequest {
   previews?: boolean;
   /** True: the channel's or the film's whole index goes, for all its units. */
   mediaIndex?: boolean;
+  /** True: every proxy of the channel's or the film's files goes, for all its units. Each is made again when it is asked for. */
+  proxies?: boolean;
 }
 
 export interface Spared {
@@ -119,7 +129,7 @@ export interface Spared {
 }
 
 export interface Skipped {
-  what: "unit" | "keptVersions" | "mediaIndex";
+  what: "unit" | "keptVersions" | "mediaIndex" | "proxies";
   unit?: SpaceKey;
   path?: string;
   /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here. */
@@ -137,6 +147,7 @@ export interface SpaceFreed {
     keptVersions: boolean;
     previews: boolean;
     mediaIndex: boolean;
+    proxies: boolean;
   };
   /** All that went, or would. */
   bytes: number;
@@ -160,6 +171,12 @@ export interface SpaceFreed {
   } | null;
   /** Null when it was not asked to go. */
   mediaIndex: {
+    files: number;
+    bytes: number;
+    again: Again;
+  } | null;
+  /** Null when they were not asked to go. */
+  proxies: {
     files: number;
     bytes: number;
     again: Again;
