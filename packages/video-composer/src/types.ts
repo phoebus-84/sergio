@@ -71,6 +71,12 @@ export interface ProcessOptions {
   redact?: string[];
   /** Called with each piece of stdout as it arrives, before the process ends: what a program says of how far it is. */
   onStdout?: (chunk: string) => void;
+  /**
+   * End the process, and all it started, when this one is gone however it
+   * went, killed included. Where there is /bin/sh; elsewhere it runs as any
+   * process does, and may outlive this one.
+   */
+  endsWithParent?: boolean;
 }
 
 /** Result from a completed child process. */
