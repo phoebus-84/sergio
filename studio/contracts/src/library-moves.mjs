@@ -61,8 +61,9 @@ export async function movesRead(root) {
   try {
     await fs.access(path.dirname(file), fs.constants.W_OK).catch((error) => (error.code === "ENOENT" ? fs.access(root, fs.constants.W_OK) : Promise.reject(error)));
     return NONE;
-  } catch {
-    return uncounted();
+  } catch (error) {
+    // The library is not there yet: nothing of it was moved, and the first thing made in it makes it.
+    return error.code === "ENOENT" ? NONE : uncounted();
   }
 }
 

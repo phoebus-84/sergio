@@ -231,6 +231,14 @@ for (const [what, put] of Object.entries(NO_COUNT)) {
   });
 }
 
+test("a library that is not there yet is made by the first thing the agent makes in it", async (t) => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "library-new-")));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const root = join(top, "studio/library");
+  await as("agent", root, () => putFile(join(root, "c/README.md"), "the first"));
+  assert.equal(readFileSync(join(root, "c/README.md"), "utf-8"), "the first");
+});
+
 test("a library whose .locks is no folder: the agent changes nothing, and a person does", async (t) => {
   const { root } = library(t);
   writeFileSync(join(root, ".locks"), "");
