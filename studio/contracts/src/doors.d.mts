@@ -12,7 +12,7 @@ export declare class DoorRefused extends Error {
 }
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export declare function agentsProcess(): void;
-/** Run `work` as asked by `by`, through `entry` (a route, a tool). */
+/** Run `work` as asked by `by`, through `entry` (a route, a tool). Throws, and nothing is done, when `by` is neither. */
 export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string; touches?: readonly string[] | undefined }, work: () => T): T;
 /** Take a look at the library and do `work` with it. */
 export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awaited<T>>;

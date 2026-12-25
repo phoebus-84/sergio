@@ -58,6 +58,8 @@ export function agentsProcess() {
 
 /** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
 export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
+  // Nobody is held to nothing: only the engine's own work is nobody's, and it is held to its store (`enginesOwn`).
+  if (by !== "human" && by !== "agent") throw new Error(`who asked for ${entry} was not said, a person or the agent: nothing was done. It is a fault of the engine's, to be reported`);
   return shared.here.run({ by, entry, touches, look: null, store: shared.here.getStore()?.store }, work);
 }
 

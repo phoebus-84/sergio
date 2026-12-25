@@ -173,6 +173,21 @@ test("writes through no link of its store, be it the first write of a go or a la
   }
 });
 
+test("nobody is no asker: a work said to be asked for by none, or by another word, is refused before it begins", async () => {
+  const settings = at("acme", "settings.yaml");
+  fs.writeFileSync(settings, "a: 1\n");
+  const look = () => atTheDoors(root, () => putFile(settings, "a: 2\n"));
+  for (const by of [undefined, null, "", "engine", "operator", "Agent"]) {
+    let begun = false;
+    const ask = () => askedThrough({ by, entry: "a route" }, () => { begun = true; return look(); });
+    const within = [ask, () => askedThrough({ by: "agent", entry: "a tool" }, ask), () => askedThrough({ by: "human", entry: "a page" }, ask), () => inStore(ask)];
+    for (const [i, each] of within.entries()) await assert.rejects(async () => each(), /who asked for a route was not said/, `${by} ${i}`);
+    await assert.rejects(async () => askedThrough({ entry: "a route" }, look), /who asked for a route was not said/);
+    assert.equal(begun, false, String(by));
+  }
+  assert.equal(fs.readFileSync(settings, "utf-8"), "a: 1\n");
+});
+
 // Last: from here on this process is the agent's.
 test("is the agent's in the agent's own process: a person's file that is kept in the store is refused", async () => {
   // The project's settings are a link to a file of the store.
