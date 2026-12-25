@@ -57,9 +57,10 @@ export type FileRefusal =
   | { outcome: "not-a-file"; path: string; temporary?: string; written?: WrittenFile[] }
   /**
    * Another process is changing the file, or a folder of it, and it did not come free, or took it while this one
-   * changed it: the same change may pass later.
+   * changed it: the same change may pass later. With `why`, it is something else that is waited for, in words to show:
+   * another change of the library, or a project on a disk that does not answer.
    */
-  | { outcome: "busy"; path: string; written?: WrittenFile[] }
+  | { outcome: "busy"; path: string; why?: string; written?: WrittenFile[] }
   /** Two paths of the call are one file, or `other` is a folder `path` is in: nothing was written. */
   | { outcome: "overlap"; path: string; other: string }
   /** The file is not at the state expected. */

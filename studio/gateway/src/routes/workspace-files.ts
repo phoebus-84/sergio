@@ -307,7 +307,7 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "busy": {
       const written = refusal.written?.map((file) => file.path) ?? [];
       const made = written.length > 0 ? `${written.join(", ")} was written before it, and nothing else was changed` : "nothing was changed";
-      return refuse(reply, 409, ErrorCode.FILE_BUSY, `${refusal.path} is being changed by another process and did not come free: ${made}, try again`, { path: refusal.path, ...(written.length > 0 ? { written } : {}) });
+      return refuse(reply, 409, ErrorCode.FILE_BUSY, refusal.why && written.length === 0 ? refusal.why : `${refusal.path} is being changed by another request or process and did not come free: ${made}, try again`, { path: refusal.path, ...(written.length > 0 ? { written } : {}) });
     }
     case "overlap": return refuse(reply, 400, "BAD_REQUEST", refusal.path === refusal.other
       ? `${refusal.path} is named twice: nothing was written`

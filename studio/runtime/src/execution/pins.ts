@@ -140,7 +140,7 @@ const patient = (by: ChangeBy): ChangeBy => ({ ...by, waitMs: by.waitMs ?? PIN_W
 
 /** What the history refuses, as a pin's refusal. */
 function historyRefusal(id: string, outcome: string): PinRefusal {
-  if (outcome === "busy") return { code: "pin-busy", message: `pin "${id}" is being changed by another process: try again` };
+  if (outcome === "busy") return { code: "pin-busy", message: `pin "${id}" is being changed by another request or process: try again` };
   if (outcome === "stale" || outcome === "missing") return { code: "pin-changed", message: `pin "${id}" changed since it was read: look at it again` };
   return { code: "pin-unwritable", message: `pin "${id}" cannot be changed where it is: ${PINS_DIR}/${id}.json is not a file of the unit's own (${outcome})` };
 }

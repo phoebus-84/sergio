@@ -12,13 +12,33 @@
 // by. Each says it was made; and one that was judged before another that counts
 // for it was made is judged again, at its place in the line, before it is made.
 //
-// It is taken last, after the locks of the files, and nothing is waited for
-// inside but the disk. It is of this process: what another process changes, or
-// a hand, is seen by the look, not waited for.
+// It is taken last, after the locks of the files, and held for as little as the
+// change takes: a name given to what was made ready before it. Nothing is
+// waited for inside but the disk, and never another turn of the same library:
+// one asked inside a turn would wait for the one it is in, so it is a fault,
+// and thrown as one. It is waited for `mostMs` at most: a change on a disk that does not
+// answer keeps its turn, and what comes after is told to ask again (`TurnBusy`),
+// never left waiting. It is of this process: what another process changes, or a
+// hand, is seen by the look, not waited for.
 // ---------------------------------------------------------------------------
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { FilesBusyError } from "./file-locks.mjs";
+
+/** How long a turn is waited for. A test gives its own. */
+export const waits = { mostMs: 10_000 };
+
+/** A turn did not come: another change of the library is not done. */
+export class TurnBusy extends FilesBusyError {
+  constructor() {
+    super("Another change of the library, made in its turn, is not done: nothing was changed, try again");
+    this.name = "TurnBusy";
+    this.why = this.message;
+  }
+}
+
 /** One for the process, however many copies of this module are loaded in it. */
-const libraries = (globalThis[Symbol.for("@studio/contracts/one-at-a-time")] ??= new Map());
+const { libraries, inside } = (globalThis[Symbol.for("@studio/contracts/one-at-a-time")] ??= { libraries: new Map(), inside: new AsyncLocalStorage() });
 
 /** What was changed in the library at `root` until now, for a judgement to say what it was made by. */
 export function madeSoFar(root) {
@@ -49,16 +69,25 @@ function letIn(library) {
 
 /**
  * Make a change of the library at `root` (its real path): `work`, which does it
- * and may judge it first. `alone`: nothing else is made meanwhile.
+ * and may judge it first. `alone`: nothing else is made meanwhile. Throws
+ * TurnBusy, with nothing done, when the turn does not come in time.
  */
 export async function madeInTurn(root, { alone = false }, work) {
+  if (inside.getStore()?.has(root)) throw new Error("a change of the library was asked inside the turn of another: it would wait for itself. It is a fault of the engine's, to be reported");
   const library = of(root);
-  await new Promise((enter) => {
-    library.line.push({ alone, enter });
+  await new Promise((enter, giveUp) => {
+    const one = { alone, enter: () => (clearTimeout(clock), enter()) };
+    const clock = setTimeout(() => {
+      library.line.splice(library.line.indexOf(one), 1);
+      // Those behind it may go beside what is being made now.
+      letIn(library);
+      giveUp(new TurnBusy());
+    }, waits.mostMs);
+    library.line.push(one);
     letIn(library);
   });
   try {
-    return await work();
+    return await inside.run(new Set([...(inside.getStore() ?? []), root]), work);
   } finally {
     library[alone ? "alone" : "beside"] += 1;
     library.at -= alone ? -1 : 1;

@@ -2,8 +2,13 @@
 // (one-at-a-time.mjs): a move alone, writes side by side, in the order asked.
 
 import assert from "node:assert/strict";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { madeAtOnce, madeInTurn, madeSoFar } from "../src/one-at-a-time.mjs";
+import { moveFile, restoreFile, writeFiles } from "../src/file-history.mjs";
+import { TurnBusy, madeAtOnce, madeInTurn, madeSoFar, waits } from "../src/one-at-a-time.mjs";
 
 /** Works that end when told to, and what is under way. */
 function works(root) {
@@ -63,4 +68,99 @@ test("libraries do not wait for one another", async () => {
   move.end();
   other.end();
   await Promise.all([move.done, other.done]);
+});
+
+test("a turn is waited for so long and no longer: a change that never ends stops none for good", async (t) => {
+  const root = "/library/four";
+  const { mostMs } = waits;
+  waits.mostMs = 40;
+  t.after(() => { waits.mostMs = mostMs; });
+  const { under, begin } = works(root);
+  const never = begin("never");
+  const move = begin("move", true);
+  // Behind the move, and beside what never ends once the move has given up.
+  const after = begin("after");
+  await assert.rejects(move.done, (error) => error instanceof TurnBusy && error.code === "FILE_BUSY" && /try again/.test(error.why));
+  await turn();
+  assert.deepEqual(under, ["never", "after"]);
+  after.end();
+  await after.done;
+  // One made alone that never ends: each of those behind it is told, in its time.
+  never.end();
+  await never.done;
+  const alone = begin("alone", true);
+  await Promise.all([begin("one"), begin("two", true)].map(({ done }) => assert.rejects(done, TurnBusy)));
+  assert.deepEqual(under, ["alone"]);
+  alone.end();
+  await alone.done;
+  const last = begin("last", true);
+  last.end();
+  assert.equal(await last.done, "last", "when it ends, all is as before");
+  assert.deepEqual(madeSoFar(root), { alone: 2, beside: 2 }, "what gave up was not made");
+});
+
+test("a turn asked inside a turn of the same library is a fault, said at once and not waited for", async () => {
+  await assert.rejects(madeInTurn("/library/five", {}, () => madeInTurn("/library/five", {}, async () => "never")), /inside the turn of another/);
+  await assert.rejects(madeInTurn("/library/five", { alone: true }, async () => { await turn(); return madeInTurn("/library/five", { alone: true }, async () => "never"); }), /inside the turn/);
+  assert.equal(await madeInTurn("/library/five", { alone: true }, () => madeInTurn("/library/six", { alone: true }, async () => "another library")), "another library");
+  assert.equal(await madeInTurn("/library/five", { alone: true }, async () => "free"), "free");
+});
+
+test("what is long of a change, a copy, is made before its turn: other changes are made meanwhile", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "one-at-a-time-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "c"));
+  const history = { root, levelDir: join(root, "c"), unit: null, origin: "human", writer: "gateway" };
+  const write = (path, content) => writeFiles(history, [{ path, content: Buffer.from(content) }]);
+  await write("long.mov", "one");
+  const [{ previous }] = (await write("long.mov", "two")).files;
+  writeFileSync(join(root, "c", "a.md"), "a");
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  // The copy of what is put back, that ends when told to.
+  const { copyFile, link } = fs.promises;
+  let copying, end;
+  const [begun, ended] = [new Promise((resolve) => { copying = resolve; }), new Promise((resolve) => { end = resolve; })];
+  const held = t.mock.method(fs.promises, "copyFile", async (from, to, ...rest) => {
+    if (String(from).endsWith(previous.id)) {
+      copying();
+      await ended;
+    }
+    return copyFile(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  const restored = restoreFile(history, { path: "long.mov", id: previous.id });
+  await begun;
+  assert.equal((await moveFile(history, { from: "a.md", to: "made/b.md" })).outcome, "moved");
+  assert.equal((await write("small.md", "x")).outcome, "written");
+  assert.equal(readFileSync(join(root, "c", "long.mov"), "utf-8"), "two", "not put yet");
+  end();
+  assert.equal((await restored).outcome, "restored");
+  assert.equal(readFileSync(join(root, "c", "long.mov"), "utf-8"), "one");
+  held.mock.restore();
+
+  // A file moved on such a disk is a copy too.
+  let second;
+  const again = new Promise((resolve) => { second = resolve; });
+  let go;
+  const told = new Promise((resolve) => { go = resolve; });
+  t.mock.method(fs.promises, "link", async (from, to) => {
+    if (String(from).endsWith("long.mov")) throw Object.assign(new Error("no hard links"), { code: "EPERM" });
+    return link(from, to);
+  });
+  t.mock.method(fs.promises, "copyFile", async (from, to, ...rest) => {
+    if (String(from).endsWith("long.mov")) {
+      second();
+      await told;
+    }
+    return copyFile(from, to, ...rest);
+  });
+  syncBuiltinESMExports();
+  const moved = moveFile(history, { from: "long.mov", to: "there/long.mov" });
+  await again;
+  assert.equal((await moveFile(history, { from: "made/b.md", to: "c.md" })).outcome, "moved");
+  assert.equal((await write("small.md", "y")).outcome, "written");
+  go();
+  assert.equal((await moved).outcome, "moved");
+  assert.equal(existsSync(join(root, "c", "long.mov")), false);
+  assert.equal(readFileSync(join(root, "c", "there", "long.mov"), "utf-8"), "one");
 });

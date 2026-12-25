@@ -369,7 +369,7 @@ export function whyNot(refused) {
     case "outside": return `${at} is reached through a link, or is not the unit's. Nothing was changed.`;
     case "not-a-file": return `No file can be at ${at}: a folder has its name, or a file has the name of one of its folders. Nothing was changed.`;
     case "overlap": return `${at} and ${refused.other} are one file. Nothing was changed.`;
-    case "busy": return `${at} is being changed by another process: nothing was changed, try again.`;
+    case "busy": return refused.why ?? `${at} is being changed by another request or process: nothing was changed, try again.`;
     default: throw new Error(`no refusal is called ${outcome}`);
   }
 }

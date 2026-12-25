@@ -196,6 +196,9 @@ async function writableAt(real) {
   }
 }
 
+/** Whether a folder is at a path, links followed. */
+const isFolder = (at) => fs.stat(at).then((stat) => stat.isDirectory(), () => false);
+
 /** Whether anything is at a path, a link to nothing included. */
 const isThere = (at) => fs.lstat(at).then(() => true, () => false);
 
@@ -357,12 +360,13 @@ async function takeAway(history, levelDir, held, target) {
  * since is replaced. Answers what the file is once in place; refused, by a
  * throw, when the lock is not held at the last moment.
  */
-async function putAt(target, { content, temporary: given, kept, fresh }, held, warn) {
+async function putAt(target, { content, temporary: given, kept, fresh }, held, make, warn) {
   const temporary = temporaryFor(target);
   let lent;
   try {
     const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
-    await fs.mkdir(path.dirname(target), { recursive: true });
+    // A folder made is a change of the library: in its turn, as the name given at the end is. What is long, a copy, is made between, and holds nobody.
+    if (!(await isFolder(path.dirname(target)))) await make(() => fs.mkdir(path.dirname(target), { recursive: true }));
     if (kept !== undefined) await fs.copyFile(kept, temporary, fs.constants.COPYFILE_FICLONE);
     else if (given !== undefined) lent = await lend(given, temporary, target);
     else await fs.writeFile(temporary, content);
@@ -372,9 +376,11 @@ async function putAt(target, { content, temporary: given, kept, fresh }, held, w
     }
     if (mode !== null) await fs.chmod(temporary, mode);
     const stat = await fs.stat(temporary);
-    await held.check();
-    if (!fresh) await fs.rename(temporary, target);
-    else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
+    await make(async () => {
+      await held.check();
+      if (!fresh) await fs.rename(temporary, target);
+      else if (!(await nameIfFree(temporary, target))) throw new FilesBusyError();
+    });
     // The change is made, whatever comes of this.
     if (lent) await takeGiven(given, lent, target).catch((error) => warn?.(`the file moved into place could not be removed from ${given}: ${error.message}`));
     if (fresh) await fs.rm(temporary, { force: true }).catch(() => undefined);
@@ -424,7 +430,7 @@ async function locked(history, named, locks, change) {
   } catch (error) {
     // Of several files, those written stay, and the rest is told as a file another took.
     if (error instanceof JudgedAnew && !(error.step?.written.length > 0)) return AGAIN;
-    if (error instanceof FilesBusyError) return { outcome: "busy", path: named };
+    if (error instanceof FilesBusyError) return { outcome: "busy", path: named, ...(error.why === undefined ? {} : { why: error.why }) };
     throw error;
   }
 }
@@ -439,9 +445,10 @@ async function begunAgain(named, once) {
     const done = await once();
     if (done.outcome !== "again") return done;
   }
-  return { outcome: "busy", path: named }; // others kept changing where it leads
+  return { outcome: "busy", path: named, why: MOVED }; // others kept changing where it leads
 }
 const AGAIN = { outcome: "again" };
+const MOVED = "Something was moved in the library again and again while this was asked: nothing was changed, try again";
 /** What was allowed is not any more, as it was about to be made: begun again, the change is told why. */
 class JudgedAnew extends FilesBusyError {}
 
@@ -456,19 +463,24 @@ async function judged(history, { alone = false, still = async () => true }, judg
   const root = await realPathOf(path.resolve(history.root));
   const count = () => {
     const { alone: moves, beside } = madeSoFar(root);
-    return alone ? `${moves} ${beside}` : `${moves}`;
+    return alone ? moves + beside : moves;
   };
   let at = count();
   const refusal = (await still()) ? await judge() : AGAIN;
-  const make = (work) => madeInTurn(root, { alone }, async () => {
-    const now = count();
-    const leads = await still();
-    if (!leads || now !== at) {
-      if (!leads || (await judge())) throw new JudgedAnew();
-      at = now;
-    }
-    return work();
-  });
+  const make = async (work) => {
+    const done = await madeInTurn(root, { alone }, async () => {
+      const now = count();
+      const leads = await still();
+      if (!leads || now !== at) {
+        if (!leads || (await judge())) throw new JudgedAnew();
+        at = now;
+      }
+      return work();
+    });
+    // Its own is no change of what it was judged by.
+    if (alone) at += 1;
+    return done;
+  };
   return { refusal, make };
 }
 
@@ -568,7 +580,7 @@ async function writeOnce(history, files, allow) {
         previous = await recordRevision(place.store, place.real, "edit");
         // Written again since it was hashed: the line says what is put there.
         revision = hashed === null || hashed === await stampOf(file.temporary) ? first : await revisionOfFile(file.temporary);
-        stat = await make(() => putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn));
+        stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, make, history.warn);
       } catch (error) {
         if (await held.lost()) throw new FilesBusyError();
         throw Object.assign(error, { step: { path: named, written } });
@@ -661,7 +673,7 @@ async function restoreOnce(history, { path: asked, named = asked, id, expected, 
     const revision = await revisionOfFile(kept.file);
     const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "restore");
-    if (!(await make(() => putAt(place.real, { kept: kept.file, fresh: previous === null }, held)))) return { outcome: "not-a-file", path: named };
+    if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null }, held, make))) return { outcome: "not-a-file", path: named };
     await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
     await changed();
     return { outcome: "restored", path: named, key: place.key, previous };
@@ -1223,28 +1235,32 @@ async function removeMoved(history, levelDir, from, isIt) {
 /**
  * Give a file (or a link) a new name, where nothing is: made ready beside its
  * new place as a written file is, so that whoever takes the lock stops it,
- * and removed from the old place last, so that it is never at neither.
+ * and removed from the old place last, so that it is never at neither. Where
+ * it has to be copied, it is before its turn (`make`).
  */
-async function moveOne(history, levelDir, held, from, to, stat) {
+async function moveOne(history, levelDir, held, from, to, stat, make) {
   const temporary = temporaryFor(to);
   // Held open, so that no file made since can have its number.
   const open = stat.isFile() ? await fs.open(from, "r").catch(() => null) : null;
   try {
     const link = stat.isSymbolicLink() ? await fs.readlink(from) : null;
     const own = open ? await open.stat() : stat;
+    if (!(await isFolder(path.dirname(to)))) await make(() => fs.mkdir(path.dirname(to), { recursive: true }));
     if (link !== null) await fs.symlink(link, temporary);
     else if (!(await lend(from, temporary, to)).linked) {
       await fs.chmod(temporary, own.mode & 0o7777);
       await fs.utimes(temporary, own.atime, own.mtime);
     }
-    await held.check();
-    if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    // Moved, whatever comes of this.
-    await removeMoved(history, levelDir, from, async (at) => {
-      const now = await fs.lstat(at);
-      return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
-    }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+    await make(async () => {
+      await held.check();
+      if (!(await nameIfFree(temporary, to))) throw new FilesBusyError();
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      // Moved, whatever comes of this.
+      await removeMoved(history, levelDir, from, async (at) => {
+        const now = await fs.lstat(at);
+        return link !== null ? now.isSymbolicLink() && (await fs.readlink(at)) === link : now.ino === own.ino && now.dev === own.dev;
+      }).catch((error) => history.warn?.(`the file moved to ${to} could not be removed from ${from}: ${error.message}`));
+    });
   } catch (error) {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     if (error.code === "ENOENT") throw new FilesBusyError(); // it, or what was made ready, went
@@ -1300,12 +1316,14 @@ async function moveAsked(history, { from: source, to: destination, namedFrom = s
 
     const directory = stat.isDirectory();
     const changed = await besideTurns(history, held, entries, { tree: directory });
-    await make(async () => {
-      await fs.mkdir(path.dirname(to), { recursive: true });
-      if (stat.isFile() || stat.isSymbolicLink()) return moveOne(history, levelDir, held, from, to, stat);
-      await held.check();
-      await fs.rename(from, to);
-    });
+    if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat, make);
+    else {
+      await make(async () => {
+        await fs.mkdir(path.dirname(to), { recursive: true });
+        await held.check();
+        await fs.rename(from, to);
+      });
+    }
     const key = (at) => path.relative(base, at).split(path.sep).join("/");
     await say(history, { change: "moved", path: key(from), to: key(to), kind: directory ? "directory" : "file", previous: null });
     await changed();
