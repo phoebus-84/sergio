@@ -576,9 +576,16 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     await rm(join(root, "acme", ".cache"));
     await mkdir(join(root, "acme", ".cache"));
     await symlink(join(inside, "media"), join(root, "acme", ".cache", "media"));
-    refused(await get(`${EPISODE}/media/assets/take.mp4?part=proxy`), 409, "ENGINE_FOLDER");
+    const linked = await get(`${EPISODE}/media/assets/take.mp4?part=proxy`);
+    refused(linked, 409, "ENGINE_FOLDER");
+    // What a person is to do, and what they need not.
+    expect(linked.json().message).toBe("the project's .cache/media is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away and ask again: the engine makes the folder itself");
+    await rm(join(root, "acme", ".cache", "media"));
+    expect((await get(`${EPISODE}/media/assets/take.mp4`)).statusCode).toBe(200);
+    await rm(join(root, "acme", ".cache", "media"), { recursive: true });
+    await symlink(join(inside, "media"), join(root, "acme", ".cache", "media"));
     expect(await readdir(join(inside, "media"))).toEqual([]);
-    expect(proxies.started + measures.started).toBe(0);
+    expect([proxies.started, measures.started]).toEqual([0, 1]);
   }, 60_000);
 
   it("puts none through a link that took the place of the measure's folder meanwhile", async () => {

@@ -193,7 +193,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       }
       // The engine's own folder: one that is a link, wherever it leads, is written by nobody (ADR-0088).
       if (await engineFolder(project, ...MEASURES_DIR.split(path.sep)).then(() => false, (error: unknown) => error instanceof EngineFolderRefused)) {
-        return refuse(reply, 409, ErrorCode.ENGINE_FOLDER, `the project's ${MEASURES_DIR.split(path.sep).join("/")} is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away and ask again`, { path: filePath });
+        return refuse(reply, 409, ErrorCode.ENGINE_FOLDER, `the project's ${MEASURES_DIR.split(path.sep).join("/")} is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away and ask again: the engine makes the folder itself`, { path: filePath });
       }
       try {
         // Kept under the cache folder's real place: what lies under it is then never followed through a link.
