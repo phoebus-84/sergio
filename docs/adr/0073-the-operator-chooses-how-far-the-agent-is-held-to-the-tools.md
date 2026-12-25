@@ -135,8 +135,8 @@ Rules that follow:
     given its name. A record of the engine's is written by the writer that keeps it, at that
     record's own name, and by no other. The work is done in one go (`inOneGo`): each place is
     asked for and written with nothing awaited between; of several files, all are asked for
-    before the first is written, the work makes nothing before that, a folder neither, and what
-    follows the first goes by the same look; no writer took a lock for it that it did not take before, so of two
+    before the first is written, the work makes nothing before that, a folder neither, so that
+    a thing refused holds no name; and what follows the first goes by the same look; no writer took a lock for it that it did not take before, so of two
     processes that write one file the last wins, as before.
   - What works for a while before it writes, a fetch, a comparison, an alignment, a job,
     looks again just before it does (`folderNow`). What was moved elsewhere meanwhile stops
