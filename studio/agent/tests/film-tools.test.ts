@@ -3,7 +3,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawnSync, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
@@ -187,7 +187,7 @@ describe("film tools", () => {
     }
   }, 120_000);
 
-  it("takes back the last write of a cut and does it again, as new revisions, and is refused a step over a person's lock", async () => {
+  it("takes back the last write of a cut and does it again, as new revisions, and is refused a person's step", async () => {
     const library = root;
     {
       const at = { film: "undo", scene: "010-shore" };
@@ -225,12 +225,25 @@ describe("film tools", () => {
       await run("pva_edit_cut", { ...at, expectedRevision: 4, ops: [{ op: "set-marker", marker: { id: "m", at: 0 } }] });
       expect(lines()).toHaveLength(5);
 
-      // A person's lock: the step that set it is not the agent's to take back.
+      // A person's step, a lock here, is not the agent's to take back.
       editCut(library, ref, [{ op: "set-clip", clip: "a", set: { locked: true } }], { editor: "person" });
       const refused = await run("pva_edit_cut", { ...at, expectedRevision: 6, step: "undo" });
-      expect(refused.text).toMatch(/bad-edit: the agent.s cut was not written: clip "a" is locked by a person/);
+      expect(refused.text).toMatch(/operator: the step that made revision 6 of the cut of undo\/010-shore is a person's: the agent takes back only its own/);
       expect(readCut(library, ref).cut).toMatchObject({ revision: 6 });
       expect(lines()).toHaveLength(5);
+
+      // The assembly it asks for is its own.
+      await run("pva_create_shot", { film: "undo", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+      expect((await run("pva_assemble_cut", at)).text).toMatch(/cut revision 7/);
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 7, step: "undo" })).text).toMatch(/took back the write that made revision 7, your own/);
+
+      // A step that cannot be kept is said with the edit, which stands.
+      const kept = join(library, "undo", "scenes", "010-shore", ".cut", "history");
+      rmSync(kept, { recursive: true });
+      writeFileSync(kept, "");
+      const unkept = await run("pva_edit_cut", { ...at, expectedRevision: 8, ops: [{ op: "set-marker", marker: { id: "n", at: 1 } }] });
+      expect(unkept.text).toMatch(/cut revision 9/);
+      expect(unkept.text).toMatch(/⚠️ the cut stands as it was written, but its history could not be: this step cannot be taken back by itself/);
     }
   });
 });

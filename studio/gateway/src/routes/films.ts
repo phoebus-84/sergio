@@ -62,7 +62,7 @@ const STATUS_OF: Record<string, number> = {
   "reference-only": 409,
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "nothing-to-undo": 409, "nothing-to-redo": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
-  "cut-busy": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
+  "cut-busy": 409, "history-damaged": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
 };
 
 /**
@@ -422,10 +422,22 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   const journalCut = (request: FastifyRequest, ref: UnitRef, change: CutChangeKind, cut: CutTimeline, more: Pick<CutLine, "previousRevision" | "touched" | "step"> = {}) =>
     journalCutChange(root, ref, { change, cut, origin: originOf(request), ...more }, { warn: (message) => request.log.warn(message) });
 
+  /** What a write of a cut says of the history beside it: why its step back was not kept, for the answer, and the log is told (ADR-0112). */
+  interface Kept { why?: string }
+  const keptOf = (request: FastifyRequest, ref: UnitRef): Kept & { historyNotKept: (why: string) => void } => {
+    const kept: Kept & { historyNotKept: (why: string) => void } = {
+      historyNotKept: (why) => {
+        kept.why = why;
+        request.log.warn(`the cut of ${unitLabel(ref)}: ${why}`);
+      },
+    };
+    return kept;
+  };
+
   /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
-  const cutView = (ref: UnitRef): CutAnswer => {
+  const cutView = (ref: UnitRef, kept: Kept = {}): CutAnswer => {
     const stored = readCut(root, ref);
-    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref), status: cutStatus(root, ref) };
+    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref), ...(kept.why ? { historyNotKept: kept.why } : {}), status: cutStatus(root, ref) };
   };
 
   app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json; `exists: false` for a unit with no cut, 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
@@ -462,12 +474,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (stored.exists && (!stored.cut || stored.problems.some((p) => p.severity === "error") || revisionOf(stored.cut) === 0)) {
         throw new FilmError(`the cut of ${unitLabel(ref)} cannot be used, so it is not kept: write a whole cut with PUT …/cut instead`, "invalid-cut", stored.problems);
       }
-      const kept = acceptOutsideCut(root, ref, "person");
+      const history = keptOf(request, ref);
+      const kept = acceptOutsideCut(root, ref, "person", { historyNotKept: history.historyNotKept });
       const cut = readCut(root, ref).cut;
       if (kept && cut) {
         await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
       }
-      return cutView(ref);
+      return cutView(ref, history);
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -487,15 +500,17 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // a person's, the gateway token the agent's, and the agent changes,
       // moves or removes no clip a person locked, nor locks or unlocks one.
       const editor = originOf(request) === "human" ? "person" : "agent";
-      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision }).cut;
+      const history = keptOf(request, ref);
+      const { historyNotKept } = history;
+      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision, historyNotKept }).cut;
       // The whole cut is written as whose credential sent it: the agent's
       // does not release a cut held for a change against a lock (ADR-0073).
-      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor });
+      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor, historyNotKept });
       else return refuse(reply, 400, "bad-input", "give cut or ops");
       await journalCut(request, ref, "edit", written);
       // Who wrote it is the request's credential, not a constant (#229).
       publish("cut.changed", ref, { by: originOf(request), change: "edit", revision: written.revision, previousRevision: written.revision - 1 });
-      return cutView(ref);
+      return cutView(ref, history);
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -507,7 +522,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     app.post(`${UNIT}/cut/${way}`, {
       schema: {
         description: way === "undo"
-          ? "Take back the last step of the unit's cut, whoever made it: CutStepBack in film-cut.schema.json, { expectedRevision }. The cut before the step is written as a new revision. 409 nothing-to-undo, revision-conflict, or outside-change for a cut held; with the gateway token, the agent's: 400 bad-edit when the step back would change what a person locked. Answers CutAnswer, whose `history` says what can be taken back next."
+          ? "Take back the last step of the unit's cut: CutStepBack in film-cut.schema.json, { expectedRevision }. The cut before the step is written as a new revision. 409 nothing-to-undo, revision-conflict, history-damaged when the cut before is not kept as it was, or outside-change for a cut held. With the operator's key, whoever made the step; with the gateway token, the agent's, only its own: 403 operator for any other, and 400 bad-edit when the step back would change what a person locked. Answers CutAnswer, whose `history` says what can be taken back next."
           : "Do again the step of the unit's cut last taken back: CutStepBack in film-cut.schema.json, { expectedRevision }. Written as a new revision. 409 nothing-to-redo once the cut was written otherwise. Refused as an undo is. Answers CutAnswer.",
         tags: ["films"],
       } as any,
@@ -520,10 +535,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
           return refuse(reply, 400, "bad-input", `the body is not one the ${way} takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
         }
         const by = originOf(request) === "human" ? "person" : "agent";
-        const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision });
+        const history = keptOf(request, ref);
+        const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision, historyNotKept: history.historyNotKept });
         await journalCut(request, ref, way, taken.cut, { step: taken.step });
         publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
-        return cutView(ref);
+        return cutView(ref, history);
       } catch (error) {
         return sendError(reply, error, root);
       }
@@ -543,10 +559,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (problems.length > 0) {
         return refuse(reply, 400, "bad-input", `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
       }
-      const result = await assembleCut(root, ref, body as CutAssemble);
+      const history = keptOf(request, ref);
+      const result = await assembleCut(root, ref, { ...(body as CutAssemble), askedBy: originOf(request) === "human" ? "person" : "agent", historyNotKept: history.historyNotKept });
       await journalCut(request, ref, "assemble", result.cut);
       publish("cut.changed", ref, { by: originOf(request), change: "assemble", revision: result.cut.revision, previousRevision: result.cut.revision - 1 });
-      const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
+      const answer: CutAssembled = { ...cutView(ref, history), notes: result.notes };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

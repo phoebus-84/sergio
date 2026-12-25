@@ -5,10 +5,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FilmError, applyCutOps, createFilm, createScene, cutOrEmpty, editCut, readCut, renderUnitFrame, sceneUnit, undoCut, writeCut, type CutOp, type CutTimeline } from "../src/index.js";
+import { FilmError, applyCutOps, checkUnitCut, createFilm, createScene, createShot, cutOrEmpty, cutPath, cutStatus, editCut, readCut, renderUnit, renderUnitFrame, resolveCut, sceneUnit, undoCut, unitDir, writeCut, type CutOp, type CutTimeline } from "../src/index.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const scene = sceneUnit("tide", "010");
@@ -137,4 +137,31 @@ describe("a cut for an editor", () => {
     expect(refusal(() => applyCutOps(cut, [{ op: "move-track", track: "v2", index: 0 }], "agent"))).toMatch(/track "v2" is locked by a person/);
     expect(order(applyCutOps(cut, [{ op: "move-track", track: "bed", index: 0 }], "agent"))[0]).toBe("bed");
   });
+
+  it("reads, edits and takes steps in a cut that names a file by a dot name already: only a new one is refused", () => {
+    editCut(root, scene, [colour("a", "#000000", 0)]);
+    const old = cutOrEmpty(root, scene);
+    old.tracks[0]!.clips.push({ id: "old", source: { path: "assets/.proxies/take.mp4" }, at: 24, duration: 24 });
+    writeFileSync(cutPath(root, scene), JSON.stringify(old));
+    expect(readCut(root, scene).problems).toEqual([]);
+    editCut(root, scene, [{ op: "set-clip", clip: "old", set: { duration: 12 } }], { editor: "agent" });
+    editCut(root, scene, [{ op: "remove-clip", clip: "old" }]);
+    // Taken back, it is named again: the step is the cut's own past.
+    undoCut(root, scene);
+    expect(readCut(root, scene).cut!.tracks[0]!.clips.map((clip) => clip.id)).toEqual(["a", "old"]);
+    expect(refusal(() => editCut(root, scene, [{ op: "add-clip", track: "v1", clip: { id: "new", source: { path: "assets/.proxies/other.mp4" }, duration: 12, at: 48 } }]))).toMatch(/^bad-edit: /);
+  });
+
+  it.skipIf(!hasFfmpeg)("renders a cut that names a file by a dot name already", async () => {
+    editCut(root, scene, [colour("a", "#000000", 0)]);
+    const dir = join(unitDir(root, scene), "assets", ".proxies");
+    mkdirSync(dir, { recursive: true });
+    expect(spawnSync("ffmpeg", ["-hide_banner", "-y", "-f", "lavfi", "-i", "color=white:size=160x90:rate=24:duration=1", "-pix_fmt", "yuv420p", join(dir, "take.mp4")]).status).toBe(0);
+    const old = cutOrEmpty(root, scene);
+    old.tracks[0]!.clips = [{ id: "old", source: { path: "assets/.proxies/take.mp4" }, at: 0, duration: 12 }];
+    writeFileSync(cutPath(root, scene), JSON.stringify(old));
+    expect((await checkUnitCut(root, scene)).filter((problem) => problem.severity === "error")).toEqual([]);
+    expect(await renderUnit(root, scene, { quality: "preview" })).toMatchObject({ frames: 12 });
+  }, 120_000);
+
 });

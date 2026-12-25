@@ -138,10 +138,10 @@ const withCut = (s: Studio) => {
   editCut(s.root, shotUnit("tide", "010-shore", "020-close"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 6 } }]);
   editCut(s.root, filmUnit("tide"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#305020" }, duration: 6 } }]);
 };
-/** A cut with a step to take back. */
+/** A cut with a step to take back, the agent's: a person takes back anyone's, and the agent its own. */
 const withSteps = (s: Studio) => {
   withCut(s);
-  editCut(s.root, filmUnit("tide"), [{ op: "set-marker", marker: { id: "m", at: 2 } }]);
+  editCut(s.root, filmUnit("tide"), [{ op: "set-marker", marker: { id: "m", at: 2 } }], { editor: "agent" });
 };
 const revision = (s: Studio) => (JSON.parse(readFileSync(join(s.film, "artifacts", "cut.json"), "utf-8")) as { revision: number }).revision;
 const thread = async (s: Studio) => {

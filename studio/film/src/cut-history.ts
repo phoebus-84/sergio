@@ -17,27 +17,36 @@
 //
 // The history follows the cut, never leads it: it is written after the cut
 // is, and a history that could not be written loses a step back, not the
-// edit. It knows the cut it last saw by a hash of its content; a cut that is
-// not that one was written past it, and is taken as a step of its own before
-// anything else is.
+// edit, and says so to who wrote (`HistoryOptions`). It knows the cut it last
+// saw by a hash of its content; a cut that is not that one was written past
+// it, and is taken as a step of its own before anything else is.
 //
-// Every function here is called under the cut's lock (cut-lock.ts). Its
-// files are written and taken away as the cut's record is, by the helper
-// every writer of a library's files asks (contracts guarded-write.mjs).
+// The folder is one of the engine's records (contracts engine-records.mjs):
+// no route of files writes in it. And a state is what was kept: each step has
+// the hash of the bytes of the two states it goes between, and one that is
+// not those bytes any more is never written as the cut. A step is offered
+// only while it can be taken; `damaged` says why one is not.
+//
+// Every function here is called under the cut's lock (cut-lock.ts). All that
+// is written goes through the four functions under "What is written", in the
+// engine's own name, by the helper every writer of a library's files asks
+// (contracts guarded-write.mjs).
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
 import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
-import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
+import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
+import { CUT_HISTORY_DIR as HISTORY } from "@studio/contracts/src/engine-records.mjs";
+import { hasCutErrors, validateCutTimeline, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { writeAtomically } from "./authoring.js";
 import type { CutRecord } from "./cut-record.js";
-import { unitDir, type UnitRef } from "./units.js";
+import { unitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** Where a unit keeps its cut's history: in the engine's own folder for the cut, beside the pieces of its renders. */
-export const CUT_HISTORY_DIR: readonly string[] = [".cut", "history"];
+export const CUT_HISTORY_DIR: readonly string[] = HISTORY.split("/");
 /** How many steps back are kept. The oldest go first. */
 export const CUT_HISTORY_KEPT = 200;
 /** How many steps of each list an answer gives. */
@@ -62,6 +71,8 @@ export interface CutHistoryEntry {
   /** The revision the step's write gave the cut, when it was made. */
   revision: number;
   by: CutStepBy;
+  /** Of a step an assembly made: who asked for it, when that is known. */
+  askedBy?: "person" | "agent";
   at: string;
   change: CutChange;
 }
@@ -70,12 +81,27 @@ export interface CutHistoryEntry {
 export interface CutHistory {
   undo: CutHistoryEntry[];
   redo: CutHistoryEntry[];
+  /** What of the history cannot be used any more, and what that costs, in words for a person. Left out when all of it can. */
+  damaged?: string;
+}
+
+/** What a writer of a cut says of the history beside it. */
+export interface HistoryOptions {
+  /** Told why when the cut was written and its step back was not kept. Left out, the process's log is told. */
+  historyNotKept?: (why: string) => void;
+}
+
+/** A state as it was kept: its number, the hash of its file's bytes, and whether it is a cut that can be written again. */
+interface Kept {
+  state: number;
+  sha256: string;
+  usable: boolean;
 }
 
 interface Step extends CutHistoryEntry {
-  /** The states it goes between, by their numbers. */
-  before: number;
-  after: number;
+  /** The states it goes between. */
+  before: Kept;
+  after: Kept;
 }
 
 interface Index {
@@ -83,7 +109,7 @@ interface Index {
   /** The number the next state takes. */
   next: number;
   /** The state the cut was when the history last saw it, with the hash of its content. */
-  head: { state: number; hash: string } | null;
+  head: (Kept & { content: string }) | null;
   /** Oldest first. */
   undo: Step[];
   /** The last undone last. */
@@ -104,11 +130,27 @@ function canonical(value: unknown): string {
 
 /** A cut's content, whatever its revision: an undo gives an earlier content a new one. */
 const contentOf = (cut: CutTimeline): string => canonical({ ...cut, revision: 0 });
-const hashOf = (cut: CutTimeline): string => createHash("sha256").update(contentOf(cut)).digest("hex");
+const bytesHash = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
+const hashOf = (cut: CutTimeline): string => bytesHash(contentOf(cut));
 
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
+const areCounts = (value: unknown, names: readonly string[]): boolean =>
+  !!value && typeof value === "object" && Object.keys(value).length === names.length && names.every((name) => isCount((value as Record<string, unknown>)[name]));
+const isKept = (value: unknown): value is Kept => {
+  const kept = value as Partial<Kept> | null | undefined;
+  return !!kept && isCount(kept.state) && typeof kept.sha256 === "string" && typeof kept.usable === "boolean";
+};
+const WRITERS: ReadonlySet<unknown> = new Set<CutStepBy>(["person", "agent", "assemble", "outside", "unknown"]);
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+/** A step whole: what an answer gives of it is what the answer's schema takes. */
 const isStep = (step: unknown): step is Step => {
   const s = step as Partial<Step> | null;
-  return !!s && Number.isInteger(s.before) && Number.isInteger(s.after) && typeof s.at === "string" && typeof s.by === "string" && !!s.change;
+  return !!s && isKept(s.before) && isKept(s.after) && isCount(s.revision) && WRITERS.has(s.by)
+    && (s.askedBy === undefined || s.askedBy === "person" || s.askedBy === "agent")
+    && typeof s.at === "string" && INSTANT.test(s.at) && !Number.isNaN(Date.parse(s.at))
+    && !!s.change && areCounts(s.change.clips, ["added", "removed", "moved", "changed"]) && areCounts(s.change.tracks, ["added", "removed", "moved", "changed"])
+    && areCounts(s.change.markers, ["added", "removed", "changed"]) && typeof s.change.other === "boolean";
 };
 
 /** The history's folder when it is there, a folder of its own; null when there is none, or a link stands at one of its names. */
@@ -120,26 +162,59 @@ function folder(root: string, ref: UnitRef): string | null {
   }
 }
 
-function readIndex(dir: string | null): Index {
-  if (!dir) return empty();
-  try {
-    const doc = JSON.parse(readFileSync(join(dir, INDEX), "utf-8")) as Partial<Index>;
-    if (doc.schema !== "cut-history/v1" || !Number.isInteger(doc.next) || !Array.isArray(doc.undo) || !Array.isArray(doc.redo)) return empty();
-    const head = doc.head && Number.isInteger(doc.head.state) && typeof doc.head.hash === "string" ? doc.head : null;
-    return { schema: "cut-history/v1", next: doc.next!, head, undo: doc.undo.filter(isStep), redo: doc.redo.filter(isStep) };
-  } catch {
-    return empty();
-  }
+interface Read {
+  index: Index;
+  /** Why some of the index, or all of it, was left out. */
+  damaged: string | null;
 }
 
-function readState(dir: string | null, state: number): CutTimeline | null {
-  if (!dir) return null;
+/** The steps after the last one that is not whole: past it nothing can be reached, a cut being taken back a step at a time. */
+function wholeSteps(steps: unknown[]): Step[] {
+  return steps.slice(steps.map(isStep).lastIndexOf(false) + 1) as Step[];
+}
+
+function readIndex(dir: string | null): Read {
+  if (!dir) return { index: empty(), damaged: null };
+  const unreadable = { index: empty(), damaged: "the list of its steps cannot be read, so none of those made until now can be taken" };
+  let text: string;
   try {
-    const doc = JSON.parse(readFileSync(join(dir, `${state}.json`), "utf-8")) as CutTimeline;
-    return doc && Array.isArray(doc.tracks) ? doc : null;
+    text = readFileSync(join(dir, INDEX), "utf-8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { index: empty(), damaged: null } : unreadable;
+  }
+  let doc: Partial<Index> | null;
+  try {
+    doc = JSON.parse(text) as Partial<Index> | null;
+  } catch {
+    return unreadable;
+  }
+  if (doc?.schema !== "cut-history/v1" || !isCount(doc.next) || !Array.isArray(doc.undo) || !Array.isArray(doc.redo)) return unreadable;
+  const [undo, redo] = [wholeSteps(doc.undo), wholeSteps(doc.redo)];
+  const lost = doc.undo.length - undo.length + doc.redo.length - redo.length;
+  const head = isKept(doc.head) && typeof doc.head.content === "string" ? doc.head : null;
+  if (!head && doc.undo.length + doc.redo.length > 0) return unreadable;
+  return {
+    index: { schema: "cut-history/v1", next: doc.next!, head, undo, redo },
+    damaged: lost > 0 ? `the list of its steps is damaged: ${lost} of them cannot be taken` : null,
+  };
+}
+
+/** The cut kept as a state; null when its file is not there, or is not the one that was kept. */
+function readState(dir: string, kept: Kept): CutTimeline | null {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(join(dir, `${kept.state}.json`));
   } catch {
     return null;
   }
+  return bytesHash(bytes) === kept.sha256 ? JSON.parse(bytes.toString("utf-8")) as CutTimeline : null;
+}
+
+/** Why the cut a step leads to cannot be written; null when it can. `glance` asks only that its file is there. */
+function whyNot(dir: string, kept: Kept, glance = false): string | null {
+  if (!kept.usable) return "the cut it leads to was made outside the tools and does not hold as a cut";
+  if (glance ? statSync(join(dir, `${kept.state}.json`), { throwIfNoEntry: false })?.isFile() : readState(dir, kept)) return null;
+  return "the cut it leads to is not there any more as it was kept";
 }
 
 /** What `after` changed of `before`, counted. */
@@ -183,25 +258,53 @@ export function countChange(before: CutTimeline | null, after: CutTimeline): Cut
   return { clips, tracks, markers, other: before !== null && !same(rest(before), rest(after)) };
 }
 
+// ── What is written ─────────────────────────────────────────────────────────
+// In the engine's own name, `cut-history`, and nowhere else in this package.
+
+const OWN = "cut-history";
+const historyFolder = (root: string, ref: UnitRef): string => makeEngineFolderSync(unitDir(root, ref), ...CUT_HISTORY_DIR);
+const putState = (dir: string, state: number, text: string): void => writeAtomically(join(dir, `${state}.json`), text, OWN);
+const putIndex = (dir: string, index: Index): void => writeAtomically(join(dir, INDEX), `${JSON.stringify(index, null, 2)}\n`, OWN);
+const dropState = (dir: string, name: string): void => takeAway(join(dir, name), { own: OWN });
+
+/** Who made a write, and, of an assembly, who asked for it. */
+export interface MadeBy {
+  by: CutStepBy;
+  askedBy?: "person" | "agent";
+}
+
 /** A history being changed: read once, written once. */
 class Changing {
   private readonly dir: string;
   readonly index: Index;
+  /** What of it was found damaged, in words for a person. */
+  damaged: string | null;
 
   constructor(root: string, ref: UnitRef) {
-    this.dir = makeEngineFolderSync(unitDir(root, ref), ...CUT_HISTORY_DIR);
-    this.index = readIndex(this.dir);
+    this.dir = historyFolder(root, ref);
+    ({ index: this.index, damaged: this.damaged } = readIndex(this.dir));
   }
 
-  state(state: number): CutTimeline | null {
-    return readState(this.dir, state);
+  state(kept: Kept): CutTimeline | null {
+    return readState(this.dir, kept);
   }
 
-  private keep(cut: CutTimeline): number {
+  whyNot(kept: Kept): string | null {
+    return whyNot(this.dir, kept);
+  }
+
+  /** Whether `cut` is the one the history last saw. */
+  isHead(cut: CutTimeline): boolean {
+    return this.index.head?.content === hashOf(cut);
+  }
+
+  private keep(cut: CutTimeline): Kept & { content: string } {
     const state = this.index.next;
     this.index.next += 1;
-    writeAtomically(join(this.dir, `${state}.json`), `${JSON.stringify(cut)}\n`);
-    return state;
+    const text = `${JSON.stringify(cut)}\n`;
+    putState(this.dir, state, text);
+    // As it would be written again: at a revision of its own.
+    return { state, sha256: bytesHash(text), usable: !hasCutErrors(validateCutTimeline({ ...cut, revision: 1 })), content: hashOf(cut) };
   }
 
   /**
@@ -211,33 +314,37 @@ class Changing {
    * one, with no step: there is nothing kept to go back to.
    */
   see(cut: CutTimeline, by: CutStepBy): void {
-    const hash = hashOf(cut);
-    const head = this.index.head;
-    if (head?.hash === hash) return;
-    const before = head ? this.state(head.state) : null;
-    const state = this.keep(cut);
-    if (head && before) this.step({ before: head.state, after: state, revision: typeof cut.revision === "number" ? cut.revision : 0, by, at: new Date().toISOString(), change: countChange(before, cut) });
+    if (this.isHead(cut)) return;
+    const { head } = this.index;
+    const before = head ? this.state(head) : null;
+    const after = this.keep(cut);
+    if (head && before) this.step({ before: head, after, revision: isCount(cut.revision) ? cut.revision : 0, by, at: new Date().toISOString(), change: countChange(before, cut) });
     else {
-      // No history yet, or its last state is gone: it starts again here.
+      // No history yet, or its last state is not as it was kept: it starts again here.
+      if (head) this.damaged ??= "the cut it last kept is not there any more as it was kept, so none of the steps before can be taken";
       this.index.undo = [];
       this.index.redo = [];
     }
-    this.index.head = { state, hash };
+    this.index.head = after;
   }
 
   /** A step made: what was undone cannot be done again after it. */
-  private step(step: Step): void {
-    this.index.undo.push(step);
+  private step({ before, after, ...entry }: Step): void {
+    const bare = ({ state, sha256, usable }: Kept): Kept => ({ state, sha256, usable });
+    this.index.undo.push({ ...entry, before: bare(before), after: bare(after) });
     this.index.redo = [];
   }
 
   /** `after` was written over `before` (null: there was no cut). */
-  wrote(before: CutTimeline | null, after: CutTimeline, by: CutStepBy): void {
-    if (before) this.see(before, "outside");
-    const state = this.keep(after);
-    const head = this.index.head;
-    if (before && head) this.step({ before: head.state, after: state, revision: after.revision, by, at: new Date().toISOString(), change: countChange(before, after) });
-    this.index.head = { state, hash: hashOf(after) };
+  wrote(before: CutTimeline | null, after: CutTimeline, made: MadeBy): void {
+    if (before) {
+      this.see(before, "outside");
+      // Its state is not as it was kept, and the cut is here to be kept again: the step made now can be taken back.
+      if (!this.state(this.index.head!)) this.index.head = this.keep(before);
+    }
+    const kept = this.keep(after);
+    if (before) this.step({ before: this.index.head!, after: kept, revision: after.revision, ...made, at: new Date().toISOString(), change: countChange(before, after) });
+    this.index.head = kept;
   }
 
   /** The last step was undone, or the last undone done again: `written` is the cut that says so. */
@@ -246,80 +353,108 @@ class Changing {
     const step = from.pop();
     if (!step) return;
     to.push(step);
-    this.index.head = { state: way === "undo" ? step.before : step.after, hash: hashOf(written) };
+    this.index.head = { ...(way === "undo" ? step.before : step.after), content: hashOf(written) };
   }
 
   /** Write the index, and remove the states no step goes to or from any more. */
   save(): void {
     this.index.undo.splice(0, Math.max(0, this.index.undo.length - CUT_HISTORY_KEPT));
-    writeAtomically(join(this.dir, INDEX), `${JSON.stringify(this.index, null, 2)}\n`);
-    const named = new Set([...this.index.undo, ...this.index.redo].flatMap((step) => [step.before, step.after]));
+    putIndex(this.dir, this.index);
+    const named = new Set([...this.index.undo, ...this.index.redo].flatMap((step) => [step.before.state, step.after.state]));
     if (this.index.head) named.add(this.index.head.state);
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
-      if (state !== undefined && !named.has(Number(state))) takeAway(join(this.dir, name));
+      if (state !== undefined && !named.has(Number(state))) dropState(this.dir, name);
     }
   }
 }
 
-/** The history follows the cut: one that cannot be written loses a step back, never the write it is about. */
-function follow(work: () => void): void {
+/** Why a history could not be written, naming no place of the machine. */
+function whyUnkept(error: unknown): string {
+  if (error instanceof EngineFolderRefused) return "a link, or a file, stands where its folder goes (.cut/history)";
+  const { code, name, message } = error as NodeJS.ErrnoException;
+  if (code === "ENOSPC" || code === "EDQUOT") return "the disk is full";
+  if (name === "DoorRefused") return message;
+  return code ?? "it could not be written";
+}
+
+/**
+ * The history follows the cut: one that cannot be written loses a step back,
+ * never the write it is about, and who wrote is told.
+ */
+function follow(root: string, ref: UnitRef, options: HistoryOptions, work: (history: Changing) => void): void {
+  const say = options.historyNotKept ?? ((why: string) => console.warn(`[cut-history] ${unitLabel(ref)}: ${why}`));
   try {
-    work();
-  } catch {
-    // A full disk, a link where the folder goes: the cut stands as written.
+    const history = new Changing(root, ref);
+    work(history);
+    history.save();
+    if (history.damaged) say(`the cut's history was damaged, and goes on from here: ${history.damaged}`);
+  } catch (error) {
+    say(`the cut stands as it was written, but its history could not be: this step cannot be taken back by itself (${whyUnkept(error)})`);
   }
 }
 
 /** Take note that `after` was written over `before` by the store. The caller holds the cut's lock. */
-export function noteCutStored(root: string, ref: UnitRef, before: CutTimeline | null, after: CutTimeline, by: CutStepBy, way?: "undo" | "redo"): void {
-  follow(() => {
-    const history = new Changing(root, ref);
-    if (way) history.moved(way, after);
-    else history.wrote(before, after, by);
-    history.save();
-  });
+export function noteCutStored(root: string, ref: UnitRef, before: CutTimeline | null, after: CutTimeline, made: MadeBy, way?: "undo" | "redo", options: HistoryOptions = {}): void {
+  follow(root, ref, options, (history) => (way ? history.moved(way, after) : history.wrote(before, after, made)));
 }
 
 /** Take note of the cut as it is, written past the store by `by`. The caller holds the cut's lock. */
-export function noteCutSeen(root: string, ref: UnitRef, cut: CutTimeline, by: CutStepBy): void {
-  follow(() => {
-    const history = new Changing(root, ref);
-    history.see(cut, by);
-    history.save();
-  });
+export function noteCutSeen(root: string, ref: UnitRef, cut: CutTimeline, by: CutStepBy, options: HistoryOptions = {}): void {
+  follow(root, ref, options, (history) => history.see(cut, by));
 }
+
+/** The step an undo or a redo would take, with the cut it leads to; or why there is none that can be taken, `damaged` when one was. */
+export type NextCutStep = { entry: CutHistoryEntry; cut: CutTimeline } | { entry: null; damaged: string | null };
 
 /**
- * The step an undo or a redo would take, with the cut it leads to; null when
- * there is none, or the cut it leads to is no longer kept. `cut` is the cut
- * as it is: a change made past the history is taken as a step first, so it
- * is the one undone. The caller holds the cut's lock.
+ * The step an undo or a redo would take. `cut` is the cut as it is: a change
+ * made past the history is taken as a step first, so it is the one undone.
+ * `may` is asked of the step before anything is written, and throws when who
+ * asks may not take it. The caller holds the cut's lock.
  */
-export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo"): { entry: CutHistoryEntry; cut: CutTimeline } | null {
+export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo", may: (entry: Pick<CutHistoryEntry, "by" | "askedBy" | "revision">) => void = () => undefined): NextCutStep {
   const history = new Changing(root, ref);
-  const seen = history.index.head?.hash;
-  history.see(cut, "outside");
-  if (history.index.head?.hash !== seen) history.save();
-  const step = (way === "undo" ? history.index.undo : history.index.redo).at(-1);
-  const leads = step ? history.state(way === "undo" ? step.before : step.after) : null;
-  return step && leads ? { entry: entryOf(step), cut: leads } : null;
+  const { index } = history;
+  if (!history.isHead(cut)) {
+    // Nothing is kept of what was, and nothing is written over it by an ask that takes no step.
+    if (!index.head || !history.state(index.head)) return { entry: null, damaged: history.damaged ?? (index.head ? "the cut it last kept is not there any more as it was kept" : null) };
+    if (way === "undo") may({ by: "outside", revision: isCount(cut.revision) ? cut.revision : 0 });
+    history.see(cut, "outside");
+    history.save();
+  }
+  const step = (way === "undo" ? index.undo : index.redo).at(-1);
+  if (!step) return { entry: null, damaged: history.damaged };
+  may(step);
+  const leads = way === "undo" ? step.before : step.after;
+  const why = history.whyNot(leads);
+  return why === null ? { entry: entryOf(step), cut: history.state(leads)! } : { entry: null, damaged: `the step that made revision ${step.revision} cannot be ${way === "undo" ? "taken back" : "done again"}: ${why}` };
 }
 
-const entryOf = ({ revision, by, at, change }: Step): CutHistoryEntry => ({ revision, by, at, change });
+const entryOf = ({ revision, by, askedBy, at, change }: Step): CutHistoryEntry => ({ revision, by, ...(askedBy ? { askedBy } : {}), at, change });
 
-/** What can be undone and done again of a unit's cut, the nearest first, at most `shown` of each. Reads only. */
+/**
+ * What can be undone and done again of a unit's cut, the nearest first, at
+ * most `shown` of each. Reads only. A step that cannot be taken is not
+ * offered, nor what is past it: the nearest CUT_HISTORY_SHOWN are held to the
+ * bytes that were kept, and any further only to being there.
+ */
 export function cutHistory(root: string, ref: UnitRef, shown = CUT_HISTORY_SHOWN): CutHistory {
   const dir = folder(root, ref);
-  const index = readIndex(dir);
-  // A step whose cut is no longer kept cannot be taken: it and what is past it are not offered.
-  const offered = (steps: Step[], state: (step: Step) => number): CutHistoryEntry[] => {
+  const { index, damaged } = readIndex(dir);
+  const said = damaged ? [damaged] : [];
+  const offered = (steps: Step[], way: "undo" | "redo"): CutHistoryEntry[] => {
     const out: CutHistoryEntry[] = [];
-    for (const step of [...steps].reverse().slice(0, shown)) {
-      if (!dir || !existsSync(join(dir, `${state(step)}.json`))) break;
+    for (const [i, step] of [...steps].reverse().slice(0, shown).entries()) {
+      const why = whyNot(dir!, way === "undo" ? step.before : step.after, i >= CUT_HISTORY_SHOWN);
+      if (why !== null) {
+        said.push(`the step that made revision ${step.revision} cannot be ${way === "undo" ? "taken back, nor any before it" : "done again, nor any after it"}: ${why}`);
+        break;
+      }
       out.push(entryOf(step));
     }
     return out;
   };
-  return { undo: offered(index.undo, (step) => step.before), redo: offered(index.redo, (step) => step.after) };
+  const history = { undo: offered(index.undo, "undo"), redo: offered(index.redo, "redo") };
+  return { ...history, ...(said.length > 0 ? { damaged: said.join("; ") } : {}) };
 }

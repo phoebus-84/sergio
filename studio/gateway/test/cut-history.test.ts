@@ -1,19 +1,21 @@
 // ---------------------------------------------------------------------------
 // A cut's history through the gateway (ADR-0112)
 // ---------------------------------------------------------------------------
-// `POST …/cut/undo` takes back the last step of a unit's cut, whoever made
-// it, and `POST …/cut/redo` does it again: each a new revision, by the
-// credential that asked, journaled and said on the stream as any write is.
+// `POST …/cut/undo` takes back the last step of a unit's cut, and `POST
+// …/cut/redo` does it again: anyone's for a person, its own for the agent, by
+// the credential that asked; each a new revision, journaled and said on the
+// stream as any write is. What is kept is the engine's alone to write.
 // `GET …/cut` says what can be taken back and done again. Through a started
 // gateway, so that the credential is the auth middleware's.
 // ---------------------------------------------------------------------------
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot, editCut, journalCutChange, shotUnit, unitDir } from "@studio/film";
 import { validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
+import { validateUnitSpace } from "@studio/contracts/src/unit-space-answers.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { loadConfig } from "../src/config/index.js";
@@ -106,8 +108,9 @@ describe("a cut's history, through the gateway", () => {
     expect(second.history).toMatchObject({ undo: [], redo: [{ revision: 2, by: "person" }, { revision: 3, by: "agent" }] });
     refused(await ask("POST", operatorKey, `${CUT}/undo`, { expectedRevision: 5 }), 409, "nothing-to-undo");
 
-    // Done again: the agent may, of what touches nothing locked.
-    expect(clips(answered(await ask("POST", token, `${CUT}/redo`, { expectedRevision: 5 })).cut)).toEqual(["a", "b"]);
+    // Done again: a person's step by a person. The agent is told whose it is, and nothing is written.
+    refused(await ask("POST", token, `${CUT}/redo`, { expectedRevision: 5 }), 403, "operator");
+    expect(clips(answered(await ask("POST", operatorKey, `${CUT}/redo`, { expectedRevision: 5 })).cut)).toEqual(["a", "b"]);
     const again = answered(await ask("POST", operatorKey, `${CUT}/redo`, { expectedRevision: 6 }));
     expect(again.cut.revision).toBe(7);
     expect(clips(again.cut)).toEqual(["b", "c", "a"]);
@@ -120,12 +123,12 @@ describe("a cut's history, through the gateway", () => {
       ["edit", 3, 2, "agent", "gateway", null],
       ["undo", 4, 3, "human", "human", { revision: 3, by: "agent" }],
       ["undo", 5, 4, "human", "human", { revision: 2, by: "person" }],
-      ["redo", 6, 5, "agent", "gateway", { revision: 2, by: "person" }],
+      ["redo", 6, 5, "human", "human", { revision: 2, by: "person" }],
       ["redo", 7, 6, "human", "human", { revision: 3, by: "agent" }],
     ]);
     // The stream: as any write of the cut.
     expect(events.filter((event) => event.type === "cut.changed" && event.data.by !== "file").map((event) => [event.data.change, event.data.revision, event.data.by])).toEqual([
-      ["edit", 1, "human"], ["edit", 2, "human"], ["edit", 3, "agent"], ["undo", 4, "human"], ["undo", 5, "human"], ["redo", 6, "agent"], ["redo", 7, "human"],
+      ["edit", 1, "human"], ["edit", 2, "human"], ["edit", 3, "agent"], ["undo", 4, "human"], ["undo", 5, "human"], ["redo", 6, "human"], ["redo", 7, "human"],
     ]);
   });
 
@@ -136,7 +139,7 @@ describe("a cut's history, through the gateway", () => {
     refused(await ask("POST", operatorKey, "/api/films/tide/units/010-shore/nowhere/cut/undo", { expectedRevision: 0 }), 404, "no-unit");
     // A person locks a clip: the step that set the lock is a person's to take back.
     answered(await ask("PUT", operatorKey, CUT, { expectedRevision: 7, ops: [{ op: "set-clip", clip: "b", set: { locked: true } }] })); // 8
-    refused(await ask("POST", token, `${CUT}/undo`, { expectedRevision: 8 }), 400, "bad-edit");
+    refused(await ask("POST", token, `${CUT}/undo`, { expectedRevision: 8 }), 403, "operator");
     const still = answered(await ask("GET", token, CUT));
     expect(still.cut.revision).toBe(8);
     expect(still.history.undo[0]).toMatchObject({ revision: 8, by: "person", change: { clips: { changed: 1 } } });
@@ -193,6 +196,131 @@ describe("a cut's history, through the gateway", () => {
     // A cut changed outside the tools: the journal offers no step until that is settled.
     writeFileSync(join(unitDir(root, lamp), "artifacts", "cut.json"), JSON.stringify({ ...taken.cut, markers: [{ id: "m", at: 1 }] }));
     expect((await page())[1]).toMatchObject({ undo: null, cutStep: { reason: "changed-outside" } });
+  });
+
+  /** A shot of its own, with the cut's address, its history's folder, and the level's. */
+  const shotOf = (slug: string) => {
+    createShot(root, { film: "tide", scene: "010-shore", slug, title: slug, source: "generated" });
+    const ref = shotUnit("tide", "010-shore", slug);
+    return { ref, cut: `/api/films/tide/units/010-shore/${slug}/cut`, level: `/api/channels/tide/series/010-shore/episodes/${slug}`, kept: join(unitDir(root, ref), ".cut", "history") };
+  };
+
+  it("gives the agent back its own steps, an assembly it asked for among them, and never a clip a person took out", async () => {
+    const { ref, cut } = shotOf("040-rain");
+    answered(await ask("PUT", operatorKey, cut, { expectedRevision: 0, ops: [clip("a", 0), clip("b", 24)] })); // 1
+    answered(await ask("PUT", operatorKey, cut, { expectedRevision: 1, ops: [{ op: "remove-clip", clip: "b" }] })); // 2
+    refused(await ask("POST", token, `${cut}/undo`, { expectedRevision: 2 }), 403, "operator");
+    expect(clips(answered(await ask("GET", token, cut)).cut)).toEqual(["a"]);
+    answered(await ask("PUT", token, cut, { expectedRevision: 2, ops: [clip("c", 48)] })); // 3
+    expect(clips(answered(await ask("POST", token, `${cut}/undo`, { expectedRevision: 3 })).cut)).toEqual(["a"]);
+    expect(clips(answered(await ask("POST", token, `${cut}/redo`, { expectedRevision: 4 })).cut)).toEqual(["a", "c"]);
+    // An assembly is whose key asked for it. The media need not be there for its step to be told apart.
+    const scene = "/api/films/tide/units/010-shore/_/cut";
+    const made = async (key: string) => {
+      const view = answered(await ask("GET", token, scene));
+      const res = await ask("POST", key, `${scene}/assemble`, { expectedRevision: view.cut?.revision ?? 0 });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(validateFilmCut("CutAssembled", res.body)).toEqual([]);
+      return res.body;
+    };
+    await made(operatorKey); // the scene's first cut
+    createShot(root, { film: "tide", scene: "010-shore", slug: "045-wind", title: "Wind", source: "generated" });
+    const byPerson = await made(operatorKey);
+    expect(byPerson.history.undo[0]).toMatchObject({ by: "assemble", askedBy: "person" });
+    refused(await ask("POST", token, `${scene}/undo`, { expectedRevision: byPerson.cut.revision }), 403, "operator");
+    const byAgent = await made(token);
+    expect(byAgent.history.undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
+    answered(await ask("POST", token, `${scene}/undo`, { expectedRevision: byAgent.cut.revision }));
+    expect(readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8")).toContain('"undo"');
+  });
+
+  it("keeps the cuts it can go back to where no route of files writes, by either key", async () => {
+    const { cut, level, kept } = shotOf("050-fog");
+    answered(await ask("PUT", operatorKey, cut, { expectedRevision: 0, ops: [clip("a", 0)] }));
+    answered(await ask("PUT", token, cut, { expectedRevision: 1, ops: [clip("b", 24)] }));
+    answered(await ask("POST", operatorKey, `${cut}/undo`, { expectedRevision: 2 }));
+    const files = () => Object.fromEntries(readdirSync(kept).sort().map((name) => [name, readFileSync(join(kept, name), "utf-8")]));
+    const before = files();
+    expect(Object.keys(before)).toEqual(["1.json", "2.json", "index.json"]);
+    writeFileSync(join(kept, "..", "..", "mine.json"), "{}");
+    for (const key of [token, operatorKey]) {
+      for (const [what, res] of [
+        ["a state written", await ask("PUT", key, `${level}/file/.cut/history/1.json`, { content: "{}" })],
+        ["the steps written", await ask("PUT", key, `${level}/file/.cut/history/index.json`, { content: "{}" })],
+        ["from the film's level", await ask("PUT", key, `/api/channels/tide/file/scenes/010-shore/shots/050-fog/.cut/history/1.json`, { content: "{}" })],
+        ["one made", await ask("POST", key, `${level}/files`, { path: ".cut/history/9.json", content: "{}" })],
+        ["one moved in", await ask("POST", key, `${level}/move`, { from: "mine.json", to: ".cut/history/9.json" })],
+        ["one moved away", await ask("POST", key, `${level}/move`, { from: ".cut/history/1.json", to: "1.json" })],
+        ["the folder moved away", await ask("POST", key, `${level}/move`, { from: ".cut", to: "cut-was" })],
+        ["one deleted", await ask("DELETE", key, `${level}/files?path=.cut/history/1.json`)],
+        ["the folder deleted", await ask("DELETE", key, `${level}/files?path=.cut/history&recursive=true`)],
+      ] as const) {
+        expect([res.status, res.body.error, res.body.details?.record], `${what}: ${JSON.stringify(res.body)}`).toEqual([403, "ENGINE_RECORD", "cut-history"]);
+      }
+    }
+    expect(files()).toEqual(before);
+    expect(clips(answered(await ask("POST", operatorKey, `${cut}/redo`, { expectedRevision: 3 })).cut)).toEqual(["a", "b"]);
+  });
+
+  it("offers what can be done and says what cannot, in an answer of its schema, when what was kept is damaged", async () => {
+    const { cut, kept } = shotOf("060-dusk");
+    for (const [i, id] of ["a", "b", "c"].entries()) answered(await ask("PUT", operatorKey, cut, { expectedRevision: i, ops: [clip(id, i * 24)] }));
+    const file = join(kept, "index.json");
+    const index = JSON.parse(readFileSync(file, "utf-8"));
+    // A cut that was kept is another now.
+    const state = join(kept, `${index.undo[1].before.state}.json`);
+    const text = readFileSync(state, "utf-8");
+    writeFileSync(state, text.replace('"duration":24', '"duration":12'));
+    const view = answered(await ask("GET", token, cut));
+    expect(view.history.undo).toEqual([]);
+    expect(view.history.damaged).toMatch(/^the step that made revision 3 cannot be taken back, nor any before it: /);
+    refused(await ask("POST", operatorKey, `${cut}/undo`, { expectedRevision: 3 }), 409, "history-damaged");
+    expect(answered(await ask("GET", token, cut)).cut).toEqual(view.cut);
+    writeFileSync(state, text);
+    expect(answered(await ask("GET", token, cut)).history.undo).toHaveLength(2);
+    // A step of the list is no step, then the list is none.
+    delete index.undo[0].change.tracks;
+    writeFileSync(file, JSON.stringify(index));
+    expect(answered(await ask("GET", token, cut)).history).toMatchObject({ undo: [{ revision: 3 }], damaged: expect.any(String) });
+    writeFileSync(file, "[]");
+    expect(answered(await ask("GET", token, cut)).history).toMatchObject({ undo: [], redo: [], damaged: expect.any(String) });
+    // The next edit is written, starts the history again and says so.
+    const next = answered(await ask("PUT", token, cut, { expectedRevision: 3, ops: [clip("d", 72)] }));
+    expect(next.historyNotKept).toMatch(/^the cut's history was damaged, and goes on from here: /);
+    expect(next.history).toEqual({ undo: [expect.objectContaining({ revision: 4, by: "agent" })], redo: [] });
+    expect(answered(await ask("GET", token, cut))).not.toHaveProperty("historyNotKept");
+  });
+
+  it("says in the answer that a step could not be kept, and writes the cut all the same", async () => {
+    const { cut, kept } = shotOf("070-night");
+    answered(await ask("PUT", operatorKey, cut, { expectedRevision: 0, ops: [clip("a", 0)] }));
+    rmSync(kept, { recursive: true });
+    writeFileSync(kept, "a file where the folder goes");
+    for (const [i, key] of [token, operatorKey].entries()) {
+      const written = answered(await ask("PUT", key, cut, { expectedRevision: i + 1, ops: [clip(`b${i}`, 24 * (i + 1))] }));
+      expect(written.cut.revision).toBe(i + 2);
+      expect(written.historyNotKept).toBe("the cut stands as it was written, but its history could not be: this step cannot be taken back by itself (a link, or a file, stands where its folder goes (.cut/history))");
+    }
+    rmSync(kept);
+  });
+
+  it("counts in the unit's space the cuts it can go back to, as what nothing makes again and nobody frees", async () => {
+    const { cut, level, kept } = shotOf("080-dawn");
+    for (const [i, id] of ["a", "b", "c"].entries()) answered(await ask("PUT", operatorKey, cut, { expectedRevision: i, ops: [clip(id, i * 24)] }));
+    const bytes = readdirSync(kept).reduce((sum, name) => sum + readFileSync(join(kept, name)).length, 0);
+    const space = (await ask("GET", token, `${level}/space`)).body;
+    expect(validateUnitSpace("UnitSpace", space)).toEqual([]);
+    expect(space.cutHistory).toMatchObject({ files: 4, bytes, again: { possible: false, how: expect.stringMatching(/no edit of these cuts can be undone/) } });
+    expect(space.bytes).toBeGreaterThanOrEqual(bytes);
+    expect(space.strays).toEqual([]);
+    const pieces = space.notMeasured.find((one: any) => one.what === "cutPieces").why;
+    expect(pieces).toMatch(/\.cut\/history\/ is what an undo puts back/);
+    // Of a scene, with its shots'.
+    expect((await ask("GET", token, "/api/channels/tide/series/010-shore/episodes/_/space")).body.cutHistory.bytes).toBeGreaterThan(bytes);
+    const freed = await ask("POST", operatorKey, `${level}/space/free`, { dryRun: false, olderThanDays: 1, keepLast: 1, previews: true, mediaIndex: true, proxies: true });
+    expect(freed.status, JSON.stringify(freed.body)).toBe(200);
+    expect(answered(await ask("GET", token, cut)).history.undo).toHaveLength(2);
+    expect((await ask("POST", operatorKey, `${level}/space/free`, { dryRun: true, cutHistory: true })).status).toBe(400);
   });
 
   it("answers a unit with no cut with an empty history, and no step to take", async () => {

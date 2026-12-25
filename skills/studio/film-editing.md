@@ -70,9 +70,10 @@ frame rate is the film's, in the cut's `format`.
    revision, and what a render would refuse or warn about.
 3. **Edit** — `pva_edit_cut { ops, expectedRevision }`. An edit that was
    wrong is taken back with `pva_edit_cut { step: "undo", expectedRevision }`:
-   the cut before the last write, whoever made it, comes back as a new
-   revision, and `step: "redo"` does it again. Do not rebuild by hand what
-   an undo gives back; and do not take back a person's edit unless asked.
+   the cut before your last write comes back as a new revision, and
+   `step: "redo"` does it again. Do not rebuild by hand what an undo gives
+   back. Only your own steps are yours to take back: a person's is refused,
+   so if one is in the way, say so.
 4. **Look** — `pva_cut_frame { seconds }` composes one frame with every
    effect and transition. Open the image. It costs nothing next to a
    render and is how a grade, a framing or a dissolve is judged.

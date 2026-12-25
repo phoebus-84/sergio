@@ -16,7 +16,7 @@ const taken: number[] = [];
 const refused: string[] = [];
 for (let i = 0; i < Number(count); i += 1) {
   try {
-    taken.push(undoCut(root, ref, { by: "agent" }).step.revision);
+    taken.push(undoCut(root, ref, { by: "person" }).step.revision);
   } catch (error) {
     refused.push(error instanceof FilmError ? error.code : String(error));
   }

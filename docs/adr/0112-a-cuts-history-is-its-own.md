@@ -47,7 +47,11 @@ cut:
    it gave the cut, who made it, when, and what it changed, counted by
    comparing the two cuts: clips added, removed, moved, changed; tracks;
    markers; anything else. No sentence: a client says it in its own words.
-   Written whole and renamed into place; through no link.
+   Written whole and renamed into place; through no link. The folder is one of
+   the engine's records (`cut-history`, #264): no route of files writes, moves
+   or deletes what is in it, whoever asks, and the store writes there in the
+   engine's own name. A step has the hash of each state it goes between, and a
+   state whose bytes are not those is never written as the cut.
 3. **Two lists**: the steps that can be taken back, and those taken back
    that can be done again. The last 200 steps are kept; the oldest go first,
    and a state no step names any more is removed. The first cut of a unit is
@@ -63,9 +67,19 @@ cut:
    would not keep what a person locked as it is (`bad-edit`), by the rule an
    edit of the agent's is held to. Nothing to take is `nothing-to-undo` or
    `nothing-to-redo`.
-6. **Anyone takes back anyone's step.** A person takes back the agent's
-   edit; the agent may take back a person's, where no lock is in the way.
-   Who asked is in the journal.
+6. **A person takes back anyone's step, the agent its own.** A person's edit
+   is not the agent's to take back, nor to do again: it is refused (403
+   `operator`, and by the tool in the same words). A person who removes a clip
+   says so by the edit, and locks nothing by it; an undo of it by the agent
+   would put back what they took out, and a lock would not hold it. It is the
+   rule of a result chosen and a run undone
+   ([ADR-0106](0106-a-result-is-chosen-and-a-run-is-undone-as-one-step.md)):
+   undoing puts back a person's work too, so it is a person's. The agent's own
+   are its edits and the assemblies it asked for: a step made by an assembly
+   keeps who asked (`askedBy`). A change found on disk (`outside`) is nobody's
+   that can be told, a person's by hand as well, so it is not the agent's
+   either. An agent that wants a cut otherwise edits it, which is a step a
+   person can take back. Who asked is in the journal.
 7. **A cut changed outside the tools.** One that is not held is taken as a
    step when the next step is asked for, so it is the one taken back. One
    that is held, against a person's lock, is refused (`outside-change`) to
@@ -73,7 +87,8 @@ cut:
    is neither.
 8. **The history follows the cut, never leads it.** It is written after the
    cut is. One that cannot be written (a full disk, a link where its folder
-   goes) loses a step back, not the edit. It knows the cut it last saw by a
+   goes) loses a step back, not the edit, and that is said: by the gateway's
+   answer (`historyNotKept`) and its log, and by the agent's tool. It knows the cut it last saw by a
    hash of its content; a cut that is not that one is taken as a step of its
    own before anything else.
 9. **One history, the journal's, seen from the cut.** Every step is a
@@ -99,6 +114,14 @@ cut:
    has `history`, the nearest 20 of each list. The agent: `pva_edit_cut`
    with `step`, in place of `ops`: one tool edits a cut, and taking an edit
    back is editing it.
+11. **What is offered can be done.** `history` lists a step only while the cut
+   it leads to is there as it was kept and holds as a cut. A step that cannot
+   be taken ends its list, a cut being taken back a step at a time, and
+   `damaged` says which and why; so does a list of steps that is damaged, of
+   which the whole steps nearest are kept. An undo of what is not offered for
+   that is refused (409 `history-damaged`) and writes nothing. The cut is
+   never in question: the next edit has its step, and says that the history
+   began again when it did.
 
 ## Consequences
 
@@ -116,9 +139,13 @@ cut:
 - An undo takes back the whole of the last write. An edit of many operations
   is one step; a ripple a client composes of several operations in one
   request is one step.
-- Up to 201 copies of a cut are kept beside it. A cut is some kilobytes to
-  some hundreds; removing `.cut/history/` loses the steps back and nothing
-  else.
+- Up to 201 copies of a cut are kept beside it: 38 kB each for a cut of 300
+  clips and 256 kB for one of 2,000, so up to 8 and 53 MB a unit. A unit's
+  space counts them (`cutHistory`), as what nothing makes again; no request
+  frees them. Removing `.cut/history/` by hand loses the steps back and
+  nothing else; the rest of `.cut/` is what a render draws again.
+- The answer of a cut reads the nearest 20 states of each list, to offer what
+  is there as it was kept.
 - What is not the cut's is not taken back: a render, a file a clip names, a
   unit's manifest.
 - A history that lost a write (point 8) shows the change as `outside` the

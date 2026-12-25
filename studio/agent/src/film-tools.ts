@@ -188,6 +188,12 @@ function sayCutStep(library: string, ref: UnitRef, line: Omit<CutLine, "origin">
   return journalCutChange(library, ref, { ...line, origin: by.origin === "human" ? "human" : "agent" }, { writer: by.writer, correlationId: by.correlationId });
 }
 
+/** Hears why a cut's step back was not kept (ADR-0112), and says it with the answer. */
+function hearHistory(): { historyNotKept: (why: string) => void; lines: string[] } {
+  const lines: string[] = [];
+  return { lines, historyNotKept: (why) => { lines.push(`⚠️ ${why}`); } };
+}
+
 export function registerFilmTools(pi: ExtensionAPI): void {
   const root = async (): Promise<string> => (await resolveConfig()).libraryRoot;
   const unit = (params: UnitParams): UnitRef => unitOf(params.film, params.scene, params.shot);
@@ -577,9 +583,11 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const ref = unit(params);
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           const { film: _film, scene: _scene, shot: _shot, ...options } = params;
-          const result = await assembleCut(library, ref, options as Parameters<typeof assembleCut>[2]);
+          const { lines, historyNotKept } = hearHistory();
+          const askedBy = runBy().origin === "human" ? "person" : "agent";
+          const result = await assembleCut(library, ref, { ...(options as Parameters<typeof assembleCut>[2]), askedBy, historyNotKept });
           await sayCutStep(library, ref, { change: "assemble", cut: result.cut });
-          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`)].join("\n"),
+          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`), ...lines].join("\n"),
             { cut: result.cut, notes: result.notes });
         });
       } catch (error) {
@@ -606,13 +614,13 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "the cut is not edited, assembled or rendered until a person keeps it (unless the operator's settings.yaml says agent.mode: free, where it is recorded and accepted). " +
       "Say which cut you are editing: expectedRevision, the `cut revision N` that pva_check_cut and every edit print (0 for a unit with no cut yet). " +
       "The edit is refused if a person changed the cut since. " +
-      "Instead of ops, `step: \"undo\"` takes back the last write of the cut, whoever made it (yours, a person's, an assembly), and `step: \"redo\"` does again the step last taken back: " +
-      "the cut before (or after) is written as a new revision, and any other write empties what can be done again. A step that would change what a person locked is refused. " +
+      "Instead of ops, `step: \"undo\"` takes back the last write of the cut when it was yours (an edit, or an assembly you asked for), and `step: \"redo\"` does again the step of yours last taken back: " +
+      "the cut before (or after) is written as a new revision, and any other write empties what can be done again. A person's step is a person's to take back: refused to you, as one that would change what a person locked is. " +
       "Load the film-editing skill.",
     parameters: Type.Object({
       ...UNIT_PARAMS,
       ops: Type.Optional(Type.Array(Type.Any(), { minItems: 1, description: "The operations, in order. Required, unless step is given" })),
-      step: Type.Optional(StringEnum(["undo", "redo"], { description: "Take back the last write of the cut (undo), or do again the step last taken back (redo), in place of ops" })),
+      step: Type.Optional(StringEnum(["undo", "redo"], { description: "Take back your last write of the cut (undo), or do again the step of yours last taken back (redo), in place of ops" })),
       expectedRevision: Type.Optional(Type.Integer({ minimum: 0, description: "The revision you read: the edit is refused if the cut moved on since. Required, unless latest is true" })),
       latest: Type.Optional(Type.Boolean({ description: "Edit the cut as it now is, whatever its revision. Only for an edit that is right on any revision, such as adding a marker" })),
     }),
@@ -633,8 +641,9 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         }
         const guard = params.expectedRevision !== undefined ? { expectedRevision: params.expectedRevision } : {};
         return await withFileMutationQueue(cutPath(library, ref), async () => {
+          const { lines, historyNotKept } = hearHistory();
           if (ops === undefined) {
-            const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard });
+            const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept });
             await sayCutStep(library, ref, { change: params.step as "undo" | "redo", cut: taken.cut, step: taken.step });
             const { clips, tracks, markers } = taken.step.change;
             const counted = [
@@ -643,15 +652,14 @@ export function registerFilmTools(pi: ExtensionAPI): void {
               ...(["added", "removed", "changed"] as const).flatMap((how) => (markers[how] ? [`${markers[how]} marker(s) ${how}`] : [])),
               ...(taken.step.change.other ? ["its master or format changed"] : []),
             ];
-            const whose = taken.step.by === "agent" ? "your own" : taken.step.by === "person" ? "a person's" : taken.step.by === "assemble" ? "an assembly's" : "one made outside the tools";
             return ok([
-              `✅ ${unitLabel(ref)}: ${params.step === "undo" ? "took back" : "did again"} the write that made revision ${taken.step.revision}, ${whose}${counted.length > 0 ? ` (${counted.join(", ")})` : ""}`,
-              describeCut(taken.cut), ...describeProblems(taken.problems),
+              `✅ ${unitLabel(ref)}: ${params.step === "undo" ? "took back" : "did again"} the write that made revision ${taken.step.revision}, your own${counted.length > 0 ? ` (${counted.join(", ")})` : ""}`,
+              describeCut(taken.cut), ...describeProblems(taken.problems), ...lines,
             ].join("\n"), { cut: taken.cut, step: taken.step });
           }
-          const result = editCut(library, ref, ops, { editor: "agent", ...guard });
+          const result = editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept });
           await sayCutStep(library, ref, { change: "edit", cut: result.cut });
-          return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems)].join("\n"), { cut: result.cut });
+          return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems), ...lines].join("\n"), { cut: result.cut });
         });
       } catch (error) {
         return fail(error);

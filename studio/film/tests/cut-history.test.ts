@@ -1,8 +1,8 @@
 // A cut's own history (ADR-0112): every cut the store writes keeps the one
 // it replaced, whoever wrote it, and the last step can be taken back and
-// done again, by a person or by the agent, as a new revision. Held together
-// by the cut's lock, bounded, and refused to the agent where the step back
-// would change what a person locked.
+// done again, as a new revision: anyone's by a person, its own by the agent.
+// Held together by the cut's lock, bounded, held to the bytes that were kept,
+// and said when it could not be written.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
@@ -10,8 +10,10 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
-  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, countChange, createFilm, createScene, cutHistory, cutPath, editCut, noteCutWritten, readCut, redoCut, sceneUnit, undoCut,
+  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, assembleCut, countChange, createFilm, createScene, createShot, cutHistory, cutPath, editCut, noteCutWritten, readCut, redoCut, sceneUnit, undoCut,
   unitDir, writeCut, type CutOp, type CutTimeline,
 } from "../src/index.js";
 
@@ -109,8 +111,8 @@ describe("a cut's history", () => {
     editCut(root, scene, [clip("a")]);
     editCut(root, scene, [{ op: "set-clip", clip: "a", set: { duration: 48 } }], { editor: "agent" }); // 2
     editCut(root, scene, [{ op: "set-clip", clip: "a", set: { locked: true } }], { editor: "person" }); // 3: a person's lock
-    // Back over the lock: only a person unlocks.
-    expect(refusal(() => undoCut(root, scene, { by: "agent" }))).toBe("bad-edit");
+    // Back over the lock: the step is a person's.
+    expect(refusal(() => undoCut(root, scene, { by: "agent" }))).toBe("operator");
     expect(now()).toMatchObject({ revision: 3 });
     expect(cutHistory(root, scene).undo).toHaveLength(2);
     editCut(root, scene, [clip("b")], { editor: "agent" }); // 4: beside the locked clip
@@ -118,7 +120,7 @@ describe("a cut's history", () => {
     undoCut(root, scene, { by: "person" }); // the lock, a person's to take back
     expect(now().tracks[0]!.clips[0]!.locked).toBeUndefined();
     // Done again, the lock is the person's again: the agent's redo of it is refused too.
-    expect(refusal(() => redoCut(root, scene, { by: "agent" }))).toBe("bad-edit");
+    expect(refusal(() => redoCut(root, scene, { by: "agent" }))).toBe("operator");
     redoCut(root, scene, { by: "person" });
     expect(now().tracks[0]!.clips[0]!.locked).toBe(true);
     // And a step back that would shorten the locked clip is the agent's no more.
@@ -136,7 +138,9 @@ describe("a cut's history", () => {
     const byHand = { ...now(), markers: [{ id: "m", at: 3 }, { id: "n", at: 9 }] };
     writeFileSync(cutPath(root, scene), JSON.stringify(byHand));
     expect(readCut(root, scene).outside).toMatchObject({ held: false });
-    undoCut(root, scene, { by: "agent" });
+    // Whose hand it was nobody can tell, so it is not the agent's own.
+    expect(refusal(() => undoCut(root, scene, { by: "agent" }))).toBe("operator");
+    undoCut(root, scene, { by: "person" });
     expect(now().markers).toEqual([{ id: "m", at: 3 }]);
     expect(cutHistory(root, scene).redo[0]).toMatchObject({ by: "outside", change: { markers: { added: 1 } } });
     expect(readCut(root, scene).outside).toBeNull();
@@ -183,11 +187,136 @@ describe("a cut's history", () => {
       editCut(root, scene, [clip("a")]);
       rmSync(join(unitDir(root, scene), ".cut"), { recursive: true, force: true });
       symlinkSync(outside, join(unitDir(root, scene), ".cut"));
-      expect(editCut(root, scene, [clip("b")]).cut.revision).toBe(2);
+      const said: string[] = [];
+      expect(editCut(root, scene, [clip("b")], { historyNotKept: (why) => said.push(why) }).cut.revision).toBe(2);
+      expect(said).toEqual([expect.stringMatching(/^the cut stands as it was written, but its history could not be: .*a link, or a file, stands where its folder goes/)]);
       expect(readdirSync(outside)).toEqual([]);
       expect(cutHistory(root, scene)).toEqual({ undo: [], redo: [] });
     } finally {
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("has the agent take back and do again its own steps, an assembly it asked for among them, and no person's", async () => {
+    editCut(root, scene, [clip("a"), clip("b")], { editor: "person" });
+    editCut(root, scene, [{ op: "remove-clip", clip: "b" }], { editor: "person" }); // 2: a person takes a clip out
+    const before = readFileSync(cutPath(root, scene), "utf-8");
+    let said = "";
+    try {
+      undoCut(root, scene, { by: "agent", expectedRevision: 2 });
+    } catch (error) {
+      said = (error as Error).message;
+    }
+    expect(said).toBe("the step that made revision 2 of the cut of tide/010 is a person's: the agent takes back only its own. Edit the cut as it is, or ask the person to take it back");
+    expect(readFileSync(cutPath(root, scene), "utf-8")).toBe(before);
+    // Taken back by the person, it is not the agent's to do again either.
+    undoCut(root, scene, { by: "person" });
+    expect(refusal(() => redoCut(root, scene, { by: "agent" }))).toBe("operator");
+    expect(ids(now())).toEqual(["a@0", "b@24"]);
+
+    editCut(root, scene, [clip("c")], { editor: "agent" });
+    expect(undoCut(root, scene, { by: "agent" }).step.by).toBe("agent");
+    expect(redoCut(root, scene, { by: "agent" }).step.by).toBe("agent");
+
+    const assemble = (askedBy?: "person" | "agent") => writeCut(root, scene, { ...now(), markers: [{ id: `by-${askedBy ?? "nobody"}`, at: 1 }] }, { by: "assemble", ...(askedBy ? { askedBy } : {}) });
+    assemble("agent");
+    expect(cutHistory(root, scene).undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
+    expect(undoCut(root, scene, { by: "agent" }).step).toMatchObject({ by: "assemble", askedBy: "agent" });
+    for (const asked of ["person", undefined] as const) {
+      assemble(asked);
+      expect(refusal(() => undoCut(root, scene, { by: "agent" })), String(asked)).toBe("operator");
+      undoCut(root, scene, { by: "person" });
+    }
+    // An assembly made through the assembler keeps who asked.
+    createShot(root, { film: "tide", scene: "010", slug: "010-sky", title: "Sky", source: "generated" });
+    await assembleCut(root, scene, { askedBy: "agent" });
+    expect(cutHistory(root, scene).undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
+  });
+
+  it("writes no cut that is not the one that was kept: the step is refused, said, and no longer offered", () => {
+    editCut(root, scene, [clip("a")]);
+    editCut(root, scene, [clip("b")]); // 2
+    editCut(root, scene, [clip("c")]); // 3
+    const index = () => JSON.parse(readFileSync(join(historyDir(), "index.json"), "utf-8"));
+    const state = join(historyDir(), `${index().undo[0].before.state}.json`);
+    const kept = JSON.parse(readFileSync(state, "utf-8"));
+    writeFileSync(state, JSON.stringify({ ...kept, tracks: kept.tracks.map((track: object) => ({ ...track, clips: [] })) }));
+    // The last step is whole: offered, and what is past it is not.
+    const offered = cutHistory(root, scene);
+    expect(offered.undo.map((step) => step.revision)).toEqual([3]);
+    expect(offered.damaged).toBe("the step that made revision 2 cannot be taken back, nor any before it: the cut it leads to is not there any more as it was kept");
+    undoCut(root, scene, { by: "person" });
+    const before = [readFileSync(cutPath(root, scene), "utf-8"), readFileSync(join(historyDir(), "index.json"), "utf-8")];
+    expect(refusal(() => undoCut(root, scene, { by: "person" }))).toBe("history-damaged");
+    expect(() => undoCut(root, scene, { by: "person" })).toThrow(/^no step of the cut of tide\/010 was taken back, and nothing was written: the step that made revision 2 cannot be taken back: the cut it leads to is not there any more as it was kept/);
+    expect([readFileSync(cutPath(root, scene), "utf-8"), readFileSync(join(historyDir(), "index.json"), "utf-8")]).toEqual(before);
+    // Gone altogether is the same.
+    rmSync(state);
+    expect(cutHistory(root, scene)).toMatchObject({ undo: [], redo: [{ revision: 3 }], damaged: expect.any(String) });
+    // The next edit has its step, though the state of the cut it replaced was the one lost.
+    redoCut(root, scene);
+    rmSync(join(historyDir(), `${index().head.state}.json`));
+    editCut(root, scene, [clip("d")]);
+    expect(cutHistory(root, scene).undo.map((step) => step.revision)).toEqual([6, 3]);
+    undoCut(root, scene);
+    expect(ids(now())).toEqual(["a@0", "b@24", "c@48"]);
+  });
+
+  it("offers no step to a cut that does not hold, made outside the tools", () => {
+    editCut(root, scene, [clip("a")]);
+    const broken = { ...now(), tracks: now().tracks.map((track) => ({ ...track, clips: [...track.clips, ...track.clips] })) };
+    writeFileSync(cutPath(root, scene), JSON.stringify(broken));
+    acceptOutsideCut(root, scene, "person");
+    writeCut(root, scene, { ...broken, tracks: broken.tracks.map((track) => ({ ...track, clips: track.clips.slice(0, 1) })) });
+    expect(cutHistory(root, scene)).toEqual({ undo: [], redo: [], damaged: expect.stringMatching(/does not hold as a cut$/) });
+    expect(refusal(() => undoCut(root, scene))).toBe("history-damaged");
+  });
+
+  it("goes on past a damaged list of steps, gives only whole ones, and says what was lost", () => {
+    editCut(root, scene, [clip("a")]);
+    for (const id of ["b", "c", "d"]) editCut(root, scene, [clip(id)]); // 2, 3, 4
+    const file = join(historyDir(), "index.json");
+    const whole = JSON.parse(readFileSync(file, "utf-8"));
+    const bad: Record<string, (step: any) => void> = {
+      "no change": (step) => { delete step.change; }, "a change with a word": (step) => { step.change.clips.added = "one"; }, "nobody": (step) => { step.by = "sergio"; },
+      "no tracks": (step) => { delete step.change.tracks; }, "no markers": (step) => { delete step.change.markers; }, "no other": (step) => { step.change.other = 1; },
+      "no revision": (step) => { step.revision = -1; }, "no instant": (step) => { step.at = "yesterday"; }, "no state": (step) => { step.before = 3; }, "one count too many": (step) => { step.change.tracks.lost = 1; },
+    };
+    for (const [what, spoil] of Object.entries(bad)) {
+      const doc = structuredClone(whole);
+      spoil(doc.undo[1]); // the step that made revision 3
+      writeFileSync(file, JSON.stringify(doc));
+      const history = cutHistory(root, scene);
+      expect(history.undo.map((step) => step.revision), what).toEqual([4]);
+      expect(history.damaged, what).toBe("the list of its steps is damaged: 2 of them cannot be taken");
+    }
+    // Not a list at all: nothing is offered, an ask writes nothing, and the next edit starts it again and says so.
+    writeFileSync(file, "{ half");
+    expect(cutHistory(root, scene)).toEqual({ undo: [], redo: [], damaged: "the list of its steps cannot be read, so none of those made until now can be taken" });
+    expect(refusal(() => undoCut(root, scene))).toBe("history-damaged");
+    expect(readFileSync(file, "utf-8")).toBe("{ half");
+    const said: string[] = [];
+    editCut(root, scene, [clip("e")], { historyNotKept: (why) => said.push(why) });
+    expect(said).toEqual(["the cut's history was damaged, and goes on from here: the list of its steps cannot be read, so none of those made until now can be taken"]);
+    expect(cutHistory(root, scene)).toEqual({ undo: [expect.objectContaining({ revision: 5 })], redo: [] });
+    undoCut(root, scene);
+    expect(ids(now())).toEqual(["a@0", "b@24", "c@48", "d@72"]);
+  });
+
+  it("keeps the agent's step when the agent's own process writes the cut, and no other writer's hand gets in its folder", async () => {
+    editCut(root, scene, [clip("a")]); // 1
+    editCut(root, scene, [clip("z")]); // 2
+    undoCut(root, scene); // 3: what the agent writes next drops the cut that could be done again
+    const said: string[] = [];
+    await askedThrough({ by: "agent", entry: "pva_edit_cut" }, () => atTheDoors(root, () => {
+      editCut(root, scene, [clip("b")], { editor: "agent", historyNotKept: (why) => said.push(why) });
+      for (let i = 0; i < 3; i += 1) editCut(root, scene, [{ op: "set-marker", marker: { id: `m${i}`, at: i } }], { editor: "agent", historyNotKept: (why) => said.push(why) });
+    }));
+    expect(said).toEqual([]);
+    expect(cutHistory(root, scene).undo.map((step) => [step.revision, step.by])).toEqual([[7, "agent"], [6, "agent"], [5, "agent"], [4, "agent"]]);
+    expect(readdirSync(historyDir()).sort()).toEqual(["1.json", "3.json", "4.json", "5.json", "6.json", "index.json"]);
+    for (const by of ["agent", "human"] as const) {
+      await expect(askedThrough({ by, entry: "a tool" }, () => atTheDoors(root, () => putFile(join(historyDir(), "1.json"), "{}"))), by).rejects.toMatchObject({ code: "ENGINE_RECORD", details: { record: "cut-history" } });
     }
   });
 
