@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askTheDoors, movedHere } from "./doors.mjs";
+import { askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
@@ -109,6 +109,7 @@ export function putFiles(files) {
 /** Copy the file at `from` as the one at `file`; `own` as putFile's. */
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
+  askWhereFrom(from);
   askTheDoors(file, real, { own: ownAt(real, own) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
@@ -134,6 +135,7 @@ const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.ya
  */
 export function putMade(temporary, file, { fresh = false, own } = {}) {
   const entry = entryOf(file);
+  askWhereFrom(temporary);
   askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh });
   for (const each of filesIn(temporary)) {
     const put = path.join(entry, each);

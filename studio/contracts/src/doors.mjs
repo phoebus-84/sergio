@@ -21,6 +21,7 @@ import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
+import { realPathOfSync } from "./write-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
@@ -124,7 +125,10 @@ export async function inOneGo(root, work) {
  * work to its store: every place it asks for, whatever asks within, is judged
  * by where it is on the disk. It is in that store, by the name it was asked by
  * with no link at it nor on the way to it, or it is refused: what stands at a
- * name is taken away or replaced, never written through.
+ * name is taken away or replaced, never written through. What is moved or
+ * copied there comes from there. The store is a folder of the engine's own
+ * record `own`: a project, a folder above it or a person's record is none, and
+ * nothing is begun.
  *
  * In a process that is the agent's (`agentsProcess`) it is the agent's all the
  * same: a person's file is refused to it, by any of its names. Who calls it is
@@ -132,19 +136,41 @@ export async function inOneGo(root, work) {
  */
 export async function enginesOwn(root, { own, store }, work) {
   const said = { own, root: path.resolve(root), at: path.resolve(store) };
-  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: said }, () => inOneGo(root, work));
+  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: said }, () => inOneGo(root, () => {
+    askWhichStore(shared.here.getStore().look, said);
+    return work();
+  }));
 }
 
-/** Throw when what the engine does for itself (`enginesOwn`) would write at `real`, asked as `asked`, and not in the store it said. */
-function askForStore(look, { own, root, at }, asked, real, named) {
+/** Where `file` is in the library as it is on the disk, by the names it is asked by: no link in it is followed. */
+const inLibrary = ({ disk, root }, said, file) => (disk.holds(said.root, file) ? path.join(root, path.relative(said.root, file)) : file);
+/** The engine's record a place is, by its own names. A project kept elsewhere, by a link in the library, has its store there. */
+const recordOf = (look, place) => (look.disk.holds(look.root, place) ? byName(look, place) : engineRecordAt(place.split(path.sep), true));
+
+/** Throw when what the engine does for itself (`enginesOwn`) names no store of the engine's: a folder of that record, and no person's. */
+function askWhichStore(look, said) {
+  const store = inLibrary(look, said, said.at);
+  if (isPersons(said.own) || recordOf(look, store) !== said.own) throw outOfStore(path.relative(look.root, store).split(path.sep).join("/"), said.own);
+}
+
+/** Throw when what the engine does for itself (`enginesOwn`) would write, or take from, `real`, asked as `asked`, and not in the store it said. */
+function askForStore(look, said, asked, real, named) {
   const { disk } = look;
-  /** The same names in the library, where it is on the disk. */
-  const inLibrary = (file) => (disk.holds(root, file) ? path.join(look.root, path.relative(root, file)) : file);
-  // A project kept elsewhere, by a link in the library, has its store there.
-  const ownName = () => (disk.holds(look.root, real) ? byName(look, real) : engineRecordAt(real.split(path.sep), true));
-  const [store, place] = [inLibrary(at), inLibrary(path.resolve(asked))];
-  if (disk.key(place) === disk.key(real) && disk.holds(store, real) && !disk.holds(real, store) && ownName() === own) return;
-  throw outOfStore(named, own);
+  const [store, place] = [inLibrary(look, said, said.at), inLibrary(look, said, path.resolve(asked))];
+  if (disk.key(place) === disk.key(real) && disk.holds(store, real) && !disk.holds(real, store) && recordOf(look, real) === said.own) return;
+  throw outOfStore(named, said.own);
+}
+
+/**
+ * Throw when what is moved or copied from `file` may not be put where it is
+ * asked for: what the engine does for itself (`enginesOwn`) puts in its store
+ * only what is there already. Asks nothing of any other work.
+ */
+export function askWhereFrom(file) {
+  const { store, look } = shared.here.getStore() ?? {};
+  if (!store) return;
+  if (!look) throw outOfStore(path.basename(file), store.own);
+  askForStore(look, store, file, realPathOfSync(path.resolve(file)), path.relative(look.root, path.resolve(file)).split(path.sep).join("/"));
 }
 const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), or is a link: that store is all it writes for itself, and through no link. Nothing was written`, { path: named, record: own });
 

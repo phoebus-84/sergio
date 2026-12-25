@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { agentsProcess, askedThrough, atTheDoors, enginesOwn, lookedAt } from "../src/doors.mjs";
-import { makeFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { makeFolder, moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 const OWN = { own: "media-copies" };
 let root;
@@ -48,7 +48,7 @@ test("writes in its store by a look of its own, whoever asked for what it is par
 });
 
 test("writes nothing outside the store it names, by any way of writing", async () => {
-  const made = at("made");
+  const made = path.join(store, "made");
   const notes = at("acme", "notes.md");
   const fresh = () => fs.writeFileSync(made, "made");
   const ways = {
@@ -64,14 +64,25 @@ test("writes nothing outside the store it names, by any way of writing", async (
   }
   await assert.rejects(inStore(() => takeFolder(at("acme", "series"), OWN)), refused("acme/series"));
   assert.equal(fs.readFileSync(notes, "utf-8"), "a person's words");
-  assert.deepEqual([fs.readdirSync(at("acme")).sort(), fs.readdirSync(at("acme", "series")), fs.readdirSync(at("other", ".cache", "media")), fs.readdirSync(store)], [[".cache", "notes.md", "series"], [], [], []]);
+  assert.deepEqual([fs.readdirSync(at("acme")).sort(), fs.readdirSync(at("acme", "series")), fs.readdirSync(at("other", ".cache", "media")), fs.readdirSync(store)], [[".cache", "notes.md", "series"], [], [], ["made"]]);
   // Nor by saying another asked: what is part of it stays in it.
   await assert.rejects(inStore(() => askedThrough({ by: "human", entry: "a route" }, () => { putFile(notes, "x"); })), refused("notes.md"));
   // Nor through a link kept in it, or in a folder it names that is not that store.
   fs.symlinkSync(at("acme", "series"), path.join(store, "way"));
   await assert.rejects(inStore(() => putFile(path.join(store, "way", "x"), "x", OWN)), refused("acme/.cache/media/way/x"));
-  await assert.rejects(inStore(() => putFile(at("acme", "series", "x"), "x", OWN), { store: at("acme", "series") }), refused("acme/series/x"));
+  await assert.rejects(inStore(() => putFile(at("acme", "series", "x"), "x", OWN), { store: at("acme", "series") }), refused("acme/series"));
   assert.deepEqual(fs.readdirSync(at("acme", "series")), []);
+  // Nor in what is no store of the engine's, whatever it is said to be: a project, what is above it, a person's record.
+  fs.writeFileSync(at("acme", "settings.yaml"), "a: 1\n");
+  for (const own of ["settings", "cut-record", "reference-picture", "media-copies", "cut-history", "none such"]) {
+    for (const place of [at("acme"), root, path.dirname(root), at("acme", ".cache"), at("acme", "series"), at("acme", "settings.yaml"), ...(own === "media-copies" ? [] : [store])]) {
+      let begun = false;
+      const file = path.join(place, "settings.yaml");
+      await assert.rejects(inStore(() => { begun = true; putFile(file, "a: 2\n", { own }); }, { own, store: place }), { code: "ENGINE_RECORD", details: { path: path.relative(root, place).split(path.sep).join("/"), record: own } }, `${own} ${place}`);
+      assert.equal(begun, false, `${own} ${place}`);
+    }
+  }
+  assert.equal(fs.readFileSync(at("acme", "settings.yaml"), "utf-8"), "a: 1\n");
   // Nor by a store that is a link to another's.
   fs.rmSync(at("acme", ".cache"), { recursive: true });
   fs.symlinkSync(at("other", ".cache"), at("acme", ".cache"));
@@ -80,6 +91,34 @@ test("writes nothing outside the store it names, by any way of writing", async (
   // One refused leaves what is asked for after it as it was.
   await atTheDoors(root, () => putFile(notes, "again"));
   assert.equal(fs.readFileSync(notes, "utf-8"), "again");
+});
+
+test("puts nothing in its store that comes from elsewhere", async () => {
+  fs.writeFileSync(at("acme", "settings.yaml"), "a: 1\n");
+  fs.mkdirSync(at("acme", "kept"));
+  fs.writeFileSync(at("acme", "kept", "x"), "a person's folder");
+  fs.writeFileSync(path.join(store, "mine"), "mine");
+  fs.symlinkSync(at("acme", "settings.yaml"), path.join(store, "way"));
+  fs.symlinkSync(at("acme", "kept"), path.join(store, "folder"));
+  const to = path.join(store, "to");
+  const from = [["acme/settings.yaml"], ["acme/kept"], ["acme/kept/x"], ["other/.cache/media"], ["acme/.cache/media/way"], ["acme/.cache/media/folder/x"]];
+  for (const [named] of from) {
+    const file = at(...named.split("/"));
+    await assert.rejects(inStore(() => putMade(file, to, OWN)), refused(named), named);
+    await assert.rejects(inStore(() => { putFile(path.join(store, "first"), "1", OWN); putMade(file, to, OWN); }), refused(named), named);
+    if (!fs.statSync(file).isDirectory()) {
+      await assert.rejects(inStore(() => putMade(file, to, { ...OWN, fresh: true })), refused(named), named);
+      await assert.rejects(inStore(() => putCopy(file, to, OWN)), refused(named), named);
+    }
+    await assert.rejects(inStore(() => moveFolder(file, to, [])), refused(named), named);
+    assert.equal(fs.existsSync(to), false, named);
+  }
+  assert.deepEqual([fs.readFileSync(at("acme", "settings.yaml"), "utf-8"), fs.readFileSync(at("acme", "kept", "x"), "utf-8")], ["a: 1\n", "a person's folder"]);
+  await inStore(() => putMade(path.join(store, "mine"), to, OWN));
+  assert.equal(fs.readFileSync(to, "utf-8"), "mine");
+  // Any other work moves what it asks for, as before.
+  await atTheDoors(root, () => putMade(at("acme", "kept", "x"), at("acme", "y")));
+  assert.equal(fs.readFileSync(at("acme", "y"), "utf-8"), "a person's folder");
 });
 
 test("writes through no link of its store, be it the first write of a go or a later one, and takes away the link alone", async () => {
@@ -94,7 +133,7 @@ test("writes through no link of its store, be it the first write of a go or a la
     const was = seen();
     for (const target of targets) {
       fs.symlinkSync(target, name);
-      for (const write of [() => putFile(name, "x", OWN), () => putCopy(at("acme", "notes.md"), name, OWN), () => placeAsked(name, OWN), () => makeFolder(name, OWN)]) {
+      for (const write of [() => putFile(name, "x", OWN), () => putCopy(path.join(store, "h", "own"), name, OWN), () => placeAsked(name, OWN), () => makeFolder(name, OWN)]) {
         await assert.rejects(inStore(write), refused("acme/.cache/media/h/proof"), target);
         await assert.rejects(inStore(() => { putFile(path.join(store, "first"), "1", OWN); write(); }), refused("acme/.cache/media/h/proof"), target);
       }
@@ -105,8 +144,8 @@ test("writes through no link of its store, be it the first write of a go or a la
       assert.equal(fs.readFileSync(name, "utf-8"), "mine");
       fs.rmSync(name);
       fs.symlinkSync(target, name);
-      fs.writeFileSync(at("made"), "made");
-      await inStore(() => putMade(at("made"), name, OWN));
+      fs.writeFileSync(path.join(store, "made"), "made");
+      await inStore(() => putMade(path.join(store, "made"), name, OWN));
       assert.ok(fs.lstatSync(name).isFile());
       fs.rmSync(name);
       assert.deepEqual(seen(), was, target);

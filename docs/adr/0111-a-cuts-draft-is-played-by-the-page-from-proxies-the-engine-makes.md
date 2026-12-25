@@ -78,15 +78,16 @@ child unit's render had none.
    its own look at the library (ADR-0073), by the one function that writes in
    the engine's own name (`enginesOwn`, contracts `doors.mjs`): it takes that
    look, refuses any place that is not, on the disk, in the store it names, or
-   that a link stands at or on the way to, and is called by the sources of a
-   list a test holds. Its limit: in a process that is the agent's own
-   (`agentsProcess`) such a write is the agent's all the same, and a person's
-   file is refused to it; the gateway is no such process. FFmpeg writes only at
-   a place asked for in one before, and what it made is given its name in
-   another; a link that stands at a name is taken away or replaced, never
-   written through. One that is refused, or whose project was moved meanwhile,
-   is not kept, and is tried again at the next ask. A `.cache` or
-   `.cache/media` that is a link has neither.
+   that a link stands at or on the way to, puts there only what comes from
+   there, takes for a store only a folder of the engine's own records, and is
+   called by the sources of a list a test holds. Its limit: in a process that
+   is the agent's own (`agentsProcess`) such a write is the agent's all the
+   same, and a person's file is refused to it; the gateway is no such process.
+   FFmpeg writes only at a place asked for in one before, and what it made is
+   given its name in another; a link that stands at a name is taken away or
+   replaced, never written through. One that is refused, or whose project was
+   moved meanwhile, is not kept, and is tried again at the next ask. A `.cache`
+   or `.cache/media` that is a link has neither.
    A project whose `.cache`
    was a link to another of its own folders had posters and measures before
    this decision and has neither now: a person puts a folder in the link's
