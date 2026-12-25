@@ -171,17 +171,32 @@ Rules that follow:
     what was made ready before it: a long copy holds nobody. One that never ends, on such a
     disk, has what comes after it told to ask again.
   - In a library of 2,000 units a write is answered in some 50 ms where it was 22, and a move
-    in 100 where it was 28; the first write of a process in some 350. With four writers at
-    once the median write is 129 ms where it was 36. A look holds the process for no more
-    than some 11 ms at once.
+    in 100 where it was 28; the first write of a process in some 350. A look holds the process
+    for no more than some 11 ms at once. With four writers at once and a mover beside them, all
+    without pause, the median write was 143 to 165 ms measured in process, and through the
+    gateway on another machine of four cores 295, and the move 328; at an ordinary pace there, 65 and 106, and
+    none was refused.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
-    way, and its own. So a change of its is answered within six, whatever others do meanwhile,
-    and most within one or two. A look of a project of 100 episodes, on a disk that takes 1 ms a
-    call, is about 1 second, and 5 at 5 ms a call: measured so, a move or a delete of the agent's
-    took 1 and 5 seconds alone, and 2 and 9 beside a person writing five times a second, whose own writes
-    took 18 ms at most. Through a FUSE mount, which has a cost of its own, a write of the agent's
-    before that last change took 2.7 and 9 seconds alone, and 2.8 and 16.6 beside such writes. A
-    person's change elsewhere costs what it did.
+    way, and its own. So a change of its is answered within six, whatever others do meanwhile.
+    A person's change elsewhere costs what it did. Measured with a project of 100 episodes on
+    such a disk, a person writing in another channel, in seconds:
+
+    | The agent's move / delete / write | 1 ms a call | 5 ms a call |
+    |---|---|---|
+    | Through a FUSE mount, alone | 2.0 / 1.9 / 1.9 | 7.4 / 7.4 / 7.3 |
+    | with a write every 0.2 s | 3.8 / 3.7 / 3.9 | 14.7 / 14.5 / 14.6 |
+    | with writes without pause | 2.4 / 3.8 / 3.7 | 27.3 / 28.6 / 14.2 |
+    | In process, each call delayed, alone | 1.1 / – / 1.05 | 4.8 / – / 4.8 |
+    | with a write every 0.2 s | 1.6 to 1.9 / 1.6 / – | 9.1 to 9.4 / 9.0 to 9.1 / – |
+
+    All were made. A look there is about 2 and 7 seconds through the mount, which has a cost
+    of its own, and 1 and 5 in process. The person's longest write beside them took 49 to 179 ms
+    through the mount, and 18 in process; none was refused.
+  - **Judging no more than three times has a cost.** Beside a slow project, while a person moves
+    things without pause (one every 0.4 s), the agent's move and its write are refused, after
+    some 16 seconds at 1 ms a call; the person's moves are all made. In a healthy library, three
+    movers without pause and two writers had 6 of 60 moves refused, three of them a person's, and 5 of 66
+    writes, each to be asked again, where such a change would else wait in its turn; two movers never brought it about.
 
 ## Consequences
 

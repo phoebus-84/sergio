@@ -475,7 +475,14 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const root = await realPathOf(path.resolve(history.root));
   const { judged: so } = history;
   let at, taken;
-  /** Told from memory alone: it is asked in the turn. */
+  /**
+   * Told from memory alone: it is asked in the turn. It leans on the lock of
+   * what is moved or deleted, and of where it goes, which hold all that is
+   * under them (file-locks.mjs): what is written there waits for this change,
+   * and is never among `places`. The look after the change could not tell it:
+   * it knows those files by their new place, not by the one written. Whoever
+   * loosens those locks has such a write judge the change again.
+   */
   const isAsJudged = () => {
     const now = madeSoFar(root);
     if (now.alone !== at.alone) return false;
