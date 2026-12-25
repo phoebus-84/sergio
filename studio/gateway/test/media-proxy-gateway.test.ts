@@ -379,6 +379,17 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
   }, 120_000);
 
+  it("is made again when what stands at its name is empty, which is not served", async () => {
+    const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
+    const ready = () => until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready");
+    expect(await ready()).toBe(true);
+    await writeFile(join(library, ...url.split("/").slice(2)), "");
+    for (const headers of [{}, { range: "bytes=0-" }]) expect((await fetch(`${base}${await signed(url)}`, { headers })).status).toBe(404);
+    expect((await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy.state).toBe("absent");
+    expect(await ready()).toBe(true);
+    expect((await fetch(`${base}${await signed(url)}`)).status).toBe(200);
+  }, 60_000);
+
   it("is played as any file of the library is: the same answer to each range, and to what a client has kept", async () => {
     const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
     expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);

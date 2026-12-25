@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // A part of the store (media-store.ts) is a file the engine made there, with
 // that one name. It is opened through no link and looked at as it was opened:
-// one that has another name too, or is no file, is taken for not made. It is
+// one that has another name too, is empty, or is no file, is taken for not made. It is
 // not answered with, and is made again, which takes the name away and leaves
 // the other as it is.
 // ---------------------------------------------------------------------------
@@ -20,8 +20,8 @@ export interface KeptPart {
 /** A moment of looking at a part: once it is opened, and once the open file was looked at. What a test does something at. */
 export type LookStep = "opened" | "counted";
 
-/** The one file on the disk a part is, with that one name. (A file system that counts no names says none.) */
-const isOwn = (stat: BigIntStats): boolean => stat.isFile() && stat.nlink <= 1n;
+/** The one file on the disk a part is, with that one name and something in it. (A file system that counts no names says none.) */
+const isOwn = (stat: BigIntStats): boolean => stat.isFile() && stat.nlink <= 1n && stat.size > 0n;
 
 /**
  * A part of the store, open to be read, or null when none is there that the
@@ -47,11 +47,11 @@ export async function openKept(file: string, step?: (step: LookStep) => void): P
   return null;
 }
 
-/** Whether a part is there, and holds something. */
+/** Whether a part is there. */
 export async function isMade(file: string): Promise<boolean> {
   const kept = await openKept(file);
   await kept?.handle.close().catch(() => undefined);
-  return kept !== null && kept.stat.size > 0;
+  return kept !== null;
 }
 
 /** What a part says, or null when there is none. */

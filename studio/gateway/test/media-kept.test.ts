@@ -37,7 +37,7 @@ describe("a part of the store, as it is opened", () => {
     expect([await read(), await readPart(part), await isMade(part)]).toEqual(["made", "made", true]);
   });
 
-  it("is none when it is a link, another file's second name, a folder, or not there", async () => {
+  it("is none when it is a link, another file's second name, a folder, empty, or not there", async () => {
     const none = async (what: string) => { expect([await read(), await readPart(part), await isMade(part)], what).toEqual([null, null, false]); rmSync(part, { recursive: true, force: true }); };
     second();
     await none("a second name");
@@ -45,6 +45,8 @@ describe("a part of the store, as it is opened", () => {
     await none("a link");
     mkdirSync(part);
     await none("a folder");
+    writeFileSync(part, "");
+    await none("empty");
     expect(existsSync(part)).toBe(false);
     await none("nothing");
   });
