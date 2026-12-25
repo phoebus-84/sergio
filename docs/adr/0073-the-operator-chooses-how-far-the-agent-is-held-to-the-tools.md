@@ -135,21 +135,22 @@ Rules that follow:
     given its name. A record of the engine's is written by the writer that keeps it, at that
     record's own name, and by no other. The work is done in one go (`inOneGo`): each place is
     asked for and written with nothing awaited between; of several files, all are asked for
-    before the first is written, and what follows it goes by the same look; no writer took a lock for it that it did not take before, so of two
+    before the first is written, the work makes nothing before that, a folder neither, and what
+    follows the first goes by the same look; no writer took a lock for it that it did not take before, so of two
     processes that write one file the last wins, as before.
   - What works for a while before it writes, a fetch, a comparison, an alignment, a job,
     looks again just before it does (`folderNow`). What was moved elsewhere meanwhile stops
     nothing; and while something is moved during that very look, by any process, the library is
     looked at again, twenty times at most, until nothing was. A folder that was moved
     itself is not made again where it was, and whoever asked is told to try again.
-  - What was paid for is not lost by it. The note of a paid job is written before anything is
-    sent, with the whole request: refused there, nothing is spent. Once a provider has the
-    job it is waited for, whatever could not be written of it, and that is said; asked again,
-    the provider is sent the same request under the same key, answers with the job it has, and
-    nothing more is reserved. A job's result that may not have its place is kept in the run's
-    folder, an alignment as ADR-0088 keeps what has no place, and the answer says where. The
-    record of a run is the engine's own, in the library's `.render`, and is written without a
-    look: a run that ended is not left as one that runs.
+  - What was made is not lost by it. Where its note goes is asked for before a paid job is sent:
+    refused there, nothing is spent. A job a provider took whose note could not be written is waited
+    for by the call that sent it; asked for again after that call, it is a paid step of its own,
+    reserved and counted anew. A job's result that may not have its place is kept in the run's folder;
+    an alignment, a hearing, a fetch, a comparison and a medium made here, as ADR-0088 keeps what has
+    no place. The answer says where, and so does the status of a run whose work was done and whose
+    results, or last step, had no place. The record of a run is the engine's own, in the library's
+    `.render`, and is written without a look: a run that ended is not left as one that runs.
   - A test lists what writes files in `studio/` and `integrations/`
     (`studio/gateway/test/library-writers.test.ts`): each that does so by its own call is
     there with its reason and its count, and it fails on one that is not. The libraries under
@@ -160,7 +161,8 @@ Rules that follow:
   - **A change of the agent's is judged again when anything of the library was moved since it
     was looked at, by any process of the engine.** The gateway, a tool's own process and the
     command line count each move, each removal and each link they make in a file of the library's
-    `.locks` (`studio/contracts/src/library-moves.mjs`), before it and after it. The count is
+    `.locks` (`studio/contracts/src/library-moves.mjs`), before it and after it. Whoever makes one says
+    which library it is in: it is not worked out from the path, and with none said nothing is moved. The count is
     read before a look and again as the change is made, and is one of the engine's records:
     refused to everybody, by any name (`ENGINE_RECORD`; through a link of a level, the file routes
     refuse it as what leads out of the level). It is compared by which file it is, its size and when
@@ -227,11 +229,11 @@ Rules that follow:
 
     | | 50 episodes, agent | a person | 2,000 episodes, agent | a person |
     | --- | --- | --- | --- | --- |
-    | an episode made | 11, 11 → 12, 13 | 12, 13 → 14, 13 | 46, 42 → 42, 48 | 43, 48 → 45, 48 |
-    | a channel made | 9, 8 → 9, 8 | 9, 10 → 10, 9 | 39, 40 → 35, 41 | 42, 42 → 39, 41 |
-    | a file written | 16, 11 → 13, 13 | 15, 14 → 13, 13 | 49, 49 → 44, 47 | 52, 49 → 46, 48 |
-    | a file moved | 19, 17 → 17, 19 | 21, 20 → 20, 21 | 95, 85 → 85, 94 | 93, 94 → 92, 95 |
-    | an episode renamed | 19, 17 → 16, 17 | 19, 20 → 18, 18 | 84, 85 → 83, 93 | 82, 89 → 82, 86 |
+    | an episode made | 8, 10 → 9, 10 | 9, 12 → 9, 10 | 37, 42 → 39, 43 | 39, 45 → 42, 41 |
+    | a channel made | 6, 7 → 6, 7 | 7, 9 → 6, 6 | 37, 36 → 31, 34 | 37, 39 → 35, 33 |
+    | a file written | 9, 10 → 10, 12 | 11, 13 → 11, 11 | 42, 49 → 48, 49 | 46, 48 → 46, 47 |
+    | a file moved | 14, 15 → 15, 18 | 16, 18 → 18, 19 | 75, 86 → 91, 86 | 90, 93 → 84, 90 |
+    | an episode renamed | 13, 16 → 15, 16 | 15, 17 → 15, 16 | 69, 85 → 81, 87 | 78, 80 → 74, 79 |
 
     An episode is asked for by each of its files, some 2 ms in all, where the names of the
     library's channels are folded once for the look. The agent and a person are asked the same,
