@@ -71,6 +71,10 @@ export interface Clip {
   gain?: number;
   fadeIn?: Frame;
   fadeOut?: Frame;
+  /** False: the clip is turned off. It keeps its place on its track and is neither seen nor heard in a render; the rules of the cut hold for it as for any clip. Left out or true: it plays (ADR-0113). */
+  enabled?: boolean;
+  /** A word two or more clips share: they belong together, as a picture and the sound that came with it, and an editor moves, trims and removes them as one. The engine keeps it and does nothing with it; both halves of a clip cut in two keep it (ADR-0113). */
+  link?: LocalId;
   /** A person fixed this clip: the agent leaves it as it is. */
   locked?: boolean;
   note?: string;

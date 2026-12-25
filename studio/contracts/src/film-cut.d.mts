@@ -2,17 +2,22 @@
 // The documents' types are generated from the schema into bindings/ts/film-cut.ts.
 
 export type FilmCutAnswer = "CutAnswer" | "CutAssembled" | "CutCheck" | "CutRenderStarted" | "RenderStopping";
-export type FilmCutDefinition = "CutAssemble" | "CutRevisionExpected" | FilmCutAnswer;
+export type FilmCutDefinition = "CutAssemble" | "CutStepBack" | "CutRevisionExpected" | "CutHistory" | FilmCutAnswer;
 
 /** The body a route takes, by the definition of film-cut.schema.json that describes it. */
 export declare const FILM_CUT_BODIES: Readonly<{
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssemble";
+  "POST /api/films/:film/units/:scene/:shot/cut/undo": "CutStepBack";
+  "POST /api/films/:film/units/:scene/:shot/cut/redo": "CutStepBack";
 }>;
 
 /** Each route's answer, by its definition (#190). */
 export declare const FILM_CUT_ROUTES: Readonly<{
   "GET /api/films/:film/units/:scene/:shot/cut": "CutAnswer";
   "PUT /api/films/:film/units/:scene/:shot/cut": "CutAnswer";
+  "POST /api/films/:film/units/:scene/:shot/cut/accept": "CutAnswer";
+  "POST /api/films/:film/units/:scene/:shot/cut/undo": "CutAnswer";
+  "POST /api/films/:film/units/:scene/:shot/cut/redo": "CutAnswer";
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssembled";
   "GET /api/films/:film/units/:scene/:shot/cut/check": "CutCheck";
   "POST /api/films/:film/units/:scene/:shot/cut/render": "CutRenderStarted";

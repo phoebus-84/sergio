@@ -268,6 +268,8 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   staging: "in the folder where the unit's tools at work make things",
   pairings: "among the library's proven pairings, which a person's approval alone makes",
   requests: "in the folder of the keys of the requests that started work here",
+  "media-copies": "in the folder of what is measured of the files and of their light copies",
+  "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",
 };
 
 /** What a person can do instead, where there is something: said after the refusal. */

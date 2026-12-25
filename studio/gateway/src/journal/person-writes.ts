@@ -40,6 +40,8 @@ const REPORTED: Record<string, string> = {
   [`PUT ${FILM_UNIT}/cut`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/assemble`]: "film cut-store.ts",
   [`POST ${FILM_UNIT}/cut/accept`]: "film cut-store.ts",
+  [`POST ${FILM_UNIT}/cut/undo`]: "film cut-store.ts",
+  [`POST ${FILM_UNIT}/cut/redo`]: "film cut-store.ts",
   [`PUT ${FILM_UNIT}/manifest`]: "film authoring.ts",
   [`PUT ${FILM_UNIT}/control`]: "routes/films.ts",
   "POST /api/films/:film/scenes": "film authoring.ts, style pins.ts",

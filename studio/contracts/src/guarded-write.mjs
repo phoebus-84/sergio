@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askTheDoors, movedHere } from "./doors.mjs";
+import { askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
@@ -118,6 +118,7 @@ export function putFiles(files) {
 /** Copy the file at `from` as the one at `file`; `own` as putFile's. */
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
+  askWhereFrom(from, realPathOfSync(path.resolve(from)));
   askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
@@ -148,6 +149,7 @@ const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.ya
  */
 export function putMade(temporary, file, { fresh = false, own } = {}) {
   const entry = entryOf(file);
+  askWhereFrom(temporary, realPathOfSync(path.resolve(temporary)));
   const held = filesIn(temporary);
   // Where nothing is, or an empty folder, it takes the place of nothing; and it brings no link.
   const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;

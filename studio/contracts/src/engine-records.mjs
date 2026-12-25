@@ -39,7 +39,13 @@
 //                   one changed would have the history say what was not there.
 //                   And `<unit>/journal/turns/…`: `<turn>.json`, the whole lists a
 //                   turn's line in the journal names the first of.
+//   media-copies    `<project>/.cache/media/…`: what is measured of a project's
+//                   files, and the light copies a cut's draft is played from
+//                   (the gateway's media-measures.ts and media-proxies.ts,
+//                   ADR-0111). A person frees the copies with the unit's space.
 //                   The rest of `.cache` is anyone's to remove.
+//   cut-history     `<unit>/.cut/history/…`: the cuts a unit's cut replaced, and
+//                   the steps between them (film cut-history.ts, ADR-0112).
 //   steps           `<unit>/journal/steps/…`: what a step of several files is
 //                   about to do, there until it is made whole (step-record.mjs,
 //                   ADR-0106): a step a process was stopped in is finished from it.
@@ -85,6 +91,12 @@ export const LOCKS_DIR = ".locks";
 /** The folder of a unit's open turns (turn-files.mjs), in its cache. */
 export const TURNS_DIR = ".cache/turns";
 
+/** The folder of a project where its files' measures and light copies are kept (the gateway's media-measures.ts). */
+export const MEDIA_COPIES_DIR = ".cache/media";
+
+/** The folder of a unit where the cuts its cut replaced are kept (film cut-history.ts). */
+export const CUT_HISTORY_DIR = ".cut/history";
+
 /** The folder of a unit's steps under way, or left undone (step-record.mjs). */
 export const STEPS_DIR = "journal/steps";
 
@@ -108,7 +120,7 @@ const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
-const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)]];
+const FOLDERS = [["turns", names(TURNS_DIR)], ["turns", ["journal", "turns"]], ["steps", names(STEPS_DIR)], ["media-copies", names(MEDIA_COPIES_DIR)], ["cut-history", names(CUT_HISTORY_DIR)]];
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -201,7 +213,7 @@ export const RECORD_FILES = Object.freeze({ journal: JOURNAL_RELATIVE_PATH, "age
 
 /** Those that are a folder of a level, with all it holds, by their place in it. */
 export const RECORD_FOLDERS = Object.freeze([
-  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
+  ["turns", TURNS_DIR], ["turns", "journal/turns"], ["steps", STEPS_DIR], ["media-copies", MEDIA_COPIES_DIR], ["cut-history", CUT_HISTORY_DIR], ["revisions", REVISIONS_DIR], ["locks", LOCKS_DIR],
   ["staging", STAGING_DIR], ["requests", REQUESTS_DIR], ["reference-snapshot", SNAPSHOT.join("/")],
 ]);
 

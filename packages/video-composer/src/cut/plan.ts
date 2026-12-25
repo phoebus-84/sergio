@@ -25,12 +25,12 @@ export function cutFrames(cut: Cut): number {
 
 const isColor = (clip: CutClip): clip is CutClip & { media: { color: string } } => "color" in clip.media;
 
-/** The files a cut reads, each once. */
+/** The files a cut reads, each once: a clip turned off is not read. */
 export function cutFiles(cut: Cut): string[] {
   const files = new Set<string>();
   for (const track of cut.tracks) {
     for (const clip of track.clips) {
-      if ("file" in clip.media) {
+      if (clip.enabled !== false && "file" in clip.media) {
         files.add(clip.media.file);
         if (clip.media.audioFile) files.add(clip.media.audioFile);
       }
@@ -43,7 +43,8 @@ export function cutFiles(cut: Cut): string[] {
  * Problems of a cut as this package renders it. With `media`, the files are
  * held to what the clips ask of them: a picture clip needs a picture, and a
  * clip that asks for more than its source has is a warning — the last frame
- * holds, the sound ends.
+ * holds, the sound ends. A clip turned off is held to its place and its
+ * shape, and nothing is asked of its media.
  */
 export function validateCut(cut: Cut, media?: ReadonlyMap<string, MediaInfo>): CutProblem[] {
   const problems: CutProblem[] = [];
@@ -75,7 +76,7 @@ export function validateCut(cut: Cut, media?: ReadonlyMap<string, MediaInfo>): C
       if (clip.in !== undefined && (!(clip.in >= 0) || !Number.isFinite(clip.in))) add("error", "bad-clip", `${at}.in`, "a clip starts at zero or later in its source");
       if (clip.speed !== undefined && !(clip.speed >= 0.1 && clip.speed <= 10)) add("error", "bad-clip", `${at}.speed`, "a clip's speed is between 0.1 and 10");
       if (clip.opacity !== undefined && !(clip.opacity >= 0 && clip.opacity <= 1)) add("error", "bad-clip", `${at}.opacity`, "opacity is between 0 and 1");
-      if (isColor(clip)) {
+      if (clip.enabled !== false && isColor(clip)) {
         if (track.kind === "audio") add("error", "clip-source", `${at}.media`, "a colour is not a sound");
         if (!/^#[0-9A-Fa-f]{6}$/.test(clip.media.color)) add("error", "clip-source", `${at}.media.color`, "a colour is written #rrggbb");
       }
@@ -98,7 +99,7 @@ export function validateCut(cut: Cut, media?: ReadonlyMap<string, MediaInfo>): C
       const fadeOut = (picture ? clip.audio?.fadeOut : clip.fadeOut) ?? 0;
       if (fadeIn < 0 || fadeOut < 0 || fadeIn + fadeOut > clip.duration) add("error", "clip-fade", at, `fades of ${fadeIn} + ${fadeOut} frames do not fit a ${clip.duration}-frame clip`);
 
-      const info = "file" in clip.media ? media?.get(clip.media.file) : undefined;
+      const info = clip.enabled !== false && "file" in clip.media ? media?.get(clip.media.file) : undefined;
       if (info) {
         if (picture && !info.hasVideo) add("error", "clip-media", `${at}.media.file`, `${info.file} has no picture`);
         if (!picture && !info.hasAudio) add("error", "clip-media", `${at}.media.file`, `${info.file} has no sound`);
@@ -169,9 +170,9 @@ export function trackEdges(tracks: readonly CutTrack[]): number[] {
   return edges;
 }
 
-/** The clips of a track that play in a window, in order. */
+/** The clips of a track that play in a window, in order: one turned off keeps its place and plays nothing. */
 export function clipsIn(track: CutTrack, [from, to]: Window): CutClip[] {
-  return track.clips.filter((clip) => clip.at < to && clipEnd(clip) > from);
+  return track.clips.filter((clip) => clip.enabled !== false && clip.at < to && clipEnd(clip) > from);
 }
 
 /**
@@ -181,7 +182,7 @@ export function clipsIn(track: CutTrack, [from, to]: Window): CutClip[] {
 export interface Bus {
   id: string;
   track: CutTrack;
-  /** The clips that sound: muted ones and files with no sound are left out. */
+  /** The clips that sound: muted ones, ones turned off and files with no sound are left out. */
   clips: CutClip[];
 }
 
@@ -190,6 +191,7 @@ export function buses(cut: Cut, media: ReadonlyMap<string, MediaInfo>): Bus[] {
   for (const track of cut.tracks) {
     if (track.muted) continue;
     const clips = track.clips.filter((clip) => {
+      if (clip.enabled === false) return false;
       if (!("file" in clip.media)) return false;
       if (track.kind === "video" && clip.audio?.mute) return false;
       return media.get(clip.media.audioFile ?? clip.media.file)?.hasAudio === true;

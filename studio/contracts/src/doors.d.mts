@@ -1,18 +1,19 @@
 // Whether a file may be written where it would be, asked wherever one is.
 // Kept alongside doors.mjs so TypeScript consumers get the same contract.
 
+import type { EngineRecord } from "./engine-records.mjs";
 import type { FilesBusyError } from "./file-locks.mjs";
 import type { Guarded, GuardedLibrary } from "./guarded-names.mjs";
 
 /** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
 export declare class DoorRefused extends Error {
-  constructor(code: "operator" | "ENGINE_RECORD" | "FORBIDDEN", message: string, details: { path?: string; record?: string });
+  constructor(code: "operator" | "ENGINE_RECORD" | "FORBIDDEN", message: string, details: { path: string; record?: string });
   readonly code: "operator" | "ENGINE_RECORD" | "FORBIDDEN";
-  readonly details: { path?: string; record?: string };
+  readonly details: { path: string; record?: string };
 }
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export declare function agentsProcess(): void;
-/** Run `work` as asked by `by`, through `entry` (a route, a tool). */
+/** Run `work` as asked by `by`, through `entry` (a route, a tool). Throws, and nothing is done, when `by` is neither. */
 export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string; touches?: readonly string[] | undefined }, work: () => T): T;
 /** Take a look at the library and do `work` with it. */
 export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awaited<T>>;
@@ -28,6 +29,12 @@ export declare class MovedMeanwhile extends FilesBusyError {}
 export declare const looks: { most: number };
 /** Do `work`, which writes at once, by a look taken for it; the library is looked at again while something was moved meanwhile and nothing is written yet. */
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
+/** The engine's records that are a folder it keeps for itself, and no person's: what `enginesOwn` may write. */
+export type OwnStore = Extract<EngineRecord, "media-copies" | "cut-history">;
+/** Throw (DoorRefused) when `file`, which is at `real`, is not in the store that the engine's own work (`enginesOwn`) writes; nothing for any other work. */
+export declare function askWhereFrom(file: string, real: string): void;
+/** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own` said by where it is on the disk, and is refused (DoorRefused) anywhere else, and through any link; what it moves there comes from there. In the agent's own process it is the agent's all the same. */
+export declare function enginesOwn<T>(root: string, store: { own: OwnStore; store: string }, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;
 /** The library was there as what is served looked at it, and is not as it would write: nothing makes it again. */

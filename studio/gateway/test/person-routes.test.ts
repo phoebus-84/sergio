@@ -19,7 +19,7 @@ import { engineRecordIn } from "@studio/contracts/src/engine-records.mjs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { musicReadiness } from "@studio/episode";
-import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit } from "@studio/film";
+import { createFilm, createScene, createShot, editCut, filmUnit, readFootage, shotUnit, undoCut } from "@studio/film";
 import { applyStyle, listStyles } from "@studio/style";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
@@ -138,6 +138,11 @@ const withCut = (s: Studio) => {
   editCut(s.root, shotUnit("tide", "010-shore", "020-close"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 6 } }]);
   editCut(s.root, filmUnit("tide"), [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#305020" }, duration: 6 } }]);
 };
+/** A cut with a step to take back, the agent's: a person takes back anyone's, and the agent its own. */
+const withSteps = (s: Studio) => {
+  withCut(s);
+  editCut(s.root, filmUnit("tide"), [{ op: "set-marker", marker: { id: "m", at: 2 } }], { editor: "agent" });
+};
 const revision = (s: Studio) => (JSON.parse(readFileSync(join(s.film, "artifacts", "cut.json"), "utf-8")) as { revision: number }).revision;
 const thread = async (s: Studio) => {
   const made = await s.ask("person", "POST", `${CHANNELS}/reviews`, { anchor: "script.md", body: "Shorter." }) as { id: string; messages: { id: string }[] };
@@ -154,6 +159,11 @@ const attempts = { apiVersion: "1", assets: [{ id: "g", attempts: [{ id: "a", st
 
 const CASES: Record<string, Case> = {
   "PUT /api/films/:film/units/:scene/:shot/cut": { unit: FILM, first: withCut, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/cut`, { ops: [{ op: "add-clip", track: "v1", clip: { id: "d", source: { color: "#ffffff" }, duration: 6 } }], expectedRevision: revision(s) }) },
+  "POST /api/films/:film/units/:scene/:shot/cut/undo": { unit: FILM, first: withSteps, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/undo`, { expectedRevision: revision(s) }) },
+  "POST /api/films/:film/units/:scene/:shot/cut/redo": {
+    unit: FILM, first: (s) => { withSteps(s); undoCut(s.root, filmUnit("tide"), { by: "agent" }); },
+    ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/redo`, { expectedRevision: revision(s) }),
+  },
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": { unit: FILM, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/assemble`, {}) },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview") },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/manifest`, { set: { title: "High tide" } }) },

@@ -155,9 +155,11 @@ Rules that follow:
     record is not. The record says the bytes that were written, and only those are accepted as
     whose write it was. The history asks it of whoever calls it (`recordOf`,
     file-history.mjs). A series' episode has no cut the engine keeps a record of.
-  - A library that was there as it was looked at, and is not there, or is another folder, as something
-    would be written in it, is not made again: refused, `409 FILE_BUSY`, for whoever asks. One that
-    was not there yet is made by the first thing made in it.
+  - Something that would be written in a library that was there as it was looked at, and is not there
+    now, or is another folder, is refused, `409 FILE_BUSY`, for whoever asks. That is asked just before
+    each write, and no further: a library taken away between that asking and the end of the change can
+    still be made again where it was, with what was being written, or its line of the journal, in it.
+    One that was not there yet is made by the first thing made in it.
   - A folder that stands in the library is a channel, empty or not: a film asked for by its name is
     refused, `name-taken`, for whoever asks. What is being written in it was judged as a channel's.
   - A unit made is no reason to judge a move again: whoever writes says where (guarded-write.mjs), and

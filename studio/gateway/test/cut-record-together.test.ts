@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { looks } from "@studio/contracts/src/doors.mjs";
-import { createFilm, createScene, createShot, cutPath, editCut, readCut, readCutRecord, recordPath, shotUnit } from "@studio/film";
+import { createFilm, createScene, createShot, cutHistory, cutPath, editCut, readCut, readCutRecord, recordPath, shotUnit, undoCut } from "@studio/film";
 import { movesBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -156,11 +156,14 @@ describe.each(WAYS)("%s", (what, ready, go, status) => {
     expect(written.statusCode, written.body).toBe(status);
     const now = readCut(root, SHOT);
     expect([now.outside, readCutRecord(root, SHOT)?.hash, readCutRecord(root, SHOT)?.by]).toEqual([null, now.hash, "person"]);
+    // And its step in the cut's history, by the same (ADR-0112).
+    expect(cutHistory(root, SHOT).undo[0]).toMatchObject({ by: "person", change: { clips: { changed: 1 } } });
   });
 
   it("is not written where its record cannot be: what was there is back, and the answer says so", async () => {
     await ready("held");
     const before = files();
+    const history = cutHistory(root, SHOT);
     during.put = () => {
       // What the disk says of a record it has no place for.
       rmSync(record(), { force: true });
@@ -172,6 +175,7 @@ describe.each(WAYS)("%s", (what, ready, go, status) => {
     expect(refused.json().message).toMatch(/was not written: the engine's record of it could not be, and what was there is back/);
     expect(refused.body).not.toContain(root);
     if (what !== "a cut that comes with its folder") expect(files()).toEqual(before);
+    expect(cutHistory(root, SHOT)).toEqual(history);
     Object.assign(during, { put: null, back: null });
   });
 
@@ -275,4 +279,88 @@ it("a look that is never the same twice refuses the agent's cut, and nothing is 
   } finally {
     looks.most = most;
   }
+});
+
+describe.each(["undo", "redo"] as const)("%s, a step of the cut taken back or done again", (way) => {
+  const STEP_BY = [["person", () => person], ["agent", () => "the-agent"]] as const;
+  /** A step of each to take: the agent's own, that anyone may; `redo`, taken back by the agent. */
+  const ready = () => {
+    editCut(root, SHOT, [{ op: "set-clip", clip: "free", set: { duration: 30 } }], { editor: "agent" });
+    if (way === "redo") undoCut(root, SHOT, { by: "agent" });
+  };
+  const take = (by: string) => ask("POST", `${FILM}/cut/${way}`, { expectedRevision: readCut(root, SHOT).cut!.revision }, by);
+  const journal = () => (existsSync(join(dir(), "journal/events.jsonl")) ? readFileSync(join(dir(), "journal/events.jsonl"), "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; data: Record<string, unknown> }) : []);
+
+  it.each(STEP_BY)("by the %s: the cut, its record by who asked, its history and one line of the journal", async (by, key) => {
+    ready();
+    const [before, lines] = [readCut(root, SHOT), journal().length];
+    const taken = await take(key());
+    expect(taken.statusCode, taken.body).toBe(200);
+    const now = readCut(root, SHOT);
+    expect([now.cut!.revision, now.outside, readCutRecord(root, SHOT)]).toMatchObject([before.cut!.revision + 1, null, { by, hash: now.hash, revision: now.cut!.revision }]);
+    expect(cutHistory(root, SHOT)[way === "undo" ? "redo" : "undo"][0]).toMatchObject({ by: "agent" });
+    expect(journal().slice(lines)).toMatchObject([{ type: "cut-changed", data: { change: way, revision: now.cut!.revision, step: { by: "agent" }, origin: by === "person" ? "human" : "agent" } }]);
+  });
+
+  it.each(STEP_BY)("asked for by the %s, is not made where the record cannot be written: the cut, the history and the journal are as they were", async (_by, key) => {
+    ready();
+    rmSync(record());
+    mkdirSync(join(record(), "in the way"), { recursive: true });
+    const [cutNow, history, lines] = [readFileSync(cut(), "utf-8"), cutHistory(root, SHOT), journal()];
+    const refused = await take(key());
+    expect([refused.statusCode, refused.json().error], refused.body).toEqual([500, "INTERNAL"]);
+    expect(refused.json().message).toMatch(/was not written: the engine's record of it could not be, and what was there is back/);
+    expect([readFileSync(cut(), "utf-8"), cutHistory(root, SHOT), journal()]).toEqual([cutNow, history, lines]);
+  });
+
+  it("asked for by the agent, is refused before it is written where the record is not its to write", async () => {
+    ready();
+    mkdirSync(join(root, "harbour/series/kept"), { recursive: true });
+    symlinkSync(record(), join(root, "harbour/series/kept/settings.yaml"));
+    const [cutNow, recordNow, history, lines] = [readFileSync(cut(), "utf-8"), readFileSync(record(), "utf-8"), cutHistory(root, SHOT), journal()];
+    const refused = await take("the-agent");
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect([readFileSync(cut(), "utf-8"), readFileSync(record(), "utf-8"), cutHistory(root, SHOT), journal()]).toEqual([cutNow, recordNow, history, lines]);
+  });
+
+  it("asked for by the agent, is refused where the step is a person's", async () => {
+    editCut(root, SHOT, [{ op: "set-clip", clip: "free", set: { duration: 30 } }], { editor: "person" });
+    if (way === "redo") undoCut(root, SHOT, { by: "person" });
+    const before = [readFileSync(cut(), "utf-8"), readFileSync(record(), "utf-8")];
+    const refused = await take("the-agent");
+    expect([refused.statusCode, refused.json().error], refused.body).toEqual([403, "operator"]);
+    expect([readFileSync(cut(), "utf-8"), readFileSync(record(), "utf-8")]).toEqual(before);
+  });
+});
+
+it("a history that cannot be written is said, and stops neither the cut nor its record", async () => {
+  rmSync(join(dir(), ".cut"), { recursive: true });
+  writeFileSync(join(dir(), ".cut"), "a file in the way");
+  const written = await ask("PUT", `${LEVEL}/files`, { path: "artifacts/cut.json", content: changed("held", 11) });
+  expect(written.statusCode, written.body).toBe(200);
+  expect([readCut(root, SHOT).outside, readCutRecord(root, SHOT)?.by]).toEqual([null, "person"]);
+  const edited = await ask("PUT", `${FILM}/cut`, { expectedRevision: 1, ops: [{ op: "set-clip", clip: "free", set: { duration: 7 } }] });
+  expect([edited.statusCode, edited.json().outside, typeof edited.json().historyNotKept], edited.body).toEqual([200, null, "string"]);
+});
+
+it("each write of a cut is one step of its history and one line of the journal, in one order, whoever writes it and by whatever route", async () => {
+  const lines = () => readFileSync(join(dir(), "journal/events.jsonl"), "utf-8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; actor: string; data: Record<string, unknown> });
+  const from = existsSync(join(dir(), "journal/events.jsonl")) ? lines().length : 0;
+  const revision = () => readCut(root, SHOT).cut!.revision;
+  const does: [string, () => ReturnType<typeof ask>][] = [
+    ["cut-changed edit human", () => ask("PUT", `${FILM}/cut`, { expectedRevision: revision(), ops: [{ op: "set-clip", clip: "free", set: { duration: 7 } }] })],
+    ["file-changed written human", () => ask("PUT", `${LEVEL}/files`, { path: "artifacts/cut.json", content: changed("free", 9) })],
+    ["cut-changed edit agent", () => ask("PUT", `${FILM}/cut`, { expectedRevision: revision(), ops: [{ op: "set-clip", clip: "free", set: { duration: 8 } }] }, "the-agent")],
+    ["cut-changed undo agent", () => ask("POST", `${FILM}/cut/undo`, { expectedRevision: revision() }, "the-agent")],
+    ["cut-changed redo agent", () => ask("POST", `${FILM}/cut/redo`, { expectedRevision: revision() }, "the-agent")],
+    ["file-changed written agent", () => ask("PUT", `${LEVEL}/files`, { path: "artifacts/cut.json", content: changed("free", 13) }, "the-agent")],
+  ];
+  for (const [, go] of does) {
+    const done = await go();
+    expect(done.statusCode, done.body).toBe(200);
+    expect(readCut(root, SHOT).outside).toBeNull();
+  }
+  expect(lines().slice(from).map(({ type, data }) => `${type} ${String(data.change)} ${String(data.origin)}`)).toEqual(does.map(([said]) => said));
+  // An undo and a redo are the same step gone back and forth; the agent's whole file is nobody's own step.
+  expect(cutHistory(root, SHOT).undo.map(({ by }) => by)).toEqual(["outside", "agent", "person", "person"]);
 });

@@ -12,7 +12,7 @@ import {
   type Cut,
 } from "../src/index.js";
 import { duckExpression, pictureEncoding, pictureJob, soundJob } from "../src/cut/graph.js";
-import { buses } from "../src/cut/plan.js";
+import { buses, cutFiles } from "../src/cut/plan.js";
 import { effectFilters, tempoFilters } from "../src/cut/effects.js";
 import type { MediaInfo } from "../src/cut/types.js";
 
@@ -345,5 +345,83 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     const level = await measureLoudness(file("music.wav"));
     expect(level.integrated!).toBeLessThan(0);
     expect(level.truePeak!).toBeLessThan(0);
+  }, 60_000);
+
+  it("leaves a clip turned off out of the picture and of the sound, and keeps its place", async () => {
+    const mean = (path: string, at: number) => {
+      const out = spawnSync("ffmpeg", ["-hide_banner", "-ss", String(at), "-i", path, "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-frames:v", "1", "-f", "null", "-"]).stderr.toString();
+      return Number(/YAVG=([0-9.]+)/.exec(out)?.[1]);
+    };
+    /** The loudest sample of a file's sound between two instants, dB; -91 for silence. */
+    const loudest = (path: string, from: number, seconds: number) => {
+      const out = spawnSync("ffmpeg", ["-hide_banner", "-ss", String(from), "-t", String(seconds), "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"]).stderr.toString();
+      return Number(/max_volume: (-?[0-9.]+) dB/.exec(out)?.[1]);
+    };
+    // Black for two seconds; over its second half a white clip, and under it a tone: both can be turned off.
+    const cut = (enabled: boolean) => cutOf([
+      { id: "v1", kind: "video", clips: [{ id: "black", media: { color: "#000000" }, at: 0, duration: 24 }] },
+      { id: "v2", kind: "video", clips: [{ id: "white", media: { file: file("white.mp4") }, at: 24, duration: 24, ...(enabled ? {} : { enabled: false }) }] },
+      { id: "a1", kind: "audio", clips: [{ id: "tone", media: { file: file("music.wav") }, at: 0, duration: 48, ...(enabled ? {} : { enabled: false }) }] },
+    ]);
+    const on = await renderCut(cut(true), { output: file("out/enabled.mp4"), workDir: file("work-enabled"), resolveFile: (f) => file(f) });
+    expect(mean(on.output, 1.5)).toBeGreaterThan(200);
+    expect(on.hasAudio).toBe(true);
+    expect(loudest(on.output, 0.5, 1)).toBeGreaterThan(-40);
+
+    const off = await renderCut(cut(false), { output: file("out/disabled.mp4"), workDir: file("work-enabled"), resolveFile: (f) => file(f) });
+    // Its place is kept: the cut is as long as it was, and what was under the clip shows.
+    expect(off.frames).toBe(48);
+    expect(frames(off.output)).toBe(48);
+    expect(mean(off.output, 1.5)).toBeLessThan(30);
+    // Its sound is not in the mix: no sound at all here, or silence.
+    if (off.hasAudio) expect(loudest(off.output, 0.5, 1)).toBeLessThan(-80);
+    else expect((await probeFile(off.output)).hasAudio).toBe(false);
+    expect(off.sha256).not.toBe(on.sha256);
+    // Turned off, it is held to the cut's rules as any clip: a clip over it on its track is still refused.
+    const over = cut(false);
+    over.tracks[1]!.clips.push({ id: "over", media: { color: "#ffffff" }, at: 30, duration: 12 });
+    expect(validateCut(over).map((p) => p.code)).toContain("clip-overlap");
+    // Its media is not looked for: one that is not there, or is no media, stops nothing until it is turned on.
+    const later = (enabled: boolean) => {
+      const one = cut(false);
+      for (const track of one.tracks.slice(1)) for (const clip of track.clips) Object.assign(clip, { media: { file: file("not-made-yet.mov") }, enabled });
+      return one;
+    };
+    expect(cutFiles(later(false))).toEqual([]);
+    expect(await checkCut(later(false))).toEqual([]);
+    expect((await checkCut(later(true))).map((p) => p.severity)).toContain("error");
+    // One frame of it, the same.
+    expect(meanLuma(await renderCutFrame(cut(false), 36, file("frames/disabled.png"), { resolveFile: (f) => file(f) }))).toBeLessThan(30);
+    expect(meanLuma(await renderCutFrame(cut(true), 36, file("frames/enabled.png"), { resolveFile: (f) => file(f) }))).toBeGreaterThan(200);
+  }, 120_000);
+
+  it("makes a proxy a browser shows any frame of: a key frame every so many frames exactly, no B-frame, a constant rate, never enlarged, and says how far it is", async () => {
+    // What an encoder hands over: one long group of pictures, B-frames, an odd size.
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=321x181:rate=30:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv444p", "-g", "250", "-bf", "2", "-c:a", "aac", "-ac", "1", file("long-groups.mp4"));
+    const frames = (of: string) => spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=key_frame,pict_type", "-of", "csv=p=0", of], { encoding: "utf8" })
+      .stdout.trim().split("\n").map((line) => (line.startsWith("1") ? "K" : line.split(",")[1]!.trim()));
+    expect(frames(file("long-groups.mp4")).filter((type) => type === "K")).toHaveLength(1);
+    expect(frames(file("long-groups.mp4"))).toContain("B");
+
+    const said: number[] = [];
+    const proxy = await makeProxy(file("long-groups.mp4"), file("proxies/exact.mp4"), { keyFrameEvery: 12, onProgress: (seconds) => said.push(seconds) });
+    const shown = frames(proxy);
+    expect(shown).toHaveLength(60);
+    expect(shown.map((type, at) => (type === "K" ? at : -1)).filter((at) => at >= 0)).toEqual([0, 12, 24, 36, 48]);
+    expect(new Set(shown)).toEqual(new Set(["K", "P"]));
+    const info = await probeFile(proxy);
+    expect(info).toMatchObject({ width: 320, height: 180, fps: 30, videoCodec: "h264", audioCodec: "aac", audioChannels: 2 });
+    // How far, as it goes: never backwards, and to the end.
+    expect(said.length).toBeGreaterThan(0);
+    expect([...said].sort((a, b) => a - b)).toEqual(said);
+    expect(said.at(-1)!).toBeGreaterThan(1.9);
+    // The height asked is the most it is high.
+    expect((await probeFile(await makeProxy(file("long-groups.mp4"), file("proxies/low.mp4"), { keyFrameEvery: 12, height: 90 }))).height).toBe(90);
+
+    // A sound alone: its sound, no picture, whatever its container.
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=1", file("voice.aiff"));
+    expect(await probeFile(await makeProxy(file("voice.aiff"), file("proxies/voice.mp4"), { keyFrameEvery: 12 }))).toMatchObject({ kind: "audio", hasVideo: false, audioCodec: "aac", audioChannels: 2 });
+    await expect(makeProxy(file("long-groups.mp4"), file("proxies/never.mp4"), { keyFrameEvery: 0 })).rejects.toMatchObject({ code: "invalid-option" });
   }, 60_000);
 });

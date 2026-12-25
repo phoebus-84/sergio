@@ -37,15 +37,16 @@ export const LEVEL_FILES_ROUTES = Object.freeze({
   "PUT /api/channels/:channel/series/:series/file/*": "LevelFileWritten",
   [`GET ${EPISODE}/assets`]: "AssetList",
   [`POST ${EPISODE}/assets/select`]: "AssetSelected",
-  // A file measured to be drawn small (#220); `?part=peaks` answers MediaPeaks, `?part=poster` and `?part=sheet` a JPEG.
+  // A file measured to be drawn small (#220); `?part=peaks` answers MediaPeaks, `?part=poster` and `?part=sheet` a JPEG,
+  // `?part=proxy` MediaProxy, having asked for the proxy (ADR-0111).
   "GET {level}/media/*": "MediaMeasure",
 });
 
 /** The definitions that are a route's whole answer. */
 export const LEVEL_FILES_ANSWERS = Object.freeze([...new Set(Object.values(LEVEL_FILES_ROUTES))]);
 
-/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes, and the peaks of a measured file's sound. */
-export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "EngineRecordRefusal", "MediaPeaks"]);
+/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes, the peaks of a measured file's sound, and where its proxy stands. */
+export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "EngineRecordRefusal", "MediaProxy", "MediaPeaks"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

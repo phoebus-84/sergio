@@ -56,7 +56,7 @@ function cutUnitReading(root: string, real: string): UnitRef | null {
 
 const refusals: Record<string, (error: FilmError) => Error> = {
   "cut-busy": (error) => Object.assign(new FilesBusyError(error.message), { why: error.message }),
-  "bad-input": (error) => new DoorRefused("FORBIDDEN", error.message, {}),
+  "bad-input": (error) => new DoorRefused("FORBIDDEN", error.message, { path: CUT_TIMELINE_PATH }),
 };
 
 /** A refusal of the film package as the history and the routes answer one. */
@@ -68,13 +68,15 @@ function asRefused<T>(work: () => T): T {
   }
 }
 
-/** The records the engine keeps of a cut, for a history whose changes `by` asked for (FileHistory `recordOf`). */
-export const cutRecords = (root: string, by: "person" | "agent"): NonNullable<FileHistory["recordOf"]> => ({ target, real, folder = false }) => {
+/** The records the engine keeps of a cut, for a history whose changes `by` asked for (FileHistory `recordOf`); `warn` is told of a step back that was not kept (ADR-0112). */
+export const cutRecords = (root: string, by: "person" | "agent", warn?: (message: string) => void): NonNullable<FileHistory["recordOf"]> => ({ target, real, folder = false }) => {
   const ref = cutUnitAt(root, target) ?? cutUnitReading(root, real);
   // The unit comes with a folder; else, with no unit there, it is nobody's cut.
   if (!ref || (!folder && !existsSync(unitDir(root, ref)))) return null;
   return {
     ask: () => asRefused(() => askCutRecord(root, ref)),
-    keep: (bytes, put) => asRefused(() => putCutWithRecord(root, ref, by, bytes === null ? null : bytes.toString("utf-8"), put)),
+    keep: (bytes, put) => asRefused(() => putCutWithRecord(root, ref, by, bytes === null ? null : bytes.toString("utf-8"), put, {
+      historyNotKept: (why) => warn?.(`the cut at ${put.named}: ${why}`),
+    })),
   };
 };

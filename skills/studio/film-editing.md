@@ -68,7 +68,13 @@ frame rate is the film's, in the cut's `format`.
      `transition: { type, duration }` to join every clip that way.
 2. **Read** — `pva_check_cut` shows the cut track by track with its
    revision, and what a render would refuse or warn about.
-3. **Edit** — `pva_edit_cut { ops, expectedRevision }`.
+3. **Edit** — `pva_edit_cut { ops, expectedRevision }`. An edit that was
+   wrong is taken back with `pva_edit_cut { step: "undo", expectedRevision }`:
+   the cut before your last write comes back as a new revision, and
+   `step: "redo"` does it again. Do not rebuild by hand what an undo gives
+   back. Only your own steps are yours to take back: a person's is refused,
+   and so is doing again one of yours that a person took back: if either is
+   in the way, say so.
 4. **Look** — `pva_cut_frame { seconds }` composes one frame with every
    effect and transition. Open the image. It costs nothing next to a
    render and is how a grade, a framing or a dissolve is judged.
@@ -90,6 +96,7 @@ only for an edit that is right whatever the cut holds, such as a marker.
 | --- | --- |
 | `{ "op": "add-track", "track": { "id", "kind": "video"\|"audio", "name"?, "role"?, "gain"?, "duck"?, "effects"? }, "index"? }` | adds a track. Picture tracks stack: a later one is drawn over an earlier one |
 | `{ "op": "set-track", "track": "<id>", "set": { … } }` | changes a track's fields; `null` removes one |
+| `{ "op": "move-track", "track": "<id>", "index": <n> }` | puts it at that place among the tracks, from 0, with its clips; picture tracks stack in that order |
 | `{ "op": "remove-track", "track": "<id>" }` | removes it and its clips |
 | `{ "op": "add-clip", "track": "<id>", "clip": { "id", "source", "duration", "at"?, … }, "after"?: "<clip>", "ripple"? }` | adds a clip at `at`, or straight after another clip; `ripple` pushes what follows |
 | `{ "op": "set-clip", "clip": "<id>", "set": { … } }` | changes a clip's fields; `null` removes one |
@@ -112,6 +119,8 @@ A clip's fields:
 | `effects` | a chain of `{ "type", "params" }`: picture effects on a picture clip, sound effects on a sound clip |
 | `audio` | a picture clip's own sound: `{ "mute", "gain", "fadeIn", "fadeOut", "effects" }` |
 | `gain`, `fadeIn`, `fadeOut` | a sound clip's level and fades |
+| `enabled` | `false` turns the clip off: it keeps its place and is neither seen nor heard. To try a cut without a clip, turn it off rather than remove it |
+| `link` | a word the clips that belong together share, as a picture and the sound that came with it. A person's editor moves and trims them as one; an operation moves only the clip it names, so move, trim or remove each. Both halves of a split keep it |
 | `label`, `note` | for whoever reads the timeline |
 
 Rules the cut is held to — `pva_edit_cut` refuses an edit that breaks one,
@@ -193,7 +202,8 @@ cut impossible (it overlaps what must go there), stop and say so, with the
 clip's id and what is in the way.
 
 Change a cut with `pva_edit_cut` and `pva_assemble_cut`, not by writing
-`artifacts/cut.json`. The studio keeps a record of the cut it last stored
+`artifacts/cut.json`: a cut whose file you wrote is no step of yours, and only
+a person can take it back. The studio keeps a record of the cut it last stored
 (`artifacts/cut-record.json`) and notices a cut that was changed some other
 way: `pva_check_cut` says so. When such a change goes against a lock — a
 locked clip changed, moved, removed or unlocked, or a lock set — the cut is
