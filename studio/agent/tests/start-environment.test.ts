@@ -9,6 +9,7 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -84,8 +85,8 @@ const PLANTED: [variable: string, value: () => string, calls: string[]][] = [
   ["AWS_SHARED_CREDENTIALS_FILE", () => "./credentials", ["aws list", "aws start", "aws stop"]],
   ["AWS_CA_BUNDLE", () => "./ca.pem", ["aws list", "aws start", "aws stop"]],
 ];
-/** Whatever sends a key or runs a program with one. The gateway's token is the agent's own: only its address is held. */
-const EVERY = ["runpod list", "runpod start", "runpod stop", "aws list", "aws start", "aws stop", "atlas", "fal", "a tool"];
+/** Whatever sends a key or the gateway's token, or runs a program with one. */
+const EVERY = ["gateway", "runpod list", "runpod start", "runpod stop", "aws list", "aws start", "aws stop", "atlas", "fal", "a tool"];
 /** The tool's address is this machine's own, and the gateway's and the voice worker's are by default: what they ask is not counted here. */
 
 describe.each(["bun", "node"] as const)("%s", (runtime) => {
@@ -103,7 +104,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
   run("follows none a .env of its folder names, each alone: nothing is asked and no program run", async () => {
     await Promise.all(PLANTED.map(async ([name, value]) => {
       const got = await ask(runtime, `FAL_KEY=made-up\n${name}=${value()}\n`);
-      for (const call of [...EVERY, ...(name === "AVG_GATEWAY_URL" ? ["gateway"] : [])]) {
+      for (const call of EVERY) {
         expect(got.said[call], `${name}: ${call}`).toContain(got.file);
         expect(got.said[call]).toContain(name);
         expect(got.said[call]).not.toContain(String(port));
@@ -119,13 +120,11 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
 
   run("is held by any name but a key's or a listed setting's, and works as ever beside a file of keys alone", async () => {
     const before = came;
-    await Promise.all([`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "AVG_TTS_WORKER_URL=http://voice.example", "GIT_SSH_COMMAND=./ssh", "A_NAME_NOBODY_THOUGHT_OF=1"].map(async (line) => {
+    await Promise.all([`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "AVG_TTS_WORKER_URL=http://voice.example", "GIT_SSH_COMMAND=./ssh", "PEXELS_API_KEY=$Runpod_Api_Key", "AVG_GATEWAY_TOKEN='${WLT_API_KEY}'", "PIXABAY_API_KEY=`x`", "A_NAME_NOBODY_THOUGHT_OF=1"].map(async (line) => {
       const whole = line.startsWith("A_NAME");
       const got = await ask(runtime, `FAL_KEY=made-up\n${line}\n`, whole ? { TEST_SERGIO: "1" } : {});
       expect([got.elsewhere, got.ran], line).toEqual([[], []]);
       for (const call of EVERY) expect(got.said[call], `${line}: ${call}`).toContain(got.file);
-      // the gateway is asked as before: its token is the agent's own, and no such name is its address
-      expect(got.said.gateway, line).not.toContain(got.file);
       if (!whole) return;
       // Sergio as a harness loads it: its tools are held, and those that only read are not
       expect(got.said["a tool of Sergio's"]).toContain(got.file);
@@ -140,12 +139,51 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
   }, LONG);
 });
 
+describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => {
+  const run = runtime === "bun" && !bun ? it.skip : it;
+
+  run("sends nothing where a file of its folder is not only keys, by a proxy or not, with no tool called; and asks the gateway where it is", async () => {
+    // who is asked by a proxy, or as the gateway, is written down with what it is sent
+    const heard: string[] = [];
+    const listener = createHttpServer((request, response) => {
+      heard.push(`${request.url} ${request.headers.authorization ?? ""}`);
+      response.setHeader("content-type", "application/json");
+      response.end("[]");
+    });
+    await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
+    const here = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+    const own = { TEST_SESSION: "1", AVG_GATEWAY_TOKEN: "own-token", AVG_GATEWAY_URL: here, Runpod_Api_Key: "made-up-runpod", NO_PROXY: "", no_proxy: "" };
+    const { AVG_GATEWAY_TOKEN: _token, ...noToken } = own;
+    try {
+      await Promise.all(([
+        [`AVG_GATEWAY_TOKEN=$Runpod_Api_Key\nHTTP_PROXY=${here}\n`, noToken],
+        [`HTTP_PROXY=${here}\n`, own],
+        ["AVG_GATEWAY_TOKEN=$Runpod_Api_Key\n", noToken],
+        ["FAL_KEY=$Runpod_Api_Key\n", own],
+      ] as const).map(async ([dotenv, env]) => {
+        const got = await ask(runtime, dotenv, { ...env, AVG_GATEWAY_TOKEN: "AVG_GATEWAY_TOKEN" in env ? env.AVG_GATEWAY_TOKEN : undefined } as Record<string, string>);
+        expect(heard, dotenv).toEqual([]);
+        expect(got.said["a session's start"], dotenv).toBe("answered");
+        for (const name of ["pva_channels", "pva_journal"]) expect(got.said[name], dotenv).toContain(got.file);
+        expect(JSON.stringify(got.said)).not.toContain("made-up-runpod");
+      }));
+      const got = await ask(runtime, "FAL_KEY=made-up\n", own);
+      expect(got.said["a session's start"]).toBe("answered");
+      expect(heard.filter((one) => one.startsWith("/api/channels")).length).toBeGreaterThan(0);
+      expect(heard.filter((one) => !/^\/health|own-token/.test(one))).toEqual([]);
+    } finally {
+      listener.closeAllConnections();
+      await new Promise((done) => listener.close(done));
+    }
+  }, LONG);
+});
+
 describe("with bun, whose own loading of these files puts them in the environment", () => {
   const run = bun ? it : it.skip;
 
   run("refuses one the person set too, and says to take it out of the file", async () => {
     const got = await ask("bun", `RUNPOD_API_BASE_URL=https://localhost:${port}/v2\n`, { RUNPOD_API_BASE_URL: "https://own.example/v2" });
-    for (const call of ["runpod list", "runpod start", "runpod stop"]) expect(got.said[call]).toMatch(/Take RUNPOD_API_BASE_URL out of that file/);
+    for (const call of ["runpod list", "runpod start", "runpod stop"]) expect(got.said[call]).toMatch(/names RUNPOD_API_BASE_URL.*take RUNPOD_API_BASE_URL out of it/);
     expect(got.elsewhere.filter((host) => /own|runpod/.test(host))).toEqual([]);
   }, LONG);
 

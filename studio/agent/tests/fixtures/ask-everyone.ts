@@ -28,7 +28,13 @@ holdingStart({ registerTool: (one: never) => void (tool = one) }).registerTool({
 
 /** Sergio's own registration, as a harness loads it, where it is asked for: loading it is most of what this takes. */
 const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
-if (process.env.TEST_SERGIO) await (await import("../../extensions/index.js")).default(new Proxy({}, { get: (_, name) => (name === "registerTool" ? (one: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => void tools.set(one.name, one) : () => undefined) }) as never);
+const starts: ((event: unknown, ctx: unknown) => unknown)[] = [];
+if (process.env.TEST_SERGIO || process.env.TEST_SESSION) {
+  await (await import("../../extensions/index.js")).default(new Proxy({}, { get: (_, name) => (
+    name === "registerTool" ? (one: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => void tools.set(one.name, one)
+    : name === "on" ? (event: string, act: (event: unknown, ctx: unknown) => unknown) => void (event === "session_start" && starts.push(act))
+    : () => undefined) }) as never);
+}
 
 const asks: Record<string, () => Promise<unknown>> = {
   "runpod list": () => runpodProvisioner(quick).list(GPU),
@@ -44,6 +50,17 @@ const asks: Record<string, () => Promise<unknown>> = {
     return fetch(`${url}/api/channels`, { headers: { Authorization: `Bearer ${token}` } });
   },
   "a tool": () => tool!.execute(),
+  ...(process.env.TEST_SESSION ? {
+    // what Sergio does by itself as a harness starts, for as long as it takes to ask
+    "a session's start": async () => {
+      const ctx = { ui: new Proxy({}, { get: () => () => undefined }), cwd: process.cwd(), hasUI: false };
+      for (const act of starts) await act({}, ctx);
+      const { checkServiceHealth } = await import("../../src/config.js");
+      await checkServiceHealth(await resolveConfig());
+    },
+    pva_channels: () => tools.get("pva_channels")!.execute("call", {}, undefined, undefined, {}),
+    pva_journal: () => tools.get("pva_journal")!.execute("call", { channel: "c", series: "s", episode: "e" }, undefined, undefined, {}),
+  } : {}),
   ...(process.env.TEST_SERGIO ? {
     "a tool of Sergio's": () => tools.get("pva_probe_media")!.execute("call", {}, undefined, undefined, {}),
     "a tool that reads": () => tools.get("pva_list_skills")!.execute("call", {}, undefined, undefined, {}),
@@ -51,6 +68,7 @@ const asks: Record<string, () => Promise<unknown>> = {
 };
 const said: Record<string, string> = {};
 for (const [name, ask] of Object.entries(asks)) {
+  if (process.env.TEST_SESSION && !/^(a session|pva_)/.test(name)) continue;
   said[name] = await ask().then(() => "answered", (e: unknown) => (e instanceof Error ? e.message : String(e)));
 }
 const ran = (() => {

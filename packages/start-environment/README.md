@@ -17,9 +17,10 @@ const base = ownAddress("EXAMPLE_API_URL") ?? "https://api.example.com";
 holdStart(); // before a request with a credential, or a program that may send one
 ```
 
-Such a file may name a key or one of these settings. With any other name in it,
-nothing is sent and no program is run: `StartFolderError` (`code: "host-refused"`)
-names the file, the variable and what to do. It is so even if the person set the
+Such a file may name a key or one of these settings, with a plain value: no `$`,
+no backtick and no `\`, which one program reads as written and another does not.
+With any other name or value in it, nothing is sent and no program is run: `StartFolderError` (`code: "host-refused"`)
+names the file, the variable and what to do, never the value. It is so even if the person set the
 same variable: which of the two is there can no longer be told.
 
 ## What a .env of the start folder may name
@@ -62,8 +63,7 @@ travels. Everything else goes in the environment.
 
 | Name | |
 |---|---|
-| `ownAddress(name, env?)` | An address a credential is sent to, or undefined when it is not set. Holds `holdStart`. |
-| `openAddress(name, env?)` | An address nothing secret of the person's is sent to. Refused only when such a file names it itself. |
+| `ownAddress(name, env?)` | An address a credential or the gateway's token is sent to, or undefined when it is not set. Holds `holdStart`. |
 | `holdStart()` | Refuses when a file of the start folder named what it may not. |
 | `alsoStartsIn(folder)` | Another folder this process starts in, told before the process moves there: its files count too. |
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
@@ -73,8 +73,8 @@ travels. Everything else goes in the environment.
 
 Load it before anything else, and before the process changes its folder.
 
-What only reads, sending no key and running no program, need not hold it: such a
-name can harm nothing there, and a person is not kept from seeing their work.
+What reads only files of this machine need not hold it: such a file can change
+nothing there, and a person is not kept from seeing their work.
 
 An address is read through this package. `OPEN_ADDRESSES` are those nothing
 secret is sent to: a test of the repository looks for any other read elsewhere.

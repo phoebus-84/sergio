@@ -5,7 +5,7 @@
 // processes gateway events for production state changes.
 // ---------------------------------------------------------------------------
 
-import { openAddress } from "@av/start-environment";
+import { ownAddress } from "@av/start-environment";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { WebSocket } from "ws";
@@ -187,7 +187,7 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   /** Why the gateway is not connected to, when its address is not the person's. */
   let gatewayRefused: string | null = null;
   try {
-    gatewayUrl = openAddress("AVG_GATEWAY_URL") ?? gatewayUrl;
+    gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? gatewayUrl;
   } catch (e) {
     gatewayRefused = e instanceof Error ? e.message : String(e);
   }

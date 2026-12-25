@@ -40,6 +40,7 @@ export function namesRead(text) {
 /** Reads that send nothing there, each with why. */
 const ALLOWED = {
   "studio/agent/src/location-tools.ts": { BASE_URL_ENV: "handed to the Atlas client, which reads it through ownAddress; atlasClientEnv has held it before" },
+  "studio/gateway/src/rpc/start-folder.ts": { NO_PROXY: "handed to the agent as the gateway has it, with this machine added", no_proxy: "the same, by its other name" },
   "studio/agent/src/comfyui-speech.ts": { COMFYUI_URL_ENV: "AVG_COMFYUI_URL, an open address" },
 };
 
@@ -59,6 +60,33 @@ test("no source of the engine reads by itself an address a credential may be sen
   }
   assert.deepEqual(found, [], "read it with ownAddress (@av/start-environment)");
   assert.deepEqual([...used].sort(), Object.entries(ALLOWED).flatMap(([path, names]) => Object.keys(names).map((name) => `${path} ${name}`)).sort(), "each one allowed is still read there");
+});
+
+/** Who says where the gateway is or which token it takes, each with why it may. Whoever asks the gateway takes both from `gatewayOf`. */
+const GATEWAY = {
+  "studio/agent/src/config.ts": { sends: true, why: "gatewayOf, which holds the start folder; and the health it asks, by gatewayOf" },
+  "studio/agent/src/rpc-hardening.ts": { sends: true, why: "the event stream" },
+  "studio/agent/src/tui-status.ts": { sends: true, why: "the status bar" },
+  "studio/agent/src/agent.ts": { sends: true, why: "the older sidecar, which has no token" },
+  "studio/agent/extensions/index.ts": { why: "pva_config says whether there is one" },
+  "studio/agent/src/issue-report.ts": { why: "takes the token out of a report" },
+  "studio/agent/mcp/apart.ts": { why: "never hands the token on" },
+};
+
+test("whoever asks the gateway has held the start folder: its address and its token are taken in no other place", () => {
+  const found = [];
+  for (const dir of listWorkspaces(ROOT)) {
+    // the gateway itself, the browser's window, which has a login of its own, and the place that lists the names
+    if (["studio/gateway", "studio/web", "packages/start-environment"].includes(dir)) continue;
+    for (const file of sources(join(ROOT, dir))) {
+      const text = readFileSync(file, "utf-8").replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
+      if (/\bgatewayToken\b|\.gatewayUrl\b|AVG_GATEWAY_(TOKEN|URL)|\.gateway-token|:5198\b/.test(text)) found.push(relative(ROOT, file).split("\\").join("/"));
+    }
+  }
+  assert.deepEqual(found.sort(), Object.keys(GATEWAY).sort(), "ask it with gatewayOf (studio/agent/src/config.ts)");
+  for (const [path, { sends }] of Object.entries(GATEWAY)) {
+    if (sends) assert.match(readFileSync(join(ROOT, path), "utf-8"), /\bholdStart\(\)|ownAddress\("AVG_GATEWAY_URL"\)/, path);
+  }
 });
 
 test("it sees a name however it is read, and lets an address nothing secret is sent to be", () => {
@@ -83,7 +111,7 @@ test("a .env may name every key the engine reads, and no address; the README's t
  * give it. A new setting is in one of the two: FILE_NAMES, or here.
  */
 const ENVIRONMENT_ALONE = {
-  "an address": ["RUNPOD_API_BASE_URL", "WLT_API_BASE_URL", "FAL_BASE_URL", "AVG_GATEWAY_URL", ...OPEN_ADDRESSES.filter((name) => name !== "QTW_URL"), "AVG_RENDER_SSH_USER"],
+  "an address": ["RUNPOD_API_BASE_URL", "WLT_API_BASE_URL", "FAL_BASE_URL", "AVG_GATEWAY_URL", ...OPEN_ADDRESSES.filter((name) => name !== "QTW_URL"), "AVG_RENDER_SSH_USER", "NO_PROXY"],
   "a folder or a file": [
     "AVG_LIBRARY_ROOT", "AVG_BUILTIN_PIPELINES", "AVG_BUILTIN_STYLES", "AVG_CLAUDE_STATE_DIR", "AVG_CODEX_HOME", "CODEX_HOME", "AVG_COMFYUI_CONFIG", "AVG_MACHINES", "AVG_OPERATOR_KEY_FILE",
     "AVG_RENDER_ENGINE_CACHE", "AVG_RENDER_ENGINE_REPO", "AVG_RENDER_HOSTS", "AVG_RENDER_SPEEDS", "AVG_RENDER_TIMINGS", "SERGIO_ENV_FILE", "SERGIO_MODELS_DIR", "SERGIO_STUDIO_DIR",

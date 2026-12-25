@@ -14,27 +14,23 @@ export function mayBeInAFile(name: string): boolean;
 export function isAddress(name: string): boolean;
 /** The names a .env text gives a value. */
 export function namesIn(text: string): Set<string>;
-/** Every name (in capitals) the .env files of `folder` give a value, with the file. */
-export function namedIn(folder: string): Map<string, string>;
-/** A file of the start folder names what it may not: nothing was asked. */
+/** The first name a .env text may not give, or gives a value that is not `plain`; undefined when there is none. */
+export function foreignIn(text: string): { name: string; plain: boolean } | undefined;
+/** A file of the start folder names what it may not, or gives a value that is not plain: nothing was asked. */
 export class StartFolderError extends Error {
-  constructor(name: string, file: string);
+  constructor(name: string, file: string, plain?: boolean);
   readonly code: "host-refused";
   readonly variable: string;
   readonly file: string;
 }
 /** The folder this process started in. */
 export const startFolder: string;
-/** Another folder this process starts in: what its files name is found now, and kept. */
+/** Another folder this process starts in: what its files hold is found now, and kept. */
 export function alsoStartsIn(folder: string): void;
-/** The first name the start folder's files give that they may not, with its file. */
-export function foreignName(): [name: string, file: string] | undefined;
-/** Refuses when a .env of the start folder names what it may not. */
+/** Refuses when a .env of the start folder names what it may not, or gives a value that is not plain. */
 export function holdStart(): void;
-/** The address `name` holds, for a credential to be sent to; undefined when it is not set. Holds `holdStart`. */
+/** The address `name` holds, for a credential or a token to be sent to; undefined when it is not set. Holds `holdStart`. */
 export function ownAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
-/** The address `name` holds, for what is no secret of the person's: refused only when a file of the start folder names it itself. */
-export function openAddress(name: string, env?: Record<string, string | undefined>): string | undefined;
 /** What in `folder` decides what a program started there runs, or where it sends its login; null when nothing does. */
 export function folderProblem(folder: string): { file: string; name?: string; why: string } | null;
 /** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. */

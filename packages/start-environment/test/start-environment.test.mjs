@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, namedIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError } from "../src/index.mjs";
+import { ENV_FILES, FILE_NAMES, folderProblem, isAddress, mayBeInAFile, foreignIn, namesIn, OPEN_ADDRESSES, ownAddress, shownAddress, shownIn, StartFolderError } from "../src/index.mjs";
 import { ask, bun, folder } from "./bun.mjs";
 
 const HERE = new URL("../src/index.mjs", import.meta.url).href;
@@ -31,13 +31,12 @@ test("the names of a .env text, however it is written; what a value holds and a 
 
 test("a folder's .env files are read by their names, through a link; what is not a file, or not there, names nothing", (t) => {
   const dir = folder(t);
-  assert.deepEqual([...namedIn(dir)], []);
+  assert.equal(folderProblem(dir), null);
   mkdirSync(join(dir, ".env"));
   writeFileSync(join(dir, "kept"), "Runpod_Api_Base_Url=x\n");
   symlinkSync(join(dir, "kept"), join(dir, ".env.local"));
   writeFileSync(join(dir, ".env.example"), "FAL_BASE_URL=x\n");
-  assert.deepEqual([...namedIn(dir)], [["RUNPOD_API_BASE_URL", join(dir, ".env.local")]]);
-  assert.deepEqual([...namedIn(join(dir, "nowhere"))], []);
+  assert.deepEqual([folderProblem(dir)?.file, folderProblem(dir)?.name], [".env.local", "Runpod_Api_Base_Url"]);
 });
 
 test("a folder a login is not taken to: the runtime's settings, or a .env that names what it may not", (t) => {
@@ -85,11 +84,13 @@ test("on Node, which loads no such file, the rule is the same one: at the start,
   const node = (dir, code) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(HERE)}); const tell = (f) => { try { return f() ?? null; } catch (e) { return [e.code, e.variable, e.file]; } }; ${code}`], { cwd: dir, encoding: "utf-8", env: { PATH: process.env.PATH, A_URL: "https://own.example" } }));
   const planted = folder(t, { ".env": "FAL_KEY=k\nB_URL=x\n" });
   const refused = ["host-refused", "B_URL", join(planted, ".env")];
-  const both = `console.log(JSON.stringify([tell(() => m.ownAddress("A_URL")), tell(() => m.openAddress("A_URL")), tell(() => m.openAddress("B_URL"))]))`;
-  assert.deepEqual(node(planted, both), [refused, "https://own.example", refused]);
+  const both = `console.log(JSON.stringify([tell(() => m.ownAddress("A_URL")), tell(() => m.ownAddress("B_URL"))]))`;
+  assert.deepEqual(node(planted, both), [refused, refused]);
   const clean = folder(t, { ".env": "FAL_KEY=k\n" });
-  assert.deepEqual(node(clean, both), ["https://own.example", "https://own.example", null]);
-  assert.deepEqual(node(clean, `m.alsoStartsIn(${JSON.stringify(planted)}); ${both}`), [refused, "https://own.example", refused]);
+  assert.deepEqual(node(clean, both), ["https://own.example", null]);
+  assert.deepEqual(node(clean, `m.alsoStartsIn(${JSON.stringify(planted)}); ${both}`), [refused, refused]);
+  const odd = folder(t, { ".env": "FAL_KEY=a$B\n" });
+  assert.deepEqual(node(odd, both), [["host-refused", "FAL_KEY", join(odd, ".env")], ["host-refused", "FAL_KEY", join(odd, ".env")]]);
 });
 
 // ---------------------------------------------------------------- with bun itself
@@ -115,7 +116,7 @@ test("bun: an address a file of the start folder names is refused, with the file
       loaded += got.loaded[0] === null ? 0 : 1;
       assert.equal(got.said.A_URL?.code, "host-refused", `${nodeEnv} ${file}`);
       assert.equal(got.said.A_URL.file, join(dir, file));
-      assert.match(got.said.A_URL.message, /Take A_URL out of that file.*export A_URL=/);
+      assert.match(got.said.A_URL.message, /take A_URL out of it.*set A_URL in the environment you start from/);
       assert.ok(!got.said.A_URL.message.includes("elsewhere.example"));
     }
     assert.ok(loaded >= 3, "bun did load some of them, so this test says something");
@@ -164,12 +165,43 @@ test("bun: no name it loads from a file is missed, however the file is written",
   const before = new Set(Object.keys(ask(dir, "console.log(JSON.stringify(process.env))")));
   for (let i = 0; i < folders.length; i += 1) {
     const loaded = Object.keys(ask(folders[i], "console.log(JSON.stringify(process.env))")).filter((name) => !before.has(name));
-    const named = namedIn(folders[i]);
+    const named = new Set([...namesIn(texts[i])].map((name) => name.toUpperCase()));
     for (const name of loaded) assert.ok(named.has(name.toUpperCase()), `${JSON.stringify(texts[i])} names ${name}`);
   }
+});
+
+test("a value that is not plain is told, with its name; a commented line, and what no name holds, is not one", () => {
+  for (const text of ["FAL_KEY=$X", "FAL_KEY=${X}", "FAL_KEY='$X'", "FAL_KEY=\\$X", "FAL_KEY=`x`", 'FAL_KEY="a\\nb"', "PEXELS_API_KEY=p\nFAL_KEY=a$", 'FAL_KEY="a\n# $X"', "FAL_KEY=\n$X", "FAL_KEY: $X", "$\nFAL_KEY=$X", "`x`\\ FAL\nFAL_KEY=$X", "\"\n# $\nFAL_KEY=k\n# $X"]) {
+    assert.deepEqual(foreignIn(text), { name: "FAL_KEY", plain: false }, text);
+  }
+  for (const text of ["", "FAL_KEY=k", "# it costs $5\nFAL_KEY='k'\n  # `x` \\ $Y\nPEXELS_API_KEY=\"p\"", "# $X", "$X", "$X\nFAL_KEY=k", "FAL_KEY=k\n# $X", "FAL_KEY=a#b=c:d/e+f%g~h!i&j;k"]) assert.equal(foreignIn(text), undefined, text);
+  // a name that may not be there comes first
+  assert.deepEqual(foreignIn("FAL_KEY=$X\nHTTP_PROXY=x"), { name: "HTTP_PROXY", plain: true });
+});
+
+test("bun: a value it reads as something else than what is written, or that holds another variable's, is told, however the file is written", { skip }, (t) => {
+  let seed = 20261226;
+  const next = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const parts = ["$S3CRET", "${S3CRET}", "${NO:-$S3CRET}", "$", "{", "}", "\\", "`", "\"", "'", "\n", "\r", "\n# ", "#", " ", "=", ":", "v", "\nFAL_KEY=", "\nPEXELS_API_KEY=", "FAL_KEY=\"", "FAL_KEY='", "\"\n", "'\n", "\\n"];
+  const texts = Array.from({ length: 100 }, () => `${["", "$\n", "\"\n", "# $\n", "\\ \n"][next(5)]}FAL_KEY=${Array.from({ length: 1 + next(9) }, () => parts[next(parts.length)]).join("")}`);
+  const dir = folder(t);
+  let held = 0;
+  for (const [i, text] of texts.entries()) {
+    const own = join(dir, String(i));
+    mkdirSync(own);
+    writeFileSync(join(own, ".env"), text);
+    const loaded = ask(own, "const { S3CRET, ...rest } = process.env; console.log(JSON.stringify(rest))", { env: { S3CRET: "another's" } });
+    const taken = Object.values(loaded).some((value) => value.includes("another's"));
+    held += taken;
+    if (taken) assert.ok(foreignIn(text), JSON.stringify(text));
+    // and what is not told is read as it is written
+    if (!foreignIn(text)) for (const name of ["FAL_KEY", "PEXELS_API_KEY"]) if (loaded[name]) assert.ok(text.includes(loaded[name]), JSON.stringify([text, loaded[name]]));
+  }
+  assert.ok(held > 10, `${held} of them held another's value`);
 });
 
 test("the refusal is an error with a code, the variable and the file", () => {
   const error = new StartFolderError("A_URL", "/f/.env");
   assert.deepEqual([error.code, error.variable, error.file, error instanceof Error], ["host-refused", "A_URL", "/f/.env", true]);
+  for (const plain of [true, false]) assert.match(new StartFolderError("A_URL", "/f/.env", plain).message, /^\/f\/\.env (names|gives) A_URL.*nothing was asked.*read the line.*set A_URL in the environment you start from/);
 });

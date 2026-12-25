@@ -534,7 +534,8 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
   the machine in the provider's console, then to run
   `sergio machines gone <lease>`, which closes the lease and settles what
-  `--cost-usd` says was billed, else its price until now); a stop whose ledger could not be written is kept in
+  `--cost-usd` says was billed, else its price until now, and refuses where that is
+  more than was reserved); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
@@ -2325,10 +2326,10 @@ the same absolute path for every process that needs to be the operator.
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
 untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
-else; an address, a folder or a program goes in the environment. With another
-name in it, the tools that send a key or run a program refuse, and say the file,
-the name and what to do; those that only read (status, listings, the journal, the
-budget) still answer. The gateway starts no agent in a folder that holds a
+else, each with a plain value; an address, a folder or a program goes in the
+environment. With another name in it, nothing is sent, to a provider or to the
+gateway, and no program is run: the tools say the file, the name and what to do.
+Those that read only what is on this machine still answer. The gateway starts no agent in a folder that holds a
 `bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.
 `sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
@@ -2340,16 +2341,22 @@ the folder it starts in and of those above; bun 1.4.5 does not.
 
 The engine and its agents take such a setting from the environment they are
 started with: `bin/sergio`, `claude`, `pi`, `codex` and the gateway each hand on
-what the shell you start them from has. So the line goes in your shell's profile.
-If your voice worker is on another machine and the studio's `.env` says where,
-this one command moves the line:
+what the shell you start them from has. So the line goes in your shell's profile
+(`~/.profile`, or `~/.zshrc` where your shell is zsh), and you write it there
+yourself. For `AVG_TTS_WORKER_URL`, where your voice worker is on another machine:
 
-```bash
-# in the studio folder; ~/.zshrc instead of ~/.profile where your shell is zsh
-perl -i -ne 'if (/^(?:export\s+)?(AVG_TTS_WORKER_URL=.*)/) { print STDERR "export $1\n" } else { print }' .env 2>> ~/.profile
-```
+1. Open the studio's `.env` and read the line. An agent can write that file: if the
+   value is not one you know, it is not yours, and you only delete it.
+2. Delete the line.
+3. In your profile, write the address you know, in single quotes, which keep the
+   shell from reading anything in it:
 
-Then open a new shell and start again. It is the same for any other name.
+   ```bash
+   export AVG_TTS_WORKER_URL='http://voice.example:5197'
+   ```
+
+Then open a new shell and start again. It is the same for any other name, and for
+a key whose value has a `$`, a backtick or a `\` in it: a `.env` holds plain values.
 
 ## If something is wrong
 

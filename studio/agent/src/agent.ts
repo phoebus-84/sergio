@@ -8,6 +8,7 @@
 
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
+import { holdStart } from "@av/start-environment";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -187,6 +188,7 @@ async function handleMessage(line: string): Promise<void> {
 
 function connectGateway(url: string): void {
   try {
+    holdStart();
     ws = new WebSocket(url);
 
     ws.on("open", () => {

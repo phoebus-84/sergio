@@ -1,12 +1,13 @@
 /**
- * What passes the door of a start folder that names what it may not
- * (ADR-0114): the tools that only read. Each is called here on a library, with
- * every key set and nobody to ask but the gateway: none runs a program, and
- * none sends a provider's key.
+ * What passes the door of a start folder that is not only keys (ADR-0114), and
+ * that nothing leaves the process there: every tool the studio registers and
+ * every event it listens to is called on a library, with every key set, and
+ * whoever is asked or run is written down. A tool or a caller added later is
+ * called here too.
  */
 import { execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,86 +15,153 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PROVIDER_KEY_NAMES } from "@studio/contracts/src/provider-keys.mjs";
 import { holdingStart, READS_ALONE } from "../src/start-door.js";
 
-const ran: string[] = [];
+const left = vi.hoisted(() => [] as string[]);
 vi.mock("node:child_process", async (original) => {
   const real = await original<typeof import("node:child_process")>();
   const watched = Object.fromEntries(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"].map((name) => [name, (...args: unknown[]) => {
-    ran.push(String(args[0]));
+    left.push(`ran ${String(args[0])}`);
     return (real as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!(...args);
   }]));
   return { ...real, ...watched, default: { ...real, ...watched } };
 });
+vi.mock("ws", async (original) => {
+  class WebSocket {
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = 3;
+    constructor(url: string) { left.push(`socket ${url}`); }
+    on() { return this; }
+    send() { /* nobody hears */ }
+    close() { /* it never opened */ }
+  }
+  return { ...(await original<object>()), WebSocket, default: WebSocket };
+});
 
 type Tool = { name: string; execute: (...args: unknown[]) => Promise<unknown> };
+type Heard = [event: string, act: (event: unknown, ctx: unknown) => unknown];
+/** What the process keeps of its start folder: set here as a folder's files would have. */
+const start = (globalThis as unknown as Record<symbol, { foreign: { name: string; file: string; plain: boolean } | null }>)[Symbol.for("@av/start-environment")]!;
 let root: string;
 let tools: Map<string, Tool>;
+let heard: Heard[];
+const ui = { notify: () => undefined, setStatus: () => undefined, setWidget: () => undefined };
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "start-door-"));
   const unit = join(root, "chan", "series", "ser", "episodes", "ep1");
   mkdirSync(join(unit, "journal"), { recursive: true });
+  mkdirSync(join(root, ".render"));
   writeFileSync(join(unit, "episode.yaml"), "title: One\n");
+  // a machine of the operator's, asked over ssh by whatever asks the machines
+  writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({ machines: { box: { host: "box.invalid", roles: ["remotion"] } } }));
   vi.stubEnv("AVG_LIBRARY_ROOT", root);
   vi.stubEnv("SERGIO_ENV_FILE", join(root, "none"));
   vi.stubEnv("AVG_GATEWAY_URL", "http://gateway.test");
+  vi.stubEnv("AVG_GATEWAY_TOKEN", "made-up-gateway");
   for (const name of PROVIDER_KEY_NAMES) vi.stubEnv(name, `made-up-${name}`);
+  vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+    left.push(`asked ${new URL(url instanceof Request ? url.url : url).host}`);
+    return Response.json({});
+  });
   tools = new Map();
+  heard = [];
   const studio = (await import("../extensions/index.js")).default;
-  await studio(new Proxy({}, { get: (_, name) => (name === "registerTool" ? (one: Tool) => void tools.set(one.name, one) : () => undefined) }) as never);
-  ran.length = 0;
+  await studio(new Proxy({}, { get: (_, name) => (
+    name === "registerTool" ? (one: Tool) => void tools.set(one.name, one)
+    : name === "on" ? (event: string, act: Heard[1]) => void heard.push([event, act])
+    : () => undefined) }) as never);
+  left.length = 0;
 }, 60_000);
 afterEach(() => {
+  start.foreign = null;
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   rmSync(root, { recursive: true, force: true });
 });
 
-it("each only reads: it runs no program, and asks the gateway alone, or the voice worker, with no provider's key", async () => {
-  const asked: { host: string; sent: string }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    asked.push({ host: new URL(url).host, sent: JSON.stringify(init ?? {}) });
-    return Response.json({});
-  });
+const UNIT = { channel: "chan", series: "ser", episode: "ep1", project: "chan", unit: "chan/ser/ep1", name: "archive-footage", skill: "archive-footage" };
+const call = (tool: Tool) => tool.execute("call", { ...UNIT }, undefined, undefined, { ui, cwd: root }).then((r) => JSON.stringify(r), (e: Error) => e.message);
+/** What the start of a session asks by itself, and what is asked at each of its rounds after. */
+async function session() {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  for (const [event, act] of heard) if (event === "session_start") await act({}, { ui, cwd: root, hasUI: false });
+  await vi.advanceTimersByTimeAsync(120_000);
+  // what was begun and not waited for: each asks after files only
+  for (let i = 0; i < 200; i++) await new Promise((done) => setImmediate(done));
+}
+
+it("the tools that read ask nobody, run nothing and need no program: health alone asks, and says so when it may not", async () => {
   // plain JavaScript, with no types of its own
   const { READ_ONLY_TOOLS } = await import(String(new URL("../cli/init.mjs", import.meta.url))) as { READ_ONLY_TOOLS: string[] };
-  const unit = { channel: "chan", series: "ser", episode: "ep1", project: "chan", unit: "chan/ser/ep1" };
   for (const name of READS_ALONE) {
-    const tool = tools.get(name);
-    expect(tool, name).toBeDefined();
+    expect(tools.get(name), name).toBeDefined();
     expect(READ_ONLY_TOOLS.includes(name), `${name} is one that only reads`).toBe(true);
-    await tool!.execute("call", { ...unit, name: "archive-footage", skill: "archive-footage" }, undefined, undefined, { ui: {} }).catch(() => undefined);
-    expect(ran, name).toEqual([]);
+    left.length = 0;
+    await call(tools.get(name)!);
+    expect([...new Set(left)], name).toEqual(name === "pva_health" ? ["asked gateway.test", "asked 127.0.0.1:5197"] : []);
   }
-  expect(asked.length).toBeGreaterThan(0);
-  expect([...new Set(asked.map((one) => one.host))].filter((host) => !["gateway.test", "127.0.0.1:5197"].includes(host))).toEqual([]);
-  expect(asked.filter((one) => /made-up-/.test(one.sent))).toEqual([]);
+}, 60_000);
+
+it("in a folder that is not only keys nothing leaves the process: no tool, and nothing a session asks by itself", async () => {
+  // it does ask, in a folder of keys
+  await session();
+  expect(left).toEqual(expect.arrayContaining(["asked gateway.test", expect.stringMatching(/^socket /)]));
+  vi.useRealTimers();
+  start.foreign = { name: "HTTP_PROXY", file: join(root, ".env"), plain: true };
+  left.length = 0;
+  // the extension's own state is made again, as at a start
+  heard = [];
+  await (await import("../extensions/index.js")).default(new Proxy({}, { get: (_, name) => (
+    name === "registerTool" ? (one: Tool) => void tools.set(one.name, one)
+    : name === "on" ? (event: string, act: Heard[1]) => void heard.push([event, act])
+    : () => undefined) }) as never);
+  await session();
+  vi.useRealTimers();
+  expect(left, "a session's start").toEqual([]);
+  for (const tool of tools.values()) {
+    const said = await call(tool);
+    expect(left, tool.name).toEqual([]);
+    if (!READS_ALONE.has(tool.name) || tool.name === "pva_health") expect(said, tool.name).toContain("names HTTP_PROXY");
+    else expect(said, tool.name).not.toContain("HTTP_PROXY");
+  }
 }, 60_000);
 
 it("those pass the door, and every other is held at it", async () => {
   const held: Tool[] = [];
   const api = holdingStart({ registerTool: (tool: Tool) => void held.push(tool) }, () => { throw new Error("held"); });
-  for (const name of ["pva_version", "pva_journal", "pva_probe_media", "pva_generate_image", "a-new-one"]) api.registerTool({ name, execute: async () => "answered" });
+  for (const name of ["pva_version", "pva_diagnostics", "pva_channels", "pva_probe_media", "pva_generate_image", "a-new-one"]) api.registerTool({ name, execute: async () => "answered" });
   const got = await Promise.all(held.map((tool) => tool.execute().catch((e: Error) => e.message)));
-  expect(got).toEqual(["answered", "answered", "held", "held", "held"]);
+  expect(got).toEqual(["answered", "answered", "held", "held", "held", "held"]);
 });
 
-it("the start folder's files are read once in a process, however many tools are called", () => {
-  writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
-  const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "start-door.ts");
-  const code = `
+/** Runs `code` by a Node of its own, in the scratch folder, with a count of the reads of its .env. */
+function counted(code: string): unknown {
+  const text = `
     import fs from "node:fs";
     import { syncBuiltinESMExports } from "node:module";
     let read = 0;
-    for (const name of ["readFileSync"]) {
-      const real = fs[name];
-      fs[name] = (path, ...rest) => { if (/[.]env([.]|$)/.test(String(path))) read += 1; return real(path, ...rest); };
-    }
+    const count = (path) => { if (/[.]env$/.test(String(path))) read += 1; };
+    const sync = fs.readFileSync;
+    fs.readFileSync = (path, ...rest) => { count(path); return sync(path, ...rest); };
+    const later = fs.promises.readFile;
+    fs.promises.readFile = (path, ...rest) => { count(path); return later(path, ...rest); };
     syncBuiltinESMExports();
-    const { holdingStart } = await import(${JSON.stringify(pathToFileURL(src).href)});
+    ${code}`;
+  const out = execFileSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, "--input-type=module", "-e", text], { cwd: root, encoding: "utf-8", env: { PATH: process.env.PATH, HOME: root } });
+  return JSON.parse(out);
+}
+const source = (name: string) => JSON.stringify(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "src", name)).href);
+
+it("the start folder's files are read once in a process, however many tools are called; and once more for each configuration asked", () => {
+  writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
+  expect(counted(`
+    const { holdingStart } = await import(${source("start-door.ts")});
     let tool;
     holdingStart({ registerTool: (one) => void (tool = one) }).registerTool({ name: "pva_probe_media", execute: async () => "answered" });
     const said = new Set();
     for (let i = 0; i < 100; i++) said.add(await tool.execute());
-    console.log(JSON.stringify({ read, said: [...said] }));`;
-  const out = execFileSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, "--input-type=module", "-e", code], { cwd: root, encoding: "utf-8" });
-  expect(JSON.parse(out)).toEqual({ read: 1, said: ["answered"] });
+    const door = read;
+    const { resolveConfig } = await import(${source("config.ts")});
+    for (let i = 0; i < 10; i++) await resolveConfig();
+    console.log(JSON.stringify({ door, configurations: read - door, said: [...said] }));`)).toEqual({ door: 1, configurations: 10, said: ["answered"] });
 }, 60_000);

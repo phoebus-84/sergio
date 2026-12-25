@@ -61,6 +61,6 @@ it("says what it names and does not take: the library's folder and the voice wor
   expect(config.libraryRoot).toBe(resolve(process.cwd(), "library"));
   expect(config.ttsWorkerUrl).toBe("http://127.0.0.1:5197");
   for (const name of ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"]) {
-    expect(config.diagnostics.find((one) => one.key === name)?.message).toMatch(new RegExp(`^/keys/sergio\\.env names ${name}.*export ${name}=`));
+    expect(config.diagnostics.find((one) => one.key === name)?.message).toMatch(new RegExp(`^/keys/sergio\\.env names ${name}.*set it in the environment you start from`));
   }
 });

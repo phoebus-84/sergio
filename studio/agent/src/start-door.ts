@@ -4,21 +4,22 @@
 // A tool may send a key, or run a program that has one. Where the credential
 // goes, by which way, and which program is run is the person's to say, and a
 // file of the folder the process started in is not the person. Where such a
-// file names anything but a key or one of a few settings, no such tool runs:
-// nothing is asked, reserved or written. Those that only read still do.
+// file names anything but a key or one of a few settings, or gives a value that
+// is not plain, no such tool runs: nothing is asked, of the gateway neither,
+// reserved or written. Those that read only this machine's files still do.
 // ---------------------------------------------------------------------------
 
 import { holdStart, shownIn } from "@av/start-environment";
 
 /**
- * The tools that only read what is held here or what the gateway says, send no
- * key of a provider's and run no program: no such name can harm what they do,
- * and a person is not kept from seeing where their work is. One that is added
- * here is asked by tests/start-door.test.ts.
+ * The tools that read only what is on this machine: they ask nobody and run no
+ * program, so that no such file can change what they do, and a person is not
+ * kept from it. pva_health asks the gateway and the voice worker where it may,
+ * and says why where it may not. One that is added here is called by
+ * tests/start-door.test.ts.
  */
 export const READS_ALONE: ReadonlySet<string> = new Set([
-  "pva_version", "pva_diagnostics", "pva_health", "pva_rpc_health", "pva_channels", "pva_series", "pva_episodes", "pva_episode_detail", "pva_journal", "pva_snapshot",
-  "pva_budget_status", "pva_check_staleness", "pva_gather_context", "pva_kept_versions", "pva_plan_free_space", "pva_sources", "pva_research_sources", "pva_citations",
+  "pva_version", "pva_diagnostics", "pva_health", "pva_rpc_health", "pva_kept_versions", "pva_plan_free_space", "pva_sources", "pva_research_sources", "pva_citations",
   "pva_reference_pictures", "pva_list_skills", "pva_load_skill", "pva_list_models",
 ]);
 

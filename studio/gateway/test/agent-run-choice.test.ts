@@ -830,7 +830,7 @@ describe("the choice of Codex's model and effort", () => {
 });
 
 describe("a message to an agent whose folder decides what it runs (ADR-0114)", () => {
-  const SAID = /(Claude Code|Pi|Codex) was not started: \S+\/\.env is in the folder it starts in, and it names AVG_TTS_WORKER_URL, .*Take AVG_TTS_WORKER_URL out of that file, then send the message again; if it is yours, `export AVG_TTS_WORKER_URL=…` in the shell you start the gateway from, and start it again$/;
+  const SAID = /(Claude Code|Pi|Codex) was not started: \S+\/\.env is in the folder it starts in, and it names AVG_TTS_WORKER_URL, .*read the line.*take AVG_TTS_WORKER_URL out of it, then send the message again\. If it is yours, set AVG_TTS_WORKER_URL in the environment you start the gateway from .*, and start it again$/;
 
   it("Codex, asked of its login in the library before any message, is not available for that reason, in the same words, until the file is mended", async () => {
     const root = library();

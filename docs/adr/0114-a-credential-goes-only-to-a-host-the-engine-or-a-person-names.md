@@ -28,12 +28,15 @@ say by itself that a person put it there.
    `@av/start-environment` finds what the `.env` files there name, once, as the process
    starts, and keeps it as long as the process lives. They may name a provider's key, or one of a few settings that name no
    address, change nothing of how a request travels, and choose no program and no folder.
-   With any other name there, whatever it is, nothing is sent with a credential and no
+   A value there is plain: one with a `$`, a backtick or a `\` in it is not read alike by
+   every program, and is refused as another name is. With any other name there, whatever it
+   is, nothing leaves the process, to a provider, the gateway or the voice worker, and no
    program is run (`host-refused`), even if the person set the same variable: the refusal
-   names the file, the variable and where to set it. It is one rule on every runtime, one
+   names the file and the variable, never the value, and where to set it. It is one rule on every runtime, one
    that loads such files or not, since a person cannot be told a rule that depends on it.
-   The tools that only read, sending no key of a provider's and running no program, still
-   answer: they are listed by name, and any other tool is held. It is a list of what may be there
+   The tools that read only what is on this machine still answer: they are listed by name,
+   and any other tool is held. What is asked at the start of a session, and not by a tool, is
+   held where the gateway's address and its token are taken. It is a list of what may be there
    and not of what may not, since the second has no end. The list is one table in the
    package; its README, and the keys the engine reads, are held to it by a test.
 3. **An address a credential may be sent to is read in that one place.** A test reads the
@@ -67,7 +70,8 @@ say by itself that a person put it there.
    with a `.env` that names what point 2 does not let it, is refused as `AGENT_START_FOLDER`,
    with the file's name. A link counts. The agent is handed the gateway's own word on the
    addresses of point 4 and on what a program loads or whom it believes, also that there is
-   none: what is in an agent's environment no file replaces. Pi is started with
+   none: what is in an agent's environment no file replaces. Its proxies are the gateway's own, and
+   this machine is asked without one. Pi is started with
    `--no-approve`: what a unit's folder holds for Pi is not loaded, whatever folder above it
    is trusted. What each reads of the folder it starts in, as the gateway starts it:
 
@@ -90,15 +94,16 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Two limits, both where a harness is started by hand on bun:
+Two limits:
 
-- **The gateway's token and a proxy.** The tools that only read still ask the gateway where a
-  `.env` of the start folder names something else than a key, and bun sends a plain request
-  through a proxy it found there; it has no option to say otherwise of one request. Such a
-  proxy could read the gateway's token, which is the agent's own, and answer in the gateway's
-  place. It gets no provider's key, since no tool that has one runs then, and from another
-  machine it cannot reach a gateway on loopback. The gateway starts no agent in such a folder,
-  and on Node a request does not go through a proxy a `.env` names.
+- **A file written between the gateway's look and the agent's start.** The gateway looks, then
+  starts the agent, and a runtime reads its files some milliseconds later. What the agent is
+  handed explicitly no such file replaces: the addresses of point 4, the names that decide
+  what a program loads or whom it believes, the keys and the proxies the gateway has, and that
+  this machine is asked without a proxy. Where the gateway has no proxy, one named in that
+  moment would be used by the agent's harness: it would see the name of each host asked for,
+  not what is sent there, since the certificates believed are not the file's to say. Sergio's
+  own tools look at the folder again as they start, and refuse.
 - **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
   does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
   does not. The gateway does not look for that folder, which a channel may well have.
@@ -114,7 +119,7 @@ the studio folder. They warn, and hold nothing.
 - Whoever has `AVG_TTS_WORKER_URL` (a voice worker on another machine), `AVG_LIBRARY_ROOT`,
   `WLT_API_BASE_URL`, `AVG_GATEWAY_URL` or any other setting not in the table in a studio's
   `.env` moves it to the environment; [running](../running.md#moving-a-setting-out-of-env)
-  has the command. Until then the tools that send a key or run a program refuse, and say so.
+  says how. Until then no tool that asks anyone or runs a program works, and each says why.
 - An engine setting added later is in the table, or in the test's list of those that are the
   environment's alone, with the reason.
 - In the gateway's Pi a unit's or a studio's `.pi/` (settings, extensions, skills, prompts,

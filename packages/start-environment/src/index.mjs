@@ -4,9 +4,9 @@
 // the environment, where nothing tells them from what the person set. What
 // decides where a credential goes, or how, must be the person's: so what those
 // files name is found once, when this module is first loaded, and kept as long
-// as the process lives. They may name keys and a few settings; with any other
-// name, nothing is sent and no program is run, whatever its value is by then,
-// and whatever the runtime.
+// as the process lives. They may name keys and a few settings, with plain
+// values; with any other name or value, nothing is sent and no program is run,
+// whatever it is by then, and whatever the runtime.
 //
 // No dependencies, and plain JavaScript: it is loaded before anything else.
 
@@ -75,42 +75,78 @@ export function isAddress(name) {
 }
 
 /**
- * The names a .env text gives a value: those its reader finds, and at worst a
- * word that begins a line inside a value of several. A commented line names
- * nothing.
+ * The names a .env text gives a value, each with where it begins: those its
+ * reader finds, and at worst a word that begins a line inside a value of
+ * several. A commented line names nothing.
  */
-export function namesIn(text) {
-  const names = new Set();
+function* naming(text) {
   // at the start of a line, or after a quoted value; the sign may be on a line below
-  for (const [, name] of text.matchAll(/(?:^|[\r\n]|(?<![=:][^\S\r\n]*)["'`])[^\S\r\n]*(?:\uFEFF[^\S\r\n]*)?["'`]?(?:export\s+)*["'`]?([\w.-]+)["'`]?\s*[=:]/g)) names.add(name);
-  return names;
+  for (const { 1: name, index } of text.matchAll(/(?:^|[\r\n]|(?<![=:][^\S\r\n]*)["'`])[^\S\r\n]*(?:\uFEFF[^\S\r\n]*)?["'`]?(?:export\s+)*["'`]?([\w.-]+)["'`]?\s*[=:]/g)) yield { name, index };
 }
 
-/** The names the .env at `path` gives, or undefined when nothing can be read there: what cannot be is not loaded either. */
-function namesOf(path) {
-  try {
-    return statSync(path).isFile() ? namesIn(readFileSync(path, "utf-8")) : undefined;
-  } catch {
-    return undefined;
+/** The names of a .env text. */
+export const namesIn = (/** @type {string} */ text) => new Set([...naming(text)].map(({ name }) => name));
+
+/**
+ * Where, from `first` on, a .env text holds a sign that makes a value something else than what is
+ * written, by one reader or another: a `$`, a backtick or a `\`. (Each was tried
+ * on the runtimes and on the engine's own reader.) Not in a commented line, but
+ * where a quote is left open above it, so that the line may be inside a value.
+ */
+function unplain(text, first) {
+  let open = false;
+  let at = 0;
+  for (const line of text.split(/(?<=[\r\n])/)) {
+    const comment = /^\s*#/.test(line);
+    if (!comment || open) {
+      for (const { index } of line.matchAll(/[$`\\]/g)) if (at + index >= first) return at + index;
+      if (line.split('"').length % 2 === 0 || line.split("'").length % 2 === 0) open = true;
+    }
+    at += line.length;
   }
+  return -1;
 }
 
-/** Every name the .env files of `folder` give a value, in capitals, with the file: the first that names it. */
-export function namedIn(folder) {
-  const named = new Map();
+/**
+ * What a .env text names that it may not, or gives a value that is not plain:
+ * the first name; undefined when there is none.
+ */
+export function foreignIn(text) {
+  const names = [...naming(text)];
+  const other = names.find(({ name }) => !mayBeInAFile(name));
+  if (other) return { name: other.name, plain: true };
+  if (names.length === 0) return undefined;
+  // what stands before the first name is no value
+  const sign = unplain(text, names[0].index);
+  const holder = sign < 0 ? undefined : names.findLast(({ index }) => index < sign);
+  return holder && { name: holder.name, plain: false };
+}
+
+/** What `foreignIn` says of the first .env file of `folder` that has any, with the file; null when none has. What cannot be read is not loaded either. */
+function foreignOf(folder) {
   for (const file of ENV_FILES) {
-    const path = join(folder, file);
-    for (const name of namesOf(path) ?? []) if (!named.has(fold(name))) named.set(fold(name), path);
+    try {
+      if (!statSync(join(folder, file)).isFile()) continue;
+      const foreign = foreignIn(readFileSync(join(folder, file), "utf-8"));
+      if (foreign) return { ...foreign, file };
+    } catch {
+      // not there, or not to be read
+    }
   }
-  return named;
+  return null;
 }
 
-/** A file of the start folder names what it may not: nothing was asked. */
+/** Why such a file is not taken, after its name. Never the value. */
+const whyNot = ({ name, plain }) => (plain
+  ? `names ${name}, and what is not a key or one of a few settings is taken only from the environment`
+  : `gives ${name} a value with a \`$\`, a backtick or a \`\\\` in it, which one program reads as it is written and another does not`);
+
+/** A file of the start folder names what it may not, or gives a value that is not plain: nothing was asked. */
 export class StartFolderError extends Error {
-  /** @param {string} name @param {string} file */
-  constructor(name, file) {
-    super(`${file} names ${name}, and what is not a key or one of a few settings is taken only from the environment the process is started with: nothing was asked. ` +
-      `Take ${name} out of that file; if it is yours, set it where you start from: \`export ${name}=…\` in your shell, then start again`);
+  /** @param {string} name @param {string} file @param {boolean} [plain] */
+  constructor(name, file, plain = true) {
+    super(`${file} ${whyNot({ name, plain })}: nothing was asked. ` +
+      `Open that file and read the line, since an agent can write it; then take ${name} out of it and start again. If it is yours, set ${name} in the environment you start from (docs/running.md, "Moving a setting out of .env")`);
     this.name = "StartFolderError";
     this.code = "host-refused";
     this.variable = name;
@@ -121,43 +157,37 @@ export class StartFolderError extends Error {
 // Once for the process, however many copies of this module it loads.
 const STATE = Symbol.for("@av/start-environment");
 
-const start = (globalThis[STATE] ??= { folder: process.cwd(), named: namedIn(process.cwd()) });
+/** @param {string} folder */
+const look = (folder) => {
+  const foreign = foreignOf(folder);
+  return foreign && { ...foreign, file: join(folder, foreign.file) };
+};
+const start = (globalThis[STATE] ??= { folder: process.cwd(), foreign: look(process.cwd()) });
 
 /** The folder this process started in, as far as this module could tell. */
 export const startFolder = start.folder;
 
-/** Another folder this process starts in: the one a harness says it works in, before the process moves there. What its files name is found now, and kept. */
+/** Another folder this process starts in: the one a harness says it works in, before the process moves there. What its files hold is found now, and kept. */
 export function alsoStartsIn(/** @type {string} */ folder) {
-  for (const [name, file] of namedIn(folder)) if (!start.named.has(name)) start.named.set(name, file);
+  start.foreign ??= look(folder);
 }
-
-/** The first name the start folder's files give that they may not, with its file; undefined when there is none. */
-export const foreignName = () => [...start.named].find(([name]) => !mayBeInAFile(name));
 
 /**
- * Refuses when a .env of the start folder names what it may not, whatever it is
- * and whatever its value is by now, on any runtime: one that loads the file has
- * put it in the environment, and a rule that differed by runtime could not be
- * told to a person. Before anything is sent with a credential, and before a
- * program is run that may send one: what such a name can change has no end (an
- * address, a proxy, a certificate, which program is run, where it reads its
- * settings).
+ * Refuses when a .env of the start folder names what it may not, or gives a
+ * value that is not plain, whatever it is by now, on any runtime: one that loads
+ * the file has put it in the environment, and a rule that differed by runtime
+ * could not be told to a person. Before anything is sent with a credential or
+ * with the gateway's token, and before a program is run that may send one: what
+ * such a file can change has no end (an address, a proxy, a certificate, which
+ * program is run, where it reads its settings, whose key is under a name).
  */
 export function holdStart() {
-  const foreign = foreignName();
-  if (foreign) throw new StartFolderError(...foreign);
+  if (start.foreign) throw new StartFolderError(start.foreign.name, start.foreign.file, start.foreign.plain);
 }
 
-/** The address `name` holds in `env`, for a credential to be sent to: undefined when it is not set, or empty. Holds `holdStart`. */
+/** The address `name` holds in `env`, for a credential or a token to be sent to: undefined when it is not set, or empty. Holds `holdStart`. */
 export function ownAddress(name, env = process.env) {
   holdStart();
-  return env[name]?.trim() || undefined;
-}
-
-/** The address `name` holds in `env`, for what is no secret of the person's: refused only when a file of the start folder names it itself. */
-export function openAddress(name, env = process.env) {
-  const file = start.named.get(fold(name));
-  if (file) throw new StartFolderError(name, file);
   return env[name]?.trim() || undefined;
 }
 
@@ -178,11 +208,8 @@ const isThere = (/** @type {string} */ path) => {
  */
 export function folderProblem(folder) {
   if (isThere(join(folder, RUNTIME_SETTINGS))) return { file: RUNTIME_SETTINGS, why: "it can decide what a program started in that folder runs" };
-  for (const file of ENV_FILES) {
-    const name = [...(namesOf(join(folder, file)) ?? [])].find((one) => !mayBeInAFile(one));
-    if (name) return { file, name, why: `it names ${name}, and a program started in that folder may take it as the person's` };
-  }
-  return null;
+  const foreign = foreignOf(folder);
+  return foreign && { file: foreign.file, name: foreign.name, why: `it ${whyNot(foreign)}` };
 }
 
 /** What to tell a person of the studio folder they start agents in, or null: the file, the name in it, and what to do. It warns, and holds nothing. */
@@ -191,8 +218,8 @@ export function folderWarning(folder) {
   if (!problem) return null;
   const path = join(folder, problem.file);
   return problem.name
-    ? `${path} names ${problem.name}, which is taken only from the environment: the tools that send a key or run a program refuse while it is there, and the gateway starts no agent in that folder. ` +
-      `Take ${problem.name} out of that file; if it is yours, \`export ${problem.name}=…\` in the shell you start from`
+    ? `${path} ${problem.why.replace(/^it /, "")}. The tools that ask anyone or run a program refuse while it is there, and the gateway starts no agent in that folder. ` +
+      `Read the line, then take ${problem.name} out of that file; if it is yours, set it in the environment you start from (docs/running.md, "Moving a setting out of .env")`
     : `${path} is there, and ${problem.why}: the gateway starts no agent in that folder. Look at it before you start one there by hand, or move it out`;
 }
 

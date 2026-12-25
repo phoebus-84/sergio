@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { openAddress, ownAddress, shownAddress } from "@av/start-environment";
+import { holdStart, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
 import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, ENV_FILE_KEY_NAMES, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
@@ -139,13 +139,14 @@ export async function readEnvFile(names: Iterable<string>, envFile = process.env
  * it starts in the library), or `envFile`.
  */
 export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<EnvOverrides> {
-  // The keys read from the file are the contracts' ENV_FILE_KEY_NAMES, which
-  // the gateway's GET /api/keys reads the same file for, in the same way (#238).
-  const fromFile: EnvOverrides = Object.fromEntries(await readEnvFile([
-    "AVG_GATEWAY_TOKEN",
-    ...ENV_FILE_KEY_NAMES,
-  ], envFile));
+  return overridesOf(await readEnvFile(TAKEN_FROM_FILE, envFile));
+}
 
+/** What is taken from that file: the contracts' ENV_FILE_KEY_NAMES, which the gateway's GET /api/keys reads the same file for, in the same way (#238), and the gateway's token. */
+const TAKEN_FROM_FILE = ["AVG_GATEWAY_TOKEN", ...ENV_FILE_KEY_NAMES];
+
+function overridesOf(file: Map<string, string>): EnvOverrides {
+  const fromFile: EnvOverrides = Object.fromEntries(TAKEN_FROM_FILE.flatMap((name) => (file.has(name) ? [[name, file.get(name)]] : [])));
   return {
     AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT,
     AVG_GATEWAY_TOKEN: process.env.AVG_GATEWAY_TOKEN ?? fromFile.AVG_GATEWAY_TOKEN,
@@ -164,8 +165,7 @@ export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<En
  * that .env names, when it was read already.
  */
 export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number], file?: Map<string, string>): Promise<string | undefined> {
-  // the gateway's token is the agent's own; Atlas's key is the person's
-  const own = name === "AVG_GATEWAY_URL" ? openAddress(name) : ownAddress(name);
+  const own = ownAddress(name);
   if (own === undefined && (file ?? (await readEnvFile([name]))).get(name)) {
     throw new Error(`${envFilePath()} names ${name}, which says where a key or a token is sent: it is taken only from the environment the process is started with, so nothing was asked. ` +
       `Take ${name} out of that file, and if it is yours set it in the environment before you start`);
@@ -173,8 +173,9 @@ export async function environmentAddress(name: (typeof ENVIRONMENT_ONLY)[number]
   return own;
 }
 
-/** Where the gateway is and the token it takes; refused when its address is not the person's. */
+/** Where the gateway is and the token it takes, for whatever asks it; refused when its address is not the person's, or a file of the start folder decides anything (ADR-0114). */
 export function gatewayOf(config: StudioConfig): { url: string; token: string } {
+  holdStart();
   if (config.gatewayRefused) throw new Error(config.gatewayRefused);
   return { url: config.gatewayUrl, token: config.gatewayToken };
 }
@@ -185,7 +186,10 @@ export function gatewayOf(config: StudioConfig): { url: string; token: string } 
  * Precedence: environment > defaults > project-local discovery.
  */
 export async function resolveConfig(): Promise<StudioConfig> {
-  const env = await readEnv();
+  // one read of the file, for the keys and for what it names that is not taken
+  const NOT_TAKEN = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"];
+  const inFile = await readEnvFile([...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
+  const env = overridesOf(inFile);
   const diagnostics: ConfigDiagnostic[] = [];
 
   // Library root
@@ -206,11 +210,9 @@ export async function resolveConfig(): Promise<StudioConfig> {
   }
 
   // Named in the file of the keys, and not taken from it: said, never passed over in silence.
-  const passedOver = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"].filter((name) => process.env[name] === undefined);
-  const inFile = await readEnvFile([...passedOver, "AVG_GATEWAY_URL"]);
-  for (const name of passedOver) {
-    if (inFile.get(name)) {
-      diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. \`export ${name}=…\` in the shell you start from, and take it out of that file` });
+  for (const name of NOT_TAKEN) {
+    if (process.env[name] === undefined && inFile.get(name)) {
+      diagnostics.push({ level: "warning", key: name, message: `${envFilePath()} names ${name}, which is taken only from the environment: it is not followed. Read the line, take it out of that file, and if it is yours set it in the environment you start from` });
     }
   }
 
@@ -348,8 +350,7 @@ export async function checkServiceHealth(
 
   // Gateway
   try {
-    if (config.gatewayRefused) throw new Error(config.gatewayRefused);
-    const res = await fetch(`${config.gatewayUrl}/health`, {
+    const res = await fetch(`${gatewayOf(config).url}/health`, {
       signal: AbortSignal.timeout(2000),
     });
     health["gateway"] = {
@@ -365,8 +366,9 @@ export async function checkServiceHealth(
   // when the gateway is up; an unreachable gateway is already reported above.
   if (health["gateway"]?.available) {
     try {
-      const res = await fetch(`${config.gatewayUrl}/`, {
-        headers: config.gatewayToken ? { Authorization: `Bearer ${config.gatewayToken}` } : {},
+      const { url: gatewayUrl, token } = gatewayOf(config);
+      const res = await fetch(`${gatewayUrl}/`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         signal: AbortSignal.timeout(2000),
       });
       const info = (await res.json()) as { libraryRoots?: unknown };
@@ -388,8 +390,9 @@ export async function checkServiceHealth(
     }
   }
 
-  // TTS worker
+  // TTS worker: no secret is sent to it, and it is not asked either while the gateway may not be
   try {
+    holdStart();
     const res = await fetch(`${config.ttsWorkerUrl}/health`, {
       signal: AbortSignal.timeout(2000),
     });
@@ -398,8 +401,8 @@ export async function checkServiceHealth(
       message: res.ok ? "Healthy" : `Status ${res.status}`,
       checkedAt: now,
     };
-  } catch {
-    health["tts-worker"] = { available: false, message: "Unreachable", checkedAt: now };
+  } catch (e) {
+    health["tts-worker"] = { available: false, message: e instanceof StartFolderError ? e.message : "Unreachable", checkedAt: now };
   }
 
   const keys = health["gateway"]?.available ? await listGatewayKeys(config) : undefined;
@@ -415,8 +418,9 @@ export async function checkServiceHealth(
 /** The gateway's GET /api/keys: names and whether each is set; no value is ever in it. */
 async function listGatewayKeys(config: StudioConfig): Promise<ProviderKeysReport> {
   try {
-    const res = await fetch(`${config.gatewayUrl}/api/keys`, {
-      headers: config.gatewayToken ? { Authorization: `Bearer ${config.gatewayToken}` } : {},
+    const { url: gatewayUrl, token } = gatewayOf(config);
+    const res = await fetch(`${gatewayUrl}/api/keys`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(2000),
     });
     if (!res.ok) return { listed: [], note: `The gateway did not list the keys: HTTP ${res.status}` };
