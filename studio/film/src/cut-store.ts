@@ -14,6 +14,10 @@
 //
 // Every write leaves a record of what was stored (cut-record.ts), so a cut
 // changed without going through here is noticed the next time it is read.
+//
+// Every write keeps the cut it replaced too (cut-history.ts), whoever wrote
+// it: the last step can be undone, and done again, by the person or by the
+// agent, as a new revision.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -29,6 +33,7 @@ import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
+import { nextCutStep, noteCutSeen, noteCutStored, type CutHistoryEntry } from "./cut-history.js";
 import {
   describeDrift, driftOf, lockedTouched, modeOf, readCutRecord, recordPath,
   type CutDrift, type CutRecord, type CutWriter, type OutsideChange,
@@ -190,7 +195,7 @@ function refuseReferences(root: string, ref: UnitRef, before: CutTimeline | null
 
 /** Check and write a cut, and record what was written. The caller holds the cut's lock. */
 function storeCut(
-  root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter,
+  root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter, way?: "undo" | "redo",
 ): CutTimeline {
   const stored = readCut(root, ref);
   refuseHeld(ref, stored, by);
@@ -214,6 +219,8 @@ function storeCut(
   writeAtomically(cutPath(root, ref), text);
   const earlier = readCutRecord(root, ref)?.outside ?? [];
   record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+  // After the cut: the history follows it.
+  noteCutStored(root, ref, stored.cut, next, by, way);
   return next;
 }
 
@@ -242,6 +249,8 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
     if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
     const earlier = known?.outside ?? [];
     record(root, ref, stored.cut, text, known ? "outside" : "unknown", stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+    // A change kept is a step like another: it can be taken back.
+    noteCutSeen(root, ref, stored.cut, "outside");
     return stored.outside;
   }, options);
 }
@@ -275,6 +284,7 @@ export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent
     if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
     const earlier = known?.outside ?? [];
     record(root, ref, stored.cut, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+    noteCutSeen(root, ref, stored.cut, by);
     return stored.outside;
   }, options);
 }
@@ -537,4 +547,58 @@ export function editCut(
     return storeCut(root, ref, edited, at, stillHeld, editor);
   }, options);
   return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written) };
+}
+
+// ── Taking a step back, and doing it again ──────────────────────────────────
+
+export interface CutStepOptions extends CutLockOptions {
+  /** The revision the asker read. A cut that moved on since is left as it is. */
+  expectedRevision?: number;
+  /** Who asks: a person (the default) or the agent. */
+  by?: Editor;
+}
+
+export interface CutStepResult extends EditCutResult {
+  /** The step taken back, or done again: who had made it, when, and what it changed. */
+  step: CutHistoryEntry;
+}
+
+function stepCut(root: string, ref: UnitRef, way: "undo" | "redo", options: CutStepOptions): CutStepResult {
+  existingUnitDir(root, ref);
+  const by = options.by ?? "person";
+  const nothing = `nothing-to-${way}` as const;
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
+    const stored = readCut(root, ref);
+    if (!stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut a step can be ${way === "undo" ? "taken back in" : "done again in"}`, nothing);
+    // A cut held for a change against a lock waits for a person to keep it, or to put back what was locked: a step is neither.
+    if (stored.outside?.held) throw new FilmError(describeDrift(unitLabel(ref), stored.outside), "outside-change");
+    const current = revisionOf(stored.cut);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== current) {
+      throw new FilmError(
+        `the cut of ${unitLabel(ref)} is at revision ${current}, not ${options.expectedRevision}: someone changed it since it was read. Read it again before a step is ${way === "undo" ? "taken back" : "done again"}`,
+        "revision-conflict",
+      );
+    }
+    const next = nextCutStep(root, ref, stored.cut, way);
+    if (!next) throw new FilmError(way === "undo" ? `the cut of ${unitLabel(ref)} has no step to take back: none was made since its history is kept, or the cut before is no longer kept` : `the cut of ${unitLabel(ref)} has no step to do again: none was taken back since it was last written`, nothing);
+    // Written as any cut is: held to its contract, refused to the agent when it would not keep what a person locked, at the next revision.
+    const written = storeCut(root, ref, next.cut, current, stillHeld, by, way);
+    return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written), step: next.entry };
+  }, options);
+}
+
+/**
+ * Take back the last step of a unit's cut, whoever made it: the cut before
+ * it is written as a new revision, and the step can be done again until the
+ * cut is written otherwise. Refused `nothing-to-undo`, `revision-conflict`,
+ * `outside-change` for a cut held, and to the agent `bad-edit` when the step
+ * back would change what a person locked.
+ */
+export function undoCut(root: string, ref: UnitRef, options: CutStepOptions = {}): CutStepResult {
+  return stepCut(root, ref, "undo", options);
+}
+
+/** Do again the step last taken back: `undoCut`'s other way, refused `nothing-to-redo`. */
+export function redoCut(root: string, ref: UnitRef, options: CutStepOptions = {}): CutStepResult {
+  return stepCut(root, ref, "redo", options);
 }
