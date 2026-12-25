@@ -119,10 +119,11 @@ const ownOf = (file: string, content: string) => (content === "" && file.endsWit
  * Make what a unit is made with, whole or not at all: what is there is kept,
  * said and not asked for; every other file is asked for before anything is
  * made, and all is made in the same go (contracts doors.mjs `inOneGo`), so that
- * no part of one holds its name. Its folders come before its files: no other
- * maker finds it empty and takes its place.
+ * no part of one holds its name. `foldersFirst`: its folders come before its
+ * files, and no other maker finds it empty and takes its place; else one that
+ * does is found whole, asked again.
  */
-async function makeWhole(root: string, dir: string, files: readonly [relative: string, content: string][], folders: readonly string[], result: WorkspaceCreateResult): Promise<void> {
+async function makeWhole(root: string, dir: string, files: readonly [relative: string, content: string][], folders: readonly string[], result: WorkspaceCreateResult, { foldersFirst = false } = {}): Promise<void> {
   for (const [relative] of files) assertContained(root, path.join(dir, relative));
   for (let left = CREATES; ; left -= 1) {
     try {
@@ -134,7 +135,8 @@ async function makeWhole(root: string, dir: string, files: readonly [relative: s
         const already = new Set(places.filter(([, place]) => existsSync(place)).map(([target]) => target));
         const missing = places.filter(([target]) => !already.has(target));
         for (const [target, place, content] of missing) placeAsked(place, { ...ownOf(target, content), content });
-        for (const folder of made) mkdirSync(folder, { recursive: true });
+        const makeFolders = () => made.forEach((folder) => mkdirSync(folder, { recursive: true }));
+        if (foldersFirst) makeFolders();
         for (const [target, place, content] of missing) {
           try {
             putFile(place, content, { fresh: true, ...ownOf(target, content) });
@@ -143,6 +145,7 @@ async function makeWhole(root: string, dir: string, files: readonly [relative: s
             already.add(target);
           }
         }
+        makeFolders();
         return already;
       });
       for (const [target] of places) (there.has(target) ? result.existingFiles : result.createdFiles).push(path.relative(root, target));
@@ -274,7 +277,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     existingFiles: [],
   };
 
-  await makeWhole(root, dir, files, folders, result);
+  await makeWhole(root, dir, files, folders, result, { foldersFirst: true });
 
   return result;
 }
