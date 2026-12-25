@@ -41,7 +41,7 @@ export interface NotMeasured {
 
 export interface Stray {
   /** Whose folder it is in. */
-  what: "keptVersions" | "previews" | "mediaIndex" | "proxies" | "cutHistory";
+  what: "keptVersions" | "previews" | "mediaIndex" | "proxies" | "mediaMeasures" | "cutHistory";
   /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
   of: string;
   /** The file, from there. */
@@ -89,6 +89,14 @@ export interface UnitSpace {
   };
     again: Again;
   };
+  /** What is measured of the files and what they are drawn small by: a poster, a contact sheet, the drawing of a sound (`.cache/media/<hash>/`, ADR-0081). */
+  mediaMeasures: {
+    /** The channel or the film whose files they are of: kept by a file's bytes, so one for all its units. */
+    of: string;
+    files: number;
+    bytes: number;
+    again: Again;
+  };
   /** The cuts that the units' cuts replaced, which an undo and a redo put back (`.cut/history/`, ADR-0112): the last 200 steps of each. Never freed: without them nothing done to a cut can be taken back. */
   cutHistory: {
     files: number;
@@ -130,6 +138,8 @@ export interface SpaceFreeRequest {
   mediaIndex?: boolean;
   /** True: every proxy of the channel's or the film's files goes, for all its units. Each is made again when it is asked for. */
   proxies?: boolean;
+  /** True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown. */
+  mediaMeasures?: boolean;
 }
 
 export interface Spared {
@@ -140,7 +150,7 @@ export interface Spared {
 }
 
 export interface Skipped {
-  what: "unit" | "keptVersions" | "mediaIndex" | "proxies";
+  what: "unit" | "keptVersions" | "mediaIndex" | "proxies" | "mediaMeasures";
   unit?: SpaceKey;
   path?: string;
   /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here. */
@@ -159,6 +169,7 @@ export interface SpaceFreed {
     previews: boolean;
     mediaIndex: boolean;
     proxies: boolean;
+    mediaMeasures: boolean;
   };
   /** All that went, or would. */
   bytes: number;
@@ -188,6 +199,12 @@ export interface SpaceFreed {
   } | null;
   /** Null when they were not asked to go. */
   proxies: {
+    files: number;
+    bytes: number;
+    again: Again;
+  } | null;
+  /** Null when they were not asked to go. */
+  mediaMeasures: {
     files: number;
     bytes: number;
     again: Again;

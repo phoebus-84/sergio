@@ -132,6 +132,7 @@
             "previews",
             "mediaIndex",
             "proxies",
+            "mediaMeasures",
             "cutHistory"
           ],
           "description": "Whose folder it is in."
@@ -159,6 +160,7 @@
         "previews",
         "mediaIndex",
         "proxies",
+        "mediaMeasures",
         "cutHistory",
         "turnRecords",
         "recovered",
@@ -307,6 +309,35 @@
                 "files": { "type": "integer", "minimum": 0 },
                 "bytes": { "type": "integer", "minimum": 0 }
               }
+            },
+            "again": {
+              "$ref": "#/$defs/Again"
+            }
+          }
+        },
+        "mediaMeasures": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "of",
+            "files",
+            "bytes",
+            "again"
+          ],
+          "description": "What is measured of the files and what they are drawn small by: a poster, a contact sheet, the drawing of a sound (`.cache/media/<hash>/`, ADR-0081).",
+          "properties": {
+            "of": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The channel or the film whose files they are of: kept by a file's bytes, so one for all its units."
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
             },
             "again": {
               "$ref": "#/$defs/Again"
@@ -468,6 +499,11 @@
           "type": "boolean",
           "default": false,
           "description": "True: every proxy of the channel's or the film's files goes, for all its units. Each is made again when it is asked for."
+        },
+        "mediaMeasures": {
+          "type": "boolean",
+          "default": false,
+          "description": "True: what is measured of the channel's or the film's files goes, posters, sheets and the drawings of sounds, for all its units. Each is made again when the file is shown."
         }
       }
     },
@@ -518,7 +554,8 @@
             "unit",
             "keptVersions",
             "mediaIndex",
-            "proxies"
+            "proxies",
+            "mediaMeasures"
           ]
         },
         "unit": {
@@ -578,6 +615,7 @@
         "previews",
         "mediaIndex",
         "proxies",
+        "mediaMeasures",
         "note",
         "strays"
       ],
@@ -601,7 +639,8 @@
             "keptVersions",
             "previews",
             "mediaIndex",
-            "proxies"
+            "proxies",
+            "mediaMeasures"
           ],
           "description": "What was asked, the defaults filled in.",
           "properties": {
@@ -625,6 +664,9 @@
               "type": "boolean"
             },
             "proxies": {
+              "type": "boolean"
+            },
+            "mediaMeasures": {
               "type": "boolean"
             }
           }
@@ -740,6 +782,36 @@
           "description": "Null when it was not asked to go."
         },
         "proxies": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "files",
+                "bytes",
+                "again"
+              ],
+              "properties": {
+                "files": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "again": {
+                  "$ref": "#/$defs/Again"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when they were not asked to go."
+        },
+        "mediaMeasures": {
           "oneOf": [
             {
               "type": "object",

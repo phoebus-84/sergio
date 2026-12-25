@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
@@ -163,6 +163,51 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect((await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).statusCode).toBe(202);
     expect(await until(() => events.slice(before).some((event) => event.type === "proxy-ready"))).toBe(true);
     expect((await readFile(proxy)).length).toBe(bytes);
+  }, 120_000);
+
+  it("has what is measured of the files counted beside it, freed by a person alone, and made again when a file is shown, with its proxy kept", async () => {
+    const file = `${EPISODE}/media/assets/take.mp4`;
+    const measure = (await get(file)).json();
+    expect(measure.proxy.state).toBe("ready");
+    expect((await get(`${file}?part=sheet`)).statusCode).toBe(200);
+    const kept = join(library, "acme", ".cache", "media", measure.hash.slice(7));
+    const own = ["measure.json", "peaks.json", "poster.jpg", "sheet.jpg"];
+    expect((await readdir(kept)).sort()).toEqual([...own, "proxy.json", "proxy.mp4"].sort());
+    const bytes = (await Promise.all(own.map((name) => readFile(join(kept, name))))).reduce((sum, one) => sum + one.length, 0);
+    const space = async () => {
+      const answer = (await get(`${EPISODE}/space`)).json();
+      expect(validateUnitSpace("UnitSpace", answer)).toEqual([]);
+      return answer;
+    };
+    const before = await space();
+    expect(before.mediaMeasures).toMatchObject({ of: "acme", files: 4, bytes, again: { possible: true, how: expect.stringMatching(/made again the next time it is shown/) } });
+    expect(before.bytes).toBeGreaterThanOrEqual(before.proxies.bytes + bytes);
+
+    const free = (key: string, body: object) => gateway.app.inject({ method: "POST", url: `${EPISODE}/space/free`, headers: { authorization: `Bearer ${key}` }, payload: { keptVersions: false, ...body } });
+    const plan = (await free(gateway.token, { dryRun: true, mediaMeasures: true })).json();
+    expect(validateUnitSpace("SpaceFreed", plan)).toEqual([]);
+    expect(plan).toMatchObject({ dryRun: true, bytes, rule: { mediaMeasures: true, proxies: false }, mediaMeasures: { files: 4, bytes }, proxies: null });
+    expect((await free(gateway.token, { dryRun: false, mediaMeasures: true })).statusCode).toBe(403);
+    expect((await free(operator, { dryRun: false, previews: true })).json().mediaMeasures).toBeNull();
+    expect((await readdir(kept))).toHaveLength(6);
+
+    const freed = (await free(operator, { dryRun: false, mediaMeasures: true })).json();
+    expect(validateUnitSpace("SpaceFreed", freed)).toEqual([]);
+    expect(freed).toMatchObject({ bytes, mediaMeasures: { files: 4, bytes }, journaled: true });
+    expect((await readdir(kept)).sort()).toEqual(["proxy.json", "proxy.mp4"]);
+    expect(parseJournal(await readFile(join(unit(), "journal", "events.jsonl"), "utf-8"), { type: "space-freed" }).at(-1)).toMatchObject({ actor: "human", data: { mediaMeasures: { files: 4, bytes } } });
+    expect((await space()).mediaMeasures).toMatchObject({ files: 0, bytes: 0 });
+
+    // Shown again, it is measured again; the proxy was not lost for it.
+    const again = (await get(file)).json();
+    expect(again).toMatchObject({ hash: measure.hash, kind: "film", proxy: { state: "ready" } });
+    expect((await readdir(kept)).sort()).toEqual(["measure.json", "peaks.json", "poster.jpg", "proxy.json", "proxy.mp4"]);
+    // Both freed, no folder is left of the file.
+    await free(operator, { dryRun: false, mediaMeasures: true, proxies: true });
+    expect(existsSync(kept)).toBe(false);
+    const events_ = events.length;
+    expect((await get(`${file}?part=proxy`)).statusCode).toBe(202);
+    expect(await until(() => events.slice(events_).some((event) => event.type === "proxy-ready"))).toBe(true);
   }, 120_000);
 
   it("is the engine's own to write: no route of files changes what the measures' folder holds, by either key", async () => {

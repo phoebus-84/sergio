@@ -42,12 +42,9 @@ import { MediaError, fileIdentity, makeProxy } from "@av/video-composer";
 import { DoorRefused, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { placeAsked, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
-import { MEASURES_DIR, type KeptMeasure } from "./media-measures.js";
+import { MEASURES_DIR, PROOF_FILE, PROXY_FILE, type KeptMeasure } from "./media-measures.js";
 
-/** The proxy's name in its hash's folder. */
-export const PROXY_FILE = "proxy.mp4";
-/** What says which file the proxy is, beside it. */
-export const PROOF_FILE = "proxy.json";
+export { PROOF_FILE, PROXY_FILE };
 /** The most a proxy is high, pixels: a smaller film keeps its size. */
 export const PROXY_HEIGHT = 540;
 /** A key frame every this many frames, exactly. */

@@ -91,6 +91,11 @@ export const MEASURES_DIR = path.join(".cache", "media");
 
 const KEPT = { measure: "measure.json", poster: "poster.jpg", peaks: "peaks.json", sheet: "sheet.jpg" } as const;
 
+/** The proxy's name in its hash's folder, beside the measure (media-proxies.ts). */
+export const PROXY_FILE = "proxy.mp4";
+/** What says which file the proxy is, beside it. */
+export const PROOF_FILE = "proxy.json";
+
 /** A file changed this recently may change again within one tick of a coarse clock: its hash is not remembered. */
 const SETTLED_MS = 3_000;
 
@@ -322,6 +327,8 @@ export class MediaMeasures {
         const theirs = await readKept(dir);
         if (theirs) return theirs;
         // A kept measure missing what it lists (cleaned by hand): this one takes its place.
+        // The file's proxy stands without its measure, which a person may have freed: it goes along.
+        for (const name of [PROXY_FILE, PROOF_FILE]) if (await isFolder(dir)) await fs.rename(path.join(dir, name), path.join(partial, name)).catch(() => undefined);
         await fs.rm(dir, { recursive: true, force: true });
         await fs.rename(partial, dir);
       }
@@ -388,6 +395,9 @@ function refusalOf(signal: AbortSignal): MeasureRefusal {
   return reason instanceof MeasureRefusal ? reason : new MeasureRefusal("gone", "the measure was ended");
 }
 
+/** A folder of its own, and no link. */
+const isFolder = (dir: string): Promise<boolean> => fs.lstat(dir).then((stat) => stat.isDirectory(), () => false);
+
 /** A part made: a file of its own (no link), that holds something. */
 async function madeFile(file: string): Promise<boolean> {
   return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
@@ -401,7 +411,7 @@ async function madeFile(file: string): Promise<boolean> {
 async function readKept(dir: string): Promise<KeptMeasure | null> {
   let kept: KeptMeasure;
   // A hash folder planted as a link would serve what it leads to: it is no kept measure.
-  if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
+  if (!(await isFolder(dir))) return null;
   try {
     // Read without following a link, as the parts are: a measure.json planted as one is no kept measure.
     const opened = await fs.open(path.join(dir, KEPT.measure), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);

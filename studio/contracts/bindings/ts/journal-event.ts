@@ -119,6 +119,8 @@ export interface SpaceFreedData {
   mediaIndex?: FreedFiles;
   /** The proxies of the channel's or the film's files that went (ADR-0111); absent when they were not asked to. */
   proxies?: FreedFiles;
+  /** What was measured of the channel's or the film's files that went: posters, sheets and the drawings of sounds (ADR-0081); absent when it was not asked to. */
+  mediaMeasures?: FreedFiles;
   /** All that went. */
   bytes: number;
   /** The run did not go through all it was asked: it was `stopped` with the gateway, or was `interrupted` (killed, or it broke, as when a disk does not answer). The counts are of what did go. Absent when it went through. */

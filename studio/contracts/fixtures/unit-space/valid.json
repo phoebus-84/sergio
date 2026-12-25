@@ -63,6 +63,15 @@
           "how": "Made again when it is asked for, at no cost"
         }
       },
+      "mediaMeasures": {
+        "of": "lighthouse",
+        "files": 3,
+        "bytes": 40960,
+        "again": {
+          "possible": true,
+          "how": "Made again when the file is shown, at no cost"
+        }
+      },
       "cutHistory": {
         "files": 4,
         "bytes": 9120,
@@ -151,6 +160,15 @@
           "how": "Made again when it is asked for, at no cost"
         }
       },
+      "mediaMeasures": {
+        "of": "lessons",
+        "files": 3,
+        "bytes": 40960,
+        "again": {
+          "possible": true,
+          "how": "Made again when the file is shown, at no cost"
+        }
+      },
       "cutHistory": {
         "files": 4,
         "bytes": 9120,
@@ -201,7 +219,8 @@
         "keptVersions": true,
         "previews": false,
         "mediaIndex": false,
-        "proxies": false
+        "proxies": false,
+        "mediaMeasures": false
       },
       "bytes": 3000,
       "keptVersions": {
@@ -239,6 +258,7 @@
       "previews": null,
       "mediaIndex": null,
       "proxies": null,
+      "mediaMeasures": null,
       "note": "No undo brings it back",
       "strays": [
         {
@@ -258,7 +278,8 @@
         "keptVersions": true,
         "previews": true,
         "mediaIndex": true,
-        "proxies": true
+        "proxies": true,
+        "mediaMeasures": false
       },
       "bytes": 3500,
       "keptVersions": {
@@ -332,6 +353,7 @@
           "how": "Made again when it is asked for, at no cost"
         }
       },
+      "mediaMeasures": null,
       "note": "No undo brings it back",
       "run": "space_01KCAW2Q000000000000000001",
       "stopped": false,
