@@ -76,6 +76,16 @@ see them, and a render does not read them.
 - The web studio's own editor shows neither a clip turned off nor a link: it
   draws the clip as any other, and keeps both as they are when it saves the
   cut.
+- An unlocked track removed in one edit and added at another place in a second
+  changes the order against a locked track, which each edit alone does not:
+  both are the agent's steps, and a person takes them back.
+- An editor that asks for the proxy of a file never measured holds its
+  connection until the file is measured (40 asked at once: 2.7 s in the median
+  and 4.6 s at worst in one measure, 6.9 and 12.9 s in ADR-0111's): it asks for
+  a few at a time.
+- What an editor draws its clips small by is kept too: some 180 kB for a clip of
+  a minute (its poster, sheet and drawing of sound), counted in the unit's space
+  and freed by a person (`mediaMeasures`), and made again when next shown.
 - A render of a cut whose clips are all turned off is the cut's length of
   black and no sound.
 - Solo is not in the cut. An editor that solos a track mutes the others in

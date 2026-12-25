@@ -82,11 +82,12 @@ cut:
    either; nor is a cut's file that the agent wrote whole through a file route,
    a step `outside` too, since what it replaced is not known to be the cut last
    kept. Its operations and its whole cuts through the store are its own, with
-   a change found under them kept before as a step apart. And a step of the agent's that a person took back is the person's to
-   do again: taking it back was their word on it. The same change made anew is
-   an edit of the agent's, which the journal names as one and a person can
-   take back; as any write, it empties what can be done again. An agent that wants a cut otherwise edits it, which is a step a
-   person can take back. Who asked is in the journal.
+   a change found under them kept before as a step apart. And a step of the
+   agent's that a person took back is the person's to do again: taking it back
+   was their word on it. The same change made anew is an edit of the agent's,
+   which the journal names as one and a person can take back; as any write, it
+   empties what can be done again. An agent that wants a cut otherwise edits
+   it, which is a step a person can take back. Who asked is in the journal.
 7. **A cut changed outside the tools.** One that is not held is taken as a
    step when the next step is asked for, so it is the one taken back. One
    that is held, against a person's lock, is refused (`outside-change`) to
@@ -110,9 +111,10 @@ cut:
    function the cut's route runs, being that route. A cut is taken back a
    step at a time, so every other `cut-changed` entry offers nothing and says
    why (`cutStep`): a later step goes first, it was taken back already, it is
-   itself an undo or a redo, the cut before it is not kept, or the cut was
-   changed outside the tools since. The journal offers no redo of any kind;
-   the cut's is `POST {unit}/cut/redo`.
+   itself an undo or a redo, the cut before it is not kept, the cut was
+   changed outside the tools since, or the step is not the asker's to take.
+   The journal offers no redo of any kind; the cut's is `POST
+   {unit}/cut/redo`.
 10. **One function for both.** `undoCut` and `redoCut` of `@studio/film`.
    The gateway: `POST {unit}/cut/undo` and `…/cut/redo`, `{
    expectedRevision }`, by the credential as `PUT …/cut` is, answering the
@@ -121,8 +123,12 @@ cut:
    has `history`, the nearest 20 of each list. The agent: `pva_edit_cut`
    with `step`, in place of `ops`: one tool edits a cut, and taking an edit
    back is editing it.
-11. **What is offered can be done.** `history` lists a step only while the cut
-   it leads to is there as it was kept and holds as a cut. A step that cannot
+11. **What is offered can be done, by who asked.** `history` and the journal
+   answer by the credential: a person is offered every step, the agent its
+   own up to the first that is not, by the rule of point 6 (one function,
+   `isAgentsToTake`). A step taken back says who took it back (`takenBackBy`).
+   `history` lists a step only while the cut it leads to is there as it was
+   kept and holds as a cut. A step that cannot
    be taken ends its list, a cut being taken back a step at a time, and
    `damaged` says which and why; so does a list of steps that is damaged, of
    which the whole steps nearest are kept. An undo of what is not offered for
