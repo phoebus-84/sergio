@@ -14,9 +14,10 @@
 // helpers below and the two cannot drift again.
 // ---------------------------------------------------------------------------
 
+import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { inOneGo } from "@studio/contracts/src/doors.mjs";
-import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
@@ -111,6 +112,9 @@ async function pathExists(target: string): Promise<boolean> {
  */
 const CREATES = 3;
 
+/** An episode's journal, and a settings file that says nothing, are made with their unit. */
+const ownOf = (file: string, content: string) => (content === "" && file.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {});
+
 /** Write a file where there is none; one that is there is kept, and said. */
 async function writeExclusive(
   root: string,
@@ -122,8 +126,7 @@ async function writeExclusive(
   for (let left = CREATES; ; left -= 1) {
     try {
       const place = await writePlace(root, root, target);
-      // An episode's journal, and a settings file that says nothing, are made with their unit.
-      await inOneGo(root, () => putFile(place, content, { fresh: true, ...(content === "" && target.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {}) }));
+      await inOneGo(root, () => putFile(place, content, { fresh: true, ...ownOf(target, content) }));
       result.createdFiles.push(path.relative(root, target));
       return;
     } catch (error) {
@@ -283,6 +286,13 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     channel: input.channel, series: input.series, slug: input.slug, title: input.title, description: input.description,
     request: input.episodeRequest, pipeline: input.pipelineYaml,
   });
+  // Asked for before anything is made: refused here, nothing of it is there. Its folders come before its files, so that no other maker finds it empty and takes its place.
+  await inOneGo(root, () => {
+    for (const [relative, content] of files) if (!existsSync(path.join(dir, relative))) placeAsked(path.join(dir, relative), { ...ownOf(relative, content), content });
+  });
+  for (const relative of folders) {
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
+  }
   const result: WorkspaceCreateResult = {
     kind: "episode",
     slug: `${input.channel}/${input.series}/${input.slug}`,
@@ -291,11 +301,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     existingFiles: [],
   };
 
-  // Its folders after its files: refused its first file, nothing of it is there.
   for (const [relative, content] of files) await writeExclusive(root, path.join(dir, relative), content, result);
-  for (const relative of folders) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
 
   return result;
 }
