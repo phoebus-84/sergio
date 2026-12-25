@@ -890,11 +890,16 @@ or the project's link is taken out of it; a person's changes elsewhere are made.
 
 **The routes that write a unit's files beside these** are refused by the same doors: a review and its
 messages, an asset's selection, a stage's take, an episode's or a film unit's manifest, a cut and its
-control, footage, a style and its brief, a scene, a shot, a film, a channel, a series, an episode.
+control, footage, a style and its brief, a scene, a shot, a film, a channel, a series, an episode, also one begun
+by `…/episodes/:episode/init`.
 Each can answer the agent's credential `403 operator`, with `details.path`, where what it writes is a
 person's; any credential `403 ENGINE_RECORD`, with `details: { path, record }`; and `409 FILE_BUSY`
 as above. One that is both a record of the engine's and a person's file is `ENGINE_RECORD`, here as
-in the file routes: it is not the operator's to write either.
+in the file routes: it is not the operator's to write either. A unit is asked for with every file it is
+made with: refused, nothing of it is made. A stage that is refused one of its files ends as failed, with
+the refusal as its `reason`. `409 FILE_BUSY` is also the agent's when something of the library was moved
+while its request was served, by any process of the engine; asked again, it is judged by the library as
+it is then.
 
 The agent's credential is refused `403 operator` (`FileRefusal`) what is a person's: a film unit's
 `artifacts/cut-record.json`, a reference picture's record, a `settings.yaml` that would change

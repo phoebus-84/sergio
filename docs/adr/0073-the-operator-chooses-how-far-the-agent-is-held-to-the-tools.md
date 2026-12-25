@@ -126,12 +126,45 @@ Rules that follow:
     source, and the agent's making of a unit; so does what a tool puts in a unit through the
     history. A folder it moves is asked for by all it holds. Who asks, and the look, are
     carried by the context of the request or of the tool's call (`doors.mjs`); a write for
-    the agent that finds no look is refused. The other writers follow in the next change.
-    A test lists what writes files in `studio/` and `integrations/`. It does not read the
-    libraries under `packages/`, which write where they are told, nor follow a module of the
-    file system handed on as a value, nor count a folder made.
-  - What this does not hold: a change made by hand on the disk, or by another process, while
-    a request is served may come between its look and its write, and is then not seen.
+    the agent that finds no look is refused.
+  - **Every writer of a level's files goes that way** (25 December 2026): the making of a
+    channel, a series and an episode, and its undoing; what the episode package, the
+    adapters, the cast and the film package write; and what the agent's tools write beside
+    the history: a release, a job's results, the note of a paid job. What is made in a
+    folder of its own, hidden until it is whole, is asked for with all it holds as it is
+    given its name. A record of the engine's is written by the writer that keeps it, at that
+    record's own name, and by no other. A place is asked for and written with nothing
+    awaited between; no writer took a lock for it that it did not take before, so of two
+    processes that write one file the last wins, as before.
+  - What works for a while before it writes, a fetch, a comparison, an alignment, a job,
+    looks again just before it does (`folderNow`). What was moved elsewhere meanwhile stops
+    nothing; a folder that was moved itself is not made again where it was, and whoever
+    asked is told to try again. What was paid for is not lost by it: a place is
+    asked for before anything is sent; a job's result that may not have its place is kept
+    in the run's folder, an alignment as ADR-0088 keeps what has no place, and the answer says where; a
+    job a provider has taken is waited for, though its note could not be written.
+  - A test lists what writes files in `studio/` and `integrations/`
+    (`studio/gateway/test/library-writers.test.ts`): each that does so by its own call is
+    there with its reason and its count, and it fails on one that is not. The libraries under
+    `packages/` write where they are told; a job's results are given their names by who
+    runs it. What a program that is run writes under other names than the ones it was given
+    is not asked for, nor is a module of the file system handed on as a value followed, nor
+    a folder made counted.
+  - **A change of the agent's is judged again when anything of the library was moved since it
+    was looked at, by any process of the engine.** The gateway, a tool's own process and the
+    command line count each move, each removal and each link they make in a file of the library's
+    `.locks` (`studio/contracts/src/library-moves.mjs`), before it and after it. The count is
+    read before a look and again as the change is made, and is one of the engine's records:
+    refused to everybody, by any name. It is compared by which file it is, its size and when
+    it was last changed, so one that is gone, shorter or another is not the one that was
+    read. The history function then looks again by itself; a writer beside it answers
+    `409 FILE_BUSY`, to be asked again. A person is not stopped by the count. In a library
+    whose `.locks` cannot be written, each process goes by the moves it made itself, and
+    no answer says so. A write reads the count for some microseconds. Beside moves made one
+    after the other without a pause, one of the agent's writes by the helper in 14 was told to
+    ask again in a library of 50 episodes, and one in 4 to 5 in one of 2,000.
+  - Not in this change: a program or a hand that moves things without the engine is not
+    heard of, but seen by the next look.
   - Names are compared as the widest of the disks that do not tell names apart may take
     them (`guardedName`): the case of every letter, one that folds to another's or to two, a
     mark in one character or two, a character that shows nothing, a space before the name, a
@@ -176,6 +209,9 @@ Rules that follow:
     without pause, the median write was 143 to 165 ms measured in process, and through the
     gateway on another machine of four cores 295, and the move 328; at an ordinary pace there, 65 and 106, and
     none was refused.
+  - An episode is made by the gateway in some 60 ms in a library of 2,000 where it was 48, and in 22
+    where it was 10 in one of 50. What takes a look of its own before it writes, as a stage's
+    report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.
     A person's change elsewhere costs what it did. Measured with a project of 100 episodes on
