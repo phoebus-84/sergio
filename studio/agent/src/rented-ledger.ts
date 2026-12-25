@@ -220,7 +220,7 @@ export async function settleUnsettled(libraryRoot: string, record: UnsettledStop
 }
 
 /** Errors that mean no machine was ever created: nothing was billed. */
-const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file", "host-refused"]);
+const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file", "host-refused", "refused-argument"]);
 
 /**
  * Whether a rented start's error means nothing was made, so nothing billed

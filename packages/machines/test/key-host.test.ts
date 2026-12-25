@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  BUILT_IN_PROVIDERS, checkProvision, leftovers, MachineError, provisionerFor, readLeases, readMachines, registerProvider, runpodProvisioner, startRented, stopRented,
+  awsImageMaker, BUILT_IN_PROVIDERS, checkProvision, leftovers, MachineError, provisionerFor, readLeases, readMachines, registerProvider, runpodProvisioner, startRented, stopRented,
   type CommandRunner, type HttpClient, type Lease, type ProviderDefinition, type Provision, type RunPodProvision,
 } from "../src/index.js";
 import { fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
@@ -162,6 +162,8 @@ test("runpod: Node's own fetch does not follow a redirect of the provider's, to 
   assert.deepEqual(other.heard, []);
 });
 
+// ---------------------------------------------------------------- aws
+
 /** Every argument the aws CLI is run with. */
 function awsRecorder() {
   const calls: string[][] = [];
@@ -172,6 +174,37 @@ function awsRecorder() {
   return { calls, run };
 }
 const CPU: Provision = { provider: "aws", type: "c8a.large", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0a"], pricePerHour: 0.5, maxPerHour: 1 };
+const OPTION = "--an-option=x";
+
+test("aws: a lease's id and region are an id and a region, or the CLI is not run", async () => {
+  for (const target of [{ id: OPTION, region: "eu-north-1" }, { id: "--profile", region: "eu-north-1" }, { id: "i-0abc", region: OPTION }, { id: "i-0abc", region: "elsewhere.example/" }]) {
+    const { calls, run } = awsRecorder();
+    const file = "/library/.render/leases/cpu.json";
+    await assert.rejects(provisionerFor(CPU, { run, sleep: noSleep }).stop({ ...target, file }, CPU), (e: Error) => code("refused-argument")(e) && e.message.includes(file) && /EC2 console/.test(e.message));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("aws: a machines file's key pair and profile are names", () => {
+  for (const field of ["keyName", "profile"]) {
+    assert.match(checkProvision({ ...CPU, [field]: OPTION }, "m", BUILT_IN_PROVIDERS).join(), new RegExp(`m\\.${field}: `));
+    assert.deepEqual(checkProvision({ ...CPU, [field]: "my key-1" }, "m", BUILT_IN_PROVIDERS), []);
+  }
+});
+
+test("aws: what a record of images names is given to the CLI as a value, or the CLI is not run", async () => {
+  for (const [id, place] of [[OPTION, "eu-north-1"], ["ami-0123456789", OPTION]] as const) {
+    const { calls, run } = awsRecorder();
+    await assert.rejects(awsImageMaker({ run, sleep: noSleep }).remove(CPU, { id, place }), code("refused-argument"));
+    assert.deepEqual(calls, []);
+    // and a start from it
+    await assert.rejects(provisionerFor(CPU, { run: async (p, args) => {
+      if (args.includes("describe-security-groups")) return { code: 0, stdout: JSON.stringify({ SecurityGroups: [{ IpPermissions: [{ IpProtocol: "-1", IpRanges: [{}] }] }] }), stderr: "" };
+      return run(p, args);
+    }, sleep: noSleep }).start(CPU, { machine: "cpu", publicKey: "k", imageFor: () => ({ id: OPTION }) }), code("refused-argument"));
+    assert.ok(!calls.some((args) => args.some((a) => a === OPTION)));
+  }
+});
 
 // ---------------------------------------------------------------- every provider
 

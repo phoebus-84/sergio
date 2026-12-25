@@ -15,7 +15,7 @@
 
 import { randomUUID } from "node:crypto";
 import { leftRunning, MachineError } from "../errors.js";
-import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
+import { argument, either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
@@ -63,6 +63,7 @@ export interface AwsProvision extends Provision {
 const TYPE = /^[a-z][a-z0-9-]*\.[a-z0-9]+$/;
 const AMI = /^ami-[0-9a-f]{8,}$/;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d+$/;
+const INSTANCE = /^i-[0-9a-z]+$/;
 const ZONE = /^[a-z]{2}(-[a-z]+)+-\d+[a-z]$/;
 const STATES_ALIVE = "pending,running,stopping,stopped,shutting-down";
 const NOT_FOUND = /InvalidInstanceID\.NotFound/;
@@ -135,6 +136,26 @@ const letsSshIn = (p: Permission) =>
   (p.IpProtocol === "-1" || ((p.IpProtocol === "tcp" || p.IpProtocol === "6") && (p.FromPort ?? 0) <= 22 && (p.ToPort ?? 65535) >= 22))
   && ((p.IpRanges?.length ?? 0) + (p.Ipv6Ranges?.length ?? 0) + (p.PrefixListIds?.length ?? 0)) > 0;
 
+/** The CLI's options this package uses. */
+const OPTIONS = new Set([
+  "--block-device-mappings", "--client-token", "--count", "--description", "--filters", "--group-ids", "--image-id", "--image-ids", "--instance-id", "--instance-ids",
+  "--instance-initiated-shutdown-behavior", "--instance-market-options", "--instance-type", "--instance-types", "--key-name", "--name", "--owners", "--placement",
+  "--product-descriptions", "--reboot", "--security-group-ids", "--snapshot-id", "--start-time", "--tag-specifications", "--user-data",
+]);
+
+/**
+ * The aws CLI's arguments for one call in `region`. The CLI says where its
+ * credentials go: what a file gives (an id, a name, a region) is a value here,
+ * and one that is not is refused before the CLI is run.
+ */
+export function awsArguments(args: string[], region: string, profile?: string): string[] {
+  const refuse = (what: string) => new MachineError("refused-argument", `${what}: the aws CLI was not run. It is from the machines file, a lease or the record of images: correct it there`);
+  if (!REGION.test(region)) throw refuse(`${said(region, 80)} is not an AWS region`);
+  const wrong = [...args.filter((a) => !OPTIONS.has(a)), profile ?? ""].find((a) => a.startsWith("-"));
+  if (wrong !== undefined) throw refuse(`${said(wrong, 80)} is not an id or a name`);
+  return [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])];
+}
+
 export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const run: CommandRunner = deps.run ?? runCommand;
   const log = deps.log ?? (() => undefined);
@@ -143,8 +164,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const launchTimeout = deps.requestTimeoutMs ?? 2 * REQUEST_TIMEOUT_MS;
 
   const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
-    const full = [...args, "--region", region, "--output", "json", ...(spec.profile ? ["--profile", spec.profile] : [])];
-    const result = await run("aws", full, { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
+    const result = await run("aws", awsArguments(args, region, spec.profile), { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
     if (result.code !== 0 && NO_CREDENTIALS.test(result.stderr)) {
       throw new MachineError("no-credentials", `the aws CLI has no usable credentials for ${region}: ${said(result.stderr)}`);
     }
@@ -239,6 +259,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
     const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
+    const wrong = !INSTANCE.test(instance.id) ? `${said(instance.id, 80)}, which is not an instance's id` : !REGION.test(region) ? `${said(region, 80)}, which is not a region` : null;
+    if (wrong) {
+      throw new MachineError("refused-argument", `${instance.file ?? "the lease"} names ${wrong}: the aws CLI was not run, and the machine may still be running. ` +
+        `Look for it in the EC2 console (it has the ${MACHINE_TAG} tag) and terminate it there, then delete ${instance.file ?? "the lease"}`);
+    }
     // a lease that recorded its account is stopped with its own profile (none when it had none), not the file's of today
     const { profile: _today, ...rest } = block as AwsProvision;
     const spec: AwsProvision = instance.account === undefined ? (block as AwsProvision) : { ...rest, ...(instance.credential ? { profile: instance.credential } : {}) };
@@ -491,10 +516,10 @@ export const aws: ProviderDefinition = {
     region: matching(REGION, "a region (eu-north-1)"),
     regions: regionList,
     user: text,
-    keyName: text,
+    keyName: argument,
     securityGroups: (v) => texts(v) ?? ((v as string[]).every((g) => /^sg-[0-9a-f]+$/.test(g)) ? null : "names something that is not a security group id (sg-…)"),
     pricePerHour: prices,
-    profile: text,
+    profile: argument,
   },
   required: ["user", "securityGroups"],
   check(block) {

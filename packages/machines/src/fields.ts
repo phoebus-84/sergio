@@ -13,6 +13,9 @@ const plainString = (v: unknown) => typeof v === "string" && v.trim() !== "" && 
 
 export const text: Check = (v) => (plainString(v) ? null : "is not a non-empty string");
 
+/** A name given to a program as an argument: never one of its options. */
+export const argument: Check = (v) => text(v) ?? ((v as string).startsWith("-") ? "is not a name (it begins with \"-\")" : null);
+
 export const positive: Check = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? null : "is not a positive number");
 
 export const positiveInteger: Check = (v) => (Number.isInteger(v) && (v as number) > 0 ? null : "is not a positive whole number");

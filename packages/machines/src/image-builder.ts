@@ -27,7 +27,7 @@ import {
   type ImageRecord, type RetiredImage,
 } from "./images.js";
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
-import type { AwsProvision } from "./providers/aws.js";
+import { awsArguments, type AwsProvision } from "./providers/aws.js";
 import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
 import { realSleep, runCommand, said, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
 import { shellPath, type ExecInput, type ExecResult } from "./ssh.js";
@@ -174,7 +174,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   const sleep = deps.sleep ?? realSleep;
   const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
     const profile = (spec as AwsProvision).profile;
-    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], {
+    return run("aws", awsArguments(args, region, profile), {
       ...(signal ? { signal } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
