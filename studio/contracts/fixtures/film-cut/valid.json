@@ -42,6 +42,11 @@
       "redo": []
     },
     {
+      "undo": [],
+      "redo": [],
+      "damaged": "the list of its steps cannot be read, so none of those made until now can be taken"
+    },
+    {
       "undo": [
         {
           "revision": 7,
@@ -101,6 +106,7 @@
         {
           "revision": 2,
           "by": "assemble",
+          "askedBy": "agent",
           "at": "2026-12-20T09:00:00.000Z",
           "change": {
             "clips": {
@@ -200,6 +206,7 @@
         "undo": [],
         "redo": []
       },
+      "historyNotKept": "the cut stands as it was written, but its history could not be: this step cannot be taken back by itself (the disk is full)",
       "status": {
         "cut": {
           "exists": true,

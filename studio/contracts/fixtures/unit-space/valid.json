@@ -54,9 +54,21 @@
         "of": "lighthouse",
         "files": 2,
         "bytes": 1712330,
+        "halfMade": {
+          "files": 1,
+          "bytes": 48
+        },
         "again": {
           "possible": true,
           "how": "Made again when it is asked for, at no cost"
+        }
+      },
+      "cutHistory": {
+        "files": 4,
+        "bytes": 9120,
+        "again": {
+          "possible": false,
+          "how": "Without them no edit of the cut can be undone"
         }
       },
       "turnRecords": {
@@ -130,9 +142,21 @@
         "of": "lessons",
         "files": 2,
         "bytes": 1712330,
+        "halfMade": {
+          "files": 1,
+          "bytes": 48
+        },
         "again": {
           "possible": true,
           "how": "Made again when it is asked for, at no cost"
+        }
+      },
+      "cutHistory": {
+        "files": 4,
+        "bytes": 9120,
+        "again": {
+          "possible": false,
+          "how": "Without them no edit of the cut can be undone"
         }
       },
       "turnRecords": {

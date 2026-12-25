@@ -57,6 +57,8 @@ export interface CutHistoryEntry {
   revision: number;
   /** Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073). */
   by: "person" | "agent" | "assemble" | "outside" | "unknown";
+  /** Of an `assemble`: who asked for it. Left out of any other step, whose `by` says it. */
+  askedBy?: "person" | "agent";
   at: string;
   change: CutChange;
 }
@@ -64,6 +66,8 @@ export interface CutHistoryEntry {
 export interface CutHistory {
   undo: CutHistoryEntry[];
   redo: CutHistoryEntry[];
+  /** What was kept and cannot be used any more, and which steps that costs: a sentence a person reads. The two lists hold only what can be taken. Left out when nothing is damaged. */
+  damaged?: string;
 }
 
 export type StoredCut = {
@@ -82,6 +86,8 @@ export interface CutAnswer {
   /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
   history: CutHistory;
+  /** Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept. */
+  historyNotKept?: string;
   status: CutStatus;
 }
 
@@ -95,6 +101,8 @@ export interface CutAssembled {
   /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
   outside: CutDrift | null;
   history: CutHistory;
+  /** Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept. */
+  historyNotKept?: string;
   status: CutStatus;
   /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say. */
   notes: string[];

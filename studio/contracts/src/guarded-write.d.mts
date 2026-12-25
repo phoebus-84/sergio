@@ -16,10 +16,10 @@ export declare function putFiles(files: readonly { file: string; content: string
 /** Copy the file at `from` as the one at `file`. */
 export declare function putCopy(from: string, file: string): void;
 /** Give a file, or a folder, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
-export declare function putMade(temporary: string, file: string): void;
+export declare function putMade(temporary: string, file: string, options?: Pick<PutOptions, "own">): void;
 /** Ask for a place that something else is about to make a file or a folder at. Answers where it is. */
-export declare function placeAsked(file: string): string;
+export declare function placeAsked(file: string, options?: Pick<PutOptions, "own">): string;
 /** Take away the file or the link at `file`; nothing when none is there. */
-export declare function takeAway(file: string): void;
+export declare function takeAway(file: string, options?: Pick<PutOptions, "own">): void;
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
 export declare function moveFolder(from: string, to: string, files: readonly string[]): void;

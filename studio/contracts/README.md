@@ -390,6 +390,15 @@ takes `proxies`, a `SpaceFreed` and its `rule` say it, and a `space-freed` line 
 schemas being closed: a `UnitJournal` and a `FilmJournalEntry` (a series' too) have `cutStep`, required; a `UnitSpace`
 and a `SpaceFreed` have `proxies`, required; an `Undo` has one kind more.
 
+**0.40.0** (ADR-0112, ADR-0111, ADR-0113) says what of a cut's history can be used, and counts it. `CutHistory` may have
+`damaged`, why a step kept cannot be taken: its two lists hold only what can be. A step made by an `assemble` may say who
+asked for it, `askedBy`. A `CutAnswer` and a `CutAssembled` may have `historyNotKept`, of a cut written whose step back
+could not be kept. The routes of a cut's steps refuse 409 `history-damaged`, and the agent's credential 403 `operator` for
+a step that is not its own. An `EngineRecord` may be `cut-history` or `media-copies`: no route of files writes in a unit's
+`.cut/history/` or a project's `.cache/media/`. A cut's problems may have the warning `link-alone`. **What breaks for a
+client**, the schemas being closed: a `UnitSpace` has `cutHistory`, required, and its `proxies` have `halfMade`,
+required; a `Stray` may be of `cutHistory`; an answer may have the fields above.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

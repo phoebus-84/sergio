@@ -91,6 +91,10 @@ export function unitSources(cut) {
  *   clip's transition — that overlap is the dissolve;
  * - a transition or a fade is no longer than its clip;
  * - a duck names tracks of this cut, and not its own.
+ *
+ * A link that one clip alone has is a warning: it belongs with no other. Two
+ * clips are linked by one operation each, and the partner of one may be
+ * removed, so it stops neither an edit nor a render.
  */
 export function validateCutTimeline(doc) {
   if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
@@ -176,6 +180,14 @@ export function validateCutTimeline(doc) {
     if (markerIds.has(marker.id)) add("duplicate-marker", `$.markers[${m}].id`, `marker "${marker.id}" is declared twice`);
     markerIds.add(marker.id);
   });
+
+  const linked = new Map();
+  doc.tracks.forEach((track, t) => track.clips.forEach((clip, c) => {
+    if (clip.link !== undefined) linked.set(clip.link, [...(linked.get(clip.link) ?? []), { id: clip.id, at: `$.tracks[${t}].clips[${c}].link` }]);
+  }));
+  for (const [link, clips] of linked) {
+    if (clips.length === 1) add("link-alone", clips[0].at, `clip "${clips[0].id}" is linked by "${link}", and no other clip is: it belongs with nothing`, "warning");
+  }
 
   if (cutDuration(doc) === 0) add("empty-cut", "$.tracks", "the cut has no clip", "warning");
   return problems;

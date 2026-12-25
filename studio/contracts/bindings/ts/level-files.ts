@@ -206,7 +206,7 @@ export type FileRefusal = GatewayError & {
   };
 };
 
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests" | "media-copies" | "cut-history";
 
 export type EngineRecordRefusal = GatewayError & {
   error?: "ENGINE_RECORD";

@@ -41,7 +41,7 @@ export interface NotMeasured {
 
 export interface Stray {
   /** Whose folder it is in. */
-  what: "keptVersions" | "previews" | "mediaIndex" | "proxies";
+  what: "keptVersions" | "previews" | "mediaIndex" | "proxies" | "cutHistory";
   /** The unit, by its key; or the channel or the film, or another folder of the library, whose folder it is. */
   of: string;
   /** The file, from there. */
@@ -80,6 +80,17 @@ export interface UnitSpace {
   proxies: {
     /** The channel or the film whose proxies they are: kept by a file's bytes, so one for all its units. */
     of: string;
+    files: number;
+    bytes: number;
+    /** Those being made now, and those a gateway that was killed left: counted in the unit's `bytes` and not in `files` and `bytes` here, never freed by asking. What was left is removed when a gateway starts. */
+    halfMade: {
+    files: number;
+    bytes: number;
+  };
+    again: Again;
+  };
+  /** The cuts that the units' cuts replaced, which an undo and a redo put back (`.cut/history/`, ADR-0112): the last 200 steps of each. Never freed: without them nothing done to a cut can be taken back. */
+  cutHistory: {
     files: number;
     bytes: number;
     again: Again;

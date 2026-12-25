@@ -26,7 +26,7 @@ import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { LOCKS_DIR, REVISIONS_DIR } from "./engine-records.mjs";
+import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
@@ -48,7 +48,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PREVIEWS = [".cache", "previews"];
 const MEANING = [".cache", "media-index"];
 /** Where a project keeps what is measured of its files, and their proxies among it (ADR-0081, ADR-0111). */
-const MEASURED = [".cache", "media"];
+const MEASURED = MEDIA_COPIES_DIR.split("/");
+/** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
+const CUTS = CUT_HISTORY_DIR.split("/");
 const MARKS = [LOCKS_DIR, "space"];
 /** How long the media index waits for a writer at work before it says it is busy (@av/media-index). */
 const INDEX_WAIT_MS = 30_000;
@@ -60,6 +62,7 @@ const AGAIN = Object.freeze({
   keptVersions: { possible: false, how: "Nothing makes an earlier version again: once dropped it cannot be put back" },
   previews: { possible: true, how: "The editor draws a frame again when it is looked at: no money, and about a second a frame on this machine" },
   proxies: { possible: true, how: "A proxy is made again the next time it is asked for, when a cut is played or a file opened to scrub: no money and no provider, about a third of the film's length on this machine. Until then the original is played, which may scrub slowly" },
+  cutHistory: { possible: false, how: "Each is a cut as it was before an edit, and nothing makes one again: without them no edit of these cuts can be undone. They are never freed here; the oldest go by themselves after 200 steps" },
   mediaIndex: { possible: true, how: "pva_index_media_meaning reads every picture and clip of the channel or the film again: no money, minutes of this machine's processor for some hundreds of clips and hours for thousands. Until then nothing is found by what it shows; the search by words works" },
   turnRecords: { possible: false, how: "Each is the only whole list of the files a turn of the agent touched and could not record, and a line of the journal points at it: they are small, and never freed" },
   recovered: { possible: false, how: "Tools made these and could not put them in place, some of them paid for: put back what is wanted from .cache/recovered/ and clear the rest by hand" },
@@ -70,7 +73,7 @@ const AGAIN = Object.freeze({
  * the pieces of a cut are a film's, and only a channel has files in no unit.
  */
 const NOT_MEASURED = Object.freeze({
-  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/): a render without them draws them again. They can be large" },
+  cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/pieces/): a render without them draws them again. They can be large. The rest of .cut/ is not theirs: .cut/history/ is what an undo puts back, and is counted as cutHistory" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
   otherCaches: { what: "otherCaches", why: "The rest of .cache/, such as what was measured of the media, what a tool at work is making (.making/), and the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer" },
 });
@@ -215,12 +218,16 @@ const OURS = {
   mediaIndex: /^(?:index\.json(?:\.\d+\.part)?|rows\.\d+\.jsonl|vectors\.\d+\.f32|stills\/[0-9a-f]{64}\.jpg)$/,
   // The proxy of a file, by the file's hash (the gateway's media-proxies.ts).
   proxies: /^[0-9a-f]{64}\/proxy\.mp4$/,
+  cutHistory: /^(?:index|\d+)\.json$/,
 };
+/** A proxy being made, or that a gateway that was killed left half-made (media-proxies.ts, PARTIAL). */
+const HALF_MADE = /^\.[0-9a-f]{64}\.\d+\.\d+\.proxy\.partial\.mp4$/;
 /** What a writer at work has there for a moment: neither counted, nor dropped, nor anyone else's. */
 const AT_WORK = {
   previews: /^$/, mediaIndex: /^(?:writer\.lock.*|stills\/[0-9a-f-]{36}\.part\.jpg)$/,
   // The folder is the measures': what else is in it is theirs, and a proxy being made is its maker's.
   proxies: /^/,
+  cutHistory: /^$/,
 };
 
 /** The engine's files in one of its folders, and the rest, which are left. `of` says whose folder it is. */
@@ -234,18 +241,22 @@ async function split(what, of, dir, names) {
   }
   return { files, strays: strays.sort((a, b) => a.path.localeCompare(b.path)) };
 }
-async function previewsOf({ units }) {
+/** The same of a folder that each unit has. */
+async function ofUnits(what, { units }, names) {
   const all = { files: [], strays: [] };
   for (const { key, dir } of units) {
-    const { files, strays } = await split("previews", key, dir, PREVIEWS);
+    const { files, strays } = await split(what, key, dir, names);
     all.files.push(...files);
     all.strays.push(...strays);
   }
   return all;
 }
+const previewsOf = (scope) => ofUnits("previews", scope, PREVIEWS);
+const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
 const indexOf = ({ key, project }) => split("mediaIndex", key.split("/")[0], project, MEANING);
 /** The proxies of the channel's or the film's files: kept by a file's bytes, so one for every unit that holds them. */
 const proxiesOf = ({ key, project }) => split("proxies", key.split("/")[0], project, MEASURED);
+const halfMadeOf = async ({ project }) => (await filesUnder(project, ...MEASURED)).filter(({ file }) => HALF_MADE.test(path.basename(file)));
 
 // ── What there is ───────────────────────────────────────────────────────────
 
@@ -255,6 +266,8 @@ async function measure(root, scope) {
   const previews = await previewsOf(scope);
   const index = await indexOf(scope);
   const proxies = await proxiesOf(scope);
+  const halfMade = measured(await halfMadeOf(scope));
+  const cuts = await cutsOf(scope);
   for (const file of stored.files) {
     const versions = await keptOf(file.place.store);
     if (versions.length > 0) kept.push({ ...asFile(file, versions), ...(isHistoryRecord(file.path) ? { why: "history" } : {}) });
@@ -272,11 +285,12 @@ async function measure(root, scope) {
     keptVersions: { ...asVersions(kept), oldest: oldestOf(kept.map((file) => file.oldest)), again: AGAIN.keptVersions },
     previews: { ...measured(previews.files), again: AGAIN.previews },
     mediaIndex: { of: scope.key.split("/")[0], ...measured(index.files), again: AGAIN.mediaIndex },
-    proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), again: AGAIN.proxies },
+    proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
+    cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays], notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level) };
 }
 
 /**

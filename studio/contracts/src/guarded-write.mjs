@@ -115,25 +115,25 @@ function filesIn(folder, names = []) {
   });
 }
 
-/** Give a file, or a folder, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. */
-export function putMade(temporary, file) {
+/** Give a file, or a folder, made beside its place, on the same disk, the name it was made for; a link there is replaced and not followed. `own` as of putFile. */
+export function putMade(temporary, file, { own } = {}) {
   const entry = entryOf(file);
-  askTheDoors(file, entry, { gone: true });
+  askTheDoors(file, entry, { gone: true, own });
   for (const each of filesIn(temporary)) askTheDoors(path.join(file, each), path.join(entry, each));
   reportWrite(entry, () => renameSync(temporary, entry));
 }
 
-/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. */
-export function placeAsked(file) {
+/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as of putFile. */
+export function placeAsked(file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real);
+  askTheDoors(file, real, { own });
   return real;
 }
 
-/** Take away the file or the link at `file`; nothing when none is there. */
-export function takeAway(file) {
+/** Take away the file or the link at `file`; nothing when none is there. `own` as of putFile. */
+export function takeAway(file, { own } = {}) {
   const entry = entryOf(file);
-  askTheDoors(file, entry, { gone: true });
+  askTheDoors(file, entry, { gone: true, own });
   reportWrite(entry, () => rmSync(entry, { force: true }));
 }
 

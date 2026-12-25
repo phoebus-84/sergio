@@ -46,7 +46,7 @@ function describeStrays(strays: UnitSpace["strays"]): string[] {
 }
 
 export function describeSpace(space: UnitSpace): string {
-  const { unit, keptVersions: kept, previews, mediaIndex, proxies, turnRecords, recovered } = space;
+  const { unit, keptVersions: kept, previews, mediaIndex, proxies, cutHistory, turnRecords, recovered } = space;
   return [
     kept.count === 0 ? `${unit} keeps no earlier version of its files`
       : `${unit} keeps ${some(kept.count, "version")} of ${some(kept.files.length, "file")}: ${size(kept.bytes)}. None is removed by itself, and none can be made again`,
@@ -54,6 +54,8 @@ export function describeSpace(space: UnitSpace): string {
     ...(previews.files > 0 ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
     ...(mediaIndex.files > 0 ? [`The index of what the media of ${mediaIndex.of} show, one for all its units (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
     ...(proxies.files > 0 ? [`${some(proxies.files, "proxy").replace(/proxys$/, "proxies")} of the files of ${proxies.of}, the light copies a cut's draft is played from, for all its units (${size(proxies.bytes)}). ${proxies.again.how}`] : []),
+    ...(proxies.halfMade.files > 0 ? [`${some(proxies.halfMade.files, "light copy").replace(/copys$/, "copies")} half made (${size(proxies.halfMade.bytes)}): being made now, or left by a gateway that was killed, and then removed when one starts`] : []),
+    ...(cutHistory.files > 0 ? [`The cuts that edits replaced, ${some(cutHistory.files, "file")} (${size(cutHistory.bytes)}). ${cutHistory.again.how}`] : []),
     ...(turnRecords.files > 0 ? [`${some(turnRecords.files, "record")} of the agent's turns (${size(turnRecords.bytes)}), never freed`] : []),
     ...(recovered.files > 0 ? [`${some(recovered.files, "file")} (${size(recovered.bytes)}, the oldest of ${recovered.oldest!.slice(0, 10)}) that tools made and could not be put in place: in .cache/recovered/, each run's folder with a files.jsonl that says what each was to be called. None is removed by itself: put back what is wanted, and clear the rest`] : []),
     ...describeStrays(space.strays),

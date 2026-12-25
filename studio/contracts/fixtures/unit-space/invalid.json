@@ -1,6 +1,8 @@
 [
   {"name": "a total that does not say what it leaves out", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/notMeasured"}]},
   {"name": "a unit that says nothing of its proxies", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies"}]},
+  {"name": "a unit that says nothing of its cut's history", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/cutHistory"}]},
+  {"name": "proxies that say nothing of those half-made", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies/halfMade"}]},
   {"name": "what was freed that says not whether the proxies went", "definition": "SpaceFreed", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies"}]},
   {"name": "a unit with no index said", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/mediaIndex"}]},
   {"name": "something that does not say whether it can be made again", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/previews/again"}]},

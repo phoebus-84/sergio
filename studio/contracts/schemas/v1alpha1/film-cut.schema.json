@@ -47,7 +47,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["expectedRevision"],
-      "description": "POST …/cut/undo and POST …/cut/redo (ADR-0112): take back the last step of the cut, or do again the step last taken back. The cut the step leads to is written as a new revision, one more than the cut's, never a revision that existed. Refused 409 `nothing-to-undo` or `nothing-to-redo` when there is no such step, 409 `revision-conflict` when the cut moved on since it was read, 409 `outside-change` for a cut held after a change against a lock, 422 `invalid-cut` when the cut it leads to no longer holds, and to the agent's credential 400 `bad-edit` when the step would change what a person locked. Nothing is written by a refusal. Answers CutAnswer.",
+      "description": "POST …/cut/undo and POST …/cut/redo (ADR-0112): take back the last step of the cut, or do again the step last taken back. The cut the step leads to is written as a new revision, one more than the cut's, never a revision that existed. Refused 409 `nothing-to-undo` or `nothing-to-redo` when there is no such step, 409 `revision-conflict` when the cut moved on since it was read, 409 `outside-change` for a cut held after a change against a lock, 409 `history-damaged` when the cut it leads to is not kept any more as it was, 422 `invalid-cut` when that cut no longer holds, and to the agent's credential 403 `operator` for a step that is not its own (a person's, a change found on disk, an assembly a person asked for) and 400 `bad-edit` when the step would change what a person locked. Nothing is written by a refusal. Answers CutAnswer.",
       "properties": {
         "expectedRevision": {
           "$ref": "#/$defs/CutRevisionExpected"
@@ -115,6 +115,10 @@
           "enum": ["person", "agent", "assemble", "outside", "unknown"],
           "description": "Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073)."
         },
+        "askedBy": {
+          "enum": ["person", "agent"],
+          "description": "Of an `assemble`: who asked for it. Left out of any other step, whose `by` says it."
+        },
         "at": {
           "type": "string",
           "format": "date-time"
@@ -131,7 +135,8 @@
       "description": "What can be taken back of a cut, and what can be done again (ADR-0112): the nearest step first, at most 20 of each; the engine keeps the last 200. `undo[0]` is the step POST …/cut/undo takes back, `redo[0]` the one POST …/cut/redo does again. The first cut of a unit is no step: nothing is before it. Any write that is neither empties `redo`.",
       "properties": {
         "undo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } },
-        "redo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } }
+        "redo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } },
+        "damaged": { "type": "string", "minLength": 1, "description": "What was kept and cannot be used any more, and which steps that costs: a sentence a person reads. The two lists hold only what can be taken. Left out when nothing is damaged." }
       }
     },
     "StoredCut": {
@@ -204,6 +209,11 @@
         "history": {
           "$ref": "#/$defs/CutHistory"
         },
+        "historyNotKept": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept."
+        },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"
         }
@@ -247,6 +257,11 @@
         },
         "history": {
           "$ref": "#/$defs/CutHistory"
+        },
+        "historyNotKept": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only of an answer to a write: the cut was written, and its step back was not kept, or its history was found damaged. Why, in a sentence a person reads. Left out when it was kept."
         },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"
