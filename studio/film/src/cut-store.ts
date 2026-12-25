@@ -287,6 +287,10 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
  * mode: then it is left held, as any change against a lock made outside the
  * cut's own tools is, and that change is returned. Returns what the write
  * changed against the record, or null.
+ *
+ * In the history the agent's write is a step `outside`: a file is replaced
+ * whole, and nobody here knows that what it held was the cut last kept, so
+ * the step is not known to be the agent's alone (ADR-0112, point 6).
  */
 export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent", options: CutLockOptions & HistoryOptions = {}): CutDrift | null {
   existingUnitDir(root, ref);
@@ -304,7 +308,7 @@ export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent
     if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
     const earlier = known?.outside ?? [];
     record(root, ref, stored.cut, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
-    noteCutSeen(root, ref, stored.cut, by, options);
+    noteCutSeen(root, ref, stored.cut, by === "agent" ? "outside" : by, options);
     return stored.outside;
   }, options);
 }

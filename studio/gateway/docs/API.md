@@ -708,7 +708,7 @@ nearest first, at most 20 of each:
 ```
 
 `by` is `person`, `agent`, `assemble`, or `outside` for a change found on
-disk; `change` counts what the step did, by comparing the two cuts, for a
+disk, or the cut's file written whole with the gateway's token; `change` counts what the step did, by comparing the two cuts, for a
 client to say in its own words. `POST …/cut/undo` takes `undo[0]` back and
 `POST …/cut/redo` does `redo[0]` again; each writes a new revision, a line
 of the journal and `cut.changed` (`change: "undo"` or `"redo"`). Any other

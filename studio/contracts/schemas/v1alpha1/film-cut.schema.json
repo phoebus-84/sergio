@@ -113,7 +113,7 @@
         },
         "by": {
           "enum": ["person", "agent", "assemble", "outside", "unknown"],
-          "description": "Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073)."
+          "description": "Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for one not known to be anyone's alone: a cut found changed outside the studio's tools and accepted (ADR-0073), or its file written whole by the agent through a file route."
         },
         "askedBy": {
           "enum": ["person", "agent"],

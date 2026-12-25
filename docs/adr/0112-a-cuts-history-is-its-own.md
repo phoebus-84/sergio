@@ -39,7 +39,8 @@ cut:
 1. **Every cut the store writes keeps the one it replaced**, whoever wrote
    it: an edit by operations, a whole cut, an assembly, the agent's tool, an
    undo. A cut written past the store is kept too, when the store takes note
-   of it: a file route's write, by the credential that asked, and a change
+   of it: a file route's write, a person's as theirs and the agent's as
+   `outside` (point 6), and a change
    made outside the tools once it is accepted, as `outside`.
 2. **In the unit, in the engine's own folder for the cut**:
    `.cut/history/<n>.json` is one state of the cut, `index.json` the steps
@@ -78,7 +79,10 @@ cut:
    are its edits and the assemblies it asked for: a step made by an assembly
    keeps who asked (`askedBy`). A change found on disk (`outside`) is nobody's
    that can be told, a person's by hand as well, so it is not the agent's
-   either. And a step of the agent's that a person took back is the person's to
+   either; nor is a cut's file that the agent wrote whole through a file route,
+   a step `outside` too, since what it replaced is not known to be the cut last
+   kept. Its operations and its whole cuts through the store are its own, with
+   a change found under them kept before as a step apart. And a step of the agent's that a person took back is the person's to
    do again: taking it back was their word on it. The same change made anew is
    an edit of the agent's, which the journal names as one and a person can
    take back; as any write, it empties what can be done again. An agent that wants a cut otherwise edits it, which is a step a

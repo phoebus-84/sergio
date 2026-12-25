@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
-  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, assembleCut, countChange, createFilm, createScene, createShot, cutHistory, cutPath, editCut, noteCutWritten, readCut, redoCut, sceneUnit, undoCut,
+  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, assembleCut, countChange, createFilm, createScene, createShot, cutHistory, cutPath, editCut, noteCutWritten, readCut, readCutRecord, redoCut, sceneUnit, undoCut,
   unitDir, writeCut, type CutOp, type CutTimeline,
 } from "../src/index.js";
 
@@ -248,6 +248,48 @@ describe("a cut's history", () => {
     // Who took it back is the engine's to know: an answer has it not.
     undoCut(root, scene, { by: "person" });
     expect(cutHistory(root, scene).redo[0]).not.toHaveProperty("takenBackBy");
+  });
+
+  it("has no step of the agent's in a file it wrote whole: what was in it before is not known to be the agent's", () => {
+    const byHand = (id: string): void => {
+      const cut = now();
+      cut.tracks[0]!.clips.push({ id, source: { color: "#ffffff" }, at: 24, duration: 24 });
+      writeFileSync(cutPath(root, scene), JSON.stringify(cut));
+    };
+    editCut(root, scene, [clip("a")], { editor: "person" });
+    byHand("hand");
+    const written = now();
+    written.tracks[0]!.clips[0]!.note = "darker";
+    writeFileSync(cutPath(root, scene), JSON.stringify(written));
+    noteCutWritten(root, scene, "agent");
+    // The record says whose write it was; the history, that the step is nobody's own.
+    expect(readCutRecord(root, scene)).toMatchObject({ by: "agent" });
+    expect(cutHistory(root, scene).undo).toEqual([expect.objectContaining({ by: "outside", change: expect.objectContaining({ clips: { added: 1, removed: 0, moved: 0, changed: 1 } }) })]);
+    expect(refusal(() => undoCut(root, scene, { by: "agent" }))).toBe("operator");
+    expect(ids(now())).toEqual(["a@0", "hand@24"]);
+    undoCut(root, scene, { by: "person" });
+    expect(ids(now())).toEqual(["a@0"]);
+  });
+
+  it("keeps a hand's change apart from the agent's operation or whole cut made on it: a step each", () => {
+    const works: [string, () => unknown][] = [
+      ["an operation", () => editCut(root, scene, [{ op: "set-clip", clip: "a", set: { note: "darker" } }], { editor: "agent" })],
+      ["a whole cut", () => { const cut = now(); cut.tracks[0]!.clips[0]!.note = "darker"; writeCut(root, scene, cut, { by: "agent" }); }],
+      ["an assembly", () => writeCut(root, scene, { ...now(), markers: [{ id: "m", at: 1 }] }, { by: "assemble", askedBy: "agent" })],
+    ];
+    editCut(root, scene, [clip("a")], { editor: "person" });
+    for (const [what, work] of works) {
+      const cut = now();
+      cut.tracks[0]!.clips.push({ id: "hand", source: { color: "#ffffff" }, at: 24, duration: 24 });
+      writeFileSync(cutPath(root, scene), JSON.stringify(cut));
+      work();
+      expect(cutHistory(root, scene).undo.slice(0, 2).map((step) => [step.askedBy ?? step.by, step.change.clips.added]), what).toEqual([["agent", 0], ["outside", 1]]);
+      undoCut(root, scene, { by: "agent" });
+      expect(ids(now()), what).toEqual(["a@0", "hand@24"]);
+      expect(refusal(() => undoCut(root, scene, { by: "agent" })), what).toBe("operator");
+      undoCut(root, scene, { by: "person" });
+      expect(ids(now()), what).toEqual(["a@0"]);
+    }
   });
 
   it("writes no cut that is not the one that was kept: the step is refused, said, and no longer offered", () => {

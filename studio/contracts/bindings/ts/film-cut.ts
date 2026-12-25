@@ -55,7 +55,7 @@ export interface CutChange {
 export interface CutHistoryEntry {
   /** The revision the step gave the cut when it was made. A step taken back or done again gives the cut a new revision, not this one. */
   revision: number;
-  /** Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for a cut found changed outside the studio's tools and accepted (ADR-0073). */
+  /** Who made the step: a `person` (the operator's key, or a person's save through a file route), the `agent` (the gateway's token, or its own tool), an `assemble`, or `outside` for one not known to be anyone's alone: a cut found changed outside the studio's tools and accepted (ADR-0073), or its file written whole by the agent through a file route. */
   by: "person" | "agent" | "assemble" | "outside" | "unknown";
   /** Of an `assemble`: who asked for it. Left out of any other step, whose `by` says it. */
   askedBy?: "person" | "agent";

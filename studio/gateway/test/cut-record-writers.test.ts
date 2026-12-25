@@ -207,6 +207,26 @@ describe("every writer of a cut leaves its record: written through it, the cut i
     expect(held.status.state).toBe("blocked");
   });
 
+  it("the agent's text over a cut changed by hand: recorded, and no step of the agent's to take back", async () => {
+    const s = await gateway();
+    const cut = JSON.parse(readFileSync(s.file, "utf-8"));
+    cut.tracks[0].clips.push({ id: "hand", source: { color: "#ffffff" }, at: 48, duration: 24 });
+    writeFileSync(s.file, JSON.stringify(cut));
+    cut.tracks[0].clips[1].note = "darker";
+    const put = await s.app.inject({ method: "PUT", url: `${SHOT_LEVEL}/file/artifacts/cut.json`, payload: { content: JSON.stringify(cut) } });
+    expect(put.statusCode, put.body).toBe(200);
+    // The record says whose write it was; the history, that the step is not known to be the agent's alone.
+    expect(readCutRecord(s.root, SHOT_REF)).toMatchObject({ by: "agent" });
+    const read = async () => (await s.app.inject({ method: "GET", url: `${SHOT}/cut` })).json();
+    const view = await read();
+    expect(view.history.undo[0]).toMatchObject({ by: "outside", change: { clips: { added: 1, changed: 1 } } });
+    const undo = (headers: Record<string, string>) => s.app.inject({ method: "POST", url: `${SHOT}/cut/undo`, headers, payload: { expectedRevision: view.cut.revision } });
+    const refused = await undo({});
+    expect([refused.statusCode, refused.json().error], refused.body).toEqual([403, "operator"]);
+    expect((await read()).cut.tracks[0].clips.map((clip: { id: string }) => clip.id)).toEqual(["held", "free", "hand"]);
+    expect((await undo(OPERATOR)).statusCode).toBe(200);
+  });
+
   it("a person's text that does not read as a cut: not held, a cut that cannot be used", async () => {
     const { app, view } = await gateway();
     const res = await app.inject({ method: "PUT", url: `${SHOT_LEVEL}/files`, headers: OPERATOR, payload: { path: "artifacts/cut.json", content: "{ not json" } });
