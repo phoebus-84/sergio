@@ -92,12 +92,12 @@ child unit's render had none.
    was a link to another of its own folders had posters and measures before
    this decision and has neither now: a person puts a folder in the link's
    place, on the disk, or takes the link away and the engine makes one.
-   What is read there is read as it was opened: a part that is a link, or a
-   file that has another name too, is taken for not made. It is not answered
-   with, and is made again, which leaves the other name's file as it is. A
-   proxy is sent from the file so opened. A library copied by names of the
-   same files (a backup that links what did not change) has its measures and
-   proxies made again when they are next asked for.
+   What is read there is read as it was opened: a part of the store that is a
+   link, or another file's second name, is never served. It is made again, and
+   the other file stays as it is. A proxy is sent from the file so opened. This
+   costs a remake, and nothing else, where the second name is an honest one: a
+   backup, or a tool that joins equal files, that links the cache has its
+   measures and proxies made again when they are next asked for.
    What is being made has a random part in its name, told to no client.
 4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
    asks for it and answers where it stands, waiting for no proxy (`MediaProxy`: `absent`,
