@@ -148,6 +148,9 @@ Rules that follow:
     be written, is `201` with `styleNotApplied`, which says why and what to do; the agent's tools
     say it in a line. A channel, a series or an episode is taken back only for a style that does not
     hold, or a file of it that is not the asker's to write.
+  - A channel, a series or an episode that someone else made while the agent's tool was making it is
+    theirs: the tool puts nothing in it, and says that it was late (`made-meanwhile`). `operator` is
+    answered where a person's file is the reason, and nowhere else.
   - What was made is not lost by it. Where its note goes is asked for before a paid job is sent:
     refused there, nothing is spent. A job a provider took is waited for by the call that sent it,
     though its note could not be written, and that is said. One exception is left to a step of its own,
