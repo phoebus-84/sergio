@@ -88,7 +88,6 @@ const NEXT: Record<string, string> = {
   "agent/src/job-tools.ts": "renameSync rmSync writeFileSync",
   "agent/src/location-tools.ts": "rmSync×2 writeFile writeFileSync",
   "agent/src/mapillary-tools.ts": "writeFileSync",
-  "agent/src/nonverbal-audio.ts": "writeFile",
   "agent/src/release-tools.ts": "copyFileSync×2 renameSync×2 rmSync×6 rmdirSync writeFileSync×3",
   "episode/src/archive-media.ts": "renameSync×2 rmSync×3 writeFileSync×3",
   "episode/src/episode-render.ts": "copyFileSync renameSync rmSync writeFileSync",
