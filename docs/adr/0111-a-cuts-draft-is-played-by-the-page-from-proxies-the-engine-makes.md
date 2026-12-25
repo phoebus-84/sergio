@@ -75,10 +75,16 @@ child unit's render had none.
    the engine's records (`media-copies`): no route of files writes, moves or
    deletes what is in it, whoever asks. What the engine writes there, a proxy as
    a measure, is its own whoever's request it is for: each write is one go with
-   its own look at the library (ADR-0073), FFmpeg writes only at a place asked
-   for in one before, and what it made is given its name in another. One that is
-   refused, or whose project was moved meanwhile, is not kept, and is tried again
-   at the next ask. A `.cache` or `.cache/media` that is a link has neither.
+   its own look at the library (ADR-0073), by the one function that writes in
+   the engine's own name (`enginesOwn`, contracts `doors.mjs`): it takes that
+   look, refuses any place out of the store it names, and is called by the
+   sources of a list a test holds. Its limit: in a process that is the agent's
+   own (`agentsProcess`) such a write is the agent's all the same, and a
+   person's file is refused to it; the gateway is no such process. FFmpeg
+   writes only at a place asked for in one before, and what it made is given
+   its name in another. One that is refused, or whose project was moved
+   meanwhile, is not kept, and is tried again at the next ask. A `.cache` or
+   `.cache/media` that is a link has neither.
 4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
    asks for it and answers where it stands, waiting for no proxy (`MediaProxy`: `absent`,
    `queued`, `making` with how far, `ready`, `failed` with why, or `none`

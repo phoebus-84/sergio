@@ -58,7 +58,7 @@ export function agentsProcess() {
 
 /** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
 export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
-  return shared.here.run({ by, entry, touches, look: null }, work);
+  return shared.here.run({ by, entry, touches, look: null, store: shared.here.getStore()?.store }, work);
 }
 
 /** The library that what is being served has looked at; undefined where it has not. */
@@ -77,7 +77,7 @@ export async function atTheDoors(root, work) {
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen, moves });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, outer: here }, work);
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, store: here?.store, outer: here }, work);
 }
 
 /** How often the library is looked at for a work done in one go; a test may give its own. */
@@ -113,6 +113,29 @@ export async function inOneGo(root, work) {
     }
   }
 }
+
+/**
+ * Do `work` in one go, by a look taken for it, for the engine itself: what it
+ * keeps for itself, the record `own` in the folder `store`, and is nobody's
+ * wish, whatever request it is part of. It writes in that store and nowhere
+ * else: any other place is refused here, and not left to who calls it, whatever
+ * asks within. In a process that is the agent's (`agentsProcess`) it is the
+ * agent's all the same: a person's file is refused to it, by any of its names.
+ *
+ * Who calls it is a list (gateway test/library-writers.test.ts).
+ */
+export async function enginesOwn(root, { own, store }, work) {
+  const real = await realPathOf(path.resolve(store));
+  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: { own, real } }, () => inOneGo(root, work));
+}
+
+/** Throw when what the engine does for itself (`enginesOwn`) would write at `real`, out of the store it said. */
+function askForStore({ look }, { own, real: store }, real, named) {
+  const { disk } = look;
+  if (disk.holds(store, real) && !disk.holds(real, store) && byName(look, real) === own) return;
+  throw outOfStore(named, own);
+}
+const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), which is all it writes for itself. Nothing was written`, { path: named, record: own });
 
 /** What a name is, to a person who reads a refusal. */
 const PERSONS = {
@@ -171,6 +194,8 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
+    // What the engine does for itself has a look: something in it said another asked, and took none.
+    if (here?.store) throw outOfStore(path.basename(asked), here.store.own);
     const entry = here?.entry ?? "what asked for it";
     if (by === "agent") {
       throw new DoorRefused("operator", `${path.basename(asked)} was not written: whether the agent may write it was not looked at, which ${entry} does before (atTheDoors). It is a fault of the engine's, to be reported`, { path: path.basename(asked) });
@@ -183,13 +208,14 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   const { look } = here;
   const { disk } = look;
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  if (here.store) askForStore(here, here.store, real, named);
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
   if (by === "agent" && !here.oneGo?.begun) {
     if (!isCounted(here.moves)) throw new FilesBusyError(UNCOUNTED);
     if (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
   }
-  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);

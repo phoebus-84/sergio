@@ -11,8 +11,8 @@ export declare class DoorRefused extends Error {
 }
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export declare function agentsProcess(): void;
-/** Run `work` as asked by `by`, through `entry` (a route, a tool); `by` undefined: what the engine makes for itself, whatever it is part of. */
-export declare function askedThrough<T>(asked: { by: "human" | "agent" | undefined; entry: string; touches?: readonly string[] | undefined }, work: () => T): T;
+/** Run `work` as asked by `by`, through `entry` (a route, a tool). */
+export declare function askedThrough<T>(asked: { by: "human" | "agent"; entry: string; touches?: readonly string[] | undefined }, work: () => T): T;
 /** Take a look at the library and do `work` with it. */
 export declare function atTheDoors<T>(root: string, work: () => T): Promise<Awaited<T>>;
 /** Throw (DoorRefused) when the agent may not change the file at `real`, a person's by any of its names. */
@@ -27,6 +27,8 @@ export declare class MovedMeanwhile extends FilesBusyError {}
 export declare const looks: { most: number };
 /** Do `work`, which writes at once, by a look taken for it; the library is looked at again while something was moved meanwhile and nothing is written yet. */
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
+/** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own`, and is refused (DoorRefused) anywhere else. In the agent's own process it is the agent's all the same. */
+export declare function enginesOwn<T>(root: string, store: { own: Guarded; store: string }, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;
 /** Move, take away or link what was asked for, at `file`, by `work`, at once, telling the library's other processes. */

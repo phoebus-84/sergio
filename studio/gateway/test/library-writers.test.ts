@@ -333,6 +333,18 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
 });
 
+/** What the engine writes for itself, in nobody's name (contracts doors.mjs `enginesOwn`), and why: another needs its reason here. */
+const ENGINES_OWN: Record<string, string> = {
+  "gateway/src/workspace/media-store.ts": "a project's measures and proxies, made for a page that reads, by either credential: they are the engine's, whoever asked",
+};
+
+it("only the sources in a list write in the engine's own name, each with its reason", { timeout: 60_000 }, () => {
+  const naming = ["studio", "integrations"].flatMap((tree) => sources(path.join(REPO, tree)))
+    .filter((file) => /\benginesOwn\b/.test(readFileSync(file, "utf-8")))
+    .map((file) => path.relative(REPO, file).split(path.sep).join("/").replace(/^studio\//, ""));
+  expect(naming.filter((file) => file !== "contracts/src/doors.mjs").sort(), "write by atTheDoors, in the name of who asked").toEqual(Object.keys(ENGINES_OWN).sort());
+});
+
 it.each([
   ['import { writeFile } from "node:fs/promises"; await writeFile(a, b);', "writeFile"],
   ['import { writeFile as put } from "node:fs/promises"; await put(a, b); run(put);', "writeFile×2"],

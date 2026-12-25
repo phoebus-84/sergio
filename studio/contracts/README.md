@@ -416,6 +416,9 @@ have the warning `link-alone`. **What breaks for a client**, the schemas being c
 `mediaMeasures`, required, and its `proxies` have `halfMade`, required; a `SpaceFreed` and its `rule` have `mediaMeasures`,
 required; a `Stray` may be of `cutHistory`; an answer may have the fields above.
 
+In `src/`: `enginesOwn` (`doors.mjs`), by which the engine writes what it keeps for itself, in one go and in the one store
+it names, whoever asked for what it is part of.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

@@ -26,7 +26,7 @@ const doors = vi.hoisted(() => ({ busy: false }));
 vi.mock("@studio/contracts/src/doors.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/doors.mjs")>();
   const { FilesBusyError } = await import("@studio/contracts/src/file-locks.mjs");
-  return { ...real, inOneGo: (root: string, work: () => unknown) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${root} now: try again`)) : real.inOneGo(root, work)) };
+  return { ...real, enginesOwn: (...given: Parameters<typeof real.enginesOwn>) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${given[0]} now: try again`)) : real.enginesOwn(...given)) };
 });
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;

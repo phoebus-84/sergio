@@ -5,8 +5,8 @@
 // engine-records.mjs, `media-copies`): its files' measures (media-measures.ts)
 // and proxies (media-proxies.ts). A page asks for one with a GET, by either
 // credential, and what is made for it is the engine's own whoever asked: each
-// write here is one go of its own (contracts doors.mjs, `inOneGo`), out of
-// the request's name, with a look taken for it. One that is refused is not
+// write here is one go of its own (contracts doors.mjs, `enginesOwn`), out of
+// the request's name, with a look taken for it, and in this store alone. One that is refused is not
 // made another way: what it was for is not kept now, and may be asked again.
 //
 // FFmpeg is another program and waits for nothing: it writes only at a place
@@ -15,14 +15,14 @@
 
 import { lstatSync } from "node:fs";
 import * as path from "node:path";
-import { askedThrough, inOneGo } from "@studio/contracts/src/doors.mjs";
+import { enginesOwn } from "@studio/contracts/src/doors.mjs";
 import { makeFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 
 const OWN = { own: "media-copies" } as const;
 
 /** One go in a project's store, for nobody: the look waits for that project, and no other's disk. */
 function inStore<T>(root: string, store: string, work: () => T): Promise<T> {
-  return askedThrough({ by: undefined, entry: "the engine's copies of media", touches: [store] }, () => inOneGo(root, work));
+  return enginesOwn(root, { ...OWN, store }, work);
 }
 
 /** Whether a folder is there, one of its own and no link. */
