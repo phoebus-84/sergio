@@ -62,7 +62,7 @@ see them, and a render does not read them.
 ## Consequences
 
 - A cut with a clip turned off, or a link, is refused by a reader of the
-  contracts before 0.37.0: the schema is closed.
+  contracts before 0.38.0: the schema is closed.
 - A unit a clip turned off names must still be rendered before its parent
   is: the check does not look at `enabled`. Removing the clip is the way to
   cut loose of a unit that is not there.
