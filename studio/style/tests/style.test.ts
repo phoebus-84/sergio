@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { verifyPin, type SourcePin } from "@studio/contracts/src/source-pins.mjs";
 import { setParamValue, type PaletteParams } from "@studio/contracts/src/style.mjs";
 import {
@@ -99,7 +100,7 @@ describe("applying a style", () => {
   it("refuses to overwrite a style, and sets the old one aside when asked to replace it", async () => {
     await applyStyle(root, { project: "tide" }, { style: "risograph" });
     await expect(applyStyle(root, { project: "tide" }, { style: "cut-paper" })).rejects.toThrow(/already has risograph/);
-    const replaced = await applyStyle(root, { project: "tide" }, { style: "cut-paper", replace: true });
+    const replaced = await atTheDoors(root, () => applyStyle(root, { project: "tide" }, { style: "cut-paper", replace: true }));
     expect(replaced.replaced).toMatch(/\.style-history/);
     expect(readTargetStyle(root, { project: "tide" })?.binding?.template.id).toBe("cut-paper");
     // The units read another style now: their pins still hold what they read, so they are stale.

@@ -59,7 +59,8 @@ export interface FileSystem {
 // ---- Node.js implementation -----------------------------------------------
 
 import { rmSync, writeFileSync } from "node:fs";
-import { readFile, mkdir, stat as fsStat, readdir, rm } from "node:fs/promises";
+import { readFile, mkdir, stat as fsStat, readdir } from "node:fs/promises";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { ok, err } from "../result.js";
 
@@ -74,6 +75,9 @@ function fsError(e: unknown, path: string, syscall?: string): FsError {
 }
 
 export class NodeFileSystem implements FileSystem {
+  /** `library`: the library worked on, told of what is taken away; undefined for what takes nothing away, which it then refuses to (contracts move-at-once.mjs). */
+  constructor(private readonly library: string | undefined) {}
+
   async readText(path: string) {
     try {
       const data = await readFile(path, "utf-8");
@@ -113,14 +117,14 @@ export class NodeFileSystem implements FileSystem {
 
   async remove(path: string) {
     try {
-      reportWrite(path, () => rmSync(path, { force: true }));
+      movingIn(path, () => reportWrite(path, () => rmSync(path, { force: true })), this.library!);
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "remove")); }
   }
 
   async removeDir(path: string) {
     try {
-      await rm(path, { recursive: true, force: true });
+      movingIn(path, () => rmSync(path, { recursive: true, force: true }), this.library!);
       return ok(undefined);
     } catch (e) { return err(fsError(e, path, "removeDir")); }
   }

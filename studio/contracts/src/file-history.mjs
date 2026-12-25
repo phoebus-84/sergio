@@ -50,6 +50,7 @@ import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
+import { UNCOUNTED, isCounted, movedLater, movesRead } from "./library-moves.mjs";
 import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
@@ -470,10 +471,15 @@ export const judgements = { most: 3 };
  * Files written meanwhile that are nothing to the change, by the looks it was judged by
  * (`looks`), before it and after it, are no reason to judge it again: they
  * could as well have been written after it.
+ *
+ * What the other processes of the engine move is counted in the library
+ * (library-moves.mjs): the agent's change is judged again for it. A person's
+ * goes on by the look it has: a person is not stopped by what is elsewhere.
  */
 async function judged(history, { alone = false, still = async () => true, looks = () => ({}) }, judge) {
   const root = await realPathOf(path.resolve(history.root));
   const { judged: so } = history;
+  const byAgent = history.origin !== "human";
   let at, taken;
   /**
    * Told from memory alone: it is asked in the turn. It leans on the lock of
@@ -493,7 +499,8 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const ask = async () => {
     if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
     so.times += 1;
-    at = madeSoFar(root);
+    at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root, path.resolve(history.root)) : "a person's" };
+    if (!isCounted(at.moves)) throw Object.assign(new FilesBusyError(UNCOUNTED), { why: UNCOUNTED });
     const no = (await still()) ? await judge() : AGAIN;
     taken = await Promise.all(Object.values(looks()));
     return no;
@@ -503,8 +510,8 @@ async function judged(history, { alone = false, still = async () => true, looks 
     for (;;) {
       let done;
       const isMade = await madeInTurn(root, { alone, ...how }, async () => {
-        if (!isAsJudged() || !(await still())) return false;
-        done = await work();
+        if (!isAsJudged() || (byAgent && (await movesRead(root)) !== at.moves) || !(await still())) return false;
+        done = alone ? await movedLater(root, at.moves, work, (moves) => { at.moves = moves; }) : await work();
         return true;
       });
       if (isMade) {

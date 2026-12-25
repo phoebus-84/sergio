@@ -20,13 +20,15 @@
 // here names a place on the machine.
 // ---------------------------------------------------------------------------
 
-import { constants, existsSync, lstatSync } from "node:fs";
-import { lstat, mkdir, readdir, realpath, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { existsSync, lstatSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { lstat, readdir, realpath, rm } from "node:fs/promises";
 import * as path from "node:path";
 import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
   channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
+import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { placeAsked, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
 import { PipelineDeclarationError, modelsDeclaredIn, pipelineDeclaredIn } from "@studio/runtime";
@@ -146,14 +148,6 @@ export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string, le
 const stayed = (left: string[]): string =>
   left.length > 0 ? `. What this call wrote was taken back, but ${left.join(", ")} stayed: something else wrote into it` : "";
 
-/** The same refusal, saying what else stayed. */
-export function withLeft(error: unknown, more: string[]): unknown {
-  if (more.length === 0 || !(error instanceof UnitCreationError)) return error;
-  const left = [...((error.details?.left as string[] | undefined) ?? []), ...more].sort();
-  const message = error.message.split(". What this call wrote was taken back")[0]!.replace(/: nothing of it was kept$/, "");
-  return new UnitCreationError(`${message}${stayed(left)}`, error.code, { ...error.details, left });
-}
-
 /** What holds the channel's name, if anything does. */
 function projectHolder(root: string, name: string): NameHolder | null {
   const listed = listedProject(root, name);
@@ -211,9 +205,9 @@ export class Written {
   constructor(private readonly root: string) {}
 
   /** Make a folder, exclusively; false when something else made it first. */
-  async folder(dir: string): Promise<boolean> {
+  folder(dir: string): boolean {
     try {
-      await mkdir(dir);
+      mkdirSync(dir);
     } catch (error) {
       if (isErrno(error, "EEXIST")) return false;
       throw error;
@@ -223,9 +217,9 @@ export class Written {
   }
 
   /** Make a file, exclusively; false when something else wrote it first. */
-  async file(target: string, content: string): Promise<boolean> {
+  file(target: string, content: string): boolean {
     try {
-      await writeFile(target, content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
+      writeFileSync(target, content, { encoding: "utf-8", flag: "wx" });
     } catch (error) {
       if (isErrno(error, "EEXIST")) return false;
       throw error;
@@ -234,23 +228,35 @@ export class Written {
     return true;
   }
 
-  /** Remove this call's files, then its folders, deepest first, each only when empty. Answers the folders that stayed. */
+  /**
+   * Remove this call's files, then its folders, deepest first, each only when
+   * empty. Answers the folders that stayed. The library is looked at again
+   * (contracts doors.mjs): what may not be taken away stays, and its folder.
+   */
   async undo(): Promise<string[]> {
-    for (const file of [...this.files].reverse()) {
-      await unlink(file).catch((error) => {
-        if (!isErrno(error, "ENOENT")) throw error;
-      });
-    }
     const stayed: string[] = [];
-    for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
+    const take = (away: () => void): boolean => {
       try {
-        await rmdir(dir);
+        away();
+        return true;
       } catch (error) {
-        if (isErrno(error, "ENOENT")) continue;
-        if (isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) stayed.push(path.relative(this.root, dir));
-        else throw error;
+        if (isErrno(error, "ENOENT")) return true;
+        // Nothing is taken away yet: the library is looked at again.
+        if (error instanceof MovedMeanwhile) throw error;
+        if (isRefusal(error) || isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) return false;
+        throw error;
       }
-    }
+    };
+    if (this.files.length + this.folders.length === 0) return stayed;
+    await inOneGo(this.root, () => {
+      for (const file of [...this.files].reverse()) take(() => takeAway(file, { own: "journal", quiet: true }));
+      for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
+        if (!take(() => takeFolder(dir, { empty: true }))) stayed.push(path.relative(this.root, dir));
+      }
+    }).catch((error: unknown) => {
+      if (!isRefusal(error)) throw error;
+      stayed.push(...this.folders.map((dir) => path.relative(this.root, dir)));
+    });
     return stayed.sort();
   }
 }
@@ -265,46 +271,76 @@ const TAKEN = new Set(["ENOTEMPTY", "EEXIST", "ENOTDIR", "EISDIR", "EPERM", "EAC
  * first has it, and the other finds that out before anyone saw what it made.
  * The name is free, or has an empty folder that someone is about to fill, who
  * then finds the unit in it, whole.
+ *
+ * It is done in one go (contracts doors.mjs `inOneGo`): its name and each file
+ * under it are asked for before anything is made, and again as it is given its
+ * name (putMade); where something was moved meanwhile, what was built goes and
+ * the library is looked at again. `inside`, the folder its level keeps such
+ * units in, is made with it where there is none, and goes with it.
  */
 export async function makeUnit(
   root: string, dir: string, kind: MadeKind, unit: string, holder: () => NameHolder,
-  files: [string, string][], folders: readonly string[],
+  files: [string, string][], folders: readonly string[], inside?: string,
 ): Promise<Written> {
   const building = temporaryFor(dir);
-  const made = new Written(root);
-  /** A folder of the unit, and those on the way to it, unless it was made already. */
-  const folder = async (at: string): Promise<void> => {
-    if (made.folders.includes(at)) return;
-    if (at !== building) await folder(path.dirname(at));
-    await made.folder(at);
-  };
   const inPlace = (at: string) => path.join(dir, path.relative(building, at));
+  /** What stayed of the folder made for it to be in: something else wrote into it. */
+  let left: string[] = [];
   try {
-    await folder(building);
-    for (const [relative, content] of files) {
-      const target = path.join(building, relative);
-      await folder(path.dirname(target));
-      await made.file(target, content);
-    }
-    for (const each of folders) await folder(path.join(building, each));
-    try {
-      await rename(building, dir);
-    } catch (error) {
-      if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
-      throw error;
-    }
+    return await inOneGo(root, () => {
+      left = [];
+      placeAsked(dir);
+      for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", ...(relative === "settings.yaml" ? { content } : {}) });
+      const made = new Written(root);
+      const container = new Written(root);
+      /** A folder of the unit, and those on the way to it, unless it was made already. */
+      const folder = (at: string): void => {
+        if (made.folders.includes(at)) return;
+        if (at !== building) folder(path.dirname(at));
+        made.folder(at);
+      };
+      try {
+        if (inside !== undefined && !existsSync(inside)) container.folder(inside);
+        folder(building);
+        for (const [relative, content] of files) {
+          const target = path.join(building, relative);
+          folder(path.dirname(target));
+          made.file(target, content);
+        }
+        for (const each of folders) folder(path.join(building, each));
+        try {
+          // An episode is made with its journal, empty.
+          putMade(building, dir, { own: "journal" });
+        } catch (error) {
+          if (TAKEN.has((error as NodeJS.ErrnoException).code ?? "") && pathTaken(dir)) throw new Taken();
+          throw error;
+        }
+      } catch (error) {
+        // Its name is this call's alone: nothing in it is another's. The folder it was made in may be, by now.
+        rmSync(building, { recursive: true, force: true });
+        for (const each of container.folders) {
+          try {
+            rmdirSync(each);
+          } catch {
+            left = [path.relative(root, each)];
+          }
+        }
+        throw error;
+      }
+      const written = new Written(root);
+      written.files.push(...made.files.map(inPlace));
+      written.folders.push(...container.folders, ...made.folders.map(inPlace));
+      return written;
+    });
   } catch (error) {
-    // Its name is this call's alone: nothing in it is another's.
-    await rm(building, { recursive: true, force: true });
-    if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
+    if (isRefusal(error)) throw error;
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
-    throw new UnitCreationError(`${unit} could not be written (${code} at ${where}): nothing of it was kept`, "write-failed", { unit });
+    throw new UnitCreationError(
+      `${unit} could not be written (${code} at ${where})${stayed(left) || ": nothing of it was kept"}`, "write-failed", { unit, ...(left.length > 0 ? { left } : {}) },
+    );
   }
-  const written = new Written(root);
-  written.files.push(...made.files.map(inPlace));
-  written.folders.push(...made.folders.map(inPlace));
-  return written;
 }
 
 /** How old a unit still being built is before it is one that a kill left: a making takes milliseconds. */
@@ -418,15 +454,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
   if (existsSync(container)) await refuseOutside(root, container);
   await beforeWrite?.();
 
-  // A channel with no `series/` yet gets it; it is the channel's, and is taken back with the series only when empty.
-  const containerWritten = new Written(root);
-  if (!existsSync(container)) await containerWritten.folder(container);
-  try {
-    await refuseOutside(root, container);
-  } catch (error) {
-    await containerWritten.undo();
-    throw error;
-  }
+  if (existsSync(container)) await refuseOutside(root, container);
 
   const now = new Date().toISOString();
   const files: [string, string][] = [
@@ -438,13 +466,8 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
     ["visual-bible.md", `# Visual Bible for ${title}\n`],
     ...(pipeline ? [["pipeline.yaml", pipeline] as [string, string]] : []),
   ];
-  let written: Written;
-  try {
-    written = await makeUnit(root, dir, "series", unit, () => seriesHolder(root, channel, name) ?? "folder", files, [...SERIES_KNOWLEDGE, EPISODES_CONTAINER]);
-  } catch (error) {
-    throw withLeft(error, await containerWritten.undo());
-  }
-  written.folders.unshift(...containerWritten.folders);
+  // A channel with no `series/` yet gets it; it is the channel's, and is taken back with the series only when empty.
+  const written = await makeUnit(root, dir, "series", unit, () => seriesHolder(root, channel, name) ?? "folder", files, [...SERIES_KNOWLEDGE, EPISODES_CONTAINER], container);
   return made("series", channel, name, title, dir, written, root);
 }
 

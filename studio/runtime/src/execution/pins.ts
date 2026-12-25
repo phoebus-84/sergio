@@ -38,7 +38,7 @@ import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
 import { OutputRefused, placeOutputs, whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { propagate } from "../staleness/index.js";
 import type { ResolvedPipeline } from "../pipeline/types.js";
@@ -105,7 +105,7 @@ function affectedBy(pipeline: ResolvedPipeline, usedBy: string[], ref: EpisodeRe
 
 /** Write a pin with no history to go through, asked for like any file of the unit. */
 const writeAtomically = (episodeDir: string, file: string, content: string): Promise<void> =>
-  atTheDoors(whereUnitIs(episodeDir).root, () => putFile(join(episodeDir, file), content));
+  inOneGo(whereUnitIs(episodeDir).root, () => putFile(join(episodeDir, file), content));
 
 interface PinFile { file: string; raw: unknown; hash: string | null; error?: string }
 

@@ -34,14 +34,27 @@ for (const [kind, { file, dir, route, tool }] of Object.entries(KINDS)) {
     const count = whole.createdFiles.length;
     const ended = { route: 0, tool: 0 };
     // Every ask near the start, where the two meet, and further out.
-    const offsets = Array.from({ length: 161 }, (_, i) => i - 80).filter((n) => Math.abs(n) <= 30 || n % 5 === 0);
-    for (const offset of offsets) {
+    const offsets = Array.from({ length: 161 }, (_, i) => i - 80).filter((n) => Math.abs(n) <= 30 || n % 5 === 0)
+      .concat(Array.from({ length: 24 }, (_, i) => 90 + 10 * i));
+    // And each once the other has ended, however long it takes on this machine.
+    const ends = [-Infinity, Infinity];
+    for (const offset of [...offsets, ...ends]) {
       for (let again = 0; again < 4; again += 1) {
-        const name = `n${offset + 80}-${again}`;
-        const [made, ensured] = await Promise.allSettled([
-          turns(Math.max(0, offset), again > 1).then(() => route(root, name)),
-          turns(Math.max(0, -offset), again > 1).then(() => tool(root, name)),
-        ]);
+        const name = `n${Number.isFinite(offset) ? offset + 80 : offset > 0 ? "last" : "first"}-${again}`;
+        const begin = { route: () => route(root, name), tool: () => tool(root, name) };
+        let routed: ReturnType<typeof route>;
+        let tooled: ReturnType<typeof tool>;
+        if (offset === Infinity) {
+          tooled = begin.tool();
+          routed = tooled.then(begin.route);
+        } else if (offset === -Infinity) {
+          routed = begin.route();
+          tooled = routed.then(begin.tool);
+        } else {
+          routed = turns(Math.max(0, offset), again > 1).then(begin.route);
+          tooled = turns(Math.max(0, -offset), again > 1).then(begin.tool);
+        }
+        const [made, ensured] = await Promise.allSettled([routed, tooled]);
         const at = join(root, ...dir(name));
         expect(ensured.status, `offset ${offset}: ${ensured.status === "rejected" ? String(ensured.reason) : ""}`).toBe("fulfilled");
         if (made.status === "rejected") {
@@ -57,6 +70,6 @@ for (const [kind, { file, dir, route, tool }] of Object.entries(KINDS)) {
     // Both ends were met, or the offsets try nothing.
     expect(ended.route, JSON.stringify(ended)).toBeGreaterThan(0);
     expect(ended.tool, JSON.stringify(ended)).toBeGreaterThan(0);
-    expect(readdirSync(join(root, ...dir("x").slice(0, -1))).filter((name) => name.startsWith("."))).toEqual([]);
+    expect(readdirSync(join(root, ...dir("x").slice(0, -1))).filter((name) => name.startsWith(".") && name !== ".locks")).toEqual([]);
   });
 }

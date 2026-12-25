@@ -17,9 +17,12 @@
 import { shownAddress } from "@av/start-environment";
 import { editRecordFor } from "./audio-edit.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, forcedAlignment } from "@av/elevenlabs";
+import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { orRescue, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
@@ -83,6 +86,8 @@ export async function synthesisRecordFor(dir: string, hash: string): Promise<{ p
 export const elevenLabsAlignmentUsd = (minutes: number) => minutes * ELEVENLABS_PROFILES.forcedAlignment.usdPerMinute;
 
 export interface AlignTakeOptions {
+  /** Whose the change is, for what could not be put in place and is kept. */
+  by?: ChangeBy;
   take: string;
   /** Default qwen-local. */
   provider?: AlignProvider;
@@ -114,14 +119,6 @@ export interface AlignedTake {
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-let temporaries = 0;
-
-function writeAtomically(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temp = `${path}.${process.pid}.${temporaries++}.tmp`;
-  writeFileSync(temp, text, "utf-8");
-  renameSync(temp, path);
-}
 
 const outside = (base: string, full: string) => {
   const rel = relative(base, full);
@@ -205,6 +202,7 @@ async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audi
  */
 export async function alignTake(episodeDir: string, options: AlignTakeOptions): Promise<AlignedTake> {
   const provider = options.provider ?? "qwen-local";
+  const here = folderNow(episodeDir);
   const takesPath = join(episodeDir, TAKES_PATH);
   const refused = notWritable(episodeDir, takesPath);
   if (refused) throw new AlignError("no-such-take", refused);
@@ -281,8 +279,8 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   now.timing = { path, hash: sha256(text) };
   const updatedProblems = validateNarrationTakes(current);
   if (updatedProblems.length > 0) throw new Error(`${TAKES_PATH} would not be valid: ${updatedProblems.map((p) => p.message).join("; ")}`);
-  writeAtomically(timingFile, text);
-  writeAtomically(takesPath, `${JSON.stringify(current, null, 2)}\n`);
+  // Looked at now: an aligner takes a while, and may have been paid. A timing that may not be put there is kept, and said (ADR-0088).
+  await orRescue(episodeDir, [{ path: timingFile, content: text }], options.by, () => here(() => putFiles([{ file: timingFile, content: text }, { file: takesPath, content: `${JSON.stringify(current, null, 2)}\n` }])));
 
   const pauses = measured.silences
     .filter(([s, e]) => s > 0 && e < measured.durationSeconds && e - s > REPORTED_PAUSE_SECONDS)

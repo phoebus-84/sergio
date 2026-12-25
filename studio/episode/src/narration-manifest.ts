@@ -21,8 +21,9 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, existsSync, readdirSync, writeFileSync, renameSync } from "node:fs";
-import { basename, dirname, join, isAbsolute, relative } from "node:path";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { basename, join, isAbsolute, relative } from "node:path";
 
 /** Schema version of the document this module writes. */
 export const NARRATION_MANIFEST_SCHEMA = "narration-manifest/v1";
@@ -416,8 +417,6 @@ export function writeNarrationManifest(
     throw new Error(`Refusing to write a non-canonical manifest: ${problems.join("; ")}`);
   }
   const target = join(episodeDir, "artifacts", "narration", "narration-manifest.json");
-  const temporary = `${target}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, "utf-8");
-  renameSync(temporary, join(dirname(target), basename(target)));
+  putFile(target, `${JSON.stringify(document, null, 2)}\n`);
   return target;
 }

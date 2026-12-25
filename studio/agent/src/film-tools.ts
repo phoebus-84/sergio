@@ -22,6 +22,7 @@ import {
   AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
   formatRuntime, timecode, type ApproachInForce,
 } from "@studio/contracts/src/film.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
@@ -213,7 +214,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const library = await root();
         return await withFileMutationQueue(join(library, params.slug, "film.yaml"), async () => {
           const { style, ...film } = params;
-          const result = createFilm(library, { ...film, format: film.format ?? styleFilmFormat(library, style, params.slug) });
+          const format = film.format ?? styleFilmFormat(library, style, params.slug);
+          const result = await inOneGo(library, () => createFilm(library, { ...film, format }));
           const styled = result.createdFiles.length > 0 ? await styleAfterCreate(library, { target: { project: params.slug }, style }) : [];
           return ok(
             `${result.createdFiles.length > 0 ? "✅ film created" : "● film already there, nothing changed"}: ${params.slug}\n` +
@@ -261,7 +263,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const library = await root();
         return await withFileMutationQueue(join(library, params.film, "film.yaml"), async () => {
           const { style, ...scene } = params;
-          const result = createScene(library, scene);
+          const result = await inOneGo(library, () => createScene(library, scene));
           const styled = await styleAfterCreate(library, {
             ...(style && result.createdFiles.length > 0 ? { target: { project: params.film, series: params.slug }, style } : {}),
             unit: result.ref,
@@ -304,7 +306,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         const library = await root();
-        const result = createShot(library, params);
+        const result = await inOneGo(library, () => createShot(library, params));
         const styled = await styleAfterCreate(library, { unit: result.ref });
         return ok([`${result.createdFiles.length > 0 ? "✅ shot created" : "● shot already there"}: ${unitLabel(result.ref)}\nIts unit: ${address(result.ref)}`, ...styled].join("\n"), { workspace: result });
       } catch (error) {

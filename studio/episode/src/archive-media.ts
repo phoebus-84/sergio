@@ -8,14 +8,17 @@
 import { fileInput } from "@av/media-input";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { mediaPath, verifyMediaEvidence } from "./media-integrity.js";
 import { ArchiveError, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
 import {
   ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, renderAttributions, validateMediaProvenance, type MediaProvenance,
 } from "@studio/contracts/src/media-provenance.mjs";
-import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
+import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { folderNow } from "@studio/contracts/src/folder-now.mjs";
+import { orKept } from "./or-kept.js";
+import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { notWritable } from "./inside.js";
 
 export const MEDIA_DIRS: Record<MediaType, string> = {
@@ -55,6 +58,7 @@ function namesakes(dir: string, name: string): string[] {
  */
 export async function fetchIntoWorkspace(workspaceDir: string, options: FetchIntoWorkspace): Promise<{ record: MediaProvenance; path: string; recordPath: string; leftOut?: string[] }> {
   if (!NAME.test(options.name)) throw new ArchiveError("bad-response", `"${options.name}" is not an asset id (letters, digits, _ and -; at most 64)`);
+  const here = folderNow(workspaceDir);
   const item = await options.archive.item(options.provider, options.id);
   const selectedRendition = options.rendition ? item.renditions?.find((rendition) => rendition.id === options.rendition) : undefined;
   const folder = MEDIA_DIRS[selectedRendition?.mediaType ?? item.mediaType];
@@ -118,18 +122,34 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
     };
     const problems = validateMediaProvenance(record);
     if (problems.length > 0) throw new ArchiveError("bad-response", `the provider's record does not make a valid provenance: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
-    mkdirSync(join(workspaceDir, EVIDENCE_DIR), { recursive: true });
-    reportWrite(join(workspaceDir, evidencePath), () => writeFileSync(join(workspaceDir, evidencePath), evidenceText));
-    // The new file and its record first; the old one goes only once they are in place.
-    reportWrite(join(dir, fileName), () => renameSync(got.file, join(dir, fileName)));
     const recordPath = `${folder}/${options.name}${PROVENANCE_SUFFIX}`;
-    writeFileSync(join(workspaceDir, `${recordPath}.tmp`), `${JSON.stringify(record, null, 2)}\n`);
-    reportWrite(join(workspaceDir, recordPath), () => renameSync(join(workspaceDir, `${recordPath}.tmp`), join(workspaceDir, recordPath)));
-    for (const old of taken) if (old !== fileName) reportWrite(join(dir, old), () => rmSync(join(dir, old), { force: true }));
-    writeAttributions(workspaceDir);
+    // Looked at now, not when the file was asked for: it may have taken a while to come.
+    const recordText = `${JSON.stringify(record, null, 2)}\n`;
+    await orKept(here, workspaceDir, [{ path: record.file.path, temporary: got.file }, { path: recordPath, content: recordText }, { path: evidencePath, content: evidenceText }], () => {
+      // Each is asked for before the first is written.
+      for (const file of [evidencePath, recordPath, record.file.path, ATTRIBUTIONS_FILE]) placeAsked(join(workspaceDir, file));
+      putFile(join(workspaceDir, evidencePath), evidenceText);
+      // The new file and its record first; the old one goes only once they are in place.
+      putMade(got.file, join(dir, fileName));
+      putFile(join(workspaceDir, recordPath), recordText);
+      for (const old of taken) if (old !== fileName) takeAway(join(dir, old));
+      writeAttributions(workspaceDir);
+    });
     return { record, path: record.file.path, recordPath, ...(got.leftOut ? { leftOut: got.leftOut } : {}) };
   } finally {
     rmSync(staging, { recursive: true, force: true });
+    // The unit is elsewhere by now: what the fetch made again where it was, with nothing in it, goes.
+    if (!here.isStill()) for (let at = dir; at !== dirname(workspaceDir) && emptied(at); at = dirname(at));
+  }
+}
+
+/** Remove a folder with nothing in it. False when it holds something, or is not there. */
+function emptied(dir: string): boolean {
+  try {
+    rmdirSync(dir);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -177,7 +197,7 @@ export function readProvenance(workspaceDir: string): { records: { path: string;
 export function writeAttributions(workspaceDir: string): string {
   const { records } = readProvenance(workspaceDir);
   const file = join(workspaceDir, ATTRIBUTIONS_FILE);
-  reportWrite(file, () => writeFileSync(file, renderAttributions(records.map((r) => r.record))));
+  putFile(file, renderAttributions(records.map((r) => r.record)));
   return ATTRIBUTIONS_FILE;
 }
 

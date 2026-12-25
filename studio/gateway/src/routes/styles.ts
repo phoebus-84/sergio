@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { STYLE_PIN_ID, type StyleParams } from "@studio/contracts/src/style.mjs";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import {
@@ -133,7 +134,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
     try {
       const body = request.body as { project: string; series?: string; id: string; title?: string; summary?: string; scope?: "library" | "project" };
       const from = body.series && body.series !== "_" ? { project: body.project, series: body.series } : { project: body.project };
-      return reply.status(201).send(saveStyleAsTemplate(root, from, body));
+      return reply.status(201).send(await inOneGo(root, () => saveStyleAsTemplate(root, from, body)));
     } catch (error) {
       return sendError(reply, error, root);
     }

@@ -22,6 +22,8 @@ import { load as loadYaml } from "js-yaml";
 import { defaultJobShell, localShellExec, parseJob, rentedProblems } from "@av/jobs";
 import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
+import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { moveFile } from "@studio/contracts/src/file-history.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
@@ -562,5 +564,58 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     await expect(tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT })).rejects.toThrow(/past its \$0\.01 budget.*nothing was started/);
     expect(rp.pods.size).toBe(0);
     expect(calls).toEqual([]);
+  });
+
+  describe("a result is given its name when it is there, by the doors (contracts doors.mjs)", () => {
+    const OUT = "chan/ser/episodes/ep1/output";
+    const at = (...parts: string[]) => join(root, ...parts);
+    const kept = (name: string) => at(".render", "job-runs", "run-1", "kept", "u1", name);
+    /** `meanwhile` is done once the results are made, and before the first is here. */
+    const run = (meanwhile: () => unknown = () => undefined, by: "agent" | "human" = "agent") => {
+      let done = false;
+      setJobDeps({ ...currentDeps, localExec: async (d, c, i) => {
+        if (/pull\.sh$/.test(c) && !done) {
+          done = true;
+          await meanwhile();
+        }
+        return currentDeps.localExec!(d, c, i);
+      } });
+      return askedThrough({ by, entry: "a test" }, () => atTheDoors(root, () => tools().execute("1", { job: "shout", units: units(1), executor: "local", wait: true, ...HERE })));
+    };
+    const move = (from: string, to: string) => async () => {
+      expect(await moveFile({ root, levelDir: at("chan"), unit: null, origin: "human", writer: "gateway" }, { from, to })).toMatchObject({ outcome: "moved" });
+    };
+
+    it("one that would be a person's file is kept in the run's folder, and said", async () => {
+      symlinkSync(at(OUT, "u1.txt"), at("chan", "settings.yaml"));
+      const { details } = await run();
+      expect(existsSync(at(OUT, "u1.txt"))).toBe(false);
+      expect(readFileSync(kept("u1.txt"), "utf-8").trim()).toBe("LINE 1");
+      expect(details.outcome.units[0].outputs).toEqual([kept("u1.txt")]);
+      expect(details.log.join("\n")).toMatch(/u1: chan\/ser\/episodes\/ep1\/output\/u1\.txt was not written, and is kept at \.render\/job-runs\/run-1\/kept\/u1\/u1\.txt: .*a person's/);
+    });
+
+    it("what is moved elsewhere meanwhile stops nothing", async () => {
+      write("chan/notes/a.md", "x");
+      const { details } = await run(move("notes", "aside"));
+      expect(details).toMatchObject({ state: "done", outcome: { ok: 1 } });
+      expect(readFileSync(at(OUT, "u1.txt"), "utf-8").trim()).toBe("LINE 1");
+    });
+
+    it("its own place moved meanwhile: it is kept, and no folder is made again where it was", async () => {
+      const { details } = await run(move("ser/episodes/ep1", "ser/episodes/ep2"));
+      expect(readFileSync(kept("u1.txt"), "utf-8").trim()).toBe("LINE 1");
+      expect(details.log.join("\n")).toMatch(/was renamed, moved or taken away while this was made for it: .*try again/);
+      expect(existsSync(at("chan/ser/episodes/ep1/output/u1.txt"))).toBe(false);
+    });
+
+    it("the final step's file is asked for before its program is run", async () => {
+      symlinkSync(at(OUT, "u1-final.txt"), at("chan", "settings.yaml"));
+      calls.length = 0;
+      const { details } = await run();
+      expect(details.outcome.units[0].final).toMatchObject({ ok: false, error: expect.stringMatching(/a person's/) });
+      expect(calls.filter(({ command }) => command.includes("part.bin") && command.includes("u1-final.txt"))).toEqual([]);
+      expect(existsSync(at(OUT, "u1-final.txt"))).toBe(false);
+    });
   });
 });

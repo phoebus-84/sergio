@@ -640,6 +640,12 @@ async function askedPart(kept, project, linked) {
   }
 }
 
+/** Those of the projects `kept` that are no more among `projects`; each is read once, for a library has many. */
+export function goneFrom(projects, kept) {
+  const there = new Set(projects.map(({ name }) => name));
+  return [...kept].filter((project) => project !== null && !there.has(project));
+}
+
 async function lookedAgain(root, touches) {
   const base = await realPathOf(path.resolve(root));
   const folds = await foldsCaseAt(base, true);
@@ -649,7 +655,7 @@ async function lookedAgain(root, touches) {
     partOf: (project, linked) => partNow(kept, project, linked),
     standIn: (project) => ({ slow: kept.slow.has(project), part: kept.parts.get(project), real: kept.parts.get(project)?.levels.get(path.join(base, project))?.real }),
   });
-  for (const project of kept.parts.keys()) if (project !== null && !own.projects.some(({ name }) => name === project)) for (const of of [kept.parts, kept.slow]) of.delete(project);
+  for (const project of goneFrom(own.projects, kept.parts.keys())) for (const of of [kept.parts, kept.slow]) of.delete(project);
   const { look } = kept;
   const same = look && own === look.own && parts.size === look.parts.size && [...parts].every(([name, part]) => look.parts.get(name) === part) && unknown.join("/") === look.unknown.join("/");
   return same ? look : (kept.look = together(base, folds, null, own, parts, unknown));
@@ -762,6 +768,16 @@ export function guardedAt(library, real) {
 
 const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
 
+/** A path with each of its names as the widest of the disks takes it. */
+const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
+
+/** The marks of a library so taken, once for a look: a unit is asked for by each file it is made with. */
+const wideMarks = new WeakMap();
+function marksOf(library) {
+  if (!wideMarks.has(library)) wideMarks.set(library, library.marks.map(({ level, at }) => ({ level, at: at.map(wide) })));
+  return wideMarks.get(library);
+}
+
 /**
  * What a file or a folder made at `real`, where nothing is, would change of the
  * guarded things beside being one of them by a name there is (`guardedAt`). A
@@ -773,9 +789,8 @@ const REFERENCE_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1), FILM_MANIFEST]);
  */
 export function madeAt(library, real) {
   const { disk } = library;
-  const wide = (file) => file.split(path.sep).map(guardedName).join(path.sep);
-  const isIn = (folder, file) => wide(file) === wide(folder) || wide(file).startsWith(wide(folder) + path.sep);
-  for (const { level, at } of library.marks) if (at.some((mark) => isIn(mark, real))) return { mark: level };
+  const made = wide(real);
+  for (const { level, at } of marksOf(library)) if (at.some((mark) => made === mark || made.startsWith(mark + path.sep))) return { mark: level };
   if (REFERENCE_NAMES.has(guardedName(path.basename(real))) && library.lost.some((folder) => disk.holds(folder, real))) return { lost: true };
   return null;
 }

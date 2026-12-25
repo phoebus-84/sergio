@@ -10,7 +10,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
 import { basename, dirname, join } from "node:path";
 import { isApplicationKit, loadLibraryKit } from "@av/remotion-composer";
 import { KIT_BUNDLE, KIT_RELEASE_FILE, KIT_SOURCE, validateKitRelease } from "@studio/contracts/src/kit-releases.mjs";
@@ -102,10 +103,7 @@ export async function sealKit(place: KitPlace, options: { dryRun?: boolean } = {
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
   const result = { hash: sha256(manifestText), bundle: manifest.bundle };
   if (options.dryRun) return result;
-  writeFileSync(join(dir, `${KIT_BUNDLE}.tmp`), text);
-  renameSync(join(dir, `${KIT_BUNDLE}.tmp`), join(dir, KIT_BUNDLE));
-  writeFileSync(join(dir, `${KIT_RELEASE_FILE}.tmp`), manifestText);
-  renameSync(join(dir, `${KIT_RELEASE_FILE}.tmp`), join(dir, KIT_RELEASE_FILE));
+  putFiles([{ file: join(dir, KIT_BUNDLE), content: text }, { file: join(dir, KIT_RELEASE_FILE), content: manifestText }]);
   return result;
 }
 

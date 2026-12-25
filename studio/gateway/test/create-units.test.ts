@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as loadYaml } from "yaml";
+import { askedThrough } from "@studio/contracts/src/doors.mjs";
 
 const io = vi.hoisted(() => ({
   /** Called before each exclusive file write of the code under test; may throw. */
@@ -16,17 +17,28 @@ const io = vi.hoisted(() => ({
   afterFolder: null as null | ((dir: string) => void),
 }));
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  // What another writer does meanwhile, in a hook, is not the code under test's.
+  let inHook = false;
+  const hook = (run: () => void) => {
+    if (inHook) return;
+    inHook = true;
+    try {
+      run();
+    } finally {
+      inHook = false;
+    }
+  };
   return {
     ...actual,
-    writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
-      io.beforeFile?.(String(args[0]));
-      return actual.writeFile(...args);
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      hook(() => io.beforeFile?.(String(args[0])));
+      return actual.writeFileSync(...args);
     },
-    mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
-      const made = await actual.mkdir(...args);
-      io.afterFolder?.(String(args[0]));
+    mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => {
+      const made = actual.mkdirSync(...args);
+      hook(() => io.afterFolder?.(String(args[0])));
       return made;
     },
   };
@@ -235,6 +247,18 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     expect(snapshot(root)).toEqual(before);
   });
 
+  it("makes no folder and no file of a unit that is refused, not even aside", async () => {
+    const root = library();
+    await createChannel(root, { slug: "lessons", title: "Lessons" });
+    mkdirSync(join(root, "lessons", "series", "kept"));
+    symlinkSync(join(root, "lessons", "series", "physics", "visual-bible.md"), join(root, "lessons", "series", "kept", "settings.yaml"));
+    const made: string[] = [];
+    io.afterFolder = (dir) => { if (!dir.endsWith(".locks")) made.push(dir); };
+    io.beforeFile = (file) => made.push(file);
+    await expect(askedThrough({ by: "agent", entry: "a test" }, () => createSeries(root, "lessons", { slug: "physics", title: "Physics" }))).rejects.toMatchObject({ code: "operator" });
+    expect(made).toEqual([]);
+  });
+
   it("refuses name-taken, and keeps every file of another writer making the same unit at the same time", async () => {
     const root = library();
     const dir = join(root, "tide");
@@ -249,7 +273,8 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     // Nothing of this one was ever in the other's folder: there is nothing to say of what stayed.
     expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide" }]);
     expect(error.message).not.toContain(root);
-    expect(snapshot(root)).toEqual({ "tide/": "", "tide/brand/": "", "tide/brand/logo-notes.md": "someone else's\n", "tide/channel.md": "---\ntitle: init\n---\n" });
+    const { ".locks/": _folder, ".locks/moves": _moves, ...there } = snapshot(root); // the engine's own, which tells of a move
+    expect(there).toEqual({ "tide/": "", "tide/brand/": "", "tide/brand/logo-notes.md": "someone else's\n", "tide/channel.md": "---\ntitle: init\n---\n" });
   });
 
   it("keeps another writer's series made in a channel's new series/ while its own series failed", async () => {
@@ -309,8 +334,8 @@ describe("a unit left half made by a gateway that was killed (ADR-0098)", () => 
     }
     expect(await sweepUnfinished(root)).toBe(3);
     for (const level of levels) {
-      expect(readdirSync(level).filter((name) => name.startsWith(".")).sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
-      for (const name of readdirSync(level).filter((each) => each.startsWith("."))) rmSync(join(level, name), { recursive: true });
+      expect(readdirSync(level).filter((name) => name.startsWith(".") && name !== ".locks").sort()).toEqual([".notes", ".tide.77.2.sergio-write", ".tide.77.3.sergio-removing", ".tide.77.4.sergio-write"]);
+      for (const name of readdirSync(level).filter((each) => each.startsWith(".") && each !== ".locks")) rmSync(join(level, name), { recursive: true });
     }
     expect(snapshot(root)).toEqual(before);
     expect(await sweepUnfinished(join(root, "nowhere"))).toBe(0);

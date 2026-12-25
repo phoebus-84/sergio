@@ -17,7 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
@@ -154,7 +154,7 @@ export async function materialize(
       await mkdir(path.dirname(destination), { recursive: true });
       await copyFile(source, temporary, constants.COPYFILE_FICLONE);
       await chmod(temporary, 0o644);
-      await atTheDoors(whereUnitIs(episodeDir).root, () => putMade(temporary, destination));
+      await inOneGo(whereUnitIs(episodeDir).root, () => putMade(temporary, destination));
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
     }
@@ -175,7 +175,7 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
   for (const relative of displaced) {
     if (keep.has(path.normalize(relative))) continue;
     const file = insideToWrite(episodeDir, relative);
-    await atTheDoors(whereUnitIs(episodeDir).root, () => takeAway(file));
+    await inOneGo(whereUnitIs(episodeDir).root, () => takeAway(file));
   }
 }
 

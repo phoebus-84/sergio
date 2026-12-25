@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { checkEpisode, compileEpisode, loadEpisode } from "../src/series-compile.js";
 import { captureFixture, sealTemplateCode, TemplateCodeError, verifyTemplateCode } from "../src/template-code.js";
 import { editSpec, releaseCodeEpisode, specEpisode } from "../src/testing.js";
@@ -248,10 +249,13 @@ describe("verifying", () => {
   });
 });
 
+/** Kept as the command line does it: by a look at its library. */
+const capture = (asked: { name: string; to?: string; dryRun?: boolean }) => inOneGo(join(dir(), "../../../../.."), () => captureFixture(dir(), { ...opts(), ...asked }));
+
 describe("captureFixture", () => {
   it("keeps an episode's compile input as a fixture of its release, which verify then holds to its golden", async () => {
     const { releaseDir } = await releaseCodeEpisode(dir(), REF);
-    const captured = captureFixture(dir(), { ...opts(), name: "morning" });
+    const captured = await capture({ name: "morning" });
     expect(captured).toEqual({ release: "poetry-short@1.0.0", path: "templates/poetry-short/1.0.0/fixtures/morning/input.json" });
     const text = readFileSync(join(releaseDir, "fixtures", "morning", "input.json"), "utf-8");
     const input = JSON.parse(text);
@@ -265,15 +269,15 @@ describe("captureFixture", () => {
   it("writes into another release of the same template when told to, and refuses what it cannot keep", async () => {
     const { releaseDir } = await releaseCodeEpisode(dir(), REF);
     cpSync(releaseDir, join(seriesDir(), "templates", "poetry-short", "1.1.0"), { recursive: true });
-    expect(captureFixture(dir(), { ...opts(), name: "dry", dryRun: true }).path).toBe("templates/poetry-short/1.0.0/fixtures/dry/input.json");
+    expect((await capture({ name: "dry", dryRun: true })).path).toBe("templates/poetry-short/1.0.0/fixtures/dry/input.json");
     expect(existsSync(join(releaseDir, "fixtures", "dry"))).toBe(false);
-    expect(captureFixture(dir(), { ...opts(), name: "morning", to: "1.1.0" }).path).toBe("templates/poetry-short/1.1.0/fixtures/morning/input.json");
-    const code = (call: () => unknown) => { try { call(); } catch (e) { if (e instanceof TemplateCodeError) return e.code; throw e; } return "ok"; };
-    expect(code(() => captureFixture(dir(), { ...opts(), name: "morning", to: "1.1.0" }))).toBe("fixture-exists");
-    expect(code(() => captureFixture(dir(), { ...opts(), name: "Bad Name" }))).toBe("bad-fixture");
-    expect(code(() => captureFixture(dir(), { ...opts(), name: "other", to: "9.9.9" }))).toBe("missing-template");
+    expect((await capture({ name: "morning", to: "1.1.0" })).path).toBe("templates/poetry-short/1.1.0/fixtures/morning/input.json");
+    const code = async (call: () => unknown) => { try { await call(); } catch (e) { if (e instanceof TemplateCodeError) return e.code; throw e; } return "ok"; };
+    expect(await code(() => capture({ name: "morning", to: "1.1.0" }))).toBe("fixture-exists");
+    expect(await code(() => capture({ name: "Bad Name" }))).toBe("bad-fixture");
+    expect(await code(() => capture({ name: "other", to: "9.9.9" }))).toBe("missing-template");
     rmSync(join(dir(), "artifacts", "narration", "takes.json"));
-    expect(code(() => captureFixture(dir(), { ...opts(), name: "other" }))).toBe("episode-not-loading");
+    expect(await code(() => capture({ name: "other" }))).toBe("episode-not-loading");
     expect(existsSync(join(releaseDir, "fixtures", "other"))).toBe(false);
   });
 });

@@ -17,7 +17,9 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { existsSync } from "node:fs";
-import { readFile, readdir, rmdir, unlink } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { MovedMeanwhile, atTheDoors, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { join, relative } from "node:path";
 import { StyleError, applyStyle, findStyle, folderFiles, type StyleSummary, type StyleTarget } from "@studio/style";
 import { STYLE_BINDING, STYLE_DIR } from "@studio/contracts/src/style.mjs";
@@ -72,11 +74,12 @@ function chosenStyle(root: string, style: unknown, project: string, level: "chan
 async function undoStyle(root: string, dir: string, template: string): Promise<string[]> {
   const styleDir = join(dir, STYLE_DIR);
   if (!existsSync(styleDir)) return [];
+  const copies: string[] = [];
   for (const file of [...folderFiles(template).filter((f) => f !== STYLE_BINDING), STYLE_BINDING]) {
     const copy = join(styleDir, file);
     if (!existsSync(copy)) continue;
     if (file !== STYLE_BINDING && !(await readFile(copy)).equals(await readFile(join(template, file)))) continue;
-    await unlink(copy);
+    copies.push(copy);
   }
   const folders: string[] = [];
   const walk = async (at: string): Promise<void> => {
@@ -85,13 +88,30 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
   };
   await walk(styleDir);
   const stayed: string[] = [];
-  for (const folder of folders.reverse()) await rmdir(folder).catch(() => stayed.push(relative(root, folder)));
+  await inOneGo(root, () => {
+    for (const copy of copies) {
+      try {
+        takeAway(copy);
+      } catch (error) {
+        if (error instanceof MovedMeanwhile || !isRefusal(error)) throw error; // refused, it stays, and so does its folder
+      }
+    }
+    for (const folder of [...folders].reverse()) {
+      try {
+        takeFolder(folder, { empty: true });
+      } catch (error) {
+        if (error instanceof MovedMeanwhile) throw error;
+        stayed.push(relative(root, folder));
+      }
+    }
+  });
   return stayed;
 }
 
 /** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
 class TakenBack extends Error {
-  constructor(readonly refusal: unknown, readonly left: string[]) {
+  /** `whole`: the unit, as this refusal names it, when nothing of it could be taken back. */
+  constructor(readonly refusal: unknown, readonly left: string[], readonly whole: string | null = null) {
     super("taken back");
   }
 }
@@ -100,11 +120,17 @@ class TakenBack extends Error {
 async function styled(root: string, made: MadeUnit, target: StyleTarget, chosen: StyleSummary | null) {
   if (!chosen) return null;
   try {
-    const applied = await applyStyle(root, target, { style: chosen.id });
+    const applied = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }));
     return { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold };
   } catch (error) {
-    const styleLeft = await undoStyle(root, made.dir, chosen.path);
-    throw new TakenBack(error, [...styleLeft, ...(await made.undo())].sort());
+    // Looked at again: the unit and its style were made since.
+    const styleLeft = await undoStyle(root, made.dir, chosen.path).catch((refused: unknown) => {
+      if (!isRefusal(refused)) throw refused;
+      return [relative(root, join(made.dir, STYLE_DIR))];
+    });
+    const left = [...styleLeft, ...(await made.undo())].sort();
+    const isWhole = left.length > 0 && made.createdFiles.every((file) => existsSync(join(root, file)));
+    throw new TakenBack(error, left, isWhole ? made.slug : null);
   }
 }
 
@@ -113,7 +139,7 @@ function refuseMaking(reply: FastifyReply, error: unknown, root: string): Fastif
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
+    refusal.message = error.whole !== null ? `${refusal.message}. ${error.whole} is made, without its style: apply one to it` : `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }
