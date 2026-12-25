@@ -23,7 +23,7 @@ import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from ".
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
-import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
+import { holdsNothing, movedAt, movesOf, movingIn } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -201,7 +201,8 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (held(name)) throw refusal(name, named);
   for (const each of guardedAt(look, real)) if (held(each.record)) throw refusal(each.record, named);
   const made = madeAt(look, real);
-  const why = by === "agent" ? whyNotMade(made) : null;
+  // In a folder of nothing, nothing was read as a channel's.
+  const why = by === "agent" && !(made?.mark !== undefined && holdsNothing(made.mark)) ? whyNotMade(made) : null;
   if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
   const mark = made?.mark;
   const [kept] = mark === undefined ? [] : keptThroughLinks(look, mark);

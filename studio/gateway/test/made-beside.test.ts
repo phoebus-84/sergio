@@ -199,6 +199,18 @@ it.each<[string, string, (slug: string) => Promise<unknown>]>([
   expect(existsSync(join(dir, file))).toBe(true);
 });
 
+it("an empty folder at a film's name is a film's to take, a person's asking or the agent's", async () => {
+  for (const [slug, by] of [["emptied", "the-agent"], ["emptied-too", person]] as const) {
+    mkdirSync(at(slug));
+    const made = await post("/api/films", { slug, title: "New", style: "risograph" }, by);
+    expect([made.statusCode, made.json().style?.id, made.json().existingFiles], made.body).toEqual([201, "risograph", []]);
+  }
+  // One that holds anything is a channel, and stays it.
+  mkdirSync(at("not-emptied/notes"), { recursive: true });
+  for (const by of ["the-agent", person]) expect((await post("/api/films", { slug: "not-emptied", title: "New" }, by)).json().error).toBe("name-taken");
+  expect(readdirSync(at("not-emptied"))).toEqual(["notes"]);
+});
+
 it("an episode whose note of its style would be a person's file is refused as that, and is not there", async () => {
   if (!existsSync(at("harbour/series/worn"))) expect((await post("/api/channels/harbour/series", { slug: "worn", title: "Worn", style: "risograph" })).statusCode).toBe(201);
   mkdirSync(at("harbour/series/kept"), { recursive: true });

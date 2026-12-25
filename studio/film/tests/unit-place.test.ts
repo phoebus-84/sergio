@@ -59,6 +59,19 @@ describe("a unit is made inside the library and its film", () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  it("makes a film in an empty folder that has its name, and not in one that holds anything", () => {
+    mkdirSync(join(root, "ebb"));
+    expect(createFilm(root, { slug: "ebb", title: "Ebb" })).toMatchObject({ existingFiles: [], createdFiles: expect.arrayContaining(["ebb/film.yaml", "ebb/README.md"]) });
+    for (const [slug, inside] of [["flow", "notes.md"], ["neap", ".hidden"]] as const) {
+      mkdirSync(join(root, slug));
+      writeFileSync(join(root, slug, inside), "x");
+      expect(() => createFilm(root, { slug, title: "Flow" })).toThrow(/a film needs its own name/);
+      expect(readdirSync(join(root, slug))).toEqual([inside]);
+    }
+    writeFileSync(join(root, "spring"), "x");
+    expect(() => createFilm(root, { slug: "spring", title: "Spring" })).toThrow(/a film needs its own name/);
+  });
+
   it("finds, and works in, a scene its owner keeps on another disk through a link", () => {
     const scene = join(root, "tide/scenes/010-shore");
     renameSync(scene, join(outside, "kept"));

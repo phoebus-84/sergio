@@ -5,7 +5,7 @@
 // (guarded-write.mjs), and what moves something beside it.
 // ---------------------------------------------------------------------------
 
-import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import * as path from "node:path";
 import { NONE, TOLD, countOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
 
@@ -21,6 +21,15 @@ export function movesOf(root) {
     return count ?? uncounted();
   } catch {
     return uncounted();
+  }
+}
+
+/** Whether `folder` is one with nothing in it, as it is now. */
+export function holdsNothing(folder) {
+  try {
+    return readdirSync(folder).length === 0;
+  } catch {
+    return false;
   }
 }
 

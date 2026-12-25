@@ -14,7 +14,7 @@
 // and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import {
@@ -197,10 +197,13 @@ export interface CreateFilmInput {
   approach?: Approach;
 }
 
+/** A folder of nothing is no channel: a film may have its name. */
+const isEmptyFolder = (dir: string): boolean => statSync(dir).isDirectory() && readdirSync(dir).length === 0;
+
 export function createFilm(root: string, input: CreateFilmInput): CreateResult<"film"> {
   assertSlug("film", input.slug);
   const dir = filmPath(root, input.slug);
-  if (existsSync(dir) && projectKind(root, input.slug) !== "film") {
+  if (existsSync(dir) && projectKind(root, input.slug) !== "film" && !isEmptyFolder(dir)) {
     throw new FilmError(`${input.slug} is already a channel of this library: a film needs its own name`, "name-taken");
   }
   const title = text("title", input.title, 160, true)!;
