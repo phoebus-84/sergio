@@ -72,6 +72,9 @@ see them, and a render does not read them.
 
 - A cut with a clip turned off, or a link, is refused by a reader of the
   contracts before 0.37.0: the schema is closed.
+- The cut's history (ADR-0112, point 8) is a third write, after the cut and its
+  record, and may fail alone, which is said: what stands or falls together is
+  the cut and its record.
 - A render is not stale for what became of the source of a clip turned off.
 - The web studio's own editor shows neither a clip turned off nor a link: it
   draws the clip as any other, and keeps both as they are when it saves the

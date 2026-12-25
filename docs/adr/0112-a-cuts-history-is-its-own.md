@@ -170,3 +170,10 @@ cut:
   unit's manifest.
 - A history that lost a write (point 8) shows the change as `outside` the
   next time it is read.
+
+**Left open:**
+
+- What the journal's page offers the agent on the line of a cut's *file*
+  (`restore`, the undo of files) goes by the rule of files, not by point 6: it
+  may offer one where the cut's own step would be refused to the agent. The two
+  are to answer by one rule.
