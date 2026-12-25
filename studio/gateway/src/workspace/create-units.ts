@@ -290,7 +290,7 @@ export async function makeUnit(
     return await inOneGo(root, () => {
       left = [];
       placeAsked(dir);
-      for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", ...(relative === "settings.yaml" ? { content } : {}) });
+      for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", content });
       const made = new Written(root);
       const container = new Written(root);
       /** A folder of the unit, and those on the way to it, unless it was made already. */

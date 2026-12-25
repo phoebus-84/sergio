@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
-import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 /** A channel whose settings are kept in `kept/`, and an episode of it whose journal is. */
 function library(t) {
@@ -95,6 +95,13 @@ test("a file that says nothing is made with its unit where a person's settings a
   }
   await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(root, "c/series/new/settings.yaml"), "# nothing\n")));
   assert.equal(text("c/series/new/settings.yaml"), "# nothing\n");
+  // By its own name: a text that is only a heading is not one, where a link has it read as settings.
+  mkdirSync(at("c/series/kept"), { recursive: true });
+  symlinkSync(at("c/README.md"), at("c/series/kept/settings.yaml"));
+  for (const ask of [() => putFile(join(root, "c/README.md"), "# C\n"), () => placeAsked(join(root, "c/README.md"), { content: "# C\n" })]) {
+    await assert.rejects(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, ask)), refused("operator"));
+  }
+  assert.equal(existsSync(at("c/README.md")), false);
 });
 
 test("no film is made of a channel where a journal is read through a link, by anyone", async (t) => {

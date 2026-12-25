@@ -11,7 +11,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../../agent/src/workspace-authoring.js";
-import { askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
+import { createFilm } from "@studio/film";
+import { askedThrough, atTheDoors, inOneGo, looks } from "@studio/contracts/src/doors.mjs";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { validateLibraryAnswer } from "@studio/contracts/src/library-answers.mjs";
 import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
@@ -177,6 +178,26 @@ it.each<[string, (name: string) => string, (name: string) => [string, object], (
   expect((await syncStylePin(root, { channel, series, episode } as never)).outcome).toBe("pinned");
   expect(pin()).toBe(true);
 }, 60_000);
+
+it.each<[string, string, (slug: string) => Promise<unknown>]>([
+  ["a film's README", "README.md", (slug) => inOneGo(root, () => createFilm(root, { slug, title: "New" }))],
+  ["a series' visual bible, by the agent's tool", "visual-bible.md", (slug) => createSeriesWorkspace({ channel: "harbour", slug, title: "New", description: "x" }, root)],
+  ["an episode's request, by the agent's tool", "artifacts/episode-request.md", (slug) => createEpisodeWorkspace({ channel: "harbour", series: "boats", slug, title: "New", description: "x", episodeRequest: "# New" }, root)],
+])("%s that is only a heading is a file like another where a person's settings are read: refused, and nothing of its unit is there", async (what, file, make) => {
+  const slug = what.split("'")[0]!.replaceAll(" ", "-") + "-heading";
+  const dir = at(file === "README.md" ? slug : file === "visual-bible.md" ? `harbour/series/${slug}` : `harbour/series/boats/episodes/${slug}`);
+  const asAgent = () => askedThrough({ by: "agent", entry: "a test" }, () => make(slug));
+  mkdirSync(at("harbour/series/kept"), { recursive: true });
+  try {
+    symlinkSync(join(dir, file), at("harbour/series/kept/settings.yaml"));
+    await expect(asAgent()).rejects.toMatchObject({ code: "operator" });
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    rmSync(at("harbour/series/kept"), { recursive: true });
+  }
+  await asAgent();
+  expect(existsSync(join(dir, file))).toBe(true);
+});
 
 it("an episode whose note of its style would be a person's file is refused as that, and is not there", async () => {
   if (!existsSync(at("harbour/series/worn"))) expect((await post("/api/channels/harbour/series", { slug: "worn", title: "Worn", style: "risograph" })).statusCode).toBe(201);

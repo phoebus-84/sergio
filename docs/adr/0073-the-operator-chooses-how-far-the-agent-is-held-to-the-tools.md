@@ -143,6 +143,8 @@ Rules that follow:
     nothing; and while something is moved during that very look, by any process, the library is
     looked at again, twenty times at most, until nothing was. A folder that was moved
     itself is not made again where it was, and whoever asked is told to try again.
+  - What says nothing is a settings file by its own name, of blank lines and comments only. A README
+    or a visual bible that is only a heading is a text, also where a link has it read as settings.
   - A unit that is there whole is never answered as refused. A film, a channel or a series made
     while its style could not be applied, and a scene, a shot or an episode whose pin could not
     be written, is `201` with `styleNotApplied`, which says why and what to do; the agent's tools

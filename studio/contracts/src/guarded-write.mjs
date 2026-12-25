@@ -29,8 +29,12 @@ const entryOf = (file) => path.join(realPathOfSync(path.dirname(path.resolve(fil
 /** The record a writer keeps, where `real` is that one by its own name; of what it writes beside it, nothing is its own. */
 const ownAt = (real, own) => (own === undefined || isPersons(own) || engineRecordAt(real.split(path.sep), true) === own ? own : undefined);
 
-/** Only blank lines and comments: a settings file made with its unit, which sets nothing. */
 const saysNothing = (content) => typeof content === "string" && content.split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line));
+
+/** Whether `file` is a settings file by its own name, of only blank lines and comments, as one is made with its unit: it sets nothing. Any other file that is only a heading is a text, whatever reads it. */
+const isQuiet = (file, content) => guardedName(path.basename(file)) === "settings.yaml" && saysNothing(content);
+/** The same, where nothing is at `real`: it takes the place of nothing. */
+const makesQuiet = (file, content, real) => isQuiet(file, content) && !statSync(real, { throwIfNoEntry: false });
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 function nameFresh(temporary, real) {
@@ -63,7 +67,7 @@ function putAt(real, make, { fresh = false } = {}) {
  */
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), quiet: saysNothing(content) && !statSync(real, { throwIfNoEntry: false }) });
+  askTheDoors(file, real, { own: ownAt(real, own), quiet: makesQuiet(file, content, real) });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -123,8 +127,7 @@ function filesIn(folder, names = []) {
 }
 
 /** A settings file of a folder just made, that sets nothing, where none is yet. */
-const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && !statSync(put, { throwIfNoEntry: false })
-  && Boolean(lstatSync(made).isFile()) && saysNothing(readFileSync(made, "utf-8"));
+const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && lstatSync(made).isFile() && makesQuiet(made, readFileSync(made, "utf-8"), put);
 
 /**
  * Give a file, or a folder, made beside its place, on the same disk, the name
@@ -160,7 +163,7 @@ export function makeFolder(dir, { own } = {}) {
 /** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known. */
 export function placeAsked(file, { own, content } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: saysNothing(content) && !statSync(real, { throwIfNoEntry: false }) });
+  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real) });
   return real;
 }
 
@@ -172,7 +175,7 @@ export function placeAsked(file, { own, content } = {}) {
 export function takeAway(file, { own, quiet = false } = {}) {
   const entry = entryOf(file);
   const there = quiet ? lstatSync(entry, { throwIfNoEntry: false }) : undefined;
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && saysNothing(readFileSync(entry, "utf-8")) });
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && isQuiet(file, readFileSync(entry, "utf-8")) });
   if (lstatSync(entry, { throwIfNoEntry: false })) movedHere(file, () => reportWrite(entry, () => rmSync(entry, { force: true })));
 }
 
