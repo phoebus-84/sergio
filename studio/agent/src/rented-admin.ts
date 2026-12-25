@@ -32,12 +32,12 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, readLeases, readRetiredImages, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, readLeases, readRetiredImages, shellQuote, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
-  goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
+  aboveReserved, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
 import type { BuiltImage } from "./rented-render.js";
@@ -326,7 +326,7 @@ export async function stopLease(libraryRoot: string, id: string): Promise<StopDo
  * the provider's). Nobody is asked: the operator's word is taken. It is settled
  * against the reservations the lease names at `costUsd`, what the provider
  * billed as the console says it (0 releases them), else at its price for the time from its start until
- * now, the most it can have cost. Refused while a live run holds it.
+ * now, the most it can have cost, and never more than is reserved. Refused while a live run holds it.
  */
 export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
   const options = rentOptions(libraryRoot);
@@ -339,6 +339,12 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   const seconds = Number.isFinite(started) ? Math.max(0, (now() - started) / 1000) : 0;
   const cost = costUsd ?? (seconds * lease.pricePerHour) / 3600;
   if (!Number.isFinite(cost) || cost < 0 || (costUsd === undefined && !Number.isFinite(started))) throw new Error(`what ${id} cost cannot be worked out from its lease: say it with --cost-usd`);
+  // A lease is a file of the library: what it says of a price settles no more than was reserved.
+  const above = costUsd === undefined ? await aboveReserved(libraryRoot, lease, cost) : null;
+  if (above) {
+    throw new Error(`${id} would be settled at $${round(above.share)} for ${above.unit}, its lease's price until now, and $${round(above.reserved)} is reserved for it: nothing was settled. ` +
+      `Look at what ${lease.provider} billed for it in its console, then say it: sergio machines gone ${shellQuote(id)} --cost-usd=<what it billed, in dollars>`);
+  }
   const { report, budget } = await stopAndSettle(libraryRoot, lease, async () => {
     forgetLease(lease);
     return { seconds, cost };

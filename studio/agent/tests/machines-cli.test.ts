@@ -326,6 +326,24 @@ describe("a lease that names another host than the provider's", () => {
     expect((await sergioMachines(["stop", "x", "--cost-usd=1"])).code).toBe(2);
   });
 
+  it("is not settled by gone above what was reserved, whatever its price says, unless the operator says what was billed: it says what to pass", async () => {
+    const pod = await leftRun();
+    const file = join(root, ".render", "leases", leaseFiles()[0]!);
+    const lease = JSON.parse(readFileSync(file, "utf-8")) as { started: string };
+    writeFileSync(file, JSON.stringify({ ...lease, pricePerHour: 1e9 }));
+    clock = Date.parse(lease.started) + 100_000;
+    const before = await ledger();
+    const out = await sergioMachines(["gone", pod]);
+    expect(out.code).toBe(1);
+    for (const said of ["$27777777", "chan/ser/ep1", "is reserved for it", `sergio machines gone ${pod} --cost-usd=`]) expect(out.stderr).toContain(said);
+    expect(leaseFiles()).toHaveLength(1);
+    expect(existsSync(join(root, ".render", "unsettled", `${pod}.json`))).toBe(false);
+    expect(await ledger()).toEqual(before);
+    // more than reserved is settled when the operator says it
+    expect(await sergioMachines(["gone", pod, "--cost-usd=3"])).toMatchObject({ code: 0, stderr: "" });
+    expect((await ledger()).spentMicros - before.spentMicros).toBe(3e6);
+  });
+
   it("is not closed by gone while a run holds it", async () => {
     const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
     await runRented({

@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { MachineError, shellQuote, type Lease, type StopReport } from "@av/machines";
-import { settleSpend, toMicros, type EpisodeRef } from "@studio/contracts/src/budget.mjs";
+import { readBudget, settleSpend, toMicros, type EpisodeRef } from "@studio/contracts/src/budget.mjs";
 import { runActor, runStep } from "./run-context.js";
 
 /** Machines stopped whose cost is not yet settled in every ledger their lease named (stopAndSettle). */
@@ -90,6 +90,29 @@ export interface LeftoverSettlement {
   parts?: LeftoverSettlement[];
 }
 
+/** Where a payer's ledger is, or null when the lease names one outside the library. */
+function ledgerOf(libraryRoot: string, spend: LeaseSpend): string | null {
+  const dir = resolve(libraryRoot, spend.ledger);
+  const inside = relative(resolve(libraryRoot), dir);
+  return inside.startsWith("..") || isAbsolute(inside) ? null : dir;
+}
+
+/**
+ * The first payer of a lease whose share of `cost` is more than what is
+ * reserved for it, in dollars, or null: a payer whose reservation is closed or
+ * not there is settled nothing. A ledger that cannot be read throws.
+ */
+export async function aboveReserved(libraryRoot: string, lease: Lease, cost: number): Promise<{ unit: string; share: number; reserved: number } | null> {
+  for (const spend of leaseSpends(lease)) {
+    const dir = ledgerOf(libraryRoot, spend);
+    if (!dir) continue;
+    const open = (await readBudget(dir)).open.find((r) => r.reserveId === spend.reserveId);
+    const share = cost * (spend.share ?? 1);
+    if (open && toMicros(share) > open.estimate.micros) return { unit: spend.unit, share, reserved: open.estimate.micros / 1e6 };
+  }
+  return null;
+}
+
 /** Ledger refusals that may pass on a later try; any other (already closed, invalid) never will. */
 const RETRYABLE = new Set(["BUDGET_UNAVAILABLE", "BUDGET_UNRECORDED"]);
 
@@ -103,9 +126,8 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
   const spends = leaseSpends(lease);
   if (spends.length === 0) return { settled: false, reason: "the lease names no reservation (started by an older studio, or not by a tool)" };
   const one = async (spend: LeaseSpend): Promise<LeftoverSettlement> => {
-    const ledgerDir = resolve(libraryRoot, spend.ledger);
-    const inside = relative(resolve(libraryRoot), ledgerDir);
-    if (inside.startsWith("..") || isAbsolute(inside)) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
+    const ledgerDir = ledgerOf(libraryRoot, spend);
+    if (!ledgerDir) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
     const share = spend.share ?? 1;
     const result = await settleSpend(ledgerDir, {
       episode: spend.episode, actor: runActor(), correlationId: runStep(), reserveId: spend.reserveId,

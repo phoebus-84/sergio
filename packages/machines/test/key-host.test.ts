@@ -395,3 +395,24 @@ test("a provider that does not say where its credential goes is not registered, 
   // nor used from a table of the caller's
   assert.throws(() => provisionerFor({ ...GPU, provider: "says-nothing" }, {}, { "says-nothing": silent }), refused);
 });
+
+test("aws: the CLI is not run for anything where a file of the start folder is not only keys", async (t) => {
+  const start = (globalThis as unknown as Record<symbol, { foreign: unknown }>)[Symbol.for("@av/start-environment")]!;
+  t.after(() => { start.foreign = null; });
+  const ran: string[][] = [];
+  const run: CommandRunner = async (command, args) => {
+    ran.push([command, ...args]);
+    return { code: 0, stdout: "{}", stderr: "", timedOut: false };
+  };
+  const aws = provisionerFor(CPU, { run, sleep: noSleep });
+  await aws.list(CPU);
+  assert.ok(ran.length > 0, "it is run in a folder of keys");
+  ran.length = 0;
+  start.foreign = { name: "AWS_ENDPOINT_URL", file: "/studio/.env", plain: true };
+  const held = (e: Error) => code("host-refused")(e) && e.message.includes("/studio/.env names AWS_ENDPOINT_URL");
+  await assert.rejects(aws.list(CPU), held);
+  await assert.rejects(aws.stop({ id: "i-0abc", region: "eu-north-1", started: "2020-01-01T00:00:00.000Z" }, CPU), held);
+  await assert.rejects(aws.start(CPU, { machine: "cpu", publicKey: "k" }), held);
+  await assert.rejects(awsImageMaker({ run, sleep: noSleep }).remove(CPU, { id: "ami-0abc", place: "eu-north-1" }), held);
+  assert.deepEqual(ran, []);
+});
