@@ -22,6 +22,7 @@
 
 import { existsSync, lstatSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { lstat, readdir, realpath, rm } from "node:fs/promises";
+import { PathRefused, refuseLinkToNothing } from "@studio/contracts/src/write-place.mjs";
 import * as path from "node:path";
 import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
@@ -289,6 +290,7 @@ export async function makeUnit(
   try {
     return await inOneGo(root, () => {
       left = [];
+      if (inside !== undefined) refuseLinkToNothing(root, inside);
       placeAsked(dir);
       for (const [relative, content] of files) placeAsked(path.join(dir, relative), { own: "journal", content });
       const made = new Written(root);
@@ -335,6 +337,7 @@ export async function makeUnit(
   } catch (error) {
     if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
     if (isRefusal(error)) throw error;
+    if (error instanceof PathRefused) throw new UnitCreationError(error.message, "outside-library");
     const { code = "error", path: at } = error as NodeJS.ErrnoException;
     const where = at && !path.relative(building, at).startsWith("..") ? path.relative(root, inPlace(at)) : unit;
     throw new UnitCreationError(

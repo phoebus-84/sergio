@@ -31,7 +31,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import { newEpisodeLayout } from "@studio/episode";
 import { resolveConfig } from "./config.js";
-import { writePlace } from "./trust-guards.js";
+import { refuseLinkToNothing, writePlace } from "./trust-guards.js";
 
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -138,12 +138,14 @@ async function makeWhole(root: string, dir: string, files: readonly [relative: s
   for (let left = CREATES; ; left -= 1) {
     let isOne = "";
     try {
+      refuseLinkToNothing(root, dir);
       const places: [target: string, place: string, content: string][] = [];
       for (const [relative, content] of files) places.push([path.join(dir, relative), await writePlace(root, root, path.join(dir, relative)), content]);
       const made: string[] = [await writePlace(root, root, dir)];
       for (const relative of folders) made.push(await writePlace(root, root, path.join(dir, relative)));
       isOne = places[0]![1];
       const there = await inOneGo(root, () => {
+        refuseLinkToNothing(root, dir);
         const present = existsSync(isOne);
         was ??= present;
         if (present && !was && !mine) return null;

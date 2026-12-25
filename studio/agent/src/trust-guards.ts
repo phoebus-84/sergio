@@ -16,7 +16,7 @@ import { resolveConfig } from "../src/config.js";
 // @studio/film holds a film's paths by it too. Said here for those who import it from here.
 export { PATH_LINK_ESCAPE, guardPath, realPathOf, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
 // So is where to write (ADR-0104): @studio/film and @studio/episode ask it too.
-export { PathRefused, realPathOfSync, writePlace, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+export { PathRefused, realPathOfSync, refuseLinkToNothing, writePlace, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 // And how a file a guard allowed is read: @studio/episode reads by it too.
 export { readCheckedFile, type ReadCheckedOptions } from "@studio/contracts/src/read-checked.mjs";
 
