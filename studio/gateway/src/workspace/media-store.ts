@@ -16,6 +16,7 @@
 import { lstatSync } from "node:fs";
 import * as path from "node:path";
 import { enginesOwn } from "@studio/contracts/src/doors.mjs";
+import { MEDIA_COPIES_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { makeFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 
 const OWN = { own: "media-copies" } as const;
@@ -43,9 +44,9 @@ export const placeForFfmpeg = (root: string, store: string, file: string): Promi
   placeAsked(file, OWN);
 });
 
-/** Make a folder of its own where a measure is made, by FFmpeg and here: refused (EEXIST) when anything is at its name. */
+/** Make a folder of its own where a measure is made, by FFmpeg and here: refused (EEXIST) when anything is at its name. The store is made with it, in a project that is there. */
 export const folderForMeasure = (root: string, store: string, dir: string): Promise<void> => inStore(root, store, () => {
-  stillThere(store);
+  stillThere(MEDIA_COPIES_DIR.split("/").reduce((at) => path.dirname(at), store));
   makeFolder(dir, OWN);
 });
 

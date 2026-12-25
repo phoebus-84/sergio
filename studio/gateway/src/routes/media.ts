@@ -198,7 +198,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       try {
         // Kept under the cache folder's real place: what lies under it is then never followed through a link.
         const realStore = await realPathOf(store);
-        await fs.mkdir(realStore, { recursive: true });
+        // Made by the first measure kept there (media-store.ts), never here: a project that went meanwhile is not made again.
         const media = !isTextFile(place.real);
         const hex = await measures.hashOf(place.real, signal);
         // Tagged by the file's hash, and the part: a client keeps it, and asks whether it still holds.

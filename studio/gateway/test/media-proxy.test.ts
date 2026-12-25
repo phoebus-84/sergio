@@ -21,12 +21,23 @@ import { registerMediaRoutes } from "../src/routes/media.js";
 import { MediaMeasures } from "../src/workspace/media-measures.js";
 import { MediaProxies, type MediaProxiesOptions, type ProxySettled } from "../src/workspace/media-proxies.js";
 
-/** Whether the doors answer that another change is at work, as they do while something is moved. */
-const doors = vi.hoisted(() => ({ busy: false }));
+/**
+ * Whether the doors answer that another change is at work, as they do while something is moved: always (`busy`), or once, after
+ * `refused` writes of the engine's own; and what happens (`once`) right after the engine's folder was looked at.
+ */
+const doors = vi.hoisted(() => ({ busy: false, refused: null as number | null, once: null as null | (() => Promise<unknown>) }));
 vi.mock("@studio/contracts/src/doors.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/doors.mjs")>();
   const { FilesBusyError } = await import("@studio/contracts/src/file-locks.mjs");
-  return { ...real, enginesOwn: (...given: Parameters<typeof real.enginesOwn>) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${given[0]} now: try again`)) : real.enginesOwn(...given)) };
+  return {
+    ...real,
+    enginesOwn: (...given: Parameters<typeof real.enginesOwn>) => (doors.busy || (doors.refused !== null && doors.refused-- === 0)
+      ? Promise.reject(new FilesBusyError(`Something is moved in ${given[0]} now: try again`)) : real.enginesOwn(...given)),
+  };
+});
+vi.mock("@studio/contracts/src/engine-folder.mjs", async (original) => {
+  const real = await original<typeof import("@studio/contracts/src/engine-folder.mjs")>();
+  return { ...real, engineFolder: async (...given: Parameters<typeof real.engineFolder>) => { const found = await real.engineFolder(...given); await doors.once?.(); return found; } };
 });
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
@@ -443,7 +454,7 @@ describe.skipIf(!hasFfmpeg)("a proxy of a file of a level", () => {
 });
 
 describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", () => {
-  afterEach(() => { doors.busy = false; });
+  afterEach(() => { Object.assign(doors, { busy: false, refused: null, once: null }); });
 
   /** Fails for `reason`, says it nowhere on the machine, leaves nothing, and is made at the next ask once `mend` was done. */
   async function passes(reason: RegExp | string, mend: () => Promise<unknown>, again = "assets/take.mp4"): Promise<void> {
@@ -560,6 +571,23 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
       expect((await askedThrough({ by, entry: "GET /media" }, () => measures.measure(ask.file, store()))).measure.kind, by).toBe("film");
     }
   }, 120_000);
+
+  it("makes nothing again of a project that went between the look at its store and the measure", async () => {
+    film("take.mp4");
+    for (const part of ["", "?part=sheet", "?part=proxy"]) {
+      doors.once = async () => { doors.once = null; await rename(join(root, "acme"), join(root, "moved")); };
+      expect((await get(`${EPISODE}/media/assets/take.mp4${part}`)).statusCode, part).toBe(404);
+      expect(await readdir(root), part).toEqual(["moved"]);
+      expect(await readdir(join(root, "moved")), part).not.toContain(".cache");
+      await rename(join(root, "moved"), join(root, "acme"));
+    }
+    // Nor where the file is still read, and its project is not.
+    const elsewhere = join(outside, "take.mp4");
+    await copyFile(join(unit(), "assets", "take.mp4"), elsewhere);
+    await rename(join(root, "acme"), join(root, "moved"));
+    await expect(measures.measure(elsewhere, store())).rejects.toThrow("is not there any more");
+    expect(await readdir(root)).toEqual(["moved"]);
+  }, 60_000);
 
   it("is made in the store of a project that is kept elsewhere, by a link in the library, and so is its measure", async () => {
     film("take.mp4");
