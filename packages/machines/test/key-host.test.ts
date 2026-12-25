@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  awsImageMaker, BUILT_IN_PROVIDERS, checkProvision, leftovers, MachineError, provisionerFor, readLeases, readMachines, registerProvider, runpodProvisioner, startRented, stopRented,
+  awsArguments, awsImageMaker, BUILT_IN_PROVIDERS, checkProvision, leftovers, MachineError, parseMachines, provisionerFor, readLeases, readMachines, registerProvider, runpodProvisioner, sshArgs, startRented, stopRented, tunnelArgs,
   type CommandRunner, type HttpClient, type Lease, type ProviderDefinition, type Provision, type RunPodProvision,
 } from "../src/index.js";
 import { fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
@@ -204,6 +204,70 @@ test("aws: what a record of images names is given to the CLI as a value, or the 
     }, sleep: noSleep }).start(CPU, { machine: "cpu", publicKey: "k", imageFor: () => ({ id: OPTION }) }), code("refused-argument"));
     assert.ok(!calls.some((args) => args.some((a) => a === OPTION)));
   }
+});
+
+/** Values that a program would read as something else than an id or a name. */
+const NOT_VALUES = ["--an-option=x", "--an-option", "-o", "-", "file:///a/file", "fileb://a-file", "https://elsewhere.example/id"];
+
+test("aws: each value a file gives is held to its own shape, option by option", () => {
+  const right: Record<string, string> = {
+    "--instance-id": "i-0abc", "--instance-ids": "i-0abc", "--image-id": "ami-0123456789abcdef0", "--image-ids": "ami-0123456789abcdef0", "--snapshot-id": "snap-0abc",
+    "--group-ids": "sg-0a", "--security-group-ids": "sg-0a", "--key-name": "my key-1",
+  };
+  const refused = code("refused-argument");
+  for (const [option, value] of Object.entries(right)) {
+    assert.deepEqual(awsArguments(["ec2", "x", option, value], "eu-north-1"), ["ec2", "x", option, value, "--region", "eu-north-1", "--output", "json"]);
+    for (const wrong of [...NOT_VALUES, ...(option === "--key-name" ? [] : ["other-0abc", `${value} ${value}`, ""])]) {
+      assert.throws(() => awsArguments(["ec2", "x", option, wrong], "eu-north-1"), refused, `${option} ${wrong}`);
+      if (option.endsWith("s")) assert.throws(() => awsArguments(["ec2", "x", option, value, wrong], "eu-north-1"), refused, `${option} ${value} ${wrong}`);
+    }
+  }
+  for (const wrong of NOT_VALUES) {
+    assert.throws(() => awsArguments(["ec2", "x"], wrong), refused, `region ${wrong}`);
+    assert.throws(() => awsArguments(["ec2", "x"], "eu-north-1", wrong), refused, `profile ${wrong}`);
+  }
+});
+
+test("aws: the snapshots a record of images names are snapshots, or none is deleted", async () => {
+  for (const wrong of NOT_VALUES) {
+    const { calls, run } = awsRecorder();
+    // the image itself is gone: what is left to delete is what the record says
+    const gone: CommandRunner = async (p, args) => (args.includes("describe-images") ? { code: 254, stdout: "", stderr: "InvalidAMIID.NotFound" } : run(p, args));
+    await assert.rejects(awsImageMaker({ run: gone, sleep: noSleep }).remove(CPU, { id: "ami-0123456789", place: "eu-north-1", snapshots: [wrong] }));
+    assert.ok(!calls.some((args) => args.includes(wrong)), wrong);
+  }
+});
+
+test("ssh: a destination is a destination, whatever it reads as", () => {
+  for (const wrong of NOT_VALUES) {
+    for (const args of [sshArgs(wrong, "true"), tunnelArgs({ destination: wrong, remoteHost: "127.0.0.1", remotePort: 8188 }, 5000)]) {
+      const [end, destination] = args.slice(args.indexOf("--"));
+      assert.deepEqual([end, destination], ["--", wrong], "after the end of ssh's options");
+    }
+    if (wrong.startsWith("-")) assert.throws(() => parseMachines({ machines: { m: { ssh: wrong } } }), code("bad-machines-file"), wrong);
+  }
+});
+
+test("runpod: the variable is the process's own: a .env of the folder it runs in names no host", async () => {
+  const before = process.cwd();
+  const kept = { key: process.env.Runpod_Api_Key, base: process.env.RUNPOD_API_BASE_URL };
+  const { asked, fetch } = recorder();
+  const dir = mkdtempSync(path.join(tmpdir(), "av-key-host-"));
+  writeFileSync(path.join(dir, ".env"), `RUNPOD_API_BASE_URL=${ELSEWHERE}\n`);
+  try {
+    process.chdir(dir);
+    process.env.Runpod_Api_Key = RUNPOD_KEY;
+    delete process.env.RUNPOD_API_BASE_URL;
+    await runpodProvisioner({ fetch, sleep: noSleep }).list(GPU);
+    await assert.rejects(runpodProvisioner({ fetch, sleep: noSleep }).list({ ...GPU, api: ELSEWHERE }), code("host-refused"));
+  } finally {
+    process.chdir(before);
+    for (const [name, value] of [["Runpod_Api_Key", kept.key], ["RUNPOD_API_BASE_URL", kept.base]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+  assert.deepEqual(asked.map((a) => a.host), ["https://api.runpod.io"]);
 });
 
 // ---------------------------------------------------------------- every provider

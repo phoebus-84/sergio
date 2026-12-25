@@ -136,12 +136,20 @@ const letsSshIn = (p: Permission) =>
   (p.IpProtocol === "-1" || ((p.IpProtocol === "tcp" || p.IpProtocol === "6") && (p.FromPort ?? 0) <= 22 && (p.ToPort ?? 65535) >= 22))
   && ((p.IpRanges?.length ?? 0) + (p.Ipv6Ranges?.length ?? 0) + (p.PrefixListIds?.length ?? 0)) > 0;
 
-/** The CLI's options this package uses. */
-const OPTIONS = new Set([
-  "--block-device-mappings", "--client-token", "--count", "--description", "--filters", "--group-ids", "--image-id", "--image-ids", "--instance-id", "--instance-ids",
-  "--instance-initiated-shutdown-behavior", "--instance-market-options", "--instance-type", "--instance-types", "--key-name", "--name", "--owners", "--placement",
-  "--product-descriptions", "--reboot", "--security-group-ids", "--snapshot-id", "--start-time", "--tag-specifications", "--user-data",
-]);
+const matches = (pattern: RegExp) => (value: string) => pattern.test(value);
+const isName = (value: string) => argument(value) === null;
+const [isInstance, isImage, isSnapshot, isGroup] = [INSTANCE, /^ami-[0-9a-z]+$/, /^snap-[0-9a-z]+$/, /^sg-[0-9a-z]+$/].map(matches) as [typeof isName, typeof isName, typeof isName, typeof isName];
+/** The CLI's options this package uses, each with the shape of its values. */
+const OPTIONS: Record<string, (value: string) => boolean> = {
+  "--instance-id": isInstance, "--instance-ids": isInstance, "--image-id": isImage, "--image-ids": isImage, "--snapshot-id": isSnapshot,
+  "--group-ids": isGroup, "--security-group-ids": isGroup,
+  ...Object.fromEntries([
+    "--block-device-mappings", "--client-token", "--count", "--description", "--filters", "--instance-initiated-shutdown-behavior", "--instance-market-options",
+    "--instance-type", "--instance-types", "--key-name", "--name", "--owners", "--placement", "--product-descriptions", "--reboot", "--start-time", "--tag-specifications",
+  ].map((option) => [option, isName])),
+  // cloud-init's text, made here: of several lines, which a name never is
+  "--user-data": matches(/^#cloud-config\n/),
+};
 
 /**
  * The aws CLI's arguments for one call in `region`. The CLI says where its
@@ -151,8 +159,12 @@ const OPTIONS = new Set([
 export function awsArguments(args: string[], region: string, profile?: string): string[] {
   const refuse = (what: string) => new MachineError("refused-argument", `${what}: the aws CLI was not run. It is from the machines file, a lease or the record of images: correct it there`);
   if (!REGION.test(region)) throw refuse(`${said(region, 80)} is not an AWS region`);
-  const wrong = [...args.filter((a) => !OPTIONS.has(a)), profile ?? ""].find((a) => a.startsWith("-"));
-  if (wrong !== undefined) throw refuse(`${said(wrong, 80)} is not an id or a name`);
+  let shape = isName;
+  for (const arg of args) {
+    if (Object.hasOwn(OPTIONS, arg)) shape = OPTIONS[arg]!;
+    else if (!shape(arg)) throw refuse(`${said(arg, 80) || "nothing"} is not an id or a name that can stand there`);
+  }
+  if (profile !== undefined && !isName(profile)) throw refuse(`${said(profile, 80)} is not the name of a profile`);
   return [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])];
 }
 

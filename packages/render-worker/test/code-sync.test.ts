@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
-import { gitRemote, gitSshCommand, INCOMING_REF, localGit, RENDER_CODE, renderCommit, syncCode, type Git } from "../src/code-sync.js";
+import { gitRemote, gitSshCommand, INCOMING_REF, localGit, pushCommit, RENDER_CODE, renderCommit, syncCode, type Git } from "../src/code-sync.js";
 import { bootstrapEngine, engineBlenderBin } from "../src/bootstrap.js";
 import type { ExecInput } from "../src/ssh.js";
 
@@ -33,6 +37,26 @@ test("uncommitted render code stops the render and names the files", async () =>
 test("a clone path becomes an ssh remote, ~ kept for the remote side", () => {
   assert.equal(gitRemote({ name: "x", destination: "someone@100.64.0.9", repo: "~/clone" }), "ssh://someone@100.64.0.9/~/clone");
   assert.equal(gitRemote({ name: "x", destination: "box", repo: "/srv/clone" }), "ssh://box/srv/clone");
+});
+
+test("a destination that reads as an option is given to no program: git is told an address, and refuses it", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "render-worker-git-"));
+  const git = (...args: string[]) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf-8" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  const sha = git("rev-parse", "HEAD").stdout.trim();
+  // stands for ssh: says what it was given, and connects to nothing
+  const said = join(dir, "said");
+  const ssh = join(dir, "ssh.sh");
+  writeFileSync(ssh, `printf '%s\\n' "$@" >> '${said}'\nexit 255\n`);
+  const push = (destination: string) => pushCommit({ git: localGit(dir), target: { name: "x", destination, repo: "~/clone" }, sha, sshProgram: `sh ${ssh}` });
+  for (const destination of ["-oAnOption=x", "--an-option", "-"]) {
+    assert.ok(gitRemote({ name: "x", destination, repo: "~/clone" }).startsWith("ssh://"));
+    await assert.rejects(push(destination), { code: "code-sync-failed" }, destination);
+    assert.equal(spawnSync("test", ["-e", said]).status, 1, `${destination}: ssh was not run`);
+  }
+  await assert.rejects(push("engine.example"), { code: "code-sync-failed" });
+  assert.equal(spawnSync("test", ["-e", said]).status, 0, "for a host, it is");
 });
 
 test("a synced engine gets nothing; another is pushed the commit, checks it out and syncs", async () => {

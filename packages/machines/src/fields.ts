@@ -13,8 +13,8 @@ const plainString = (v: unknown) => typeof v === "string" && v.trim() !== "" && 
 
 export const text: Check = (v) => (plainString(v) ? null : "is not a non-empty string");
 
-/** A name given to a program as an argument: never one of its options. */
-export const argument: Check = (v) => text(v) ?? ((v as string).startsWith("-") ? "is not a name (it begins with \"-\")" : null);
+/** A name given to a program as an argument: not one of its options, nor the address of a file or a page to read it from. */
+export const argument: Check = (v) => text(v) ?? (/^(-|[a-z]+:\/\/)/i.test(v as string) ? "is not a name (it begins with \"-\", or is an address)" : null);
 
 export const positive: Check = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? null : "is not a positive number");
 
