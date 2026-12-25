@@ -161,7 +161,7 @@ const CASES: Record<string, Case> = {
   "PUT /api/films/:film/units/:scene/:shot/cut": { unit: FILM, first: withCut, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/cut`, { ops: [{ op: "add-clip", track: "v1", clip: { id: "d", source: { color: "#ffffff" }, duration: 6 } }], expectedRevision: revision(s) }) },
   "POST /api/films/:film/units/:scene/:shot/cut/undo": { unit: FILM, first: withSteps, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/undo`, { expectedRevision: revision(s) }) },
   "POST /api/films/:film/units/:scene/:shot/cut/redo": {
-    unit: FILM, first: (s) => { withSteps(s); undoCut(s.root, filmUnit("tide")); },
+    unit: FILM, first: (s) => { withSteps(s); undoCut(s.root, filmUnit("tide"), { by: "agent" }); },
     ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/redo`, { expectedRevision: revision(s) }),
   },
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": { unit: FILM, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/assemble`, {}) },

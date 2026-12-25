@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
-import { editCut, readCut, sceneUnit } from "@studio/film";
+import { editCut, readCut, sceneUnit, undoCut } from "@studio/film";
 import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
@@ -237,12 +237,17 @@ describe("film tools", () => {
       expect((await run("pva_assemble_cut", at)).text).toMatch(/cut revision 7/);
       expect((await run("pva_edit_cut", { ...at, expectedRevision: 7, step: "undo" })).text).toMatch(/took back the write that made revision 7, your own/);
 
+      // One of its own that a person takes back is the person's to do again.
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 8, step: "redo" })).text).toMatch(/did again/);
+      undoCut(library, ref, { by: "person" });
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 10, step: "redo" })).text).toMatch(/operator: .*was taken back by a person: it is a person's to do again/);
+
       // A step that cannot be kept is said with the edit, which stands.
       const kept = join(library, "undo", "scenes", "010-shore", ".cut", "history");
       rmSync(kept, { recursive: true });
       writeFileSync(kept, "");
-      const unkept = await run("pva_edit_cut", { ...at, expectedRevision: 8, ops: [{ op: "set-marker", marker: { id: "n", at: 1 } }] });
-      expect(unkept.text).toMatch(/cut revision 9/);
+      const unkept = await run("pva_edit_cut", { ...at, expectedRevision: 10, ops: [{ op: "set-marker", marker: { id: "n", at: 1 } }] });
+      expect(unkept.text).toMatch(/cut revision 11/);
       expect(unkept.text).toMatch(/⚠️ the cut stands as it was written, but its history could not be: this step cannot be taken back by itself/);
     }
   });

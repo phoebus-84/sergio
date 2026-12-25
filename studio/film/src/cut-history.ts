@@ -102,6 +102,8 @@ interface Step extends CutHistoryEntry {
   /** The states it goes between. */
   before: Kept;
   after: Kept;
+  /** Of a step taken back: who took it back. */
+  takenBackBy?: CutStepBy;
 }
 
 interface Index {
@@ -148,7 +150,7 @@ const isStep = (step: unknown): step is Step => {
   const s = step as Partial<Step> | null;
   return !!s && isKept(s.before) && isKept(s.after) && isCount(s.revision) && WRITERS.has(s.by)
     && (s.askedBy === undefined || s.askedBy === "person" || s.askedBy === "agent")
-    && typeof s.at === "string" && INSTANT.test(s.at) && !Number.isNaN(Date.parse(s.at))
+    && (s.takenBackBy === undefined || WRITERS.has(s.takenBackBy)) && typeof s.at === "string" && INSTANT.test(s.at) && !Number.isNaN(Date.parse(s.at))
     && !!s.change && areCounts(s.change.clips, ["added", "removed", "moved", "changed"]) && areCounts(s.change.tracks, ["added", "removed", "moved", "changed"])
     && areCounts(s.change.markers, ["added", "removed", "changed"]) && typeof s.change.other === "boolean";
 };
@@ -348,11 +350,12 @@ class Changing {
   }
 
   /** The last step was undone, or the last undone done again: `written` is the cut that says so. */
-  moved(way: "undo" | "redo", written: CutTimeline): void {
+  moved(way: "undo" | "redo", written: CutTimeline, by: CutStepBy): void {
     const [from, to] = way === "undo" ? [this.index.undo, this.index.redo] : [this.index.redo, this.index.undo];
     const step = from.pop();
     if (!step) return;
-    to.push(step);
+    const { takenBackBy: _before, ...bare } = step;
+    to.push(way === "undo" ? { ...bare, takenBackBy: by } : bare);
     this.index.head = { ...(way === "undo" ? step.before : step.after), content: hashOf(written) };
   }
 
@@ -396,7 +399,7 @@ function follow(root: string, ref: UnitRef, options: HistoryOptions, work: (hist
 
 /** Take note that `after` was written over `before` by the store. The caller holds the cut's lock. */
 export function noteCutStored(root: string, ref: UnitRef, before: CutTimeline | null, after: CutTimeline, made: MadeBy, way?: "undo" | "redo", options: HistoryOptions = {}): void {
-  follow(root, ref, options, (history) => (way ? history.moved(way, after) : history.wrote(before, after, made)));
+  follow(root, ref, options, (history) => (way ? history.moved(way, after, made.by) : history.wrote(before, after, made)));
 }
 
 /** Take note of the cut as it is, written past the store by `by`. The caller holds the cut's lock. */
@@ -413,7 +416,7 @@ export type NextCutStep = { entry: CutHistoryEntry; cut: CutTimeline } | { entry
  * `may` is asked of the step before anything is written, and throws when who
  * asks may not take it. The caller holds the cut's lock.
  */
-export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo", may: (entry: Pick<CutHistoryEntry, "by" | "askedBy" | "revision">) => void = () => undefined): NextCutStep {
+export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo", may: (entry: Pick<CutHistoryEntry, "by" | "askedBy" | "revision"> & { takenBackBy?: CutStepBy }) => void = () => undefined): NextCutStep {
   const history = new Changing(root, ref);
   const { index } = history;
   if (!history.isHead(cut)) {

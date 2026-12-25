@@ -74,7 +74,7 @@ describe("a cut's history", () => {
     // Done again, in the order they were made.
     expect(redoCut(root, scene, { expectedRevision: 5 }).cut.revision).toBe(6);
     expect(ids(now())).toEqual(["a@0", "b@24"]);
-    expect(redoCut(root, scene, { by: "agent", expectedRevision: 6 }).step).toMatchObject({ revision: 3, by: "agent" });
+    expect(redoCut(root, scene, { by: "person", expectedRevision: 6 }).step).toMatchObject({ revision: 3, by: "agent" });
     expect(now().revision).toBe(7);
     expect(ids(now())).toEqual(["b@24", "c@48", "a@100"]);
     expect(refusal(() => redoCut(root, scene))).toBe("nothing-to-redo");
@@ -231,6 +231,23 @@ describe("a cut's history", () => {
     createShot(root, { film: "tide", scene: "010", slug: "010-sky", title: "Sky", source: "generated" });
     await assembleCut(root, scene, { askedBy: "agent" });
     expect(cutHistory(root, scene).undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
+  });
+
+  it("leaves to a person what a person took back, the agent's own step too", () => {
+    editCut(root, scene, [clip("a")], { editor: "person" });
+    editCut(root, scene, [clip("b")], { editor: "agent" }); // 2
+    undoCut(root, scene, { by: "person" });
+    const before = readFileSync(cutPath(root, scene), "utf-8");
+    expect(refusal(() => redoCut(root, scene, { by: "agent" }))).toBe("operator");
+    expect(() => redoCut(root, scene, { by: "agent" })).toThrow(/was taken back by a person: it is a person's to do again/);
+    expect(readFileSync(cutPath(root, scene), "utf-8")).toBe(before);
+    // Done again by the person, it is the agent's own as before: to take back, and then to do again.
+    redoCut(root, scene, { by: "person" });
+    undoCut(root, scene, { by: "agent" });
+    expect(redoCut(root, scene, { by: "agent" }).step).toMatchObject({ revision: 2, by: "agent" });
+    // Who took it back is the engine's to know: an answer has it not.
+    undoCut(root, scene, { by: "person" });
+    expect(cutHistory(root, scene).redo[0]).not.toHaveProperty("takenBackBy");
   });
 
   it("writes no cut that is not the one that was kept: the step is refused, said, and no longer offered", () => {

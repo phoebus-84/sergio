@@ -601,8 +601,12 @@ export interface CutStepResult extends EditCutResult {
  * to take back and to do again (ADR-0112, as ADR-0106 has it of a result
  * chosen). Its own are its edits and the assemblies it asked for. A change
  * found on disk is anyone's, a person's by hand as well, so it is not its own.
+ * One of its own that a person took back is the person's to do again.
  */
-function refuseOthersStep(ref: UnitRef, way: "undo" | "redo", step: Pick<CutHistoryEntry, "by" | "askedBy" | "revision">): void {
+function refuseOthersStep(ref: UnitRef, way: "undo" | "redo", step: Pick<CutHistoryEntry, "by" | "askedBy" | "revision"> & { takenBackBy?: string }): void {
+  if (way === "redo" && step.takenBackBy === "person") {
+    throw new FilmError(`the step that made revision ${step.revision} of the cut of ${unitLabel(ref)} was taken back by a person: it is a person's to do again. Ask them, or leave the cut as it is`, "operator");
+  }
   if (step.by === "agent" || (step.by === "assemble" && step.askedBy === "agent")) return;
   const whose = step.by === "person" || step.askedBy === "person" ? "a person's" : step.by === "outside" ? "a change made outside the tools, which may be a person's" : "not the agent's own";
   throw new FilmError(`the step that made revision ${step.revision} of the cut of ${unitLabel(ref)} is ${whose}: the agent ${way === "undo" ? "takes back" : "does again"} only its own. Edit the cut as it is, or ask the person to ${way === "undo" ? "take it back" : "do it again"}`, "operator");

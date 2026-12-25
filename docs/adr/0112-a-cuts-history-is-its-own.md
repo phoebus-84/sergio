@@ -78,7 +78,10 @@ cut:
    are its edits and the assemblies it asked for: a step made by an assembly
    keeps who asked (`askedBy`). A change found on disk (`outside`) is nobody's
    that can be told, a person's by hand as well, so it is not the agent's
-   either. An agent that wants a cut otherwise edits it, which is a step a
+   either. And a step of the agent's that a person took back is the person's to
+   do again: taking it back was their word on it. The same change made anew is
+   an edit of the agent's, which the journal names as one and a person can
+   take back; as any write, it empties what can be done again. An agent that wants a cut otherwise edits it, which is a step a
    person can take back. Who asked is in the journal.
 7. **A cut changed outside the tools.** One that is not held is taken as a
    step when the next step is asked for, so it is the one taken back. One

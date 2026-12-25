@@ -214,6 +214,10 @@ describe("a cut's history, through the gateway", () => {
     answered(await ask("PUT", token, cut, { expectedRevision: 2, ops: [clip("c", 48)] })); // 3
     expect(clips(answered(await ask("POST", token, `${cut}/undo`, { expectedRevision: 3 })).cut)).toEqual(["a"]);
     expect(clips(answered(await ask("POST", token, `${cut}/redo`, { expectedRevision: 4 })).cut)).toEqual(["a", "c"]);
+    // Taken back by a person, it is not the agent's to do again.
+    answered(await ask("POST", operatorKey, `${cut}/undo`, { expectedRevision: 5 }));
+    refused(await ask("POST", token, `${cut}/redo`, { expectedRevision: 6 }), 403, "operator");
+    expect(clips(answered(await ask("GET", token, cut)).cut)).toEqual(["a"]);
     // An assembly is whose key asked for it. The media need not be there for its step to be told apart.
     const scene = "/api/films/tide/units/010-shore/_/cut";
     const made = async (key: string) => {
@@ -232,6 +236,31 @@ describe("a cut's history, through the gateway", () => {
     expect(byAgent.history.undo[0]).toMatchObject({ by: "assemble", askedBy: "agent" });
     answered(await ask("POST", token, `${scene}/undo`, { expectedRevision: byAgent.cut.revision }));
     expect(readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8")).toContain('"undo"');
+  });
+
+  it("leaves a step of the agent's that a person took back to the person, and says the same change made anew as a new edit", async () => {
+    const { ref, cut } = shotOf("042-hail");
+    const lines = () => readFileSync(join(unitDir(root, ref), "journal", "events.jsonl"), "utf-8").trim().split("\n").map((line) => JSON.parse(line))
+      .filter((line) => line.type === "cut-changed").map(({ data }) => [data.change, data.revision, data.origin, data.step ?? null]);
+    answered(await ask("PUT", operatorKey, cut, { expectedRevision: 0, ops: [clip("a", 0)] })); // 1
+    answered(await ask("PUT", token, cut, { expectedRevision: 1, ops: [clip("b", 24)] })); // 2: the agent
+    answered(await ask("POST", operatorKey, `${cut}/undo`, { expectedRevision: 2 })); // 3: a person takes it back
+    refused(await ask("POST", token, `${cut}/redo`, { expectedRevision: 3 }), 403, "operator");
+
+    // The same change made anew is an edit of the agent's: the step taken back is gone from what can be done again.
+    const anew = answered(await ask("PUT", token, cut, { expectedRevision: 3, ops: [clip("b", 24)] })); // 4
+    expect(anew.history).toMatchObject({ undo: [{ revision: 4, by: "agent" }], redo: [] });
+    refused(await ask("POST", token, `${cut}/redo`, { expectedRevision: 4 }), 409, "nothing-to-redo");
+    refused(await ask("POST", operatorKey, `${cut}/redo`, { expectedRevision: 4 }), 409, "nothing-to-redo");
+    // The journal names it so, after the person's undo, and a person takes it back again.
+    expect(lines()).toEqual([["edit", 1, "human", null], ["edit", 2, "agent", null], ["undo", 3, "human", { revision: 2, by: "agent" }], ["edit", 4, "agent", null]]);
+    expect(clips(answered(await ask("POST", operatorKey, `${cut}/undo`, { expectedRevision: 4 })).cut)).toEqual(["a"]); // 5
+    refused(await ask("POST", token, `${cut}/redo`, { expectedRevision: 5 }), 403, "operator");
+
+    // Done again by the person, the step is the agent's own again: to take back, and then to do again.
+    expect(clips(answered(await ask("POST", operatorKey, `${cut}/redo`, { expectedRevision: 5 })).cut)).toEqual(["a", "b"]); // 6
+    expect(clips(answered(await ask("POST", token, `${cut}/undo`, { expectedRevision: 6 })).cut)).toEqual(["a"]); // 7
+    expect(clips(answered(await ask("POST", token, `${cut}/redo`, { expectedRevision: 7 })).cut)).toEqual(["a", "b"]); // 8
   });
 
   it("keeps the cuts it can go back to where no route of files writes, by either key", async () => {
