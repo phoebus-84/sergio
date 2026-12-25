@@ -345,7 +345,8 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     }
   }, 300_000);
 
-  it("is never answered with another file's bytes while its name is given to that file and back, by another process", async () => {
+  // Where the kernel says what an open file's name is now; elsewhere the look is narrower than the disk's turns, not one act (media-kept.ts).
+  it.runIf(existsSync("/proc/self/fd"))("is never answered with another file's bytes while its name is given to that file and back, by another process", async () => {
     const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
     expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
     const name = join(library, ...url.split("/").slice(2));
@@ -378,6 +379,26 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     }
     expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
   }, 120_000);
+
+  it.runIf(existsSync("/proc/self/fd"))("keeps no file open for a client that has it already, asks for what it does not hold, or is refused", async () => {
+    const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
+    expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
+    const name = join(library, ...url.split("/").slice(2));
+    const open = async () => (await Promise.all((await readdir("/proc/self/fd")).map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => "")))).filter((file) => file.includes("proxy.mp4"));
+    const { etag } = (await gateway.app.inject({ method: "HEAD", url, headers: auth })).headers as { etag: string };
+    expect(await until(async () => (await open()).length === 0)).toBe(true);
+    // Looked at right after the answers: what is left open is closed by the collector sooner or later.
+    const many = async (headers: Record<string, string>, status: number) => {
+      const answers = await Promise.all(Array.from({ length: 50 }, () => gateway.app.inject({ method: "GET", url, headers: { ...auth, ...headers } })));
+      expect(new Set(answers.map((res) => res.statusCode))).toEqual(new Set([status]));
+      expect(await open(), String(status)).toEqual([]);
+    };
+    await many({ "if-none-match": etag }, 304);
+    await many({ range: "bytes=99999999-" }, 416);
+    await link(name, join(dir, "second.mp4"));
+    await many({}, 404);
+    await rm(join(dir, "second.mp4"));
+  }, 60_000);
 
   it("is made again when what stands at its name is empty, which is not served", async () => {
     const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
