@@ -137,6 +137,7 @@ interface Proof {
 
 /** Less than this left on the disk is none: what FFmpeg writes at once is about as much. */
 const NO_ROOM = 1024 * 1024;
+const SAYS_NOT_THERE = /No such file or directory/i;
 const SAYS_FULL = /No space left on device|Disk quota exceeded/i;
 
 const PARTIAL = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.proxy\.partial\.mp4$/;
@@ -343,6 +344,8 @@ export class MediaProxies {
     // Killed, or told to stop, by what is not this gateway: a machine short of memory does it.
     const signal = how?.signal ?? (/received signal (\d+)/.exec(how?.stderr ?? "")?.[1]);
     if (signal) return { reason: `FFmpeg was ended by another before it was done (${/^\d/.test(signal) ? `signal ${signal}` : signal}), as a machine short of memory does: ask again`, again: true };
+    // Or the store was moved between the place FFmpeg was given and its opening it, wherever it is now: nothing about the film either.
+    if (!(await fs.lstat(job.ask.store).then((stat) => stat.isDirectory(), () => false)) || how?.stderr.split("\n").some((line) => line.includes(job.ask.store) && SAYS_NOT_THERE.test(line))) return { reason: GONE, again: true };
     const words = this.placeless(job, error.message);
     // It read the file and gave it up by itself: the same bytes fail the same way.
     return { reason: `FFmpeg could not make it: ${words}`, again: !how || how.exitCode === null };
@@ -442,7 +445,7 @@ export class MediaProxies {
 
 /** A failure that another ask may mend. */
 class Again extends Error {}
-const GONE = "its measure was cleaned away while its proxy was made: ask again";
+const GONE = "its measure was moved or cleaned away while its proxy was made: ask again";
 const FULL = "the disk is full: make room on it, and ask again";
 
 const keyOf = (ask: Pick<ProxyAsk, "store" | "hex">): string => `${ask.store}\0${ask.hex}`;

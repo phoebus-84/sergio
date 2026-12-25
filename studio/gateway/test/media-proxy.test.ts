@@ -613,7 +613,30 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     await writeFile(gate, "");
     await proxies.idle();
     expect(await readdir(outside)).toEqual([]);
-    await passes("its measure was cleaned away while its proxy was made: ask again", async () => { await rm(dir); await rename(join(scratch, "aside"), dir); });
+    await passes("its measure was moved or cleaned away while its proxy was made: ask again", async () => { await rm(dir); await rename(join(scratch, "aside"), dir); });
+  }, 120_000);
+
+  it.each([["still away", false], ["back in its place", true]])("is made again after the store was moved once FFmpeg had its place, and is %s when FFmpeg ends", async (_where, back) => {
+    const [begun, go, tried, end, mended] = ["begun", "go", "tried", "end", "mended"].map((name) => join(scratch, name));
+    const waits = (file: string) => `while [ ! -e '${file}' ]; do sleep 0.02; done`;
+    const file = join(scratch, "held-ffmpeg");
+    await writeFile(file, `#!/bin/sh\n[ -e '${mended}' ] && exec ffmpeg "$@"\n: > '${begun}'\n${waits(go!)}\nffmpeg "$@"${back ? "" : " 2>/dev/null"}; code=$?\n: > '${tried}'\n${waits(end!)}\nexit $code\n`);
+    // Away, FFmpeg says nothing of it: the store is looked for. Back, only its words are left.
+    await chmod(file, 0o755);
+    await serve({ ffmpegPath: file });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    expect(await until(() => existsSync(begun!))).toBe(true);
+    const [cache, aside] = [join(root, "acme", ".cache"), join(scratch, "cache")];
+    await rename(cache, aside);
+    await writeFile(go!, "");
+    expect(await until(() => existsSync(tried!))).toBe(true);
+    if (back) await rename(aside, cache);
+    await writeFile(end!, "");
+    await passes("its measure was moved or cleaned away while its proxy was made: ask again", async () => {
+      if (!back) await rename(aside, cache);
+      await writeFile(mended!, "");
+    });
   }, 120_000);
 
   it("is not tried again when FFmpeg read the file and gave it up, and its reason names no place on the machine", async () => {
