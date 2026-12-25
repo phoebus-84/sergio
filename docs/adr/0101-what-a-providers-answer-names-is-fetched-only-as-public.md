@@ -68,10 +68,13 @@ are not to be brought under this rule:
 - `AVG_GATEWAY_URL`, the gateway;
 - `AVG_TTS_WORKER_URL`, the speech worker;
 - the S3 endpoint of the media store (`studio/runtime/src/media-remote.ts`);
-- `api` of a RunPod machine in a machines file. What is held of it: `https`, the
+- `api` of a RunPod machine in a machines file (*amended by
+  [ADR-0114](0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md):*
+  its host is RunPod's own, or the one the environment names). What is held of it: `https`, the
   key to that host alone, no redirect; a pod is stopped at the host its lease
   recorded;
-- `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes.
+- `FAL_BASE_URL` and `WLT_API_BASE_URL`: whoever sets one says where the key goes
+  (*amended by ADR-0114:* the second, in a `.env`, for a key of that `.env`).
   A stand-in for Atlas on this machine (`http://127.0.0.1`) answers for the API
   and no longer for the files: the addresses it gives to upload to and read from
   are an answer's, and are held to 1 and 4. The package's fake takes its place

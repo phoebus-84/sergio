@@ -530,7 +530,9 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   all (retired images included; each lease held by a live run, left, or that
   may be left, from the process it records), and `sergio machines stop <lease>`
   deletes a lease's machine and settles its real cost against the reservations
-  the lease names; a stop whose ledger could not be written is kept in
+  the lease names (a lease that names another host than its provider's, or than
+  the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
+  the machine in the provider's console, and then the lease's file); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
@@ -2302,7 +2304,8 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_HEADLESS` | unset (the gateway sets `1` for Pi) | Any value but empty or `0` makes `vpr` an agent without reading the operator key |
 | `FAL_KEY` | — | Required for `image.generate` / `image.edit` |
 | `WLT_API_KEY` | — | World Labs Atlas, for a film location's 3D set (`world.reconstruct`, `world.mesh`, `world.render`). See [A location's 3D set](#a-location-s-3d-set) |
-| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2` |
+| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2`. Set it where the key is: with `WLT_API_KEY` in the environment, one in the `.env` is refused |
+| `RUNPOD_API_BASE_URL` | `https://api.runpod.io/v2` | Another base URL for RunPod's API. The RunPod key is sent to `api.runpod.io` or to this host, and to no other a machines file or a lease names ([ADR-0114](adr/0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)). Read from the environment only, never from a `.env` |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |

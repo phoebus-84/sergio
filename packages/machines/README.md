@@ -116,7 +116,7 @@ never kept.
 | | `diskGb` | The container disk, deleted with the pod (required). |
 | | `env` | Variables for the pod. A name that looks like a secret (`*KEY*`, `*TOKEN*`, …) is refused. |
 | | `regions`, `excludeRegions` | Data centres it may land in, and never in. A pod that lands outside is deleted at once. |
-| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL (https only: the key is sent to it, and a redirect to anywhere is refused). The lease records the API a pod was created at, and the pod is stopped through it; a 404 counts as gone only when that API's list of pods agrees. |
+| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL, at `api.runpod.io` or at the host `RUNPOD_API_BASE_URL` names in the environment (see [where the credentials go](#where-the-credentials-go)). The lease records the API a pod was created at, and the pod is stopped through it; a 404 counts as gone only when that API's list of pods agrees. |
 | | `start` | The image's own start command, which the pod's time limit wraps (default `/start.sh`, RunPod's images'). |
 | `aws` | `type` or `types` | Instance types, in order. |
 | | `market` | `spot` or `on-demand` (default). On-demand needs `pricePerHour`, the price as the operator read it: one number for one type, else one per type (`{ "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.8 }`), each held to `maxPerHour` and recorded in the lease. A spot price is read from AWS. |
@@ -151,6 +151,32 @@ Credentials never go in the file. RunPod's key is read from `Runpod_Api_Key`,
 else `RUNPOD_API_KEY`, and sent only in the `Authorization` header. AWS uses the
 aws CLI and whatever credentials it finds (its profile, its environment).
 Neither is written to a log, a lease or an error.
+
+#### Where the credentials go
+
+RunPod's key is sent to `api.runpod.io`, or to the host a person names in the
+environment, and to no other:
+
+| Variable | Meaning |
+|---|---|
+| `RUNPOD_API_BASE_URL` | Another base URL for RunPod's API (`https`, with its `/v2`). It is also the one asked when the machines file names none. |
+
+The `api` of a machine and the `endpoint` of a lease may name either of the two.
+Any other host (or the same one at another port) is `host-refused`, with the
+file that names it, before the key is read and with nothing asked: a start makes
+nothing, a list is a line in `leftovers`' `problems`, and a stop leaves the
+lease. That machine may still be running: look for it in RunPod's console,
+delete it there, then delete the lease's file; or, if the API is your own, set
+the variable and stop it again. No redirect is followed.
+
+AWS's credentials are the CLI's, which sends them where its own configuration
+says. What a file gives the CLI (an id, a key pair, a profile, a region) is a
+value: one that is not an id, a name or a region is `refused-argument`, and the
+CLI is not run.
+
+A provider registered by name says the same of its own in `credentialGoesTo`:
+`{ hosts, environment? }`, or `{ program }` when a program of the provider's
+sends them. One that does not say is not registered.
 
 ### Starting, stopping, leases
 
