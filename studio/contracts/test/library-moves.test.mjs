@@ -195,6 +195,22 @@ const NO_COUNT = {
 };
 for (const [what, put] of Object.entries(NO_COUNT)) {
   test(`${what} at the count's name: the agent changes nothing, a person moves and writes, and nobody waits for it`, async (t) => {
+    // Told in a process of its own first: one that waits for a reader holds the whole process, and is stopped.
+    if (what === "a pipe") {
+      const alone = library(t);
+      mkdirSync(join(alone.root, ".locks"));
+      put(join(alone.root, ".locks/moves"));
+      const told = spawnSync(process.execPath, ["--input-type=module", "-e", `
+        const { movingIn } = await import(${JSON.stringify(new URL("../src/move-at-once.mjs", import.meta.url).href)});
+        const { movedLater } = await import(${JSON.stringify(new URL("../src/library-moves.mjs", import.meta.url).href)});
+        const root = ${JSON.stringify(alone.root)};
+        movingIn(root, () => undefined, root);
+        await movedLater(root, "none", async () => undefined, () => undefined);
+        process.stdout.write("went on");
+        process.exit(0);
+      `], { encoding: "utf-8", timeout: 20_000, killSignal: "SIGKILL" });
+      assert.equal(told.stdout, "went on", `it waits for whoever would read the pipe: ${told.signal ?? told.stderr}`);
+    }
     const { root, history, move } = library(t);
     mkdirSync(join(root, ".locks"));
     const count = join(root, ".locks/moves");
@@ -295,6 +311,14 @@ test("what is done in one go looks again while something was moved and nothing i
     putFile(join(root, "c/e.md"), "e");
   }), MovedMeanwhile);
   assert.deepEqual([taken, existsSync(join(root, "c/e.md"))], [4, false]);
+  // One that wrote is not done again, whatever stops it then.
+  taken = 0;
+  await assert.rejects(agent(() => {
+    taken += 1;
+    putFile(join(root, "c/f.md"), "f");
+    throw new MovedMeanwhile();
+  }), MovedMeanwhile);
+  assert.deepEqual([taken, readFileSync(join(root, "c/f.md"), "utf-8")], [1, "f"]);
   // A refusal is no reason to look again, and a work that waits is a fault.
   taken = 0;
   await assert.rejects(agent(() => {
