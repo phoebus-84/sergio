@@ -178,7 +178,6 @@ export async function createChannelWorkspace(input: CreateChannelInput, libraryR
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const dir = channelPath(root, input.slug);
   assertContained(root, dir);
-  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "channel",
@@ -229,7 +228,6 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   // channel's own knowledge folders.
   const dir = seriesPath(root, input.channel, input.slug);
   assertContained(root, dir);
-  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "series",
@@ -285,10 +283,6 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     channel: input.channel, series: input.series, slug: input.slug, title: input.title, description: input.description,
     request: input.episodeRequest, pipeline: input.pipelineYaml,
   });
-  for (const relative of folders) {
-    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
-  }
-
   const result: WorkspaceCreateResult = {
     kind: "episode",
     slug: `${input.channel}/${input.series}/${input.slug}`,
@@ -297,7 +291,11 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
     existingFiles: [],
   };
 
+  // Its folders after its files: refused its first file, nothing of it is there.
   for (const [relative, content] of files) await writeExclusive(root, path.join(dir, relative), content, result);
+  for (const relative of folders) {
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
+  }
 
   return result;
 }

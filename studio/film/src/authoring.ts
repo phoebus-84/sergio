@@ -14,7 +14,7 @@
 // and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import {
@@ -25,7 +25,7 @@ import {
   DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
-import { putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
@@ -38,13 +38,40 @@ export interface CreateResult<L extends "film" | "scene" | "shot" = "film" | "sc
   existingFiles: string[];
 }
 
+/** What a unit is made with: its files in the order they are written, each with what it says, and its folders. */
+interface NewUnit {
+  files: [target: string, content: string][];
+  folders: string[];
+}
+
 const jsonDocument = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+
+/** A unit's journal, and a settings file that says nothing, are made with it. */
+const ownOf = (target: string) => (target.split(sep).slice(-2).join("/") === "journal/events.jsonl" ? { own: "journal" as const } : {});
+
+/**
+ * Make what a unit is made with. What is there is left as it is, and is not
+ * asked for; the rest, and what else the call changes (`changed`), is asked for
+ * whole before anything is made, a folder neither (contracts doors.mjs).
+ */
+function makeNew(root: string, { files, folders }: NewUnit, result: CreateResult, changed: string[] = []): void {
+  // Written through, a link that leads nowhere would have the unit made wherever it says.
+  if (!existsSync(result.path) && lstatSync(result.path, { throwIfNoEntry: false })) {
+    throw new FilmError(`${relative(root, result.path)} is not made: a symbolic link is there, and leads to nothing`, "bad-input");
+  }
+  for (const [target, content] of files) if (!existsSync(target)) placeAsked(target, { ...ownOf(target), content });
+  for (const target of changed) placeAsked(target);
+  for (const [target, content] of files) {
+    if (existsSync(target)) result.existingFiles.push(relative(root, target));
+    else writeNew(root, target, content, result);
+  }
+  for (const folder of folders) mkdirSync(folder, { recursive: true });
+}
 
 function writeNew(root: string, target: string, content: string, result: CreateResult): void {
   const name = relative(root, target);
   try {
-    // A unit's journal, and a settings file that says nothing, are made with it.
-    putFile(target, content, { fresh: true, ...(name.split(sep).slice(-2).join("/") === "journal/events.jsonl" ? { own: "journal" as const } : {}) });
+    putFile(target, content, { fresh: true, ...ownOf(target) });
     result.createdFiles.push(name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -79,16 +106,20 @@ function text(label: string, value: string | undefined, max: number, required = 
 }
 
 /** What every production unit has: the folders the journal, the cut and the renders live in. */
-function scaffoldUnit(root: string, dir: string, level: CreateResult["level"], title: string, description: string, result: CreateResult): void {
+function scaffoldOf(dir: string, level: CreateResult["level"], title: string, description: string): NewUnit {
   const now = new Date().toISOString();
-  for (const folder of UNIT_DIRECTORIES) mkdirSync(join(dir, folder), { recursive: true });
-  writeNew(root, join(dir, WORKSPACE_DIR, "contract.json"), jsonDocument({
-    schema: "video-workspace-contracts/workspace-v1", version: "0.1.0", type: level, createdAt: now, updatedAt: now,
-  }), result);
-  writeNew(root, join(dir, WORKSPACE_DIR, "metadata.json"), jsonDocument({ title, description, createdAt: now, updatedAt: now }), result);
-  writeNew(root, join(dir, "journal", "events.jsonl"), "", result);
-  writeNew(root, join(dir, "reviews", "threads.jsonl"), "", result);
-  writeNew(root, join(dir, "assets", "manifest.json"), jsonDocument({ apiVersion: "v1alpha1", kind: "AssetManifest", assets: [] }), result);
+  return {
+    folders: UNIT_DIRECTORIES.map((folder) => join(dir, folder)),
+    files: [
+      [join(dir, WORKSPACE_DIR, "contract.json"), jsonDocument({
+        schema: "video-workspace-contracts/workspace-v1", version: "0.1.0", type: level, createdAt: now, updatedAt: now,
+      })],
+      [join(dir, WORKSPACE_DIR, "metadata.json"), jsonDocument({ title, description, createdAt: now, updatedAt: now })],
+      [join(dir, "journal", "events.jsonl"), ""],
+      [join(dir, "reviews", "threads.jsonl"), ""],
+      [join(dir, "assets", "manifest.json"), jsonDocument({ apiVersion: "v1alpha1", kind: "AssetManifest", assets: [] })],
+    ],
+  };
 }
 
 const clean = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))) as T;
@@ -192,23 +223,27 @@ export function createFilm(root: string, input: CreateFilmInput): CreateResult<"
 
   const ref = filmUnit(input.slug);
   const result: CreateResult<"film"> = { level: "film", ref, path: dir, createdFiles: [], existingFiles: [] };
-  mkdirSync(dir, { recursive: true });
-  // The manifest first: it is what makes the directory a film, and every path below depends on that.
-  writeNew(root, join(dir, manifestName("film")), stringify(manifest), result);
-  for (const folder of [...FILM_KNOWLEDGE, SCENES_CONTAINER]) mkdirSync(join(dir, folder), { recursive: true });
-  scaffoldUnit(root, dir, "film", title, manifest.logline ?? "", result);
-  writeNew(root, join(dir, "settings.yaml"), [
-    `# Settings for the film ${input.slug}. A scene or a shot may carry its own settings.yaml; the nearest wins.`,
-    "#",
-    "# budget:              # the film's whole purse: every shot's paid calls count against it",
-    "#   currency: USD",
-    "#   limitMicros: 50000000",
-    "# approvalPolicy:",
-    "#   mode: guided       # autopilot | guided | manual",
-    "",
-  ].join("\n"), result);
-  writeNew(root, join(dir, "README.md"), `# ${title}\n\n${manifest.logline ?? ""}\n`, result);
-  writeNew(root, join(dir, "footage", "catalog.json"), jsonDocument({ apiVersion: FILM_API_VERSION, kind: "FootageCatalog", clips: [] }), result);
+  const unit = scaffoldOf(dir, "film", title, manifest.logline ?? "");
+  makeNew(root, {
+    folders: [...[...FILM_KNOWLEDGE, SCENES_CONTAINER].map((folder) => join(dir, folder)), ...unit.folders],
+    files: [
+      // The manifest first: it is what makes the directory a film, and every path below depends on that.
+      [join(dir, manifestName("film")), stringify(manifest)],
+      ...unit.files,
+      [join(dir, "settings.yaml"), [
+        `# Settings for the film ${input.slug}. A scene or a shot may carry its own settings.yaml; the nearest wins.`,
+        "#",
+        "# budget:              # the film's whole purse: every shot's paid calls count against it",
+        "#   currency: USD",
+        "#   limitMicros: 50000000",
+        "# approvalPolicy:",
+        "#   mode: guided       # autopilot | guided | manual",
+        "",
+      ].join("\n")],
+      [join(dir, "README.md"), `# ${title}\n\n${manifest.logline ?? ""}\n`],
+      [join(dir, "footage", "catalog.json"), jsonDocument({ apiVersion: FILM_API_VERSION, kind: "FootageCatalog", clips: [] })],
+    ],
+  }, result);
   return result;
 }
 
@@ -260,10 +295,11 @@ export function createScene(root: string, input: CreateSceneInput): CreateResult
   const ref = sceneUnit(input.film, input.slug);
   const result: CreateResult<"scene"> = { level: "scene", ref, path: dir, createdFiles: [], existingFiles: [] };
   refuseElsewhere(root, filmPath(root, input.film), dir);
-  mkdirSync(dir, { recursive: true });
-  writeNew(root, join(dir, manifestName("scene")), stringify(manifest), result);
-  for (const folder of [...SCENE_KNOWLEDGE, SHOTS_CONTAINER]) mkdirSync(join(dir, folder), { recursive: true });
-  scaffoldUnit(root, dir, "scene", title, manifest.summary ?? "", result);
+  const unit = scaffoldOf(dir, "scene", title, manifest.summary ?? "");
+  makeNew(root, {
+    files: [[join(dir, manifestName("scene")), stringify(manifest)], ...unit.files],
+    folders: [...[...SCENE_KNOWLEDGE, SHOTS_CONTAINER].map((folder) => join(dir, folder)), ...unit.folders],
+  }, result, input.sequence ? [join(filmPath(root, input.film), manifestName("film"))] : []);
 
   if (input.sequence) {
     assertSlug("sequence", input.sequence);
@@ -335,10 +371,11 @@ export function createShot(root: string, input: CreateShotInput): CreateResult<"
   const ref = shotUnit(input.film, input.scene, input.slug);
   const result: CreateResult<"shot"> = { level: "shot", ref, path: dir, createdFiles: [], existingFiles: [] };
   refuseElsewhere(root, sceneDir, dir);
-  mkdirSync(dir, { recursive: true });
-  writeNew(root, join(dir, manifestName("shot")), stringify(manifest), result);
-  for (const folder of ["assets/video", "assets/images", "assets/audio"]) mkdirSync(join(dir, folder), { recursive: true });
-  scaffoldUnit(root, dir, "shot", title, manifest.description ?? "", result);
+  const unit = scaffoldOf(dir, "shot", title, manifest.description ?? "");
+  makeNew(root, {
+    files: [[join(dir, manifestName("shot")), stringify(manifest)], ...unit.files],
+    folders: [...["assets/video", "assets/images", "assets/audio"].map((folder) => join(dir, folder)), ...unit.folders],
+  }, result);
   return result;
 }
 

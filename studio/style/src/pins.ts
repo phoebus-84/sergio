@@ -20,6 +20,7 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { PINS_DIR, inventory, validateSourcePin, type SourcePin, type SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { STYLE_BINDING, STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
@@ -72,7 +73,8 @@ export function styleReadPaths(styleDir: string): string[] {
   return readdirSync(styleDir).filter((name) => name !== STYLE_BINDING && !name.startsWith(".") && !name.startsWith("_")).sort();
 }
 
-const writeAtomically = (target: string, content: string): void => putFile(target, content);
+/** Asked for by a look of its own: a level may have many units, and each pin is whole by itself. */
+const writePin = (root: string, target: string, content: string): Promise<void> => inOneGo(root, () => putFile(target, content));
 
 export type PinOutcome = "pinned" | "kept" | "moved" | "unstyled";
 
@@ -93,7 +95,7 @@ export async function syncStylePin(root: string, ref: UnitRef, now = new Date())
   if (existing && was) {
     // What it read is kept; what it would read now is the new style's, all of it.
     const moved = { ...existing, source: styleSource(target), paths: styleReadPaths(styleDirOf(root, target)) };
-    writeAtomically(file, `${JSON.stringify(moved, null, 2)}\n`);
+    await writePin(root, file, `${JSON.stringify(moved, null, 2)}\n`);
     return { unit: ref, outcome: "moved", target };
   }
   const pin = {
@@ -108,7 +110,7 @@ export async function syncStylePin(root: string, ref: UnitRef, now = new Date())
   };
   const problems = validateSourcePin(pin);
   if (problems.length > 0) throw new Error(`the style pin of ${ref.channel}/${ref.series}/${ref.episode} does not hold: ${problems[0]!.path} ${problems[0]!.message}`);
-  writeAtomically(file, `${JSON.stringify(pin, null, 2)}\n`);
+  await writePin(root, file, `${JSON.stringify(pin, null, 2)}\n`);
   return { unit: ref, outcome: "pinned", target };
 }
 
