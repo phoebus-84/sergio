@@ -67,6 +67,8 @@ export interface RecordHit {
 export declare function namedByReference(file: string, folds: boolean): Promise<boolean>;
 /** The names, in the output folder of the episode at `place`, of the renders and reports a reference of its series names and that is not withdrawn, there or not. */
 export declare function rendersNamed(place: string, folds: boolean): Promise<string[]>;
+/** The same of every episode of the series at `series`, by its name. */
+export declare function rendersNamedIn(series: string, folds: boolean): Promise<Map<string, string[]>>;
 /**
  * The record a change of `target` would touch, if any: `target` itself,
  * reached through a link or not (but a link itself, with `tree`, is judged by

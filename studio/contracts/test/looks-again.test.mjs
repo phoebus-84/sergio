@@ -12,6 +12,8 @@ import { dirname, join } from "node:path";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
 import { putFile } from "../src/guarded-write.mjs";
 import { guardedAt, guardedNames } from "../src/guarded-names.mjs";
+import { answering } from "../src/look-thread.mjs";
+import { threads } from "../src/look-threads.mjs";
 
 const E = "c/series/s/episodes/e";
 
@@ -35,6 +37,12 @@ function box(t) {
   return { top, root, put, link, elsewhere };
 }
 
+/** The thread a look asks by, in this one: with the clock and the disk that a test gives it. */
+threads.begin = () => {
+  const answer = answering();
+  return { ask: (question, done) => setImmediate(() => done(null, answer(question))), beats: () => 0, leave: () => undefined, end: () => undefined };
+};
+
 /** Looks until the next trusts what has not changed: the clock goes on, and nobody waits for it. */
 async function settled(t, root) {
   const now = performance.now.bind(performance);
@@ -44,9 +52,11 @@ async function settled(t, root) {
   ahead += 60_000;
   await guardedNames(root);
   ahead += 60_000;
-  const read = t.mock.method(fs, "readdir");
+  const read = t.mock.method(fs, "readdirSync");
   const look = await guardedNames(root);
-  if (process.platform !== "win32") assert.equal(read.mock.callCount(), 0, "nothing is listed again where nothing changed");
+  // But the references of a series, which are read each time.
+  const listed = read.mock.calls.filter(({ arguments: [at] }) => !String(at).includes("templates"));
+  if (process.platform !== "win32") assert.equal(listed.length, 0, "nothing is listed again where nothing changed");
   read.mock.restore();
   return look;
 }
@@ -209,6 +219,6 @@ test("what is asked of a look after it was taken does not make the next one take
   const look = await settled(t, one.root);
   one.elsewhere(CHANGES["a link retargeted"].change);
   // As a move does, that looks for what a name was read from (changedNames).
-  await look.disk.resolve(join(one.root, E), ["journal", "events.jsonl"]);
+  await look.levels.get(join(one.root, E)).disk.resolve(join(one.root, E), ["journal", "events.jsonl"]);
   assert.equal(guardedAt(await guardedNames(one.root), join(one.root, KEPT)).length, 1);
 });

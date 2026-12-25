@@ -2,6 +2,7 @@
 // Kept alongside guarded-names.mjs so TypeScript consumers get the same contract.
 
 import type { EngineRecord } from "./engine-records.mjs";
+import type { FilesBusyError } from "./file-locks.mjs";
 
 /** What a guarded name is: a record only the engine writes, or a file of a person's. */
 export type Guarded = EngineRecord | "settings" | "cut-record" | "reference-picture";
@@ -34,6 +35,8 @@ export interface TreeChange {
 }
 
 export interface GuardedLibrary {
+  /** The projects whose disk does not answer: what was last seen of them stands in, if anything was. */
+  unknown: string[];
   /** The library's root, where it really is. */
   root: string;
   names: Map<string, GuardedName>;
@@ -55,6 +58,14 @@ export interface Looks {
 }
 /** Every level of the library, its settings, and the guarded names of each level where a link is on the way to one, as it is or, with `op`, as it would be after it. */
 export declare function guardedNames(root: string, op?: TreeChange | null, before?: GuardedLibrary | null): Promise<GuardedLibrary>;
+/** A project of the library is on a disk that does not answer: the agent changes nothing meanwhile. */
+export declare class NotAnsweringYet extends FilesBusyError {
+  /** In words to show. */
+  why: string;
+  projects: string[];
+}
+/** Refuse the agent a change while a project does not answer: throws NotAnsweringYet. */
+export declare function refuseWhileUnknown(look: GuardedLibrary): void;
 /** Whether a guarded name is a person's, held to the agent alone, and not the engine's. */
 export declare function isPersons(record: Guarded): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */

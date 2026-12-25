@@ -38,6 +38,12 @@ const LIBRARIES = {
     "c/series/s/templates/look/references/r.json = {\"episodeRef\":{\"episode\":\"e\"},\"render\":{\"path\":\"output/one.mp4\"},\"report\":{\"path\":\"output/one.report.json\"}}",
     "c/series/s/episodes/e/output -> ../../../../renders", "c/renders/",
   ],
+  "renders a reference names, of an episode that is not there yet, or is a link": [
+    "c/series/s/templates/look/references/r.json = {\"episodeRef\":{\"episode\":\"e\"},\"render\":{\"path\":\"output/one.mp4\"},\"report\":{\"path\":\"output/one.report.json\"}}",
+    "c/series/s/episodes -> ../../eps", "c/eps/",
+    "d/series/s/templates/look/references/r.json = {\"episodeRef\":{\"episode\":\"e\"},\"render\":{\"path\":\"output/one.mp4\"}}",
+    "d/series/s/episodes/e -> ../../../alone", "d/alone/notes.md",
+  ],
   "a folder with nothing in it at a level's place": ["c/series/s/episodes/empty/", "c/series/none/", "f/film.yaml", "f/scenes/empty/", "f/scenes/a/shots/empty/", "c/scenes/a/shots/b/artifacts/cut-record.json"],
 };
 
@@ -50,12 +56,14 @@ const TARGETS = [
   "c/settings.yaml", "c/series/none/settings.yaml", "c/series/new/settings.yaml", "c/series/new/notes.md", "c/series/s/episodes/new/journal/events.jsonl", "c/series/s/episodes/empty/journal/events.jsonl", "c/series/s/episodes/empty/notes.md",
   "c/tpl/new/references/r.json", "c/tpl/new/references/r.withdrawal.json", "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/series/s/templates/new2/references/r.json", "c/nowhere/new/references/r.json",
   "c/all/new/settings.yaml", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/new/artifacts/cut-record.json", "f/acts/new/shots/x/artifacts/cut-record.json", "f/acts/artifacts/cut-record.json", "g/takes/x/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "d/every/x/journal/events.jsonl",
+  "c/eps/e/output/one.mp4", "c/eps/e/output/one.report.json", "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/one.mp4", "d/alone/output/two.mp4",
   "c/renders/one.mp4", "c/renders/one.report.json", "c/renders/two.mp4", "c/series/s/episodes/e/output/one.mp4",
   "c/series/s/references/x.reference.json", "c/scenes/a/shots/b/artifacts/cut-record.json", "c/scenes/new/settings.yaml",
 ];
 /** Of those, what is nobody's but the agent's in every library: a rule that refuses all holds nothing. */
 const FREELY = ["f/kept/shot/notes.md", "f/loose/other.json", "f/scenes/a/shots/new/notes.md", "c/series/s/film.yaml", "c/kept/episodes/new/notes.md", "c/mine/other.yaml", "c/loose/notes.md", "c/end/other.jsonl", "c/series/new/notes.md", "c/series/s/episodes/empty/notes.md",
-  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4"];
+  "c/tpl/new/references/notes.md", "c/tpl/new/notes.md", "c/tpl/r.json", "c/all/new/notes.md", "c/all/settings.yaml", "f/acts/artifacts/cut-record.json", "g/takes/x/notes.md", "d/every/x/notes.md", "c/renders/two.mp4",
+  "c/eps/e/output/two.mp4", "c/eps/f/output/one.mp4", "d/alone/output/two.mp4"];
 
 const at = (root, name) => join(root, ...name.split("/"));
 function build(root, entries) {
@@ -104,7 +112,7 @@ function guardedThings(root) {
           for (const each of fs.statSync(references, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(references) : []) if (each.endsWith(".json")) say(...level, "templates", id, "references", each);
         }
       }
-      if (level.length === 5 && !film) for (const each of ["one.mp4", "one.report.json"]) if (there(join(root, ...level.slice(0, 3), "templates", "look", "references", "r.json"))) say(...level, "output", each);
+      if (level.length === 5 && level[4] === "e" && !film) for (const each of ["one.mp4", "one.report.json"]) if (there(join(root, ...level.slice(0, 3), "templates", "look", "references", "r.json"))) say(...level, "output", each);
       if (there(join(root, ...level, "references"))) for (const name of readdirSync(join(root, ...level, "references"))) if (name.endsWith(".reference.json")) say(...level, "references", name);
     }
   }
@@ -193,6 +201,8 @@ for (const [what, entries] of Object.entries(LIBRARIES)) {
         if (changed) changes += 1;
         for (const [how, writer] of Object.entries(WRITERS)) {
           if (Boolean(writer.folder) !== folder) continue;
+          // Every writer where something is asked of it; where neither answer is wrong, one that waits and one that does not.
+          if (!changed && !FREELY.includes(target) && !["written", "a folder made", "put by the helper"].includes(how)) continue;
           n += 1;
           const root = join(top, `one-${n}`, "library");
           cpSync(as, root, { recursive: true, verbatimSymlinks: true });
@@ -211,7 +221,7 @@ for (const [what, entries] of Object.entries(LIBRARIES)) {
         rmSync(dirname(bare), { recursive: true });
       }
     }
-    assert.ok(n > 100, `${n} writes`);
+    assert.ok(n > 60, `${n} writes`);
     assert.ok(changes > 1, `${changes} of them change something`);
   });
 }

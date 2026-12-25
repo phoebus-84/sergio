@@ -23,7 +23,7 @@ import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from ".
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
-import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt } from "./guarded-names.mjs";
+import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
 const shared = (globalThis[Symbol.for("@studio/contracts/doors")] ??= { here: new AsyncLocalStorage(), by: undefined, said: new Set() });
@@ -134,7 +134,8 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   const { look } = here;
   const { disk } = look;
   // Moved since, by a request beside this one: where paths lead is not what was looked at. Asked again, it is.
-  if (by === "agent" && madeSoFar(look.root).alone !== here.seen) throw new FilesBusyError();
+  if (by === "agent") refuseWhileUnknown(look);
+  if (by === "agent" && madeSoFar(look.root).alone !== here.seen) throw new FilesBusyError("Something was moved in the library while this request was served: nothing more was changed, try again");
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);

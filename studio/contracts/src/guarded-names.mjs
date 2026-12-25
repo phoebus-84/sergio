@@ -25,14 +25,20 @@ import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
 import { PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
-import { foldsCaseAt, realPathOf, rendersNamed } from "./file-place.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
+import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
+import { Lost, Silent, askOf, isSilent } from "./look-threads.mjs";
 
 /** Where a film's unit keeps the record its cut is held to (film cut-record.ts). */
 const CUT_RECORD = ["artifacts", "cut-record.json"];
 const SETTINGS = "settings.yaml";
 const MOST_LINKS = 40;
 
-const kindOf = (entry) => (entry.isSymbolicLink() ? "link" : entry.isDirectory() ? "folder" : "file");
+/** What an entry is, by the letter the thread that looks says it by (look-thread.mjs). */
+const KINDS = { l: "link", d: "folder", f: "file" };
+const letterOf = (entry) => (entry.isSymbolicLink() ? "l" : entry.isDirectory() ? "d" : "f");
+/** What a folder holds, a kind by each name, from what the thread says of it. */
+const namesOf = (said) => new Map(said ? said.split("/").map((one) => [one.slice(1), KINDS[one[0]]]) : []);
 const mayBeLevel = (name) => !/^[._]/.test(name);
 
 /** How long a look holds the process at once: a small part of what a write holds it for. */
@@ -47,35 +53,52 @@ const letGo = async () => {
 letGo.late = () => performance.now() - begun > HOLD_MS;
 letGo.due = () => (passed += 1) % 32 === 0 && letGo.late();
 
+/** The questions of a part of a look, to the thread that asks the disk (look-threads.mjs); with `memory`, kept there for the next look. */
+const askThread = (lane, memory) => ({
+  lists: (folders) => askOf(lane, { what: "lists", memory, of: folders }),
+  kind: (file) => askOf(lane, { what: "kind", memory, of: file }),
+  link: (file) => askOf(lane, { what: "link", memory, of: file }),
+  renders: async (series, folds) => JSON.parse(await askOf(lane, { what: "renders", memory, of: series, folds })),
+});
+
 /**
- * List folders, all waited for together: one after another costs a library of
- * thousands several times as much. `placeOf` says where each is, null for
- * nowhere; `done` is given what it holds, null when it cannot be read.
+ * The same through the gate of a plan of freeing space (disk.mjs), which waits
+ * for a disk in its own way: nothing is kept. All folders are waited for
+ * together: one after another costs a library of thousands several times as much.
  */
-function listAll(folders, placeOf, done) {
-  return new Promise((resolve, reject) => {
-    let waited = folders.length;
-    const answered = (folder, entries) => {
-      done(folder, entries);
-      if ((waited -= 1) === 0) resolve();
-    };
-    (async () => {
-      for (const folder of folders) {
-        const place = placeOf(folder);
-        if (place === null) answered(folder, null);
-        else fs.list(place, (error, entries) => answered(folder, error ? null : entries));
-        if (letGo.due()) await letGo();
-      }
-    })().catch(reject);
-  });
-}
+const askGate = {
+  lists: async (folders) => {
+    const said = await new Promise((resolve) => {
+      const all = new Array(folders.length).fill(null);
+      let waited = folders.length;
+      folders.forEach((folder, i) => fs.list(folder, (error, entries) => {
+        if (!error) all[i] = entries.map((entry) => letterOf(entry) + entry.name).join("/");
+        if ((waited -= 1) === 0) resolve(all);
+      }));
+    });
+    fs.goOn();
+    return said;
+  },
+  kind: async (file) => {
+    const kind = await fs.lstat(file).then(letterOf, () => null);
+    fs.goOn();
+    return kind;
+  },
+  link: async (file) => {
+    const to = await fs.readlink(file).catch(() => null);
+    fs.goOn();
+    return to;
+  },
+  renders: async (series, folds) => [...await rendersNamedIn(series, folds)],
+};
 
 /**
  * The disk as it is, or as it would be once the entry at `taken` is gone and,
  * for a move, is at `put`. A path given to it goes through no link.
  */
 class Disk {
-  constructor(folds, op, seen, known) {
+  constructor(folds, op, { ask, seen, known }) {
+    this.ask = ask;
     /** The disk as it is, already looked at: a folder the change does not touch is listed there. */
     this.seen = seen;
     this.folds = folds;
@@ -86,11 +109,9 @@ class Disk {
     /** What was asked one by one. */
     this.kinds = new Map();
     this.links = new Map();
-    /** The renders asked about, whether a reference names them. */
-    this.renders = new Map();
-    /** Of each folder listed, what tells whether it changed since, for the next look. */
-    this.read = new Map();
-    /** What this look has already asked again of what the last one read (`askAgain`). */
+    /** The renders that the references of a series name, of each of its episodes. */
+    this.named = new Map();
+    /** What the last look read, and what of it is not so any more: `{ disk, lists, kinds, links, renders }`. */
     this.known = known;
     this.asked = 0;
   }
@@ -110,15 +131,14 @@ class Disk {
   }
 
   async lstat(file) {
-    const known = this.known?.kinds.get(file);
+    const known = this.known?.kinds.has(file) ? this.known.kinds.get(file) : this.known?.disk.kinds.get(file);
     if (known !== undefined) return known;
     const origin = this.origin(file);
     let kind = null;
     if (origin !== null) {
       this.asked += 1;
       // One that cannot be asked about is none: nothing under it can be read either.
-      kind = await fs.lstat(origin).then(kindOf, () => null);
-      fs.goOn();
+      kind = KINDS[await this.ask.kind(origin)] ?? null;
     }
     // A move makes the folders on the way to its place.
     if (kind === null && this.op?.put && file !== this.op.put && this.holds(file, this.op.put)) kind = "folder";
@@ -139,11 +159,10 @@ class Disk {
   async readlink(file) {
     // Said once in a look: what it is made of is what the next one asks again.
     if (!this.links.has(file)) {
-      let to = this.known?.links.get(file);
+      let to = this.known?.links.has(file) ? this.known.links.get(file) : this.known?.disk.links.get(file);
       if (to === undefined) {
         this.asked += 1;
-        to = await fs.readlink(this.origin(file)).catch(() => null);
-        fs.goOn();
+        to = await this.ask.link(this.origin(file));
       }
       if (!this.links.has(file)) this.links.set(file, to);
     }
@@ -167,11 +186,8 @@ class Disk {
     for (const folder of new Set(folders)) {
       if (this.listed.has(folder)) continue;
       if (letGo.due()) await letGo();
-      const again = this.known?.again.get(folder);
-      const read = again?.read ?? this.known?.disk.read.get(folder);
-      if (read) {
-        this.listed.set(folder, again?.names ?? this.known.disk.listed.get(folder));
-        this.read.set(folder, read);
+      if (this.known && (this.known.lists.has(folder) || this.known.disk.listed.has(folder))) {
+        this.listed.set(folder, this.known.lists.get(folder) ?? this.known.disk.listed.get(folder));
         continue;
       }
       const known = this.seen?.listed.get(folder);
@@ -180,15 +196,15 @@ class Disk {
     }
     if (left.length === 0) return;
     const putIn = put && left.find((folder) => folder === path.dirname(put));
-    await listAll(left, (folder) => {
-      const origin = this.origin(folder);
-      if (origin === null) return null;
-      this.asked += 1;
-      if (!this.op) this.read.set(folder, readNow(fs.gated() ? undefined : fs.stampOf(folder)));
-      return origin;
-    }, (folder, entries) => {
+    const there = left.map((folder) => this.origin(folder));
+    const asked = there.filter((folder) => folder !== null);
+    this.asked += asked.length;
+    const said = asked.length > 0 ? await this.ask.lists(asked) : [];
+    let n = 0;
+    for (const [i, folder] of left.entries()) {
+      if (letGo.due()) await letGo();
       // No folder, or one that cannot be read: nothing of it is read.
-      const names = namesOf(entries);
+      const names = namesOf(there[i] === null ? null : said[n++]);
       if (taken && path.dirname(taken) === folder) names.delete(path.basename(taken));
       // A move makes the folders on the way to its place.
       if (put && this.isAbovePut(folder) && path.dirname(put) !== folder) {
@@ -196,9 +212,17 @@ class Disk {
         if (!names.has(next)) names.set(next, "folder");
       }
       this.listed.set(folder, names);
-    });
-    fs.goOn();
+    }
     if (putIn) this.listed.get(putIn).set(path.basename(put), await this.lstat(put));
+  }
+
+  /** The renders that the references of the series at `place` name, by each episode. */
+  async rendersOf(place) {
+    if (!this.named.has(place)) {
+      const known = this.known?.renders.has(place) ? this.known.renders.get(place) : this.known?.disk.named.get(place);
+      this.named.set(place, known ?? new Map(await this.ask.renders(place, this.folds)));
+    }
+    return this.named.get(place);
   }
 
   /** The names in a folder. */
@@ -242,20 +266,25 @@ class Disk {
  * would be after it: `taken` and `put` are entries, their folders' links
  * followed (`entryPathOf`); `before`, the library as it is, spares it what the
  * change does not touch.
+ *
+ * It is taken in parts, a project each, and one whose disk does not answer is
+ * `unknown`: what was last seen of it stands in, if anything was.
  */
 export async function guardedNames(root, op = null, before = null) {
-  // What goes through the gate (disk.mjs) is asked whole: nothing is asked at once there.
-  return op || before || fs.gated() || !STAMPS_TELL ? walked(root, op, before) : lookedAgain(root);
+  // What goes through the gate (disk.mjs) is asked there, and nothing of it is kept.
+  if (!op && !before && !fs.gated()) return lookedAgain(root);
+  const base = await realPathOf(path.resolve(root));
+  return lookOf(base, await foldsCaseAt(base, true), op, { before });
 }
 
-async function walked(root, op, before, known) {
-  const base = await realPathOf(path.resolve(root));
-  const folds = await foldsCaseAt(base, true);
-  const disk = new Disk(folds, op, before?.disk, known);
+/** What of a library one part of a look says: the library's own folder (`project` is null), or a project in it. */
+async function walked(base, project, disk) {
+  const { folds } = disk;
   /** Levels by their place: what each is, and the folder it was before the change. */
   const levels = new Map();
   /** Guarded names by their place. */
   const names = new Map();
+  const projects = [];
 
   const say = (level, record, place, found, more = {}) => {
     names.set(place, {
@@ -331,7 +360,18 @@ async function walked(root, op, before, known) {
       const container = INNER[kind] && (has(real, INNER[kind].container) ?? (level.linked ? INNER[kind].container : undefined));
       if (container === undefined) continue;
       const at = await disk.resolve(real, [container]);
-      if (level.linked || at.linked) patterns.push({ place: path.join(place, INNER[kind].container), real: at.real, level: place, at: (parts) => ofNewLevel(INNER[kind].kind, parts.map(named)) });
+      if (level.linked || at.linked) {
+        // The renders that a reference names of an episode, also of one that is not there.
+        const renders = kind === "series" && (has(real, "templates") !== undefined || level.linked) ? await disk.rendersOf(place) : new Map();
+        patterns.push({
+          place: path.join(place, INNER[kind].container), real: at.real, level: place,
+          at: (parts) => {
+            const [inner, ...below] = parts.map(named);
+            if (below.length === 2 && below[0] === "output" && renders.get(inner)?.includes(below[1])) return "reference-source";
+            return ofNewLevel(INNER[kind].kind, [inner, ...below]);
+          },
+        });
+      }
       if (at.kind === null) lost.push(at.real);
       if (at.kind === "folder") inner.push({ level, at, place: path.join(place, INNER[kind].container), kind: INNER[kind].kind });
     }
@@ -349,7 +389,7 @@ async function walked(root, op, before, known) {
     }
     await walk(next);
   };
-  const levelOf = (kind, place, at, through, golden) => ({ record: false, hops: [...(at.hops ?? []), ...(at.above ?? [])], kind, place, real: at.real, origin: disk.origin(at.real), linked: through || at.linked, golden });
+  const levelOf = (kind, place, at, through, golden) => ({ disk, record: false, hops: [...(at.hops ?? []), ...(at.above ?? [])], kind, place, real: at.real, origin: disk.origin(at.real), linked: through || at.linked, golden });
 
   /** Every guarded name of a level that a link is on the way to something of. */
   const linkedLevel = async (level) => {
@@ -390,10 +430,9 @@ async function walked(root, op, before, known) {
     }
 
     // A render that a reference of the series names is the series' (file-place.mjs), wherever the episode keeps its output.
-    if (kind === "episode" && golden && there.has("output")) {
+    if (kind === "episode" && golden && (there.has("output") || linked)) {
       const output = await disk.resolve(real, ["output"]);
-      const renders = await rendersNamed(place, folds);
-      disk.renders.set(place, renders.join("\n"));
+      const renders = (await disk.rendersOf(path.dirname(path.dirname(place)))).get(named(path.basename(place))) ?? [];
       // Also one that is not there: what is made by its name is read as the reference's.
       for (const each of renders) {
         const found = await disk.resolve(output.real, [each]);
@@ -404,58 +443,124 @@ async function walked(root, op, before, known) {
     }
   };
 
-  // The library itself keeps the pairings its approvals have proven (model-pairings.mjs).
-  const itself = levelOf("library", base, { real: base, linked: false }, false, false);
-  levels.set(base, itself);
-  if ((await disk.names(base)).some((name) => named(name) === PAIRINGS_DIR)) {
-    say(itself, "pairings", path.join(base, PAIRINGS_DIR), await disk.resolve(base, [PAIRINGS_DIR]), { folder: true });
+  if (project === null) {
+    // The library itself keeps the pairings its approvals have proven (model-pairings.mjs).
+    const itself = levelOf("library", base, { real: base, linked: false }, false, false);
+    levels.set(base, itself);
+    const there = await disk.names(base);
+    if (there.some((name) => named(name) === PAIRINGS_DIR)) {
+      say(itself, "pairings", path.join(base, PAIRINGS_DIR), await disk.resolve(base, [PAIRINGS_DIR]), { folder: true });
+    }
+    projects.push(...there.filter((name) => mayBeLevel(name) && disk.said(base, name) !== "file").map((name) => ({ name, linked: disk.said(base, name) === "link" })));
+    return { disk, levels, names, patterns, lost, marks, projects };
   }
-  const projects = [];
-  for (const project of await disk.names(base)) {
-    if (!mayBeLevel(project) || disk.said(base, project) === "file") continue;
-    const at = await disk.resolve(base, [project]);
-    if (at.kind !== "folder") continue;
+  const at = await disk.resolve(base, [project]);
+  if (at.kind === "folder") {
     const mark = await disk.resolve(at.real, [FILM_MANIFEST]);
     const film = mark.kind !== null;
     if (!film) marks.push({ level: path.join(base, project), at: [path.join(at.real, FILM_MANIFEST), mark.real] });
-    projects.push(levelOf(film ? "film" : "channel", path.join(base, project), at, false, false));
+    await walk([levelOf(film ? "film" : "channel", path.join(base, project), at, false, false)]);
   }
-  await walk(projects);
-  return { root: base, disk, op, levels, names, patterns, lost, marks, asked: () => disk.asked };
+  return { disk, levels, names, patterns, lost, marks };
+}
+
+/** What was last seen of a project that does not answer, after the change of `disk`: a file it keeps elsewhere is not there once that, or a link on the way to it, is taken; and is what is put there. */
+function standingIn(part, disk) {
+  const { taken, put } = disk.op;
+  const names = new Map([...part.names].map(([place, name]) => {
+    const gone = [name.real, ...name.hops].some((at) => disk.holds(taken, at));
+    return [place, gone ? { ...name, origin: null } : put && disk.holds(put, name.real) ? { ...name, origin: disk.origin(name.real) } : name];
+  }));
+  return { ...part, names };
+}
+
+/** A look, of its parts: the library's own, and each project's by its name; `unknown`, the names of those that did not answer. */
+function together(root, folds, op, own, parts, unknown) {
+  const all = [own, ...parts.values()];
+  const merged = (of) => new Map(all.flatMap((part) => [...part[of]]));
+  return {
+    root, folds, op, own, parts, unknown, disk: own.disk,
+    levels: merged("levels"), names: merged("names"),
+    patterns: all.flatMap((part) => part.patterns), lost: all.flatMap((part) => part.lost), marks: all.flatMap((part) => part.marks),
+    asked: () => all.reduce((sum, part) => sum + part.disk.asked, 0),
+  };
+}
+
+/**
+ * A look at the library at `base`: each part by `partOf(project, linked, was)`,
+ * `was` that part of `before` or of the look that was `kept`, whichever is
+ * given. The kept one itself, when every part of it is as it was.
+ */
+async function lookOf(base, folds, op, { before = null, kept = null }) {
+  const was = before ?? kept;
+  const taken = async (project, linked, part) => {
+    if (fs.gated()) return walked(base, project, new Disk(folds, op, { ask: askGate, seen: part?.disk }));
+    const at = project === null ? base : path.join(base, project);
+    const lane = { key: at, leads: linked ? await fs.readlink(at).catch(() => "") : "" };
+    if (await isSilent(lane.key, () => lane.leads)) throw new Silent();
+    return op || before ? walked(base, project, new Disk(folds, op, { ask: askThread(lane), seen: part?.disk })) : partAgain(base, project, folds, lane, part);
+  };
+  let own;
+  try {
+    own = await taken(null, false, was?.own);
+  } catch (error) {
+    if (error instanceof Silent) throw new NotAnsweringYet("The library", "");
+    throw error;
+  }
+  const parts = new Map();
+  const unknown = [];
+  const ofProject = async ({ name, linked }) => {
+    const part = was?.parts.get(name);
+    // One that did not answer before a change is not asked again after it: the change is not judged by it.
+    if (before?.unknown.includes(name)) return void (unknown.push(name), part && parts.set(name, standingIn(part, own.disk)));
+    try {
+      parts.set(name, await taken(name, linked, part));
+    } catch (error) {
+      if (!(error instanceof Silent)) throw error;
+      unknown.push(name);
+      if (part) parts.set(name, before ? standingIn(part, own.disk) : part);
+    }
+  };
+  // After a change little is asked, and most is told by what is known: one part after another, so that together they hold the process no longer than one does. Else side by side: several may be on a disk that does not answer.
+  if (before) for (const one of own.projects) await ofProject(one);
+  else await Promise.all(own.projects.map(ofProject));
+  unknown.sort();
+  const same = kept && own === kept.own && parts.size === kept.parts.size && [...parts].every(([name, part]) => kept.parts.get(name) === part) && unknown.join("/") === kept.unknown.join("/");
+  return same ? kept : together(base, folds, op, own, parts, unknown);
+}
+
+/** A project of the library, or the library itself, is on a disk that does not answer: nothing is changed until it is known what it keeps, and where. */
+export class NotAnsweringYet extends FilesBusyError {
+  constructor(what, named) {
+    super(`${what} does not answer: the disk it is on is asleep, busy or no longer connected. What it keeps elsewhere in the library is not known until it does, so the agent changes nothing meanwhile. Nothing was changed. Wake or connect that disk, or take the project's link out of the library, and try again`);
+    this.name = "NotAnsweringYet";
+    this.why = this.message;
+    this.projects = named;
+  }
+}
+
+/** Refuse the agent a change while a project of the library does not answer: throws NotAnsweringYet. A person's goes on, by what was last seen of it. */
+export function refuseWhileUnknown(look) {
+  if (look.unknown.length > 0) throw new NotAnsweringYet(look.unknown.join(", "), look.unknown);
 }
 
 // ── A look, and the next ────────────────────────────────────────────────────
 // A look reads thousands of folders, and between two of them few change. The
-// last one is kept, and each look asks the disk again for all that one was made
-// of: every folder it listed, by its times, and lists again those that are not
-// surely the same; every entry it asked for by itself, every link and every
-// reference, by what is there now. When all is as it was, so is the look; else
-// the library is walked again, over what was just asked. So nothing is taken for as
+// last one is kept, and each look has the disk asked again for all that one was
+// made of (look-thread.mjs): every folder it listed, by its times, and again by its
+// list when these may hide a change; every entry it asked for by itself, every link and every
+// reference, by what is there now. A part that is all as it was stays as it is; another
+// is walked again, over what was just asked. So nothing is taken for as
 // it was because it was so lately, whoever changed it: this process, another, a hand.
 
-/**
- * The coarsest clock a disk gives a folder its time by: a tick of 1 to 16 ms
- * on Linux, by its build (finer since 6.13), a nanosecond's on APFS, a second
- * on HFS+ and old ext, two on FAT. Two changes within one tick leave a folder
- * the same time. So a listing is relied on only when it was read longer than
- * this after its folder was first seen with the time it has: by this process's
- * own clock, whatever the disk's says.
- */
-const COARSEST_TICK_MS = 2_000;
-/** Whether a folder's times tell a change of what it holds: on Windows it was not tried, and every look reads all. */
-const STAMPS_TELL = process.platform !== "win32";
 /** Libraries whose last look is kept. */
 const MOST_KEPT = 4;
-
-/** A listing about to be read, of a folder first seen as `stamp` at `since`. */
-const readNow = (stamp, since = performance.now()) => ({ stamp, since, at: performance.now() });
-const namesOf = (entries) => new Map((entries ?? []).map((entry) => [entry.name, kindOf(entry)]));
-const sameNames = (a, b) => a.size === b.size && [...a].every(([name, kind]) => b.get(name) === kind);
 
 /** The last look at each library, by the path it is asked by. */
 const last = new Map();
 /** The look being taken of each, and the one that is to follow it. */
 const turns = new Map();
+let memories = 0;
 
 /** A look begun after it is asked for: one at a time, and those who ask while one is taken share the next. */
 function lookedAgain(root) {
@@ -476,58 +581,55 @@ function lookedAgain(root) {
 }
 
 async function take(root) {
+  const base = await realPathOf(path.resolve(root));
+  const folds = await foldsCaseAt(base, true);
   const kept = last.get(root);
-  let look = null;
-  if (kept && (await realPathOf(path.resolve(root))) === kept.root) {
-    const { known, same } = await askAgain(kept.disk);
-    look = same ? kept : await walked(root, null, null, known);
-  }
-  look ??= await walked(root, null, null);
+  const look = await lookOf(base, folds, null, { kept: kept?.root === base && kept.folds === folds ? kept : null });
   last.delete(root);
   last.set(root, look);
   if (last.size > MOST_KEPT) last.delete(last.keys().next().value);
   return look;
 }
 
-/** Ask again for all that a look read of the disk: what it is now, and whether it is the same. */
-async function askAgain(disk) {
-  /** `again`: the folders listed again; every other is as `disk` has it. */
-  const known = { again: new Map(), disk, kinds: new Map(), links: new Map() };
-  let same = true;
-  const unsure = [];
-  for (const [folder, read] of disk.read) {
-    const stamp = fs.stampOf(folder);
-    const as = fs.sameStamp(stamp, read.stamp);
-    // One that is not there held nothing, and does not now.
-    if (!as || (stamp !== null && read.at - read.since <= COARSEST_TICK_MS)) unsure.push({ folder, read: readNow(stamp, as ? read.since : undefined) });
-    if (letGo.due()) await letGo();
+/** How often a part is asked anew when the thread that kept it is lost: to other disks, one after another, or since none can be begun. */
+const MOST_TRIES = 20;
+
+/** How much more than a part needs may be kept of what it once read, before it is read anew. */
+const MOST_LEFT_OVER = 2_000;
+
+/** A part of a look, from what the thread kept of the same part of the last one, `was`: that one when nothing of it changed. */
+async function partAgain(base, project, folds, asker, was) {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      const lane = was?.disk.lane ? Object.assign(was.disk.lane, { leads: asker.leads }) : asker;
+      let memory = was?.disk.memory;
+      let known;
+      if (memory !== undefined && was.disk.leftOver < MOST_LEFT_OVER + was.disk.listed.size) {
+        const { changed, lost } = await askOf(lane, { what: "again", memory });
+        if (lost) throw new Lost("nothing is kept of it");
+        if (changed === null) return was;
+        known = {
+          disk: was.disk, kinds: new Map(changed.kinds.map(([file, is]) => [file, KINDS[is] ?? null])), links: new Map(changed.links),
+          lists: new Map(changed.lists.map(([folder, said]) => [folder, namesOf(said)])), renders: new Map(changed.renders.map(([series, said]) => [series, new Map(JSON.parse(said))])),
+        };
+        // Whoever holds that look goes on by what it was told; what it asks from now on is not kept.
+        was.disk.memory = undefined;
+        was.disk.ask = askThread(lane);
+      } else {
+        if (memory !== undefined) void askOf(lane, { what: "forget", memory }).catch(() => undefined);
+        memory = memories += 1;
+      }
+      const disk = new Disk(folds, null, { ask: askThread(lane, memory), known });
+      const part = await walked(base, project, disk);
+      // Dropped, so that no look holds the one before it.
+      disk.known = undefined;
+      return Object.assign(part, { disk: Object.assign(disk, { lane, memory, leftOver: known ? Math.max(0, was.disk.leftOver + was.disk.listed.size - disk.listed.size) : 0 }) });
+    } catch (error) {
+      if (was) was.disk.memory = undefined;
+      if (!(error instanceof Lost) || tries >= MOST_TRIES) throw error;
+      for (const lane of [asker, was?.disk.lane]) if (lane) lane.host = undefined;
+    }
   }
-  if (unsure.length > 0) {
-    await listAll(unsure, ({ folder }) => folder, ({ folder, read }, entries) => {
-      const names = namesOf(entries);
-      const were = disk.listed.get(folder);
-      const equal = sameNames(were, names);
-      same &&= equal;
-      known.again.set(folder, { names: equal ? were : names, read });
-    });
-  }
-  for (const [file, was] of disk.kinds) {
-    const is = fs.lstatNow(file);
-    const kind = is && kindOf(is);
-    known.kinds.set(file, kind);
-    same &&= kind === was;
-    if (letGo.due()) await letGo();
-  }
-  for (const [file, was] of disk.links) {
-    const to = fs.readlinkNow(file);
-    known.links.set(file, to);
-    same &&= to === was;
-    if (letGo.due()) await letGo();
-  }
-  for (const [episode, were] of disk.renders) same &&= (await rendersNamed(episode, disk.folds)).join("\n") === were;
-  // As it was: what was learned of its folders is kept with it. What it says is not touched: others may hold it.
-  if (same) for (const [folder, { read }] of known.again) disk.read.set(folder, read);
-  return { known, same };
 }
 
 const RECORDS = Object.entries(RECORD_FILES).map(([record, place]) => [record, place.split(/[\\/]/)]);
@@ -623,7 +725,7 @@ const recordOf = (level) => {
 
 /** The first guarded thing a level has, by a link or not: what it is; null for none. */
 async function heldIn(library, level) {
-  const { disk } = library;
+  const { disk } = level;
   for (const name of library.names.values()) if (name.level === level.place && name.origin !== null && name.record !== "settings") return name.record;
   if (level.record) return "cut-record";
   for (const [record, parts] of [...RECORDS, ...FOLDERS]) if ((await disk.resolve(level.real, parts)).kind !== null) return record;
@@ -646,8 +748,8 @@ async function readBy(library, level, place) {
   if (name) return name.origin;
   const at = library.levels.get(level);
   if (!at) return null;
-  const found = await library.disk.resolve(at.real, path.relative(level, place).split(path.sep));
-  return found.kind === null ? null : library.disk.origin(found.real);
+  const found = await at.disk.resolve(at.real, path.relative(level, place).split(path.sep));
+  return found.kind === null ? null : at.disk.origin(found.real);
 }
 
 /**

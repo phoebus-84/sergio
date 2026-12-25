@@ -20,6 +20,7 @@ import * as disk from "../src/disk.mjs";
 import { NotAnswering } from "../src/disk-gate.mjs";
 import { recordTouched } from "../src/file-place.mjs";
 import { guardedNames } from "../src/guarded-names.mjs";
+import { askOf, threads } from "../src/look-threads.mjs";
 import { freeSpace } from "../src/unit-space.mjs";
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
@@ -30,7 +31,7 @@ const SRC = fileURLToPath(new URL("../src/", import.meta.url));
  * written. One more is looked at here before it is there.
  */
 const APART = {
-  "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat lstatSync×2 open read readdir readlinkSync"],
+  "disk.mjs": ["the wrapper", "close×2 createReadStream×2 fstat open read readdir"],
   "file-locks.mjs": ["only the library's own .locks/: a lock is renewed and let go whatever another disk does", "mkdir×2 readdir realpath×2 stat"],
   "lock-file.mjs": ["the same", "open readFile readFileSync stat unlink×4 writeFile×2"],
   // Not called by the step, as the test below that runs it holds.
@@ -40,6 +41,8 @@ const APART = {
   "gate-review.mjs": ["of journal.mjs", "createReadStream stat"],
   "series-references.mjs": ["of journal.mjs", "existsSync×5 readFileSync×4 realpathSync×2 statSync"],
 };
+/** What has threads of its own, and why a plan or a drop never asks by it: held by the test of the gate, below. */
+const THREADS = { "look-threads.mjs": "a look at the library, which a plan takes through the gate" };
 /** What of layout.mjs reads the disk at once: of the step's modules, only file-place.mjs's inUnitJournal, which the step does not call, may. */
 const AT_ONCE = ["projectKind", "unitLevel", "episodePath", "seriesPath", "seriesContainerPath", "episodesContainerPath", "workspacePath"];
 /** The packages the step's modules import: none asks the disk for them. */
@@ -66,7 +69,7 @@ test("no module of the step asks the disk but through the gate", () => {
       if (from.startsWith(".")) {
         if (!from.endsWith(".json")) look(path.posix.normalize(from));
       }
-      else if (/^(node:)?(child_process|worker_threads|cluster)$/.test(from)) found.push(`${name}: ${from} asks the disk where nothing here sees it`);
+      else if (/^(node:)?(child_process|worker_threads|cluster)$/.test(from) && !(name in THREADS)) found.push(`${name}: ${from} asks the disk where nothing here sees it`);
       else if (!from.startsWith("node:")) packages.add(from);
     }
     for (const [all] of text.matchAll(/\bimport\(\s*[^"'\s][^)]*\)/g)) found.push(`${name}: ${all} imports what cannot be told`);
@@ -188,14 +191,17 @@ test("after a call that is not answered nothing more is asked, whoever took it f
   assert.equal(await disk.within({}, () => disk.readFile(path.join(root, "a"), "utf-8")), "a");
 });
 
-test("what is asked at once is refused where every call goes through the gate, and a look there asks all by it", async (t) => {
+test("a look takes a thread of its own, but where every call goes through the gate: there it asks by it, and no thread is asked", async (t) => {
   const root = await library(t);
-  for (const now of [disk.stampOf, disk.lstatNow, disk.readlinkNow]) {
-    assert.doesNotThrow(() => now(root));
-    await assert.rejects(disk.within({}, async () => now(root)), /at once/, now.name);
-  }
-  await guardedNames(root);
-  await disk.within({}, () => guardedNames(root));
+  let asked = 0;
+  const { begin } = threads;
+  t.mock.method(threads, "begin", () => { asked += 1; return begin(); });
+  const look = await disk.within({}, () => guardedNames(root));
+  assert.equal(asked, 0);
+  await assert.rejects(disk.within({}, () => askOf({ key: "x" }, { what: "kind", of: root })), /through the gate/);
+  const other = await guardedNames(root);
+  assert.deepEqual([...look.levels.keys()].sort(), [...other.levels.keys()].sort());
+  assert.deepEqual([...look.names.keys()].sort(), [...other.names.keys()].sort());
 });
 
 test("a file is read the same in pieces, stopped or not, and nothing of it is left open", { skip: process.platform !== "linux" }, async (t) => {

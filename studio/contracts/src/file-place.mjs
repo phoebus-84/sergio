@@ -15,7 +15,8 @@ import { CONTAINERS, EPISODES_CONTAINER, FILM_MANIFEST, projectKind } from "./la
 import { temporaryFor } from "./write-temporary.mjs";
 import { engineRecordAt, engineRecordIn, foldName, guardedName } from "./engine-records.mjs";
 import { askForPerson } from "./doors.mjs";
-import { changedNames, guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt } from "./guarded-names.mjs";
+import { namedBy, standing } from "./named-renders.mjs";
+import { changedNames, guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
@@ -158,35 +159,25 @@ export async function namedByReference(file, folds) {
 
 /** The names, in the output folder of the episode at `place`, of the renders and reports that a reference of its series names and that is not withdrawn: compared as `namedByReference` does, and there or not. */
 export async function rendersNamed(place, folds) {
-  const fold = (name) => (folds ? guardedName(name) : name);
-  const episode = fold(path.basename(place));
-  const templates = path.join(path.dirname(path.dirname(place)), "templates");
-  const found = new Set();
+  const episode = path.basename(place);
+  return (await rendersNamedIn(path.dirname(path.dirname(place)), folds)).get(folds ? guardedName(episode) : episode) ?? [];
+}
+
+/** The same of every episode of the series at `series`, by its name. */
+export async function rendersNamedIn(series, folds) {
+  const texts = [];
+  const templates = path.join(series, "templates");
   for (const template of await fs.readdir(templates).catch(() => [])) {
     const dir = path.join(templates, template, "references");
-    const entries = await fs.readdir(dir).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.endsWith(".json") || entry.endsWith(".withdrawal.json")) continue;
-      if (entries.includes(entry.replace(/\.json$/, ".withdrawal.json"))) continue;
-      let reference;
-      try {
-        reference = JSON.parse(await fs.readFile(path.join(dir, entry), "utf-8"));
-      } catch {
-        continue;
-      }
-      if (typeof reference?.episodeRef?.episode !== "string" || fold(reference.episodeRef.episode) !== episode) continue;
-      for (const named of [reference.render?.path, reference.report?.path]) {
-        const [folder, name, ...more] = typeof named === "string" ? fold(named).split("/") : [];
-        if (folder === "output" && name && more.length === 0 && (name.endsWith(".mp4") || name.endsWith(".report.json"))) found.add(name);
-      }
-    }
+    for (const entry of standing(await fs.readdir(dir).catch(() => []))) texts.push(await fs.readFile(path.join(dir, entry), "utf-8").catch(() => ""));
   }
-  return [...found].sort();
+  return namedBy(texts, folds);
 }
 
 /** The record a change would touch by a name of the library that a link is on the way to; null when none. */
 async function recordThroughLinks({ root, names = {}, tree, to, origin, persons = false, own, real: asked }, target, named) {
   const library = await (names.library ??= guardedNames(root));
+  if (origin !== "human") refuseWhileUnknown(library);
   /** The unit that reads the record there, as the library names it. */
   const reader = (name) => path.relative(library.root, name.level).split(path.sep).join("/");
   const real = asked ?? await realPathOf(target);
