@@ -34,10 +34,12 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { engineFolderSync, makeEngineFolderSync } from "@studio/contracts/src/engine-folder-now.mjs";
+import { askTheDoors, lookedAt } from "@studio/contracts/src/doors.mjs";
 import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
+import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { CUT_HISTORY_DIR as HISTORY } from "@studio/contracts/src/engine-records.mjs";
 import { hasCutErrors, validateCutTimeline, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
@@ -278,7 +280,13 @@ const OWN = "cut-history";
 const historyFolder = (root: string, ref: UnitRef): string => makeEngineFolderSync(unitDir(root, ref), ...CUT_HISTORY_DIR);
 const putState = (dir: string, state: number, text: string): void => writeAtomically(join(dir, `${state}.json`), text, OWN);
 const putIndex = (dir: string, index: Index): void => writeAtomically(join(dir, INDEX), `${JSON.stringify(index, null, 2)}\n`, OWN);
-const dropState = (dir: string, name: string): void => takeAway(join(dir, name), { own: OWN });
+/** By the look of what is being served; with none taken, the library's other processes are told all the same (contracts move-at-once.mjs). */
+function dropState(root: string, dir: string, name: string): void {
+  const file = join(dir, name);
+  if (lookedAt() !== undefined) return takeAway(file, { own: OWN });
+  askTheDoors(file, file, { own: OWN, gone: true });
+  movingIn(file, () => rmSync(file, { force: true }), root);
+}
 
 /** Who made a write, and, of an assembly, who asked for it. */
 export interface MadeBy {
@@ -293,7 +301,7 @@ class Changing {
   /** What of it was found damaged, in words for a person. */
   damaged: string | null;
 
-  constructor(root: string, ref: UnitRef) {
+  constructor(private readonly root: string, ref: UnitRef) {
     this.dir = historyFolder(root, ref);
     ({ index: this.index, damaged: this.damaged } = readIndex(this.dir));
   }
@@ -378,7 +386,7 @@ class Changing {
     if (this.index.head) named.add(this.index.head.state);
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
-      if (state !== undefined && !named.has(Number(state))) dropState(this.dir, name);
+      if (state !== undefined && !named.has(Number(state))) dropState(this.root, this.dir, name);
     }
   }
 }

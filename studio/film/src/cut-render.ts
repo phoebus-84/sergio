@@ -492,7 +492,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   await settleRenderJournal(dir);
   // A cut changed outside the tools is taken note of before it is rendered,
   // and refused when it goes against a person's lock (cut-record.ts).
-  acceptOutsideCut(root, ref, "render");
+  await inOneGo(root, () => acceptOutsideCut(root, ref, "render"));
   const stored = readCut(root, ref);
   if (!stored.exists || !stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut to render: assemble or write ${CUT_TIMELINE_PATH} first`, "no-cut", stored.problems);
   if (hasCutErrors(stored.problems)) {
