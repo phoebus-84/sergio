@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomBytes } from "node:crypto";
-import { constants, type Stats } from "node:fs";
+import { constants, type BigIntStats, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 
 export interface KeptPart {
@@ -17,12 +17,32 @@ export interface KeptPart {
   stat: Stats;
 }
 
-/** A part of the store, open to be read, or null when none is there that the engine made. Who asks closes it. */
-export async function openKept(file: string): Promise<KeptPart | null> {
+/** A moment of looking at a part: once it is opened, and once the open file was looked at. What a test does something at. */
+export type LookStep = "opened" | "counted";
+
+/** The one file on the disk a part is, with that one name. (A file system that counts no names says none.) */
+const isOwn = (stat: BigIntStats): boolean => stat.isFile() && stat.nlink <= 1n;
+
+/**
+ * A part of the store, open to be read, or null when none is there that the
+ * engine made. Who asks closes it.
+ *
+ * The open file is looked at, then its name: that still leads to that file,
+ * and the file has no other. The count alone would say so of another's file
+ * whose second name this was when it was opened, and is not any more.
+ */
+export async function openKept(file: string, step?: (step: LookStep) => void): Promise<KeptPart | null> {
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)).catch(() => null);
   if (!handle) return null;
-  const stat = await handle.stat().catch(() => null);
-  if (stat?.isFile() && stat.nlink <= 1) return { handle, stat };
+  try {
+    step?.("opened");
+    const opened = await handle.stat({ bigint: true });
+    step?.("counted");
+    const named = await fs.lstat(file, { bigint: true });
+    if (isOwn(opened) && isOwn(named) && named.dev === opened.dev && named.ino === opened.ino) return { handle, stat: await handle.stat() };
+  } catch {
+    // Gone meanwhile: there is none.
+  }
   await handle.close().catch(() => undefined);
   return null;
 }

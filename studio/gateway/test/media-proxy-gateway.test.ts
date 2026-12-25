@@ -4,7 +4,7 @@
 // credentials, the event the stream carries, the gateway's stop.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { request, type IncomingHttpHeaders } from "node:http";
@@ -344,6 +344,40 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
       for (const file of [persons, beside, join(unit(), "assets", "named-twice.mp4")]) await rm(file, { force: true });
     }
   }, 300_000);
+
+  it("is never answered with another file's bytes while its name is given to that file and back, by another process", async () => {
+    const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
+    expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
+    const name = join(library, ...url.split("/").slice(2));
+    const [good, other] = [join(dir, "good.mp4"), join(dir, "other.mp4")];
+    await copyFile(name, good);
+    await writeFile(other, "another's bytes".repeat(40));
+    const by = spawn(process.execPath, ["-e", `
+      const fs = require("node:fs"); const [name, good, other] = process.argv.slice(1); const next = name + ".next";
+      for (let i = 0; ; i += 1) { fs.linkSync(other, next); fs.renameSync(next, name); if (i === 0) process.stdout.write("begun"); fs.copyFileSync(good, next); fs.renameSync(next, name); }`, name, good, other], { stdio: ["ignore", "pipe", "inherit"] });
+    const gone = new Promise((resolve) => by.once("exit", resolve));
+    try {
+      await new Promise((resolve) => by.stdout.once("data", resolve));
+      const address = `${base}${await signed(url)}`;
+      const answers = { good: 0, none: 0, others: 0 };
+      // By count, not by the clock: 20 at a time.
+      for (let turn = 0; turn < 150; turn += 1) {
+        await Promise.all(Array.from({ length: 20 }, async () => {
+          const res = await fetch(address);
+          const body = Buffer.from(await res.arrayBuffer()).toString("latin1");
+          answers[body.includes("another's bytes") ? "others" : res.status === 200 ? "good" : "none"] += 1;
+          if (res.status !== 200) expect(res.status).toBe(404);
+        }));
+      }
+      expect(answers.others, JSON.stringify(answers)).toBe(0);
+      expect(answers.good + answers.none).toBe(3000);
+    } finally {
+      by.kill("SIGKILL");
+      await gone;
+      for (const file of [good, other, `${name}.next`, name]) await rm(file, { force: true });
+    }
+    expect(await until(async () => (await get(`${EPISODE}/media/assets/take.mp4?part=proxy`)).json().state === "ready")).toBe(true);
+  }, 120_000);
 
   it("is played as any file of the library is: the same answer to each range, and to what a client has kept", async () => {
     const { url } = (await get(`${EPISODE}/media/assets/take.mp4`)).json().proxy;
