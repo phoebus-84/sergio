@@ -15,7 +15,7 @@ import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { MachineError, readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
@@ -23,6 +23,7 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
 import { estimateRented, leastCap, leaseSpend, leaseSpends, recordSpeed, RENTED_FLOOR_SECONDS, RENTED_MAX_SECONDS, RENTED_STOP_SECONDS, RentedApprovalNeeded, suggestedCap, suggestedCapSeconds, rentedTimeLimit, runRented } from "../src/rented.js";
+import { nothingMade } from "../src/rented-ledger.js";
 import { answeringFor } from "../src/paid-work.js";
 import { putInUnit } from "../src/unit-writes.js";
 import { placeBlender, rentedBlenderEstimate, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
@@ -419,6 +420,13 @@ describe("every rented run goes through one door: budget before, real cost after
     const budget = await ledger();
     expect(budget.spentMicros).toBe(0);
     expect(budget.counts.released).toBe(1);
+  });
+
+  it("a refusal says nothing was made only while no lease was written", () => {
+    for (const code of ["host-refused", "refused-argument"]) {
+      expect(nothingMade(new MachineError(code, "refused"), false), code).toBe(true);
+      expect(nothingMade(new MachineError(code, "refused"), true), code).toBe(false);
+    }
   });
 
   it("a machine whose provider the machines file names at another host is not started, and its reservation is released", async () => {

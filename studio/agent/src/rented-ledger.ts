@@ -220,14 +220,16 @@ export async function settleUnsettled(libraryRoot: string, record: UnsettledStop
 }
 
 /** Errors that mean no machine was ever created: nothing was billed. */
-const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file", "host-refused", "refused-argument"]);
+const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file"]);
+/** Errors that mean so only while no lease was written: with one, a machine may exist. */
+const NEVER_STARTED_UNLEASED = new Set(["time-limit", "interrupted", "host-refused", "refused-argument"]);
 
 /**
  * Whether a rented start's error means nothing was made, so nothing billed
- * and its reservation is released: a start the provider refused, or a time
- * limit or a signal before any lease was written (both wait for a create in
- * flight, so with no lease nothing was made).
+ * and its reservation is released: a start the provider refused, or, before
+ * any lease was written, a time limit, a signal (both wait for a create in
+ * flight, so with no lease nothing was made) or a request refused here.
  */
 export function nothingMade(e: unknown, made: boolean): boolean {
-  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")));
+  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && NEVER_STARTED_UNLEASED.has(e.code)));
 }
