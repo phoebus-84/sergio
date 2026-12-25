@@ -177,7 +177,10 @@ function rangeOf(asked: string | undefined, size: number): { start: number; end:
 /**
  * Answer with a part of the engine's store as it was opened, never opened
  * again by its name: with ranges and for what a client has kept, as
- * @fastify/static answers with the library's other files.
+ * @fastify/static answers with the library's other files. A client may notice
+ * that a 304 says no type and no length, that a HEAD says the file's real
+ * length, that `If-Match` and `If-Unmodified-Since` are not read, and that a
+ * `Range` of several parts gets the whole file, one that is malformed a 416.
  */
 async function sendKept(request: FastifyRequest, reply: FastifyReply, { handle, stat }: KeptPart, type: string): Promise<FastifyReply> {
   try {

@@ -206,4 +206,9 @@ unit's render and a footage clip are files like any other here.
   tried.
 - **A folder on the way is held as it was looked at.** A write done in one go
   is held against this process, not against another that changes the folders of
-  the library in the same instant.
+  the library in the same instant. It was seen, once in some thousands of tries
+  made for it (1 in 7,421). What it can reach is a name the engine itself writes
+  there, never a person's file beside it.
+- **Whether a part has one name is certain on Linux**, where the kernel says what
+  the open file's name is now. On macOS and Windows the name is looked at again,
+  which is not one act: a second name given and taken in that instant may pass.

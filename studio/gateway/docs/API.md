@@ -143,6 +143,11 @@ through no link), a link that leads out of the
 library or to a dot file, and a file a disk that folds case found under
 another case than the one signed. The log shows `exp` and hides `sig`.
 
+A file's proxy is sent as the library's other files are, but for what a client
+may notice: a `304` says no `Content-Type` and no `Content-Length`; a `HEAD`
+says the file's real length; `If-Match` and `If-Unmodified-Since` are not read;
+a `Range` of several parts gets the whole file, and one that is malformed `416`.
+
 | Route | Answer |
 |---|---|
 | `POST /api/library/signatures` | `LibrarySignatures` of `library-answers.schema.json`: `{ paths, life? }` in, up to 1000 `/library/…` paths as the answers give them, signed for `life` seconds (3600 unless asked, at most 43200); `{ expires, signed: [{ path, url }] }` out, `url` the path then `?exp=…&sig=…`. A path the mount would serve nothing at refuses the request, `400 BAD_REQUEST` with `details.index`: a client leaves out a path `canonicalLibraryPath` (`@studio/contracts/src/library-signature.mjs`) refuses before it asks, as the web studio does, so one such path does not take its batch down |
