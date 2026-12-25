@@ -5,7 +5,7 @@
 // a matter of microseconds, so it is brought about here, at the create.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { askedThrough } from "@studio/contracts/src/doors.mjs";
@@ -135,4 +135,25 @@ describe.each([
     await make(root, "The person's");
     expect((await make(root, "The tool's")).late).toBeUndefined();
   });
+});
+
+it.each([
+  ["a channel", KINDS.channel.dir, KINDS.channel.make],
+  ["a series", KINDS.series.dir, KINDS.series.make],
+  ["an episode", ["harbour", "series", "tides", "episodes", "one"], (at: string, title: string) => createEpisodeWorkspace({ ...text, title, channel: "harbour", series: "tides", slug: "one" }, at)],
+] as const)("%s that lacks a file is given it, and nothing that is there is asked for, though each is a person's", async (_kind, dir, make) => {
+  const { createdFiles } = await make(root, "First");
+  const settings = join(root, ...dir, "settings.yaml");
+  const [lacking, ...there] = [...createdFiles].reverse().filter((file) => !file.endsWith("settings.yaml"));
+  for (const file of there) {
+    rmSync(join(root, lacking!), { force: true });
+    writeFileSync(settings, "agent:\n  mode: restricted\n");
+    mkdirSync(join(root, "port/series/kept"), { recursive: true });
+    symlinkSync(join(root, file), join(root, "port/series/kept/settings.yaml"));
+    const before = readFileSync(join(root, file), "utf-8");
+    const result = await askedThrough({ by: "agent", entry: "a test" }, () => make(root, "Second"));
+    expect([result.createdFiles, result.existingFiles.includes(file), result.late], file).toEqual([[lacking], true, undefined]);
+    expect([readFileSync(join(root, file), "utf-8"), readFileSync(settings, "utf-8")]).toEqual([before, "agent:\n  mode: restricted\n"]);
+    rmSync(join(root, "port"), { recursive: true });
+  }
 });
