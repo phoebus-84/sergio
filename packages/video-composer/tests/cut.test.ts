@@ -12,7 +12,7 @@ import {
   type Cut,
 } from "../src/index.js";
 import { duckExpression, pictureEncoding, pictureJob, soundJob } from "../src/cut/graph.js";
-import { buses } from "../src/cut/plan.js";
+import { buses, cutFiles } from "../src/cut/plan.js";
 import { effectFilters, tempoFilters } from "../src/cut/effects.js";
 import type { MediaInfo } from "../src/cut/types.js";
 
@@ -381,6 +381,15 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     const over = cut(false);
     over.tracks[1]!.clips.push({ id: "over", media: { color: "#ffffff" }, at: 30, duration: 12 });
     expect(validateCut(over).map((p) => p.code)).toContain("clip-overlap");
+    // Its media is not looked for: one that is not there, or is no media, stops nothing until it is turned on.
+    const later = (enabled: boolean) => {
+      const one = cut(false);
+      for (const track of one.tracks.slice(1)) for (const clip of track.clips) Object.assign(clip, { media: { file: file("not-made-yet.mov") }, enabled });
+      return one;
+    };
+    expect(cutFiles(later(false))).toEqual([]);
+    expect(await checkCut(later(false))).toEqual([]);
+    expect((await checkCut(later(true))).map((p) => p.severity)).toContain("error");
     // One frame of it, the same.
     expect(meanLuma(await renderCutFrame(cut(false), 36, file("frames/disabled.png"), { resolveFile: (f) => file(f) }))).toBeLessThan(30);
     expect(meanLuma(await renderCutFrame(cut(true), 36, file("frames/enabled.png"), { resolveFile: (f) => file(f) }))).toBeGreaterThan(200);

@@ -199,4 +199,39 @@ describe("a cut for an editor", () => {
     expect(await renderUnit(root, scene, { quality: "preview" })).toMatchObject({ frames: 12 });
   }, 120_000);
 
+  it.skipIf(!hasFfmpeg)("renders a cut whose clips turned off name what is not there, or is not rendered yet; turned on, they stop it", async () => {
+    createShot(root, { film: "tide", scene: "010", slug: "010-sky", title: "Sky", source: "generated" });
+    const off = { enabled: false };
+    editCut(root, scene, [
+      colour("a", "#000000", 0),
+      { op: "add-clip", track: "v1", clip: { id: "file", source: { path: "assets/video/later.mp4" }, duration: 12, at: 24, ...off } },
+      { op: "add-clip", track: "v1", clip: { id: "unit", source: { unit: "010-sky" }, duration: 12, at: 36, ...off } },
+      { op: "add-clip", track: "v1", clip: { id: "nowhere", source: { unit: "020-sea" }, duration: 12, at: 48, ...off } },
+      { op: "add-clip", track: "a1", clip: { id: "sound", source: { project: "music/later.wav" }, duration: 12, at: 0, ...off } },
+    ]);
+    expect(cutStatus(root, scene)).toMatchObject({ state: "not-rendered", problems: [], children: [], cut: { frames: 60 } });
+    expect(await checkUnitCut(root, scene)).toEqual([]);
+    const made = await renderUnit(root, scene, { quality: "preview" });
+    // As long as the cut, and nothing below was rendered for it.
+    expect(made).toMatchObject({ frames: 60, cascaded: [] });
+    for (const [clip, code] of [["file", "missing-file"], ["unit", "unit-not-rendered"], ["nowhere", "unit-missing"], ["sound", "missing-file"]] as const) {
+      editCut(root, scene, [{ op: "set-clip", clip, set: { enabled: null } }]);
+      expect((await checkUnitCut(root, scene)).map((problem) => problem.code), clip).toEqual([code]);
+      expect(cutStatus(root, scene).state, clip).not.toBe("not-rendered");
+      undoCut(root, scene);
+    }
+  }, 120_000);
+
+  it("says a link that one clip alone has, which stops nothing, and hands the renderer no link", () => {
+    editCut(root, scene, [colour("picture", "#203050", 0, { link: "take-3" })]);
+    expect(readCut(root, scene).problems).toEqual([{ code: "link-alone", path: "$.tracks[0].clips[0].link", severity: "warning", message: 'clip "picture" is linked by "take-3", and no other clip is: it belongs with nothing' }]);
+    expect(cutStatus(root, scene).state).toBe("not-rendered");
+    const { cut, fingerprint } = resolveCut(root, scene, readCut(root, scene).cut!, { quality: "final" });
+    expect(cut.tracks[0]!.clips).toEqual([{ id: "picture", at: 0, duration: 24, media: { color: "#203050" } }]);
+    // So a link made or taken away leaves the render what it was.
+    editCut(root, scene, [colour("with-it", "#305020", 24, { link: "take-3" })]);
+    expect(readCut(root, scene).problems).toEqual([]);
+    editCut(root, scene, [{ op: "remove-clip", clip: "with-it" }, { op: "set-clip", clip: "picture", set: { link: null } }]);
+    expect(resolveCut(root, scene, readCut(root, scene).cut!, { quality: "final" }).fingerprint).toBe(fingerprint);
+  });
 });

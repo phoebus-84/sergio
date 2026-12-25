@@ -39,8 +39,12 @@ see them, and a render does not read them.
    clip turned off is held to every rule of the cut as any clip is: nothing
    overlaps it more than its transition, its source is one source. So turning
    it on again never makes a cut that does not hold. The cut is as long as
-   it was: a clip turned off at its end still ends it. What a render checks
-   of a clip's source it checks of this one too.
+   it was: a clip turned off at its end still ends it. Its source is not
+   looked for: a file that is not there, a unit that is missing or not
+   rendered yet, stops neither the check nor the render, and no unit is
+   rendered for it. A person turns a clip off because it is not ready as often
+   as to try the cut without it. Turned on, it is held to its source as any
+   clip is.
 2. **A clip has `link`**, a local id: the clips that carry the same word
    belong together. The engine keeps it and does nothing with it: no
    operation moves, trims or removes a clip for another's link. Moving them
@@ -48,12 +52,17 @@ see them, and a render does not read them.
    applied together or not at all. `split-clip` gives both halves the link:
    cut at the same frame, a picture and its sound are four clips of one
    take, and an editor pairs them by where they are. A rule that named the
-   halves apart would be the engine's guess at an editor's intent.
+   halves apart would be the engine's guess at an editor's intent. A word that
+   one clip alone has is a warning (`link-alone`) and refuses nothing: two
+   clips are linked one after the other, and a partner may be removed.
 3. **`move-track { track, index }`** puts a track at a place among the
    tracks, counted from 0 once it is taken out, with its clips. Nothing else
-   of the cut changes: a duck names tracks by their ids. The agent moves no
-   track a person locked; a locked track's place may change when another is
-   moved round it, which changes nothing of the track.
+   of the cut changes: a duck names tracks by their ids. A
+   person's lock holds the place too: of a locked track, and of one with a
+   locked clip on it, against each of the others. Moving another track past it
+   makes the same order as moving it, so the agent does neither, nor sends a
+   whole cut in another order; and a cut found on disk so is held as for any
+   change against a lock. A track added or removed beside it changes no order.
 4. **Once, for both.** The schema, `applyCutOps` and the renderer: `PUT
    {unit}/cut` and `pva_edit_cut` take the same operations and fields. A
    person's lock holds each: the agent turns off, links or moves nothing
@@ -63,9 +72,10 @@ see them, and a render does not read them.
 
 - A cut with a clip turned off, or a link, is refused by a reader of the
   contracts before 0.38.0: the schema is closed.
-- A unit a clip turned off names must still be rendered before its parent
-  is: the check does not look at `enabled`. Removing the clip is the way to
-  cut loose of a unit that is not there.
+- A render is not stale for what became of the source of a clip turned off.
+- The web studio's own editor shows neither a clip turned off nor a link: it
+  draws the clip as any other, and keeps both as they are when it saves the
+  cut.
 - A render of a cut whose clips are all turned off is the cut's length of
   black and no sound.
 - Solo is not in the cut. An editor that solos a track mutes the others in
