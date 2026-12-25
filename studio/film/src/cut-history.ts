@@ -284,7 +284,8 @@ const putIndex = (dir: string, index: Index): void => writeAtomically(join(dir, 
 function dropState(root: string, dir: string, name: string): void {
   const file = join(dir, name);
   if (lookedAt() !== undefined) return takeAway(file, { own: OWN });
-  // No test tells this line from none: with no look taken it refuses only the agent, whose cut, written just before by the same asker, was refused already.
+  // Said to the log when a person's write took no look. Its refusal is not reachable today: with no look taken only the agent is
+  // refused, and the cut it wrote just before, by the same asker, was refused already. So no test tells this line from none.
   askTheDoors(file, file, { own: OWN, gone: true });
   movingIn(file, () => rmSync(file, { force: true }), root);
 }
