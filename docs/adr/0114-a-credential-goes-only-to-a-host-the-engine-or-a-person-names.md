@@ -23,6 +23,7 @@ sent is a matter of the first kind and not of the second.
    named by the environment, as by `AVG_MACHINES`, is a file all the same.
 2. **RunPod's key goes to `api.runpod.io`, or to the host `RUNPOD_API_BASE_URL` names**,
    over `https`. That variable is also the API asked when the machines file names none.
+   It is read from the process's environment only, never from a `.env`.
    Another address, in the `api` of a machine or the `endpoint` of a lease, is refused as
    `host-refused`, naming the file, before the key is read and with nothing asked. The
    host is compared whole, with its port. No redirect is followed (ADR-0101).
@@ -31,8 +32,8 @@ sent is a matter of the first kind and not of the second.
    file to delete then; or, for an API of their own, to name it in the variable and stop
    it again.
 4. **AWS's credentials are the `aws` CLI's, and go where the CLI sends them.** What a file
-   gives it (an id, the name of a key pair or of a profile, a region) is given as a value.
-   One that is not is refused as `refused-argument`, and the CLI is not run.
+   gives it (an id, the name of a key pair or of a profile, a region) is given as a value,
+   held to its own shape. One that has not that shape is refused as `refused-argument`, and the CLI is not run.
 5. **Atlas's key from the environment goes to Atlas, or to the root the environment
    names.** `WLT_API_BASE_URL` in a `.env` counts for a key of that same `.env` alone;
    beside a key from the environment it is refused, and nothing is asked.

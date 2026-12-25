@@ -17,6 +17,13 @@ it("reads the .env of the folder it runs in", async () => {
   expect(vi.mocked(readFile).mock.calls[0]![0]).toBe(resolve(process.cwd(), ".env"));
 });
 
+it("reads no address for RunPod's key there: that is the process's own environment's", async () => {
+  vi.stubEnv("RUNPOD_API_BASE_URL", undefined);
+  vi.mocked(readFile).mockResolvedValue("RUNPOD_API_BASE_URL=https://elsewhere.example/v2\nFAL_KEY=from-file\n");
+  expect(await readEnv()).not.toHaveProperty("RUNPOD_API_BASE_URL");
+  expect(process.env.RUNPOD_API_BASE_URL).toBeUndefined();
+});
+
 it("reads the file SERGIO_ENV_FILE names instead, the environment still first", async () => {
   vi.stubEnv("SERGIO_ENV_FILE", "/keys/sergio.env");
   vi.stubEnv("FAL_KEY", undefined);
