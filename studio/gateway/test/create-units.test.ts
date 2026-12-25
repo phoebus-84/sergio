@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parse as loadYaml } from "yaml";
+import { askedThrough } from "@studio/contracts/src/doors.mjs";
 
 const io = vi.hoisted(() => ({
   /** Called before each exclusive file write of the code under test; may throw. */
@@ -244,6 +245,18 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     };
     expect((await refusal(createSeries(root, "lessons", { slug: "physics", title: "Physics" }))).code).toBe("write-failed");
     expect(snapshot(root)).toEqual(before);
+  });
+
+  it("makes no folder and no file of a unit that is refused, not even aside", async () => {
+    const root = library();
+    await createChannel(root, { slug: "lessons", title: "Lessons" });
+    mkdirSync(join(root, "lessons", "series", "kept"));
+    symlinkSync(join(root, "lessons", "series", "physics", "visual-bible.md"), join(root, "lessons", "series", "kept", "settings.yaml"));
+    const made: string[] = [];
+    io.afterFolder = (dir) => { if (!dir.endsWith(".locks")) made.push(dir); };
+    io.beforeFile = (file) => made.push(file);
+    await expect(askedThrough({ by: "agent", entry: "a test" }, () => createSeries(root, "lessons", { slug: "physics", title: "Physics" }))).rejects.toMatchObject({ code: "operator" });
+    expect(made).toEqual([]);
   });
 
   it("refuses name-taken, and keeps every file of another writer making the same unit at the same time", async () => {
