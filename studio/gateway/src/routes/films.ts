@@ -35,7 +35,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { byOf, journalEdit, originOf } from "../journal/edits.js";
@@ -401,7 +401,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         if (!(error instanceof PathRefused)) throw error;
         return refuse(reply, 409, "outside", "pipeline.yaml is a symbolic link that leads out of the unit: it is not written through");
       }
-      await atTheDoors(root, () => putFile(file, document.toString()));
+      await inOneGo(root, () => putFile(file, document.toString()));
       const keys = changedKeys(before, mappingOf(document.toJS()));
       if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys, origin: originOf(request) } }, request.log);
       publish("unit.control-changed", ref, {});

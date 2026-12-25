@@ -17,7 +17,7 @@ import { workStarts } from "../requests/keys.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
 import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 
@@ -274,7 +274,7 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId);
     await workStarts(request);
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -350,7 +350,7 @@ export function registerReviewRoutes(
     thread.messages.push(message);
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -421,7 +421,7 @@ export function registerReviewRoutes(
     thread.updatedAt = new Date().toISOString();
 
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent(
@@ -473,7 +473,7 @@ export function registerReviewRoutes(
     }
     thread.updatedAt = new Date().toISOString();
     if (leadsOut(filePath)) return refuseLinked(reply);
-    await atTheDoors(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
+    await inOneGo(root, () => putFile(filePath, JSON.stringify(thread, null, 2)));
 
     if (bus) {
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));

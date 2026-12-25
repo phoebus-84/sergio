@@ -1,7 +1,7 @@
 import { fileInput } from "@av/media-input";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { AdapterContext, StageAdapter } from "../descriptor.js";
@@ -68,7 +68,7 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
       timestamp: new Date().toISOString(),
     };
     const outPath = path.join(ctx.episodeDir, "artifacts", "qa-report.json");
-    await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(outPath, JSON.stringify(report, null, 2)));
+    await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putFile(outPath, JSON.stringify(report, null, 2)));
     ctx.log("  qa: no render found");
     return [outPath];
   }
@@ -141,6 +141,6 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
   }
 
   const outPath = path.join(ctx.episodeDir, "artifacts", "qa-report.json");
-  await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(outPath, JSON.stringify(report, null, 2)));
+  await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putFile(outPath, JSON.stringify(report, null, 2)));
   return [outPath];
 }

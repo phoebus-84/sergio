@@ -22,7 +22,7 @@ import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { movesRead } from "./library-moves.mjs";
+import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
@@ -37,6 +37,14 @@ export class DoorRefused extends Error {
     this.name = "DoorRefused";
     this.code = code;
     this.details = details;
+  }
+}
+
+/** Something of the library was moved since it was looked at: looked at again, the same may pass. */
+export class MovedMeanwhile extends FilesBusyError {
+  constructor() {
+    super("Something was moved in the library while this request was served: nothing more was changed, try again");
+    this.name = "MovedMeanwhile";
   }
 }
 
@@ -65,11 +73,45 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const real = await realPathOf(path.resolve(root));
-  const [seen, moves] = [madeSoFar(real).alone, await movesRead(real)];
+  const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real) : "a person's"];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
   if (here) Object.assign(here, { look, seen, moves });
   return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, outer: here }, work);
+}
+
+/** How often the library is looked at for a work done in one go; a test may give its own. */
+export const looks = { most: 20 };
+
+/**
+ * Do `work` in one go, by a look taken for it: it writes at once, and is done
+ * when it returns. Where something was moved while the library was looked at,
+ * and nothing is written yet, it is looked at again, `looks.most` times at
+ * most: after that others move faster than it is looked at, and it is refused
+ * (MovedMeanwhile). Of several files, what is asked for once the first is
+ * written goes by the same look: a work asks for all its places first
+ * (guarded-write.mjs `placeAsked`), and none is left out for a move beside it.
+ */
+export async function inOneGo(root, work) {
+  for (let taken = 1; ; taken += 1) {
+    let wrote = false;
+    try {
+      return await atTheDoors(root, () => {
+        const here = shared.here.getStore();
+        here.oneGo = { begun: false };
+        try {
+          const done = work();
+          if (typeof done?.then === "function") throw new Error("what is done in one go waited for something. It is a fault of the engine's, to be reported");
+          return done;
+        } finally {
+          wrote = here.oneGo.begun;
+          here.oneGo = undefined;
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof MovedMeanwhile) || wrote || taken >= looks.most) throw error;
+    }
+  }
 }
 
 /** What a name is, to a person who reads a refusal. */
@@ -88,10 +130,8 @@ export const MARK_REFUSED = "would make a film of a channel, where nothing in it
 const LOST_REFUSED = "is where a link of the library leads, and would be a person's file there (ADR-0073): it is a person's to make, not the agent's. Nothing was written";
 
 /** Why the agent may not make what is not there yet at `real`, beside its being a guarded name; null when it may. */
-export function refusedToMake(look, real) {
-  const made = madeAt(look, real);
-  return made === null ? null : made.mark === undefined ? LOST_REFUSED : MARK_REFUSED;
-}
+export const refusedToMake = (look, real) => whyNotMade(madeAt(look, real));
+const whyNotMade = (made) => (made === null ? null : made.mark === undefined ? LOST_REFUSED : MARK_REFUSED);
 
 /** Throw when the agent may not change the file at `real`, a person's by its own name or by one that leads to it: for the history function, whose engine's door is its own. `own`, the record its writer keeps. */
 export function askForPerson(look, asked, real, own) {
@@ -124,9 +164,10 @@ function byName(look, real) {
  * writer keeps for the engine, at its own name; `quiet`, what it writes sets
  * nothing and nothing is there yet: a settings file made with its unit.
  * `gone`: the entry itself is taken away or replaced, so a link there counts,
- * and whatever is in it, or is reached through it.
+ * and whatever is in it, or is reached through it. `only`: it is asked for, and
+ * is not written next.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -144,20 +185,25 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false } = 
   const { disk } = look;
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
-  if (by === "agent" && (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves)) throw new FilesBusyError("Something was moved in the library while this request was served: nothing more was changed, try again");
+  if (by === "agent" && !here.oneGo?.begun) {
+    if (!isCounted(here.moves)) throw new FilesBusyError(UNCOUNTED);
+    if (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
+  }
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);
   for (const each of guardedAt(look, real)) if (held(each.record)) throw refusal(each.record, named);
-  const why = by === "agent" ? refusedToMake(look, real) : null;
+  const made = madeAt(look, real);
+  const why = by === "agent" ? whyNotMade(made) : null;
   if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
-  const mark = madeAt(look, real)?.mark;
+  const mark = made?.mark;
   const [kept] = mark === undefined ? [] : keptThroughLinks(look, mark);
   if (kept) throw refusal(kept.record, named);
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
+  if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   madeAtOnce(look.root, { alone: gone });
   const [was, now] = [here.seen, madeSoFar(look.root).alone];

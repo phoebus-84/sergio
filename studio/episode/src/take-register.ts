@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { OutputRefused, changeOutputs, whereUnitIs, withStaging, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { measureSilences } from "./speech-align.js";
@@ -259,7 +259,7 @@ async function registerOver(episodeDir: string, options: RegisterTakeOptions, { 
   ], options.by, "take");
   // A link is removed as it is, never what it leads to: it holds nothing to keep. One that may not be stays, and nothing names it.
   if (links.length > 0) {
-    await atTheDoors(whereUnitIs(episodeDir).root, () => links.forEach((old) => takeAway(join(episodeDir, old)))).catch((error: unknown) => {
+    await inOneGo(whereUnitIs(episodeDir).root, () => links.forEach((old) => takeAway(join(episodeDir, old)))).catch((error: unknown) => {
       if (!isRefusal(error)) throw error;
     });
   }

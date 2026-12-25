@@ -243,7 +243,7 @@ async function cmdInit(ctx: CliContext, args: string[]): Promise<number> {
     return EX_OK;
   }
 
-  const opts = { fs: new NodeFileSystem(), clock: new SystemClock(), logger: ctx.logger };
+  const opts = { fs: new NodeFileSystem(libraryRoot), clock: new SystemClock(), logger: ctx.logger };
 
   const channelR = await initChannel(libraryRoot, parsed.channel, {}, opts);
   if (!channelR.ok) {

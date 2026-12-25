@@ -17,12 +17,12 @@ import { WRITERS, REF, dir, fetched, heard, library, put, series, spoken, tone, 
 vi.mock("@av/remotion-composer", async (importOriginal) => (await import("./fake-sheet.js")).withFakeSheet(importOriginal));
 
 describe("each place is asked for", () => {
-  it.each(Object.entries(WRITERS))("%s", async (_what, { make, run, places, only }) => {
+  it.each(Object.entries(WRITERS))("%s", async (_what, { make, run, places, only, placed }) => {
     const answers = await everyPlace({ make, project: "sample", run, ...(only ? { only } : {}) });
     const names = [...new Set(answers.map(({ file }) => file.replace("sample/series/poetry/episodes/morning/", "").replace("sample/series/poetry/", "<series>/").replace(/[0-9a-f]{64}/, "*")))];
     expect(names.sort()).toEqual([...places].sort());
-    for (const { file, by, code, whole } of answers) {
-      expect({ file, by, code, whole }).toEqual({ file, by, code: by === "agent" ? "operator" : "ENGINE_RECORD", whole: true });
+    for (const { file, by, code, whole, beside } of answers) {
+      expect({ file, by, code, whole, beside }).toEqual({ file, by, code: by === "agent" ? "operator" : "ENGINE_RECORD", whole: true, beside: placed ? expect.any(Array) : [] });
     }
   }, 60_000);
 });
@@ -39,6 +39,18 @@ describe("what works for a while before it writes", () => {
     put(join(root, "sample/notes/a.md"), "x");
     await as("agent", root, () => heard(root, move(root, "notes", "aside")));
     expect(existsSync(join(dir(root), "artifacts/takes/one.verification.json"))).toBe(true);
+  });
+
+  it("is not refused either for what was moved while its tool was at work, or while it looks again", async () => {
+    // Of all that writes so, by the look its tool took: something is moved after that look, and before each writes.
+    for (const [what, { make, run }] of Object.entries(WRITERS).filter(([name]) => ["a take aligned", "two versions compared", "a take heard", "an archive's file", "media made here"].includes(name))) {
+      const root = await make();
+      put(join(root, "other/notes/a.md"), "x");
+      await as("agent", root, async () => {
+        await move(root, "notes", "aside", join(root, "other"))();
+        await run(root);
+      }).catch((error) => { throw new Error(`${what}: ${error.message}`); });
+    }
   });
 
   it("is told to try again when its own place was moved, and makes no other where it was", async () => {

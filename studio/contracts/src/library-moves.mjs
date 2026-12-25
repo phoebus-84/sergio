@@ -13,9 +13,13 @@
 // It is one of the engine's own records (engine-records.mjs `locks`): nobody
 // writes it but through a move. It is compared by the file it is, its size and
 // the time it was last changed, which nothing sets back: one that is gone,
-// shorter, or another file is not the one that was read. Where it cannot be
-// written, as in a library that is read only, a look hears of the moves of its
-// own process alone (one-at-a-time.mjs).
+// shorter, or another file is not the one that was read. Where what has its name
+// is no file that can be written, or none could be made, what was moved cannot
+// be told, and the agent changes nothing.
+//
+// It is told of twice. A look begun before a move finds it changed by the first
+// time alone, also when whoever moves ends before the second. The second is for
+// a look begun between the first and the move, which had read it changed already.
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
@@ -27,29 +31,55 @@ export const MOVES_FILE = "moves";
 
 /** The count of the library at `root` (its real path). */
 export const movesFile = (root) => path.join(root, LOCKS_DIR, MOVES_FILE);
-/** How it is told of: added to, and never through a link. */
-export const TOLD = Object.freeze({ flag: fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0) });
+/** How it is told of: added to, never through a link, and never waited for. */
+export const TOLD = Object.freeze({ flag: fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0) });
 
-/** What a look at the file says of the count, to be compared with itself. */
-export const countOf = (stat) => (stat ? `${stat.dev} ${stat.ino} ${stat.size} ${stat.ctimeNs}` : "none");
-/** What an error of the disk stands for: the same each time, so that it stops nothing by itself. */
-export const unread = (error) => (error.code === "ENOENT" || error.code === "ENOTDIR" ? "none" : `unread ${error.code}`);
+/** What a look at the file says of the count, to be compared with itself: null where it is no file. */
+export const countOf = (stat) => (stat.isFile() ? `${stat.dev} ${stat.ino} ${stat.size} ${stat.ctimeNs}` : null);
 
-/** The count of the library at `root` as it is now. */
-export const movesRead = (root) => fs.lstat(movesFile(root), { bigint: true }).then(countOf, unread);
+let asked = 0;
+/** A count that cannot be told: never the same as another, nor as itself read again. */
+export const uncounted = () => `unknown ${(asked += 1)}`;
+export const isCounted = (count) => !count.startsWith("unknown ");
+/** Why the agent changes nothing then. */
+export const UNCOUNTED = `What was moved in the library cannot be told: ${LOCKS_DIR}/${MOVES_FILE}, where the engine counts it, is no file it can write. Nothing was changed. A person looks at what is there, takes it away or lets it be written, and the same can be asked again`;
 
-const sizeOf = (count) => Number(count.split(" ")[2] ?? 0);
-/** Whether `after` is `before` with one move told since, before and after it; or nothing could be told. */
-const isOwn = (before, after) => after === before || (sizeOf(after) === sizeOf(before) + 2 && (before === "none" || before.split(" ")[1] === after.split(" ")[1]));
+/** No move was told of yet, where one can be. */
+export const NONE = "none 0 0";
+
+/** The count of the library at `root` as it is now. A look writes nothing: where there is none, it is asked whether it could be made. */
+export async function movesRead(root) {
+  const file = movesFile(root);
+  try {
+    const count = countOf(await fs.lstat(file, { bigint: true }));
+    if (count === null) return uncounted();
+    await fs.access(file, fs.constants.W_OK);
+    return count;
+  } catch (error) {
+    if (error.code !== "ENOENT") return uncounted();
+  }
+  try {
+    await fs.access(path.dirname(file), fs.constants.W_OK).catch((error) => (error.code === "ENOENT" ? fs.access(root, fs.constants.W_OK) : Promise.reject(error)));
+    return NONE;
+  } catch {
+    return uncounted();
+  }
+}
+
+/** Whether `after` is `before` with one move told since, before it and after it. */
+function isOwn(before, after) {
+  const [was, now] = [before, after].map((count) => count.split(" "));
+  return (before === NONE || (was[0] === now[0] && was[1] === now[1])) && Number(now[2]) === Number(was[2]) + 2;
+}
 /** What whoever had read `before` goes on by after a move of its own, begun at `from`: the count as it is now, or `before` when another process moved something too. */
 export const goOn = (before, from, now) => (from === before && isOwn(before, now) ? now : before);
 
-/** Never throws: how a library that cannot be written is told of is above. */
+/** Never throws: a count that cannot be told of cannot be read either. */
 async function tell(root) {
   try {
     await fs.mkdir(path.dirname(movesFile(root)), { recursive: true });
     await fs.appendFile(movesFile(root), ".", TOLD);
-  } catch { /* read only, or full */ }
+  } catch { /* no file it can write */ }
 }
 
 /**

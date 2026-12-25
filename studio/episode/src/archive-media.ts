@@ -125,7 +125,7 @@ export async function fetchIntoWorkspace(workspaceDir: string, options: FetchInt
     // Looked at now, not when the file was asked for: it may have taken a while to come.
     await here(() => {
       // Each is asked for before the first is written.
-      for (const file of [evidencePath, recordPath, ATTRIBUTIONS_FILE]) placeAsked(join(workspaceDir, file));
+      for (const file of [evidencePath, recordPath, record.file.path, ATTRIBUTIONS_FILE]) placeAsked(join(workspaceDir, file));
       putFile(join(workspaceDir, evidencePath), evidenceText);
       // The new file and its record first; the old one goes only once they are in place.
       putMade(got.file, join(dir, fileName));

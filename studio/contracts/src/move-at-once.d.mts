@@ -7,5 +7,5 @@ export declare function movesOf(root: string): string;
 export declare function movedAt<T>(root: string, before: string, work: () => T, moved: (count: string) => void): T;
 /** The library a file is in, by its channel or its film; null when it is in none. */
 export declare function libraryOf(file: string): string | null;
-/** Move, take away or link the file or folder at `file` by `work`, at once, telling the library it is in: for what moves one beside guarded-write.mjs. */
-export declare function movingIn<T>(file: string, work: () => T): T;
+/** Move, take away or link the file or folder at `file` by `work`, at once, telling its library, `root` where the caller knows it: for what moves one beside guarded-write.mjs. */
+export declare function movingIn<T>(file: string, work: () => T, root?: string): T;

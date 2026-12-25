@@ -25,7 +25,7 @@ import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { placeAsked, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
@@ -689,10 +689,10 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
   for (const name of names) {
     try {
       // Asked for before the line is written: one that could not be taken away would be written again.
-      await atTheDoors(root, () => placeAsked(join(outputDir, name)));
+      await inOneGo(root, () => placeAsked(join(outputDir, name)));
       const written = await appendJournalEvent(unitDirectory, JSON.parse(readFileSync(join(outputDir, name), "utf-8")) as RenderJournalEvent);
       if (written === null) continue; // still not possible: kept
-      await atTheDoors(root, () => takeAway(join(outputDir, name)));
+      await inOneGo(root, () => takeAway(join(outputDir, name)));
       settled.push(name.slice(0, -PENDING_JOURNAL.length));
     } catch { /* a line the journal refuses, or a file that is not one: kept for a person to look at */ }
   }

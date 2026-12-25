@@ -33,7 +33,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/comfyui-speech.ts": ["in a temporary folder", "rmSync writeFileSync"],
   "agent/src/comfyui-workflows.ts": ["in a run's staging", "writeFileSync"],
   "agent/src/issue-report.ts": ["a draft beside the studio's folder, not in a level", "writeFileSync"],
-  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, and a result that may not have its place", "copyFile renameSync rmSync×2"],
+  "agent/src/job-tools.ts": ["the run's own folder in the library's .render: its staging, its record, and a result that may not have its place", "copyFile renameSync×2 rmSync×2 writeFileSync"],
   "agent/src/location-tools.ts": ["in a run's staging", "writeFile"],
   "agent/src/long-extend-tools.ts": ["in a run's staging", "writeFileSync×3"],
   "agent/src/media-meaning.ts": ["the cache of an index", "renameSync rmSync"],

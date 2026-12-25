@@ -130,7 +130,7 @@ const unsealed = async () => {
 };
 const KIT = join(dirname(createRequire(import.meta.url).resolve("@studio/series/fixtures/release-code/sample-card/compiler.ts")), "kit");
 
-export const WRITERS: Record<string, { make: () => string | Promise<string>; run: (root: string) => unknown; places: string[]; only?: RegExp }> = {
+export const WRITERS: Record<string, { make: () => string | Promise<string>; run: (root: string) => unknown; places: string[]; only?: RegExp; /** Its other files are placed before, by the history function. */ placed?: boolean }> = {
   "the edit timeline": { make: spec, run: (root) => writeEditTimeline(dir(root), { episodeRef: REF }), places: ["artifacts/edit-timeline.json"] },
   "the edit timeline, over another": {
     make: () => {
@@ -160,7 +160,7 @@ export const WRITERS: Record<string, { make: () => string | Promise<string>; run
       return root;
     },
     // Its pictures are placed by the history function, and are a person's here: what is asked for is the review.
-    run: (root) => makeLayoutSheet(dir(root), { episodeRef: REF, by: { writer: "gateway", origin: "human" } }), only: /review\.json$/, places: ["artifacts/layout-sheet/review.json"],
+    run: (root) => makeLayoutSheet(dir(root), { episodeRef: REF, by: { writer: "gateway", origin: "human" } }), only: /review\.json$/, placed: true, places: ["artifacts/layout-sheet/review.json"],
   },
   "a take aligned": {
     make: () => {

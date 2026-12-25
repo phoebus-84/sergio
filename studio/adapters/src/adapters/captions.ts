@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { StageAdapter } from "../descriptor.js";
@@ -40,7 +40,7 @@ export const narrationCaptions: StageAdapter = {
         srt += wrapText(entry.text ?? `Segment ${entry.segmentId}`, 60) + "\n\n";
         timeline = end + entry.pauseAfterMs / 1000;
       });
-      await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(captionsPath, srt));
+      await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putFile(captionsPath, srt));
       ctx.log(`  captions: ${entries.length} manifest-ordered segments, ${timeline.toFixed(1)}s total`);
       return [captionsPath];
     } catch (err) {

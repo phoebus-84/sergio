@@ -2,12 +2,12 @@
 // guarded-write.mjs): by the look its request, or its tool's call, took.
 
 import assert from "node:assert/strict";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
-import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway } from "../src/guarded-write.mjs";
+import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 /** A channel whose settings are kept in `kept/`, and an episode of it whose journal is. */
 function library(t) {
@@ -144,4 +144,50 @@ test("the names of the library's channels are folded once for a look, however ma
   const few = await more(2);
   assert.ok(few > 0, "it counts the folding");
   assert.equal(await more(40), few);
+});
+
+test("the names of a look are its own: a channel renamed is known by its new name to the next look, and by the old one to none", async (t) => {
+  const { root, at } = library(t);
+  mkdirSync(at("d/series"), { recursive: true });
+  const mark = (name) => as("agent", root, () => putFile(at(name, "film.yaml"), "title: T\n"));
+  await assert.rejects(mark("d"), refused("operator"));
+  renameSync(at("d"), at("later"));
+  await assert.rejects(mark("later"), refused("operator"));
+  // No channel is there any more: a folder's file, as any other.
+  await mark("d");
+});
+
+test("a folder taken away is asked for with all it holds", async (t) => {
+  const { root, unit, at } = library(t);
+  mkdirSync(at("c/bag/reviews/references/one"), { recursive: true });
+  writeFileSync(at("c/bag/reviews/references/one/proposal.json"), "{}");
+  for (const by of ["agent", "human"]) {
+    await assert.rejects(as(by, root, () => takeFolder(at("c/bag"))), refused("ENGINE_RECORD"), by);
+    // The writer that keeps one takes away what it made, and no other's.
+    await assert.rejects(as(by, root, () => takeFolder(at("c/bag"), { own: "sheet-review" })), refused("ENGINE_RECORD"), by);
+  }
+  assert.ok(existsSync(at("c/bag/reviews/references/one/proposal.json")));
+  await as("agent", root, () => takeFolder(at("c/bag"), { own: "reference-snapshot" }));
+  assert.equal(existsSync(at("c/bag")), false);
+  assert.ok(existsSync(unit));
+});
+
+test("the record a writer keeps is its own at that record's name alone: what it writes beside it is asked for as anyone's", async (t) => {
+  const { root, unit, at } = library(t);
+  // Another episode's journal is kept where a new one's notes would be.
+  rmSync(join(unit, "journal/events.jsonl"));
+  symlinkSync(at("c/series/s/episodes/new/notes.md"), join(unit, "journal/events.jsonl"));
+  const made = at("c/series/s/episodes/.new");
+  mkdirSync(join(made, "journal"), { recursive: true });
+  writeFileSync(join(made, "journal/events.jsonl"), "");
+  writeFileSync(join(made, "notes.md"), "");
+  const place = at("c/series/s/episodes/new");
+  for (const by of ["agent", "human"]) {
+    await assert.rejects(as(by, root, () => putMade(made, place, { own: "journal" })), refused("ENGINE_RECORD"), by);
+    await assert.rejects(as(by, root, () => putFile(join(place, "notes.md"), "", { own: "journal" })), refused("ENGINE_RECORD"), by);
+    await assert.rejects(as(by, root, () => putCopy(join(made, "notes.md"), join(place, "notes.md"), { own: "journal" })), refused("ENGINE_RECORD"), by);
+  }
+  rmSync(join(made, "notes.md"));
+  await as("agent", root, () => putMade(made, place, { own: "journal" }));
+  assert.ok(existsSync(join(place, "journal/events.jsonl")));
 });

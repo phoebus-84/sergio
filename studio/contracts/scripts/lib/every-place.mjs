@@ -27,7 +27,8 @@ const as = (by, root, work) => askedThrough({ by, entry: "a test" }, () => atThe
  * `make()` answers the root of a new library, whose `project` is a channel, or
  * a film; `only`, of the places it writes at, those asked for here; `run(root)` lets the writer write there. Answers each place it writes
  * at (`file`, `kept` by whom, and `by` whom it was then asked), how it was
- * refused (`code`; null when it was not), and whether what is there is `whole`.
+ * refused (`code`; null when it was not), whether what is there is `whole`, and
+ * what else was changed all the same (`beside`).
  */
 export async function everyPlace({ make, project, run, film = false, only = /./ }) {
   const first = await make();
@@ -46,9 +47,11 @@ export async function everyPlace({ make, project, run, film = false, only = /./ 
       fs.mkdirSync(dirname(at), { recursive: true });
       fs.rmSync(at, { force: true });
       fs.symlinkSync(join(root, file), at);
-      const was = said(root)[file];
+      const before = said(root);
       const refused = await as(by, root, () => run(root)).then((answer) => (answer?.isError ? answer : null), (error) => error);
-      answers.push({ file, kept, by, code: refused?.code ?? (refused ? String(refused.message ?? refused.content?.[0]?.text) : null), whole: said(root)[file] === was });
+      const after = said(root);
+      const beside = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((each) => each !== file && before[each] !== after[each]).sort();
+      answers.push({ file, kept, by, beside, code: refused?.code ?? (refused ? String(refused.message ?? refused.content?.[0]?.text) : null), whole: after[file] === before[file] });
     }
   }
   return answers;

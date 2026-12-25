@@ -19,7 +19,7 @@ import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type
 import { orRescue, newStepId, placeOutputs, withStaging, type ChangeBy, type Output } from "@studio/contracts/src/unit-outputs.mjs";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
-import { putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
+import { placeAsked, putCopy, putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
   buildEditTimeline,
   DEFAULT_PROFILE,
@@ -106,6 +106,8 @@ function replaceTimeline(episodeDir: string, text: string): string | null {
   const refused = notWritable(episodeDir, path);
   if (refused) throw new TimelineBuildError([{ code: "outside", path: EDIT_TIMELINE_PATH, message: refused }]);
   let backup: string | null = null;
+  // Asked for before the one there is kept: refused, neither is written.
+  placeAsked(path);
   if (existsSync(path)) {
     const previous = readFileSync(path);
     if (!previous.equals(Buffer.from(text, "utf-8"))) {

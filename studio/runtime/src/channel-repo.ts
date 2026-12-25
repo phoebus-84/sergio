@@ -18,7 +18,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
+import { resolve, dirname, extname, join, relative, sep } from "node:path";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
@@ -196,7 +196,7 @@ export function writeMediaLock(
     .flatMap(([path, entries]) => entries.map((entry) => JSON.stringify({ path, ...entry })));
   const target = join(channelDir, MEDIA_LOCK);
   writeFileSync(`${target}.tmp`, [JSON.stringify(HEADER), ...rows, ""].join("\n"));
-  movingIn(target, () => renameSync(`${target}.tmp`, target));
+  movingIn(target, () => renameSync(`${target}.tmp`, target), dirname(resolve(channelDir)));
   return { files: lines.size, bytes, absent, pruned };
 }
 

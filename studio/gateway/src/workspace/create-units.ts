@@ -27,7 +27,7 @@ import {
   CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
   channelPath, episodesContainerPath, seriesContainerPath, seriesPath,
 } from "@studio/contracts/src/layout.mjs";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { MovedMeanwhile, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { temporaryFor, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
 import { FilmError, assertSlug } from "@studio/film";
@@ -249,12 +249,14 @@ export class Written {
         return true;
       } catch (error) {
         if (isErrno(error, "ENOENT")) return true;
+        // Nothing is taken away yet: the library is looked at again.
+        if (error instanceof MovedMeanwhile) throw error;
         if (isRefusal(error) || isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) return false;
         throw error;
       }
     };
     if (this.files.length + this.folders.length === 0) return stayed;
-    await atTheDoors(this.root, () => {
+    await inOneGo(this.root, () => {
       for (const file of [...this.files].reverse()) take(() => takeAway(file, { own: "journal", quiet: true }));
       for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
         if (!take(() => takeFolder(dir, { empty: true }))) stayed.push(path.relative(this.root, dir));

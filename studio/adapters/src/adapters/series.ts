@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import {
@@ -51,7 +51,7 @@ export const seriesTimeline: StageAdapter = {
   async perform(ctx) {
     requireSpec(ctx);
     try {
-      const written = writeEditTimeline(ctx.episodeDir, { episodeRef: ctx.ref });
+      const written = await inOneGo(whereUnitIs(ctx.episodeDir).root, () => writeEditTimeline(ctx.episodeDir, { episodeRef: ctx.ref }));
       const by = written.compiledBy;
       ctx.log(`  timeline: ${by?.compiler ?? "?"} from spec revision ${by?.revision ?? "?"}, ${written.timeline.durationInFrames} frames`);
       for (const w of written.warnings) ctx.log(`    ⚠️ ${w}`);
@@ -89,7 +89,7 @@ export const seriesCheck: StageAdapter = {
     };
     // The report is the reviewer's evidence: written even when it refuses.
     const path = join(ctx.episodeDir, SERIES_CHECK_PATH);
-    await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putFile(path, `${JSON.stringify(report, null, 2)}\n`));
+    await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putFile(path, `${JSON.stringify(report, null, 2)}\n`));
 
     const errors = findings.filter((f) => f.severity === "error");
     ctx.log(`  check: ${report.validator ?? "no series rules"} — ${errors.length} error(s), ${findings.length - errors.length} warning(s)`

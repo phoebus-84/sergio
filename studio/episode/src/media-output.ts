@@ -3,7 +3,7 @@
 // leave no final asset, so the same name can be retried.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
+import { ATTRIBUTIONS_FILE, EVIDENCE_DIR, PROVENANCE_SUFFIX, validateMediaProvenance, type MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import { placeAsked, putFile, putMade, takeAway } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
 import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
@@ -37,7 +37,7 @@ export async function publishMedia(workspace: string, folder: string, name: stri
     const evidence = mediaPath(workspace, record.evidence.path);
     // Looked at now, not when the making began. Each is given its name only where nothing is.
     await here(() => {
-      for (const each of [evidence, sidecar, target]) placeAsked(each);
+      for (const each of [evidence, sidecar, target, mediaPath(workspace, ATTRIBUTIONS_FILE)]) placeAsked(each);
       if (existsSync(evidence)) {
         if (mediaHash(readFileSync(evidence)) !== record.evidence.hash) throw new Error("existing evidence hash mismatch");
       } else {

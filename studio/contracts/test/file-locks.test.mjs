@@ -16,6 +16,8 @@ import { parseJournal } from "../src/journal.mjs";
 const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
 const HISTORY = new URL("../src/file-history.mjs", import.meta.url).href;
 const LOCKS = new URL("../src/file-locks.mjs", import.meta.url).href;
+/** The locks held in a library: what its `.locks` has beside the count of its moves. */
+const locksIn = async (root) => (await readdir(path.join(root, ".locks"))).filter((name) => name !== MOVES_FILE);
 
 async function library(t) {
   const root = await mkdtemp(path.join(tmpdir(), "file-locks-"));
@@ -71,7 +73,7 @@ test("two processes adding to one file lose nothing of each other's", async (t) 
   const lines = parseJournal(await readFile(path.join(dir, "journal", "events.jsonl"), "utf-8"), { strict: true });
   assert.equal(lines.length, 50);
   lines.forEach((line, i) => i > 0 && assert.ok(line.data.previous.endsWith(lines[i - 1].data.revision)));
-  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+  assert.deepEqual(await locksIn(root), []);
 });
 
 test("a change waits for another process that holds the file, or a folder of it, and is refused when it does not come free", async (t) => {
@@ -95,7 +97,7 @@ test("a change waits for another process that holds the file, or a folder of it,
     assert.match((await waiting).outcome, /^(written|deleted)$/);
     assert.equal(await other.ended, 0);
   }
-  assert.deepEqual((await readdir(path.join(root, ".locks"))).filter((name) => name !== MOVES_FILE), []);
+  assert.deepEqual(await locksIn(root), []);
 });
 
 test("a lock left by a process that died is taken once it lapses", async (t) => {
@@ -104,12 +106,12 @@ test("a lock left by a process that died is taken once it lapses", async (t) => 
   await other.says("held");
   other.child.kill("SIGKILL");
   await other.ended;
-  const [name] = await readdir(path.join(root, ".locks"));
+  const [name] = await locksIn(root);
   assert.equal((await writeFiles({ ...history, waitMs: 50 }, [{ path: "a.md", content: Buffer.from("x") }])).outcome, "busy");
   const file = path.join(root, ".locks", name);
   await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf-8")), expiresAt: new Date(Date.now() - 1).toISOString() }));
   assert.equal((await writeFiles(history, [{ path: "a.md", content: Buffer.from("x") }])).outcome, "written");
-  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+  assert.deepEqual(await locksIn(root), []);
 });
 
 test("a lapsed lock is removed once, never the one taken after it", async (t) => {
@@ -148,7 +150,7 @@ test("a lock is renewed while it is held, and stays its holder's past its first 
   const { root } = await library(t);
   const file = path.join(root, "a.md");
   await withLibraryLocks(root, [file], async (held) => {
-    const [name] = await readdir(path.join(root, ".locks"));
+    const [name] = await locksIn(root);
     const lock = path.join(root, ".locks", name);
     const first = await readLock(lock);
     const renewed = async () => (await readLock(lock)).until > first.until;
@@ -179,7 +181,7 @@ test("a name held while something is made is refused to a second at once, and no
   done("made");
   assert.equal(await making, "made");
   // Free again; and one a crash left is taken once its lease has lapsed.
-  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+  assert.deepEqual(await locksIn(root), []);
   await withNameHeld(root, name, async () => {
     const [left] = await readdir(path.join(root, ".locks"));
     await writeFile(path.join(root, ".locks", left), JSON.stringify({ token: "dead", expiresAt: new Date(0).toISOString(), resource: name }));

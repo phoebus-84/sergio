@@ -10,8 +10,9 @@
 
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
+import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import { THEME_FILE, themeFilePaths, themeReleasePath, validateChannelTheme } from "@studio/contracts/src/channel-themes.mjs";
 import { SERIES_TEMPLATE_MANIFEST } from "@studio/contracts/src/layout.mjs";
 import { SERIES_TEMPLATE_FILES, validateTemplateBundle } from "@studio/contracts/src/series-templates.mjs";
@@ -42,10 +43,10 @@ export function compareReleases(a: string, b: string): number {
   return 0;
 }
 
-function writeAtomically(path: string, text: string): void {
+function writeAtomically(library: string, path: string, text: string): void {
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, text, "utf-8");
-  movingIn(path, () => renameSync(temp, path));
+  movingIn(path, () => renameSync(temp, path), library);
 }
 
 const isDirectory = (path: string) => {
@@ -137,7 +138,7 @@ export function sealTheme(channelDir: string, id: string, version: string, optio
   const problems = validateChannelTheme(sealed);
   if (problems.length > 0) fail("bad-theme", problems.map((p) => `${p.code} at ${p.path}: ${p.message}`).join("; "));
   const text = `${JSON.stringify(sealed, null, 2)}\n`;
-  if (!options.dryRun) writeAtomically(join(releaseDir, THEME_FILE), text);
+  if (!options.dryRun) writeAtomically(dirname(resolve(channelDir)), join(releaseDir, THEME_FILE), text);
   return { hash: sha256(text), files };
 }
 
@@ -222,7 +223,7 @@ export function releaseTemplate(seriesDir: string, options: ReleaseTemplateOptio
   try {
     cpSync(source, temp, { recursive: true });
     writeFileSync(join(temp, SERIES_TEMPLATE_MANIFEST), manifestText, "utf-8");
-    movingIn(target, () => renameSync(temp, target));
+    movingIn(target, () => renameSync(temp, target), whereUnitIs(seriesDir).root);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

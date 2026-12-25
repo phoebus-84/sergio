@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { atTheDoors, isRefusal } from "@studio/contracts/src/doors.mjs";
+import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
 import { putCopy } from "@studio/contracts/src/guarded-write.mjs";
 import { whereUnitIs } from "@studio/contracts/src/unit-outputs.mjs";
 import type { StageAdapter } from "../descriptor.js";
@@ -34,7 +34,7 @@ export const illustrationsFromAssets: StageAdapter = {
         const dst = path.join(framesDir, jpg.replace(/\.jpg$/, ".png"));
         if (!(await exists(dst))) {
           // Copied beside it and named once whole: a copy in place would be half a picture meanwhile.
-          await atTheDoors(whereUnitIs(ctx.episodeDir).root, () => putCopy(src, dst));
+          await inOneGo(whereUnitIs(ctx.episodeDir).root, () => putCopy(src, dst));
         }
         outputs.push(dst);
       }

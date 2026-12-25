@@ -50,7 +50,7 @@ import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { movedLater, movesRead } from "./library-moves.mjs";
+import { UNCOUNTED, isCounted, movedLater, movesRead } from "./library-moves.mjs";
 import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, noLongerKept, recordCopy, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
@@ -499,7 +499,8 @@ async function judged(history, { alone = false, still = async () => true, looks 
   const ask = async () => {
     if (so.times >= judgements.most) throw Object.assign(new FilesBusyError(CHANGED), { why: CHANGED });
     so.times += 1;
-    at = { ...madeSoFar(root), moves: await movesRead(root) };
+    at = { ...madeSoFar(root), moves: byAgent ? await movesRead(root) : "a person's" };
+    if (!isCounted(at.moves)) throw Object.assign(new FilesBusyError(UNCOUNTED), { why: UNCOUNTED });
     const no = (await still()) ? await judge() : AGAIN;
     taken = await Promise.all(Object.values(looks()));
     return no;

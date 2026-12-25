@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { FORMS_DIR, type FormLicence, type FormMaker } from "@studio/contracts/src/character.mjs";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putMade, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CastError, findCharacter, ownerLabel, releaseForm, updateCharacter, type Owner } from "@studio/cast";
@@ -199,7 +199,7 @@ async function releaseFace(
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
     const put = await writePlace(libraryRoot, found.dir, folder);
-    const recorded = await atTheDoors(libraryRoot, () => recordedRelease(work, put, () => {
+    const recorded = await inOneGo(libraryRoot, () => recordedRelease(work, put, () => {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
       return releaseForm(libraryRoot, found.owner, id, {
         form: formId, release: releaseId, entry: source.entry ?? "rig.glb",
@@ -485,7 +485,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
         const put = await writePlace(LIBRARY_ROOT, found.dir, folder);
-        const recorded = await atTheDoors(LIBRARY_ROOT, () => recordedRelease(work, put, () => {
+        const recorded = await inOneGo(LIBRARY_ROOT, () => recordedRelease(work, put, () => {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
           if (plainCan.actions.length === 0) delete (plainCan as { actions?: string[] }).actions;
           const can = face ? canWithFace(plainCan, face) : plainCan;
@@ -522,7 +522,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         // Folders made for a release that did not happen are not left behind empty.
         for (const made of [formDir, dirname(formDir)]) {
           try {
-            await atTheDoors(LIBRARY_ROOT, () => takeFolder(made, { empty: true }));
+            await inOneGo(LIBRARY_ROOT, () => takeFolder(made, { empty: true }));
           } catch {
             // It holds a release, as it should; or it may not go now.
             break;

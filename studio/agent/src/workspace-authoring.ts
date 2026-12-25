@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { mkdir, readFile } from "node:fs/promises";
-import { atTheDoors } from "@studio/contracts/src/doors.mjs";
+import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import * as path from "node:path";
 import { load as loadYaml } from "js-yaml";
@@ -123,7 +123,7 @@ async function writeExclusive(
     try {
       const place = await writePlace(root, root, target);
       // An episode's journal, and a settings file that says nothing, are made with their unit.
-      await atTheDoors(root, () => putFile(place, content, { fresh: true, ...(content === "" && target.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {}) }));
+      await inOneGo(root, () => putFile(place, content, { fresh: true, ...(content === "" && target.endsWith(path.join("journal", "events.jsonl")) ? { own: "journal" as const } : {}) }));
       result.createdFiles.push(path.relative(root, target));
       return;
     } catch (error) {

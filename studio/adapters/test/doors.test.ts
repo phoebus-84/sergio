@@ -68,8 +68,10 @@ it.each(CASES)("%s", async (id, make, ref, place) => {
     make, project: ref.channel, film: ref.channel === "tide", only: new RegExp(`^${place.replace(/[.]/g, "\\.")}$`),
     run: (root) => adapter.perform({ episodeDir: episodePath(root, ref.channel, ref.series, ref.episode), ref, log: () => undefined }),
   });
+  // A film's render is there by then, and stays.
+  const beside = id === "cut-render" ? expect.any(Array) : [];
   expect(answers).toEqual([
-    { file: place, kept: "a person", by: "agent", code: "operator", whole: true },
-    { file: place, kept: "the engine", by: "human", code: "ENGINE_RECORD", whole: true },
+    { file: place, kept: "a person", by: "agent", code: "operator", whole: true, beside },
+    { file: place, kept: "the engine", by: "human", code: "ENGINE_RECORD", whole: true, beside },
   ]);
 }, 60_000);
