@@ -1378,5 +1378,77 @@
         }
       ]
     }
+  },
+  {
+    "name": "a clip turned off by a word",
+    "code": "type",
+    "doc": {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "CutTimeline",
+      "unit": {
+        "channel": "f",
+        "series": "s",
+        "episode": "_"
+      },
+      "revision": 1,
+      "format": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 24
+      },
+      "tracks": [
+        {
+          "id": "v1",
+          "kind": "video",
+          "clips": [
+            {
+              "id": "a",
+              "source": {
+                "color": "#000000"
+              },
+              "at": 0,
+              "duration": 24,
+              "enabled": "no"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "a link that is no id",
+    "code": "pattern",
+    "doc": {
+      "apiVersion": "studio.video/v1alpha1",
+      "kind": "CutTimeline",
+      "unit": {
+        "channel": "f",
+        "series": "s",
+        "episode": "_"
+      },
+      "revision": 1,
+      "format": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 24
+      },
+      "tracks": [
+        {
+          "id": "v1",
+          "kind": "video",
+          "clips": [
+            {
+              "id": "a",
+              "source": {
+                "color": "#000000"
+              },
+              "at": 0,
+              "duration": 24,
+              "link": "take 3 / sound"
+            }
+          ]
+        }
+      ]
+    }
   }
 ]

@@ -52,7 +52,9 @@ export async function noteCutWrites(
     const ref = cutUnitAt(root, absolute);
     if (!ref) continue;
     try {
-      await inOneGo(root, () => noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent"));
+      await inOneGo(root, () => noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent", {
+        historyNotKept: (why) => log?.warn(`the cut at ${relative(resolve(root), absolute)}: ${why}`),
+      }));
     } catch (error) {
       log?.warn(`the record of the cut at ${absolute} was not written: ${error instanceof Error ? error.message : String(error)}`);
     }

@@ -163,6 +163,29 @@ test("saving sends the draft with the revision it was made on, and takes the lib
   expect(cut.dirty).toBe(false);
 });
 
+test("a clip turned off, and a link, are kept through every edit made here and sent back as they were", async () => {
+  // Written by another editor: this one shows neither (ADR-0113).
+  library = scene();
+  Object.assign(library.tracks[0]!.clips[0]!, { enabled: false, link: "take-3" });
+  Object.assign(library.tracks[1]!.clips[0]!, { enabled: false, link: "take-3" });
+  await cut.load({ film: "x", scene: "_", shot: "_" }, format);
+  await cut.load(unit, format);
+  cut.setClip("wide", { label: "Establishing" });
+  cut.moveClip("wide", 200);
+  cut.commit();
+  cut.trimClip("wide", "end", 260);
+  cut.undo();
+  cut.redo();
+  cut.selection = { kind: "clip", id: "wide" };
+  cut.playhead = 230;
+  cut.splitAtPlayhead();
+  expect(await cut.save()).toBe(true);
+  const sent = (requests.find((request) => request.method === "PUT")!.body as { cut: CutTimeline }).cut;
+  const of = (id: string) => sent.tracks.flatMap((track) => track.clips).find((clip) => clip.id === id);
+  for (const id of ["wide", "wide-b", "air"]) expect(of(id), id).toMatchObject({ enabled: false, link: "take-3" });
+  expect(of("close")).toEqual({ id: "close", source: { unit: "020-close" }, at: 72, duration: 48 });
+});
+
 test("a save the library refuses keeps the draft and says why", async () => {
   cut.setClip("wide", { label: "Establishing" });
   refuseNext = { status: 409, error: "revision-conflict", message: "the cut is at revision 5, not 3" };

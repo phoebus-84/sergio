@@ -9,13 +9,13 @@
       {
         "id": "v1", "kind": "video", "name": "Picture", "role": "picture",
         "clips": [
-          { "id": "wide", "source": { "unit": "010-wide" }, "at": 0, "duration": 144, "audio": { "gain": -6, "fadeOut": 12 } },
+          { "id": "wide", "source": { "unit": "010-wide" }, "at": 0, "duration": 144, "audio": { "gain": -6, "fadeOut": 12 }, "link": "wide-take" },
           {
             "id": "close", "label": "Mara looks up", "source": { "unit": "020-close-mara" }, "at": 132, "duration": 96, "in": 0.5, "speed": 1,
             "transitionIn": { "type": "dissolve", "duration": 12 },
             "effects": [{ "type": "exposure", "params": { "stops": 0.3 } }, { "type": "grain", "params": { "amount": 8 }, "enabled": false }]
           },
-          { "id": "black", "source": { "color": "#000000" }, "at": 228, "duration": 24, "transitionIn": { "type": "fade", "duration": 12 } }
+          { "id": "black", "source": { "color": "#000000" }, "at": 228, "duration": 24, "transitionIn": { "type": "fade", "duration": 12 }, "enabled": false }
         ]
       },
       {

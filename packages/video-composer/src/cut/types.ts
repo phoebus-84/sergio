@@ -55,6 +55,8 @@ export interface CutClip {
   gain?: number;
   fadeIn?: number;
   fadeOut?: number;
+  /** False: the clip keeps its place and is neither drawn nor heard. */
+  enabled?: boolean;
 }
 
 export interface CutDuck {

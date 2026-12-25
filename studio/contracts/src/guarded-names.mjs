@@ -705,7 +705,7 @@ async function partAgain(base, project, folds, asker, was) {
 const RECORDS = Object.entries(RECORD_FILES).map(([record, place]) => [record, place.split(/[\\/]/)]);
 const FOLDERS = RECORD_FOLDERS.map(([record, place]) => [record, place.split(/[\\/]/)]);
 /** The entries of a level that are guarded, or hold what is; and those of them to look into for a link. */
-const LISTED = ["journal", "artifacts", ".cache", "reviews", REFERENCES_DIR, "templates", "output"];
+const LISTED = ["journal", "artifacts", ".cache", ".cut", "reviews", REFERENCES_DIR, "templates", "output"];
 const HEADS = new Set([...LISTED, ...FOLDERS.map(([, parts]) => parts[0])]);
 const INNER = {
   channel: { kind: "series", container: CONTAINERS.channel[0] },

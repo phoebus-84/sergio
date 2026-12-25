@@ -86,16 +86,33 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
-      "description": "`cut-changed` (ADR-0070, #229): a unit's cut was written through the gateway, edited (`PUT {unit}/cut`) or assembled (`POST {unit}/cut/assemble`), or a person kept it as it is on disk after it was changed outside the studio's tools (`POST {unit}/cut/accept`, ADR-0073). The cut before is not kept: the line names it by its revision only.",
+      "description": "`cut-changed` (ADR-0070, #229): a unit's cut was written through the gateway, edited (`PUT {unit}/cut`) or assembled (`POST {unit}/cut/assemble`), or a person kept it as it is on disk after it was changed outside the studio's tools (`POST {unit}/cut/accept`, ADR-0073). The cut before is named by its revision; the cut's own history keeps the last of them, and a step taken back or done again is a line too (ADR-0112).",
       "properties": {
-        "change": { "enum": ["edit", "assemble", "accept"], "description": "An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record)." },
+        "change": { "enum": ["edit", "assemble", "accept", "undo", "redo"], "description": "An edit of the cut, an assembly from what is under the unit, a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record), or a step of the cut's history taken back (`undo`) or done again (`redo`), written as a new revision (ADR-0112)." },
         "revision": { "type": "integer", "minimum": 1, "description": "The cut's revision once written; for `accept`, the revision of the cut kept." },
         "previousRevision": { "type": "integer", "minimum": 0, "description": "The revision it had before; 0 when there was no cut, or one with no revision a cut can have. For `accept`, the revision the studio had last stored." },
         "clips": { "type": "integer", "minimum": 0, "description": "How many clips the written cut holds, on all its tracks." },
         "tracks": { "type": "integer", "minimum": 0, "description": "How many tracks it holds." },
         "touched": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Only on `accept`: what a person had locked that the kept change went against, a phrase each; empty when it touched nothing locked." },
+        "step": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["revision", "by"],
+          "description": "Only on `undo` and `redo` (ADR-0112): the step taken back or done again, by the revision it gave the cut when it was made and who made it (film-cut.schema.json's CutHistoryEntry).",
+          "properties": {
+            "revision": { "type": "integer", "minimum": 0 },
+            "by": { "enum": ["person", "agent", "assemble", "outside", "unknown"] }
+          }
+        },
         "origin": { "$ref": "#/$defs/Origin" }
       },
+      "allOf": [
+        {
+          "if": { "properties": { "change": { "enum": ["undo", "redo"] } }, "required": ["change"] },
+          "then": { "required": ["step"], "properties": { "step": true } },
+          "else": { "properties": { "step": false } }
+        }
+      ],
       "if": { "properties": { "change": { "const": "accept" } }, "required": ["change"] },
       "then": { "required": ["touched"], "properties": { "touched": { "type": "array" }, "origin": { "const": "human" } } },
       "else": { "properties": { "touched": false } }
@@ -217,6 +234,8 @@
         },
         "previews": { "$ref": "#/$defs/FreedFiles", "description": "The frames an editor was shown that went; absent when they were not asked to." },
         "mediaIndex": { "$ref": "#/$defs/FreedFiles", "description": "The channel's or the film's index of what its media show; absent when it was not asked to go." },
+        "proxies": { "$ref": "#/$defs/FreedFiles", "description": "The proxies of the channel's or the film's files that went (ADR-0111); absent when they were not asked to." },
+        "mediaMeasures": { "$ref": "#/$defs/FreedFiles", "description": "What was measured of the channel's or the film's files that went: posters, sheets and the drawings of sounds (ADR-0081); absent when it was not asked to." },
         "bytes": { "type": "integer", "minimum": 0, "description": "All that went." },
         "partial": { "enum": ["stopped", "interrupted"], "description": "The run did not go through all it was asked: it was `stopped` with the gateway, or was `interrupted` (killed, or it broke, as when a disk does not answer). The counts are of what did go. Absent when it went through." },
         "unconfirmed": { "type": "string", "minLength": 1, "description": "What the run asked to be removed, by its path in the library, and could not confirm, since a disk did not answer or the gateway stopped: it may go all the same, and is in none of the counts. A kept version's own record says that it was dropped once it is gone. Absent when there is none." },

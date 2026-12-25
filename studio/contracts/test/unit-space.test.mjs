@@ -98,14 +98,23 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   await at.put(FILM, `.cache/media-index/stills/${sha("a")}.jpg`, "x");
   await at.put(SHOT, "journal/turns/turn_1.json", "{}");
   await at.put(SHOT, ".cache/recovered/step_1/1.png", "xxxxx");
+  await at.put(SHOT, ".cut/history/1.json", "xxxxxxx");
+  await at.put(SHOT, ".cut/history/index.json", "xxx");
+  await at.put(SCENE, ".cut/history/1.json", "x");
+  await at.put(SHOT, ".cut/history/notes.txt", "mine");
+  await at.put(SHOT, ".cut/pieces/a.mp4", "xxxxxxxxxxxx");
   const all = await unitSpace(at.root, FILM);
   held("UnitSpace", all);
+  // The cuts an undo goes back to are counted, and are no pieces of a render.
+  assert.deepEqual([all.cutHistory.files, all.cutHistory.bytes, all.cutHistory.again.possible], [3, 11, false]);
+  assert.deepEqual(all.strays, [{ what: "cutHistory", of: "tide/010-shore/020-close", path: ".cut/history/notes.txt" }]);
+  assert.match(all.notMeasured[0].why, /\.cut\/pieces\/.*\.cut\/history\/ is what an undo puts back/);
   assert.deepEqual(all.keptVersions.files.map(({ unit, path: name, count, bytes }) => [unit, name, count, bytes]), [
     ["tide/010-shore/020-close", "shot.md", 2, 3], ["tide/_/_", "film.md", 1, 1], ["tide/010-shore/_", "scene.md", 1, 1],
   ].sort((a, b) => b[3] - a[3] || a[0].localeCompare(b[0])));
   assert.ok(Math.abs(Date.parse(all.keptVersions.oldest) - Date.now()) < 60_000);
   assert.deepEqual([all.previews, all.mediaIndex, all.turnRecords, all.recovered].map(({ files, bytes, again }) => [files, bytes, again.possible]), [[2, 6, true], [2, 11, true], [1, 2, false], [1, 5, false]]);
-  assert.equal(all.bytes, 5 + 6 + 11 + 2 + 5);
+  assert.equal(all.bytes, 5 + 6 + 11 + 2 + 5 + 11);
   // The total is not all there is, and says what it leaves out.
   assert.deepEqual(all.notMeasured.map(({ what }) => what), ["cutPieces", "otherCaches"]);
   assert.deepEqual((await unitSpace(at.root, EPISODE)).notMeasured.map(({ what }) => what), ["levelFiles", "otherCaches"]);

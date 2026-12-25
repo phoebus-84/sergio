@@ -91,7 +91,7 @@ function refuseElsewhere(root: string, within: string, dir: string): void {
 }
 
 /** Write through a temporary file, so no reader ever sees half a document; `own`, the record it is that this package keeps. */
-export function writeAtomically(target: string, content: string, own?: "cut-record"): void {
+export function writeAtomically(target: string, content: string, own?: "cut-record" | "cut-history"): void {
   putFile(target, content, own ? { own } : {});
 }
 

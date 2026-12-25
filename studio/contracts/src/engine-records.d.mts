@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests" | "media-copies" | "cut-history";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -11,6 +11,10 @@ export declare const LOCKS_DIR = ".locks";
 export declare const TURNS_DIR: ".cache/turns";
 /** The folder of a unit\'s steps under way, or left undone (ADR-0106). */
 export declare const STEPS_DIR: "journal/steps";
+/** The folder of a project where its files' measures and light copies are kept (ADR-0111). */
+export declare const MEDIA_COPIES_DIR: ".cache/media";
+/** The folder of a unit where the cuts its cut replaced are kept (ADR-0112). */
+export declare const CUT_HISTORY_DIR: ".cut/history";
 /** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
 export declare const STAGING_DIR = ".making";
 /** The folder of the library's proven pairings (model-pairings.mjs, ADR-0102). */

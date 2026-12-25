@@ -102,6 +102,8 @@
         "gain": { "type": "number", "minimum": -96, "maximum": 24 },
         "fadeIn": { "$ref": "#/$defs/Frame" },
         "fadeOut": { "$ref": "#/$defs/Frame" },
+        "enabled": { "type": "boolean", "description": "False: the clip is turned off. It keeps its place on its track and is neither seen nor heard in a render; the rules of the cut hold for it as for any clip. Left out or true: it plays (ADR-0113)." },
+        "link": { "$ref": "#/$defs/LocalId", "description": "A word two or more clips share: they belong together, as a picture and the sound that came with it, and an editor moves, trims and removes them as one. The engine keeps it and does nothing with it; both halves of a clip cut in two keep it (ADR-0113)." },
         "locked": { "type": "boolean", "description": "A person fixed this clip: the agent leaves it as it is." },
         "note": { "type": "string", "maxLength": 2000 }
       }

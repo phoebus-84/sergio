@@ -207,7 +207,7 @@ export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteO
       const { channel, series } = request.params;
       const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query;
       const units = listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
-      const answer: SeriesJournal = { channel, series, ...(await mergedJournal(reader, root, units, { limit, before, step, type })) };
+      const answer: SeriesJournal = { channel, series, ...(await mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step, type })) };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

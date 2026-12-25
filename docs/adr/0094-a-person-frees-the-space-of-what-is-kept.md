@@ -255,7 +255,7 @@ told by its name; any other file in those folders is counted in nothing, left, a
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free
   less than is said.
-- Neither measured nor freed: the pieces a cut was rendered from (`.cut/`), a channel's or a
+- Neither measured nor freed: the pieces a cut was rendered from (`.cut/pieces/`), a channel's or a
   series' own files' versions, which are in no unit, and the engine's other caches. The read
   says so itself (`notMeasured`), so that no window shows its total as the whole.
 - Measured and not freed: what `.cache/recovered/` holds, some of it paid for, which a person

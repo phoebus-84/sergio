@@ -137,9 +137,16 @@ none). `403 FORBIDDEN` for a signature that does not open the path
 (a doubled or trailing slash) or a slash, a backslash or a NUL inside a
 segment. `404 NOT_FOUND`, once the credential holds, for no such file, a
 folder, a dot file or a file in a dot folder (but for a kept version of a file it
-serves, `<unit>/.revisions/<path>/<id>`, ADR-0106), a link that leads out of the
+serves, `<unit>/.revisions/<path>/<id>`, ADR-0106, and for a file's proxy,
+`<project>/.cache/media/<hash>/proxy.mp4`, ADR-0111, each by its exact name and
+through no link), a link that leads out of the
 library or to a dot file, and a file a disk that folds case found under
 another case than the one signed. The log shows `exp` and hides `sig`.
+
+A file's proxy is sent as the library's other files are, but for what a client
+may notice: a `304` says no `Content-Type` and no `Content-Length`; a `HEAD`
+says the file's real length; `If-Match` and `If-Unmodified-Since` are not read;
+a `Range` of several parts gets the whole file, and one that is malformed `416`.
 
 | Route | Answer |
 |---|---|
@@ -332,7 +339,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 
 | Channel | Types |
 |---|---|
-| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098) |
+| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098), `proxy-ready`, `proxy-failed` (a file's proxy that was asked for, ADR-0111) |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`, `review.invalidated`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed`, `pin.changed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits, in `phase` `recording` for what its last turn changed to be recorded, in `phase` `preparing` for the unit's files to be noted before it has the words, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
@@ -542,7 +549,8 @@ works on a film's unit.
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry (`footage-answers.schema.json`; an episode's is [below](#an-episodes-footage-authenticated)) |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
-| `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
+| `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, to add a track holding a locked clip (#229), or to change the place of a locked track, or of one with a locked clip, among the others (ADR-0113). A whole `cut` sent with the gateway token is held to the locks the same |
+| `POST …/cut/undo` · `POST …/cut/redo` | Take back the last step of the cut · do again the step last taken back ([ADR-0112](../../../docs/adr/0112-a-cuts-history-is-its-own.md)): `{ expectedRevision }`, `CutStepBack` in `film-cut.schema.json`. The cut the step leads to is written as a new revision, one more than the cut's. With the operator's key, whoever made the step; with the gateway's token, the agent's, only its own (its edits, and the assemblies it asked for), and to do again only one it took back itself: `403 operator` for any other, and `400 bad-edit` when the step would change what a person locked. `409 nothing-to-undo` / `nothing-to-redo`, `409 revision-conflict`, `409 history-damaged` when the cut the step leads to is not kept any more as it was, `409 outside-change` for a cut held, `422 invalid-cut` when the cut it leads to no longer holds. Answers `CutAnswer` |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
 | `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }`, answered `{ path, frame, url }`. A preview, written over in the unit's `.cache/previews/`: a cache, in no history and no listing (ADR-0088); `url` is under `/library/` as any file's, signed the same |
@@ -569,9 +577,23 @@ gives `{ kind: "delete", method: "DELETE", path:
 path: the delete made again, which keeps the file again. A
 `take-selected` line with the take the stage stood on before (`previous`)
 gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
-body: { attempt, expected } }`, refused when the take changed since. Every
-other entry has `undo: null`: a cut keeps no earlier state (the cut is
-overwritten), and the other kinds are the engine's own records: a spend's
+body: { attempt, expected } }`, refused when the take changed since. A
+`cut-changed` line that is the cut's **last step** gives `{ kind: "cut-undo",
+method: "POST", path: "/api/films/…/units/…/…/cut/undo", body: {
+expectedRevision } }`: the cut's own undo (ADR-0112), the same request the
+cut's routes take, at the revision the cut had when the page was read. A cut
+is taken back a step at a time, so every other `cut-changed` line has `undo:
+null` and `cutStep` beside it says why (null for every other entry; in a
+unit's journal a list, one for each of its `events`): `{ reason, last }`,
+`reason` one of `earlier` (a later step goes first; `last` is the revision
+that step made), `taken-back` (the cut's redo does it again), `not-a-step`
+(the line is itself an undo or a redo), `not-kept` (the cut before it is not
+kept, or it was the first cut), `changed-outside` and `held` (the cut was
+changed outside the tools since), `persons` (it is the last step, and not the
+agent's to take back, whose token asked). A `taken-back` says who by
+(`takenBackBy`). The journal has no redo of its own: `POST
+…/cut/redo` is the cut's. Every
+other entry has `undo: null`; the other kinds are the engine's own records: a spend's
 line too, which says in its `note` that undoing what it paid for does not
 give the money back.
 
@@ -667,23 +689,67 @@ quality and a start is read the same way.
 An edit of the cut (`PUT …/cut`, `POST …/cut/assemble`) and a change of the
 manifest or the control (`PUT …/manifest`, `PUT …/control`) that changed a
 value append a line to the unit's journal once made (#229, ADR-0070):
-`cut-changed` (`change`, `edit` or `assemble`; `revision` and
+`cut-changed` (`change`, `edit` or `assemble`, and `undo` or `redo` for a
+step of the cut's history, with `step`, the revision it had given the cut
+and who had made it; `revision` and
 `previousRevision`; how many `clips` and `tracks`) or `manifest-changed`
 (`document`, `manifest` or `control`; the `keys` that changed), each with
 `origin`, `human` for the operator's key and `agent` for the gateway's token.
-The cut before is not kept: nothing puts it back. A line that cannot be
+A line that cannot be
 appended is said in the gateway's log; the change stands and its answer is
 the same.
+
+**A cut's history.** Every write of a cut keeps the cut it replaced, whoever
+wrote it: an edit, a whole cut, an assembly, the agent's own tool, a write
+through a file route, a change made outside the tools once it is accepted.
+The last 200 steps are kept, in the unit's `.cut/history/`. `history` in the
+cut's answer says what can be taken back and what can be done again, the
+nearest first, at most 20 of each:
+
+```json
+{ "undo": [{ "revision": 3, "by": "agent", "at": "2026-12-25T02:10:00.000Z",
+             "change": { "clips": { "added": 1, "removed": 0, "moved": 1, "changed": 0 },
+                         "tracks": { "added": 0, "removed": 0, "moved": 0, "changed": 0 },
+                         "markers": { "added": 0, "removed": 0, "changed": 0 }, "other": false } }],
+  "redo": [] }
+```
+
+`by` is `person`, `agent`, `assemble`, or `outside` for a change found on
+disk, or the cut's file written whole with the gateway's token; `change`
+counts what the step did, by comparing the two cuts, for a client to say in
+its own words; `takenBackBy`, on a step of `redo`, is who took it back
+(`person` or `agent`). The lists are by the credential that asks: with the
+operator's key every step, with the gateway's token the agent's own, up to the
+first that is not. `POST …/cut/undo` takes `undo[0]` back and
+`POST …/cut/redo` does `redo[0]` again; each writes a new revision, a line
+of the journal and `cut.changed` (`change: "undo"` or `"redo"`). Any other
+write empties `redo`. The first cut of a unit is no step. A cut changed
+outside the tools and not held is taken as a step first, so it is the one
+taken back; a cut held is refused until a person keeps it. The agent has its
+own steps through `pva_edit_cut` (`step`). A step by an `assemble` says who
+asked for it (`askedBy`).
+
+The two lists hold what can be done: when a cut that was kept is not there as
+it was, or does not hold as a cut, its step and those past it are left out, and
+`damaged` says so in a sentence. An answer to a write has `historyNotKept`, why,
+when the cut was written and its step back could not be kept. No route of files
+writes in `.cut/history/` (`403 ENGINE_RECORD`, `record: "cut-history"`).
+
+It is the journal's history, not one
+beside it: every step is a `cut-changed` line, whoever made it, and the
+journal's `undo` on the line of the last step is this request.
 
 What is not journaled yet (#229): through the gateway, a style's change
 (`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
 `POST …/renew`, and a style applied when a film is made), footage taken in
 or annotated (`POST /api/films/:film/footage`, `PATCH
 /api/films/:film/footage/:clip`, and an episode's), a music render (`POST …/music/render`) and
-an asset chosen (`POST …/assets/select`) write no line; outside it, a cut, a
+an asset chosen (`POST …/assets/select`) write no line; outside it, a
 file or a manifest changed by the agent's own tools or the CLI, which write
-the library directly, writes none either (a cut is said as `cut.changed`
-with `by: "file"`). `origin` is the credential, not a person: a person in the
+the library directly, writes none either. A cut changed by the agent's own
+tools (`pva_edit_cut`, `pva_assemble_cut`) has its `cut-changed` line, written
+by the same function with `origin: agent` (ADR-0112); the stream says it as
+`cut.changed` with `by: "file"`. `origin` is the credential, not a person: a person in the
 web studio who has not given it the operator's key sends the gateway's
 token, and is recorded as `agent`, and two people sharing one operator's key
 are one `human`.
@@ -694,7 +760,7 @@ The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 its file holds it, null when there is none or it is not a cut; `hash` the
 SHA-256 of the stored file, null with no file; `status` where its renders
 stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
-`CutAssembled`, the same with `notes`; `GET …/cut/check` `CutCheck`, `{
+`CutAssembled`, the same with `notes`; each with `history`, below; `GET …/cut/check` `CutCheck`, `{
 problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
 startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 }`.
@@ -922,9 +988,14 @@ withdrawn names (`reference-source`), anything in a `.revisions`
 (`revisions`), anything in a `.locks` (`locks`: the lock files of a unit's
 stages and of its spend ledger; the library's own hold the mark of each open
 turn too), anything in a `.making` (`staging`: what its tools at work are
-making, which no listing shows), and anything in a unit's `.cache/turns`
+making, which no listing shows), anything in a unit's `.cache/turns`
 (`turns`: there while the agent's turn is, ADR-0090; so `.cache` itself is not
-removed then) or `journal/turns` (`turns` too). Reading them stays. A folder that holds one is refused too,
+removed then) or `journal/turns` (`turns` too), anything in a unit's
+`.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), and
+anything in a project's `.cache/media` (`media-copies`: what is measured of
+its files, and their proxies, ADR-0111; a person drops either with
+`POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
+hand). Reading them stays. A folder that holds one is refused too,
 unless the record's owner is in it (a unit moved or deleted whole). So an
 episode whose render a standing reference names is not renamed, moved or
 deleted, short of its whole series: the refusal says the way out, which is
@@ -994,6 +1065,7 @@ without loading it: `MediaMeasure` of `level-files.schema.json`.
   "posterUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=poster",
   "sheetUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=sheet",
   "peaksUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=peaks",
+  "proxy": { "state": "absent", "url": "/library/acme/.cache/media/9f2c…/proxy.mp4" },
   "measuredAt": "2026-12-18T10:00:00.000Z"
 }
 ```
@@ -1059,6 +1131,73 @@ client waiting for it goes away or the gateway stops. A measure is made in a
 folder of its own and renamed into place whole: one that is ended leaves
 nothing kept. The peaks are read from FFmpeg as a stream, and what is held
 grows with the windows, never with the sound's length.
+
+#### A file's proxy
+
+A page that plays a cut's draft seeks in every file the cut names at each
+move of the playhead
+([ADR-0111](../../../docs/adr/0111-a-cuts-draft-is-played-by-the-page-from-proxies-the-engine-makes.md)).
+A **proxy** is the light copy it seeks in: the same film at 540 pixels high
+at most (never enlarged, an odd size made even), H.264 with a key frame every
+12 frames exactly and no B-frame, the film's frame rate held constant, AAC
+stereo when it has sound, its index first. A browser shows the frame asked
+of it within a frame's time; an original with long groups of pictures takes
+a tenth of a second, when it decodes at all.
+
+`proxy` in the measure says where it stands, and asks for nothing:
+
+| `state` | |
+|---|---|
+| `none` | No proxy is made of such a file; `url` is null and `reason` says why: a picture, anything that is not media, and a sound a page plays as it is (by its name: `.mp3`, `.wav`, `.m4a`, `.aac`, `.mp4`, `.ogg`, `.oga`, `.opus`, `.flac`, `.weba`, `.webm`). Any other sound gets one, sound alone |
+| `absent` | None was asked for yet |
+| `queued` | Asked for, waiting its turn |
+| `making` | FFmpeg is making it; `progress`, 0 to 1, once FFmpeg has said and the film's length is known |
+| `ready` | It is at `url` |
+| `failed` | It could not be made; `reason` says why, by the file's name |
+
+`GET {level}/media/<path>?part=proxy` asks for it and answers `MediaProxy`,
+the same object: `202` while it is `queued` or `making`, `200` otherwise,
+`Cache-Control: no-store`. No request waits for a proxy. The first ask of a
+file never measured waits for its measure, as the measure's own request does.
+
+```json
+{ "state": "making", "url": "/library/acme/.cache/media/162a…/proxy.mp4", "progress": 0.5 }
+```
+
+`url` is a path under `/library/`, there from the first answer: a media
+element sends no header, so a client signs it as any library path (`POST
+/api/library/signatures`) and plays it by ranges. Something is at it only
+when the state is `ready`. The mount serves that one name of the measures'
+folder, through no link, and nothing else of it.
+
+Proxies are made in the background, **one at a time for the whole gateway**,
+in the order asked. Each may take 10 minutes and 4 seconds for each second of
+the film. Its end is said on the event stream, to every client: `workspace`
+`proxy-ready` with `{ project, hash, url }` and `proxy-failed` with `{
+project, hash, reason }`, `project` the channel or the film and `hash` the
+measure's. A client that does not follow the stream asks the measure again:
+its `ETag` carries the proxy's state once one was asked for
+(`W/"<hex>-making50"`, `W/"<hex>-ready"`), so a kept answer is told when it
+moved, and reading it costs a read of what is kept.
+
+A proxy is kept beside the measure, `.cache/media/<hash>/proxy.mp4`, by the
+file's bytes: a changed file has another, and the same bytes anywhere in the
+project have one. It is written under a name of its own and renamed into
+place whole; a file that changed while its proxy was made keeps none (`failed`,
+and the next ask makes the new bytes'). The gateway's stop ends the one being
+made and says nothing of it; what a gateway that was killed left half-made is
+removed when one starts. A film FFmpeg cannot decode is `failed` and is not
+tried again while the gateway runs; a failure of the moment (a time-out, the
+file moved or changed, FFmpeg ended by another, a full disk, another change of
+the library at work) says which it was, and is tried again at the next ask.
+`proxy.json` beside a proxy says what was made, by its hash: another file at
+the proxy's name is not `ready`, and is replaced at the next ask. No route of
+files writes in `.cache/media/` (`403 ENGINE_RECORD`, `record:
+"media-copies"`).
+The route refuses as the measure does. A project whose `.cache` or
+`.cache/media` is a link has no measure and no proxy: `409 ENGINE_FOLDER` where
+it leads inside the project, `403 FORBIDDEN` where it leads out. Footage keeps
+its own copy (`footage/proxies/`), which this does not replace.
 
 ### A unit's pipeline (authenticated)
 
@@ -1656,13 +1795,15 @@ and their shots, a scene with its shots.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`, with its own `halfMade`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a
 record still points at: `spared` says how many stay, and why. `previews: true` and
-`mediaIndex: true` drop those whole. A file being changed at that moment is left, and
+`mediaIndex: true` drop those whole; `proxies: true` drops every proxy of the channel's or
+the film's files, and `mediaMeasures: true` what is measured of them (posters, sheets, the
+drawings of sounds), each made again when it is next asked for. A file being changed at that moment is left, and
 is in `skipped`. The journal of the unit asked has one line, `space-freed`; `journaled`
 is false when nothing went, or when the line could not be written, and it is then written
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with
@@ -1947,14 +2088,14 @@ Uploads are multipart and capped on their own.
 | `FILE_BUSY` | 409 | A change of a file, or of a folder, another change holds, which did not come free, or was taken while it was changed; one whose turn in the library did not come; the agent's, when something in the library was moved since its request began: ask again; and the agent's, while a project of the library is on a disk that does not answer. `message` says which; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `REVISION_DAMAGED` | 409 | A restore of a kept version whose bytes are no longer those that were kept (their hash is not its id's), with `details.path` and `details.id`; nothing changed (ADR-0088) |
 | `REVISION_NOT_KEPT` | 410 | A restore, or a read, of a version that is no longer kept: a person freed its space, `details.droppedAt`, or removed it by hand (null), with `details.path` and `details.id`; nothing changed (ADR-0094) |
-| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`) is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088) |
+| `ENGINE_FOLDER` | 409 | One of the engine's own folders in the unit (`.making`, `.revisions`, `.requests`, `.cut`, `.cache/previews`), or the project's `.cache/media`, is a link, or a file: nothing was written, read or removed through it. Take it away and ask again (ADR-0088). For `.cache/media`, `GET {level}/media/*` and `GET {unit}/space` answer it, and it is taken away on the disk: no route of files writes there, for anyone (ADR-0111) |
 | `REQUEST_KEY_MALFORMED` | 400 | An `Idempotency-Key` that is not one, on a route that takes it, with `details.header`; nothing was started (ADR-0103) |
 | `REQUEST_KEY_REUSED` | 422 | An `Idempotency-Key` sent before with another route or body, with `details.takenAt` when that request is over; nothing was started |
 | `REQUEST_KEY_AT_WORK` | 409 | An `Idempotency-Key` whose request is at work in another gateway on the library; `retryable`, with `Retry-After` |
 | `REQUEST_KEY_UNANSWERED` | 409 | An `Idempotency-Key` whose gateway is gone and whose answer is not known, with `details.takenAt`, `details.started` and `details.work`; nothing was started again |
 | `REQUEST_KEY_ANSWER_NOT_KEPT` | 409 | An `Idempotency-Key` whose work was done and whose answer is not kept, with `details.status` and `details.read` |
 | `operator` | 403 | The agent's credential asked, of any route that writes in the library, a change of what is a person's (a cut's record, a reference picture's, the settings that choose `agent.mode`, what makes a film, a unit that holds one of these), by whatever path or link leads there, with `details.path`; `message` says what to do; nothing changed. A film's routes answer it also for keeping a cut |
-| `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
+| `ENGINE_RECORD` | 403 | Any route that writes in the library asked, by whatever path or link leads there, to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store, a `.making`, a `.requests`, a `.cut/history`, a project's `.cache/media`), or to read or list a `.requests`, which no route does (ADR-0103), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

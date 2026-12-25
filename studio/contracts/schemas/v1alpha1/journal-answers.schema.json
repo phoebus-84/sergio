@@ -45,13 +45,14 @@
     "UnitJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "events", "undo", "noLongerKept", "earlier", "malformed", "unfinished"],
+      "required": ["unit", "events", "undo", "noLongerKept", "cutStep", "earlier", "malformed", "unfinished"],
       "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
         "undo": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }] }, "description": "For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084)." },
         "noLongerKept": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }] }, "description": "For each of `events`, in its place: the earlier content its undo would have put back, when that is no longer kept (ADR-0094), and `undo` is then null; null for every other." },
+        "cutStep": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/CutStepStanding" }, { "type": "null" }] }, "description": "For each of `events`, in its place: why a `cut-changed` entry has no `undo` (ADR-0112); null for every other entry, and for the entry of the cut's last step, whose `undo` takes it back." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." },
         "unfinished": { "type": "array", "items": { "$ref": "#/$defs/UnfinishedStep" }, "description": "The steps of the unit a process was stopped in before they were made whole (ADR-0106), oldest first, whatever the page: no line, or not every line, says them. Empty when there is none." },
@@ -204,20 +205,60 @@
         }
       }
     },
+    "UndoCutStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "method", "path", "body"],
+      "description": "Take back the cut's last step, which this entry is: the cut's own undo (film-cut.schema.json's CutStepBack, ADR-0112), the same request a client makes from the cut. It writes the cut before the step as a new revision; refused when the cut moved on since (`expectedRevision`).",
+      "properties": {
+        "kind": { "const": "cut-undo" },
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/api/films/[^/]+/units/[^/]+/[^/]+/cut/undo$" },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expectedRevision"],
+          "properties": {
+            "expectedRevision": { "type": "integer", "minimum": 0, "description": "The cut's revision when the page was read." }
+          }
+        }
+      }
+    },
+    "CutStepStanding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "last"],
+      "description": "Why a `cut-changed` entry has no `undo` (ADR-0112): a cut is taken back a step at a time, the last first, and only the entry of the cut's last step offers it.",
+      "properties": {
+        "reason": {
+          "enum": ["earlier", "taken-back", "not-a-step", "not-kept", "changed-outside", "held", "persons"],
+          "description": "`earlier`: a later step is to be taken back first (`last` says which); `taken-back`: the step was taken back already, and the cut's redo does it again; `not-a-step`: the entry is itself an undo or a redo, which moves along the steps and is none; `not-kept`: the cut before it is no longer kept (the last 200 steps are), or it was the unit's first cut, with nothing before it; `changed-outside`: the cut was changed outside the studio's tools since, and that change is what an undo would take back; `held`: the cut is held for a change against a person's lock, and no step is taken until a person keeps it; `persons`: it is the cut's last step, and not the agent's to take back, whose credential asked: a person's, or one not known to be the agent's alone."
+        },
+        "takenBackBy": {
+          "enum": ["person", "agent"],
+          "description": "Of a step `taken-back`: who took it back. One of the agent's that a person took back is a person's to do again."
+        },
+        "last": {
+          "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }],
+          "description": "The revision the cut's last step gave it, the one an undo takes back now; null when there is none."
+        }
+      }
+    },
     "Undo": {
-      "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }, { "$ref": "#/$defs/DeleteFile" }],
-      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where the entry found none. A request like any other, refused as it would be."
+      "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }, { "$ref": "#/$defs/DeleteFile" }, { "$ref": "#/$defs/UndoCutStep" }],
+      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, no file where the entry found none, or the cut before its last step. A request like any other, refused as it would be."
     },
     "FilmJournalEntry": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "level", "event", "undo", "noLongerKept"],
+      "required": ["unit", "level", "event", "undo", "noLongerKept", "cutStep"],
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
         "event": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" },
-        "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept, one no longer kept (`noLongerKept`), space freed." },
-        "noLongerKept": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }], "description": "The earlier content the undo would have put back, when that is no longer kept (ADR-0094): `undo` is null then. Null for every other entry." }
+        "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a step of a cut that is not its last (`cutStep` says why), a manifest, a stage's run, a file made, moved or not kept, one no longer kept (`noLongerKept`), space freed." },
+        "noLongerKept": { "oneOf": [{ "$ref": "#/$defs/NoLongerKept" }, { "type": "null" }], "description": "The earlier content the undo would have put back, when that is no longer kept (ADR-0094): `undo` is null then. Null for every other entry." },
+        "cutStep": { "oneOf": [{ "$ref": "#/$defs/CutStepStanding" }, { "type": "null" }], "description": "Why a `cut-changed` entry has no `undo` (ADR-0112); null for every other entry, and for the entry of the cut's last step." }
       }
     },
     "FilmJournal": {
