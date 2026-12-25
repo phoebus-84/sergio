@@ -250,16 +250,16 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
 
   it("counts in the space what is being made or was left half-made, and a gateway that starts removes what was left", async () => {
     const store = join(library, "acme", ".cache", "media");
-    const left = join(store, `.${"ef".repeat(32)}.${spawnSync("true").pid}.1.proxy.partial.mp4`);
+    const left = join(store, `.${"ef".repeat(32)}.${spawnSync("true").pid}.1.${"0a".repeat(16)}.proxy.partial.mp4`);
     const space = async () => (await get(`${EPISODE}/space`)).json();
     const before = await space();
     expect(before.proxies.halfMade).toEqual({ files: 0, bytes: 0 });
     expect(before.mediaMeasures.halfMade).toEqual({ files: 0, bytes: 0 });
     await writeFile(left, "half a film");
     const gone = spawnSync("true").pid;
-    const measure = join(store, `.${"ef".repeat(32)}.${gone}.1.partial`);
+    const measure = join(store, `.${"ef".repeat(32)}.${gone}.1.${"0a".repeat(16)}.partial`);
     const file = join(store, "ef".repeat(32));
-    const sheet = join(file, `.sheet.jpg.${gone}.1.partial.jpg`);
+    const sheet = join(file, `.sheet.jpg.${gone}.1.${"0a".repeat(16)}.partial.jpg`);
     await mkdir(measure);
     await mkdir(file);
     await writeFile(join(measure, "poster.jpg"), "half");

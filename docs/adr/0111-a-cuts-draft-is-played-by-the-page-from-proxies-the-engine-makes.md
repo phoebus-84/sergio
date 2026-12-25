@@ -91,6 +91,7 @@ child unit's render had none.
    was a link to another of its own folders had posters and measures before
    this decision and has neither now: a person puts a folder in the link's
    place, on the disk, or takes the link away and the engine makes one.
+   What is being made has a random part in its name, told to no client.
 4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
    asks for it and answers where it stands, waiting for no proxy (`MediaProxy`: `absent`,
    `queued`, `making` with how far, `ready`, `failed` with why, or `none`
@@ -187,3 +188,15 @@ unit's render and a footage clip are files like any other here.
   first ask tries once more.
 - Two tracks of a draft may be a frame apart while they play: the elements
   are driven, not composited. Paused, each shows the frame asked.
+
+**Left open:**
+
+- **What FFmpeg writes is held by its name.** The engine asks for the place,
+  takes away what stands there, and FFmpeg opens it by itself: from then on the
+  engine does not hold which file it is. The name is random and told to no
+  client. To hold the file itself, FFmpeg would write in one the engine has opened,
+  which a film with its index first, written and read back, may not allow: to be
+  tried.
+- **A folder on the way is held as it was looked at.** A write done in one go
+  is held against this process, not against another that changes the folders of
+  the library in the same instant.

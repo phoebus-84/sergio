@@ -15,15 +15,23 @@
 
 import { lstatSync } from "node:fs";
 import * as path from "node:path";
-import { enginesOwn } from "@studio/contracts/src/doors.mjs";
+import { DoorRefused, enginesOwn } from "@studio/contracts/src/doors.mjs";
 import { MEDIA_COPIES_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { makeFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
+import { unnamed } from "./media-kept.js";
 
 const OWN = { own: "media-copies" } as const;
 
 /** One go in a project's store, for nobody: the look waits for that project, and no other's disk. */
 function inStore<T>(root: string, store: string, work: () => T): Promise<T> {
-  return enginesOwn(root, { ...OWN, store }, work);
+  return enginesOwn(root, { ...OWN, store }, work).catch((error: unknown) => {
+    // A refusal names the file it is about: of one being made, that is said and not its name.
+    if (error instanceof DoorRefused) {
+      error.message = unnamed(error.message);
+      Object.assign(error.details, { path: unnamed(error.details.path) });
+    }
+    throw error;
+  });
 }
 
 /** Whether a folder is there, one of its own and no link. */

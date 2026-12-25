@@ -225,9 +225,9 @@ const OURS = {
 };
 /** What is being made there, or a gateway that was killed left half-made (media-proxies.ts, which removes it at the next start). */
 const HALF_MADE = {
-  proxies: /^\.[0-9a-f]{64}\.\d+\.\d+\.proxy\.partial\.mp4$/,
+  proxies: /^\.[0-9a-f]{64}\.\d+\.\d+(?:\.[0-9a-f]{32})?\.proxy\.partial\.mp4$/,
   // Of a measure, a folder with what is made of it so far; of a sheet, a file in its file's folder (media-measures.ts).
-  mediaMeasures: /^(?:\.[0-9a-f]{64}\.\d+\.\d+\.partial\/.+|[0-9a-f]{64}\/\.sheet\.jpg\.\d+\.\d+\.partial\.jpg)$/,
+  mediaMeasures: /^(?:\.[0-9a-f]{64}\.\d+\.\d+(?:\.[0-9a-f]{32})?\.partial\/.+|[0-9a-f]{64}\/\.sheet\.jpg\.\d+\.\d+(?:\.[0-9a-f]{32})?\.partial\.jpg)$/,
 };
 /** What a writer at work has there for a moment: neither counted, nor dropped, nor anyone else's. */
 const AT_WORK = {

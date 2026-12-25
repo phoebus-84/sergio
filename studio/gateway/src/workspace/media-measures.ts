@@ -23,6 +23,7 @@ import * as path from "node:path";
 import { contactSheet, extractStill, fileIdentity, MediaError, probeFile, type MediaInfo } from "@av/video-composer";
 import { scan } from "@av/audio-edit";
 import { isRefusal } from "@studio/contracts/src/doors.mjs";
+import { MAKING, ofThisMaking } from "./media-kept.js";
 import { StoreGone, dropHalfMade, folderForMeasure, placeForFfmpeg, putMeasure, putPart, replaceMeasure } from "./media-store.js";
 
 /** What a file is to a client that draws it: a film (a moving picture, with or without sound), a sound, a still picture, or anything else. */
@@ -116,13 +117,11 @@ const spawnMissing = (error: unknown): boolean => {
 
 const round3 = (value: number): number => Math.round(value * 1000) / 1000;
 
-let made = 0;
-
 /** What this process is making now of measures and sheets, by where: no sweep takes it (media-proxies.ts). */
 export const measuresBeingMade = new Set<string>();
 /** A measure's folder, or a sheet in one, being made: the process that makes it is in its name. */
-export const HALF_MEASURE = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.partial$/;
-export const HALF_SHEET = /^\.sheet\.jpg\.([0-9]+)\.[0-9]+\.partial\.jpg$/;
+export const HALF_MEASURE = new RegExp(String.raw`^\.[0-9a-f]{64}\.${MAKING}\.partial$`);
+export const HALF_SHEET = new RegExp(String.raw`^\.sheet\.jpg\.${MAKING}\.partial\.jpg$`);
 
 export class MediaMeasures {
   private readonly root: string;
@@ -213,7 +212,7 @@ export class MediaMeasures {
       if (await madeFile(sheet)) return sheet;
       this.started += 1;
       const store = path.dirname(dir);
-      const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
+      const partial = path.join(dir, `.${KEPT.sheet}.${ofThisMaking()}.partial.jpg`);
       measuresBeingMade.add(partial);
       try {
         await placeForFfmpeg(this.root, store, partial);
@@ -326,7 +325,7 @@ export class MediaMeasures {
 
   private async make(file: string, store: string, hex: string, signal: AbortSignal): Promise<KeptMeasure> {
     const bytes = (await fs.stat(file)).size;
-    const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.partial`);
+    const partial = path.join(store, `.${hex}.${ofThisMaking()}.partial`);
     measuresBeingMade.add(partial);
     try {
       // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.

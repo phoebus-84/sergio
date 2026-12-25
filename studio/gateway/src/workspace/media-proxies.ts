@@ -40,6 +40,7 @@ import * as path from "node:path";
 import { MediaError, fileIdentity, fileIdentitySync, makeProxy } from "@av/video-composer";
 import { isRefusal } from "@studio/contracts/src/doors.mjs";
 import { HALF_MEASURE, HALF_SHEET, MEASURES_DIR, PROOF_FILE, PROXY_FILE, measuresBeingMade, type KeptMeasure } from "./media-measures.js";
+import { MAKING, ofThisMaking, unnamed } from "./media-kept.js";
 import { StoreGone, dropHalfMade, placeForFfmpeg, putProxy } from "./media-store.js";
 
 export { PROOF_FILE, PROXY_FILE };
@@ -140,9 +141,7 @@ const NO_ROOM = 1024 * 1024;
 const SAYS_NOT_THERE = /No such file or directory/i;
 const SAYS_FULL = /No space left on device|Disk quota exceeded/i;
 
-const PARTIAL = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.proxy\.partial\.mp4$/;
-
-let made = 0;
+const PARTIAL = new RegExp(String.raw`^\.[0-9a-f]{64}\.${MAKING}\.proxy\.partial\.mp4$`);
 
 /** What is half-made at a place, with the process its name says makes it; nothing when the name is no such one. */
 const leftBy = (at: string, named: RegExpExecArray | null): { at: string; pid: number }[] => (named ? [{ at, pid: Number(named[1]) }] : []);
@@ -353,7 +352,7 @@ export class MediaProxies {
 
   /** What an error says, by the file's name: where anything is on the machine is no client's business. */
   private placeless({ ask }: Job, said: string): string {
-    return said.split(ask.file).join(path.basename(ask.name)).split(ask.store).join("the cache").split(ask.root).join("the library").replace(/\s+/g, " ").trim().slice(-600);
+    return unnamed(said.split(ask.file).join(path.basename(ask.name)).split(ask.store + path.sep).join("")).split(ask.store).join("the cache").split(ask.root).join("the library").replace(/\s+/g, " ").trim().slice(-600);
   }
 
   /** Why the file is not the one that was asked about any more, or null when it is. */
@@ -372,7 +371,7 @@ export class MediaProxies {
     this.mostAtOnce = Math.max(this.mostAtOnce, this.atOnce);
     const limit = this.timeoutMs ?? PROXY_TIMEOUT_MS + (measure.durationSeconds ?? 0) * PROXY_TIMEOUT_PER_SECOND_MS;
     const timer = setTimeout(() => job.controller.abort(new Ended("timed-out", `it took more than ${Math.round(limit / 100) / 10} s`)), limit);
-    const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.proxy.partial.mp4`);
+    const partial = path.join(store, `.${hex}.${ofThisMaking()}.proxy.partial.mp4`);
     this.partials.add(partial);
     try {
       await this.sweep(root, store);

@@ -677,13 +677,44 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     });
   }, 120_000);
 
+  it("is made under a name nobody is told and none can work out, as a measure's folder and a sheet are", async () => {
+    // Each place FFmpeg is given, as it is given it; what it says of it goes to the client's reason.
+    const places = join(scratch, "places");
+    const mended = join(scratch, "mended");
+    const file = join(scratch, "telling-ffmpeg");
+    await writeFile(file, `#!/bin/sh\nfor out; do :; done\nprintf '%s\\n' "$out" >> '${places}'\ncase "$out" in *.proxy.partial.mp4) if [ ! -e '${mended}' ]; then echo "Error opening output $out: Invalid argument" >&2; exit 1; fi;; esac\nexec ffmpeg "$@"\n`);
+    await chmod(file, 0o755);
+    const answers: string[] = [];
+    for (let turn = 0; turn < 2; turn += 1) {
+      await rm(store(), { recursive: true, force: true });
+      await serve({ ffmpegPath: file });
+      measures = new MediaMeasures({ root, ffmpegPath: file });
+      await app.close();
+      app = Fastify();
+      registerMediaRoutes(app, { root, measures, proxies });
+      if (turn === 0) film("take.mp4");
+      for (const part of ["", "?part=sheet", "?part=proxy"]) answers.push((await get(`${EPISODE}/media/assets/take.mp4${part}`)).body);
+      await proxies.idle();
+      answers.push((await get(`${EPISODE}/media/assets/take.mp4`)).body, JSON.stringify(settled));
+      expect(settled.at(-1)).toMatchObject({ state: "failed", reason: expect.stringContaining("Error opening output what is being made: Invalid argument") });
+    }
+    const given = (await readFile(places, "utf8")).trim().split("\n").map((at) => at.slice(store().length + 1));
+    const random = given.map((at) => /\.\d+\.\d+\.([0-9a-f]{32})\.(?:partial\/poster\.jpg|partial\.jpg|proxy\.partial\.mp4)$/.exec(at)?.[1]);
+    // Of each turn: a measure's folder, a sheet, a proxy.
+    expect(random).toHaveLength(6);
+    expect(random, given.join("\n")).not.toContain(undefined);
+    expect(new Set(random).size).toBe(6);
+    for (const word of [...random, "partial"]) expect(answers.join("\n")).not.toContain(word);
+    await writeFile(mended, "");
+  }, 120_000);
+
   it("is not tried again when FFmpeg read the file and gave it up, and its reason names no place on the machine", async () => {
     await serve({ ffmpegPath: await untilMended(join(scratch, "never"), `echo "Error writing $out" >&2; exit 183`) });
     film("take.mp4");
     await asked("assets/take.mp4", 202);
     await proxies.idle();
     const failed = await asked("assets/take.mp4", 200);
-    expect(failed.reason).toMatch(/^FFmpeg could not make it: .*Error writing the cache\/\.[0-9a-f]{64}\./);
+    expect(failed.reason).toMatch(/^FFmpeg could not make it: .*Error writing what is being made$/);
     expect(failed.reason).toContain("take.mp4");
     expect(JSON.stringify([failed, settled])).not.toContain(scratch);
     expect(proxies.started).toBe(1);
@@ -709,7 +740,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     try {
       expect(await until(() => existsSync(pid))).toBe(true);
       const half = await readdir(store());
-      expect(half).toEqual([expect.stringMatching(new RegExp(`^\\.[0-9a-f]{64}\\.${gateway.pid}\\.1\\.partial$`))]);
+      expect(half).toEqual([expect.stringMatching(new RegExp(`^\\.[0-9a-f]{64}\\.${gateway.pid}\\.1\\.[0-9a-f]{32}\\.partial$`))]);
       // While it runs it is a live one's.
       await new MediaProxies().sweepAll(root);
       expect(await readdir(store())).toEqual(half);
@@ -726,7 +757,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
 
   it("holds no sheet half-made by one that is gone, and leaves a live one's, its own measure under way, and what is kept", async () => {
     const hex = "ab".repeat(32);
-    const [dead, live] = [spawnSync("true").pid!, process.ppid].map((pid) => `.sheet.jpg.${pid}.2.partial.jpg`);
+    const [dead, live] = [spawnSync("true").pid!, process.ppid].map((pid) => `.sheet.jpg.${pid}.2.${"0a".repeat(16)}.partial.jpg`);
     await mkdir(join(store(), hex), { recursive: true });
     for (const name of [dead!, live!, "poster.jpg"]) await writeFile(join(store(), hex, name), "x");
     await writeFile(join(outside, dead!), "x");
@@ -796,7 +827,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
 
   it("holds nothing half-made that a gateway which is gone left, and leaves what a live one is making", async () => {
     const hex = "ab".repeat(32);
-    const [dead, live, mine] = [spawnSync("true").pid!, process.ppid, process.pid].map((pid) => `.${hex}.${pid}.3.proxy.partial.mp4`);
+    const [dead, live, mine] = [spawnSync("true").pid!, process.ppid, process.pid].map((pid) => `.${hex}.${pid}.3.${"0a".repeat(16)}.proxy.partial.mp4`);
     const other = join(root, "other", ".cache", "media");
     for (const at of [store(), other]) {
       await mkdir(at, { recursive: true });
