@@ -42,7 +42,7 @@ import { MediaError, fileIdentity, makeProxy } from "@av/video-composer";
 import { DoorRefused, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { placeAsked, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
-import { MEASURES_DIR, PROOF_FILE, PROXY_FILE, type KeptMeasure } from "./media-measures.js";
+import { HALF_MEASURE, HALF_SHEET, MEASURES_DIR, PROOF_FILE, PROXY_FILE, measuresBeingMade, type KeptMeasure } from "./media-measures.js";
 
 export { PROOF_FILE, PROXY_FILE };
 /** The most a proxy is high, pixels: a smaller film keeps its size. */
@@ -145,6 +145,9 @@ const PARTIAL = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.proxy\.partial\.mp4$/;
 
 let made = 0;
 
+/** What is half-made at a place, with the process its name says makes it; nothing when the name is no such one. */
+const leftBy = (at: string, named: RegExpExecArray | null): { at: string; pid: number }[] => (named ? [{ at, pid: Number(named[1]) }] : []);
+
 /** A process that runs, as far as a signal that is not sent can tell. */
 function alive(pid: number): boolean {
   try {
@@ -178,7 +181,7 @@ const putProxy = async (root: string, partial: string, dir: string): Promise<voi
   const proof: Proof = { sha256, bytes: size, identity: await fileIdentity(file) };
   await atTheDoors(root, () => putFile(path.join(dir, PROOF_FILE), `${JSON.stringify(proof)}\n`, OWN));
 };
-const dropPartial = (partial: string): Promise<void> => fs.rm(partial, { force: true });
+const dropPartial = (partial: string): Promise<void> => fs.rm(partial, { recursive: true, force: true });
 
 async function hashOf(file: string): Promise<string> {
   const hash = createHash("sha256");
@@ -440,12 +443,18 @@ export class MediaProxies {
   private async sweep(store: string): Promise<void> {
     if (this.swept.has(store)) return;
     this.swept.add(store);
-    const names = await fs.readdir(store).catch(() => [] as string[]);
-    for (const name of names) {
-      const pid = Number(PARTIAL.exec(name)?.[1] ?? Number.NaN);
+    const entries = await fs.readdir(store, { withFileTypes: true }).catch(() => []);
+    const left = entries.flatMap(({ name }) => leftBy(path.join(store, name), PARTIAL.exec(name) ?? HALF_MEASURE.exec(name)));
+    // A sheet is made in its file's folder. No link is gone through.
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const dir = path.join(store, entry.name);
+      left.push(...(await fs.readdir(dir).catch(() => [] as string[])).flatMap((name) => leftBy(path.join(dir, name), HALF_SHEET.exec(name))));
+    }
+    for (const { at, pid } of left) {
       // Another gateway on the same library may be making its own: left alone while its process runs.
-      if (!Number.isInteger(pid) || this.partials.has(path.join(store, name)) || (pid !== process.pid && alive(pid))) continue;
-      await dropPartial(path.join(store, name)).catch(() => undefined);
+      if (this.partials.has(at) || measuresBeingMade.has(at) || (pid !== process.pid && alive(pid))) continue;
+      await dropPartial(at).catch(() => undefined);
     }
   }
 }

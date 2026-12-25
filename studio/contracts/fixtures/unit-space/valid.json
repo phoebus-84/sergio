@@ -67,6 +67,10 @@
         "of": "lighthouse",
         "files": 3,
         "bytes": 40960,
+        "halfMade": {
+          "files": 0,
+          "bytes": 0
+        },
         "again": {
           "possible": true,
           "how": "Made again when the file is shown, at no cost"
@@ -164,6 +168,10 @@
         "of": "lessons",
         "files": 3,
         "bytes": 40960,
+        "halfMade": {
+          "files": 0,
+          "bytes": 0
+        },
         "again": {
           "possible": true,
           "how": "Made again when the file is shown, at no cost"

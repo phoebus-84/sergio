@@ -397,7 +397,7 @@ step `taken-back`, whose `reason` may be `persons` too. A `CutAnswer` and a `Cut
 cut written whose step back could not be kept. The routes of a cut's steps refuse 409 `history-damaged`, and the agent's
 credential 403 `operator` for a step that is not its own. An `EngineRecord` may be `cut-history` or `media-copies`: no route
 of files writes in a unit's `.cut/history/` or a project's `.cache/media/`. What is measured of the files (posters, sheets,
-the drawings of sounds) is counted in a unit's space, `mediaMeasures`, and a `SpaceFreeRequest` takes it. A cut's problems may
+the drawings of sounds) is counted in a unit's space, `mediaMeasures`, with its own `halfMade`, and a `SpaceFreeRequest` takes it. A cut's problems may
 have the warning `link-alone`. **What breaks for a client**, the schemas being closed: a `UnitSpace` has `cutHistory` and
 `mediaMeasures`, required, and its `proxies` have `halfMade`, required; a `SpaceFreed` and its `rule` have `mediaMeasures`,
 required; a `Stray` may be of `cutHistory`; an answer may have the fields above.

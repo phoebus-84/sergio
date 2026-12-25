@@ -241,22 +241,35 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     const space = async () => (await get(`${EPISODE}/space`)).json();
     const before = await space();
     expect(before.proxies.halfMade).toEqual({ files: 0, bytes: 0 });
+    expect(before.mediaMeasures.halfMade).toEqual({ files: 0, bytes: 0 });
     await writeFile(left, "half a film");
+    const gone = spawnSync("true").pid;
+    const measure = join(store, `.${"ef".repeat(32)}.${gone}.1.partial`);
+    const file = join(store, "ef".repeat(32));
+    const sheet = join(file, `.sheet.jpg.${gone}.1.partial.jpg`);
+    await mkdir(measure);
+    await mkdir(file);
+    await writeFile(join(measure, "poster.jpg"), "half");
+    await writeFile(sheet, "sheet");
     const now = await space();
     expect(validateUnitSpace("UnitSpace", now)).toEqual([]);
     expect(now.proxies).toEqual({ ...before.proxies, halfMade: { files: 1, bytes: 11 } });
-    expect(now.bytes).toBe(before.bytes + 11);
+    expect(now.mediaMeasures).toEqual({ ...before.mediaMeasures, halfMade: { files: 2, bytes: 9 } });
+    expect(now.bytes).toBe(before.bytes + 11 + 9);
+    expect(now.strays).toEqual([]);
     const config = loadConfig();
     Object.assign(config, { port: 0, host: "127.0.0.1", agentChoiceFile: join(dir, "keys", "agent-choice.json"), libraryRoots: [library] });
     config.token.file = join(dir, "keys", "token");
     config.operatorKey.file = join(dir, "keys", "operator-key");
     const next = await createGateway(config, resolveToken(config.token));
     try {
-      expect(await until(() => !existsSync(left))).toBe(true);
+      expect(await until(() => ![left, measure, sheet].some(existsSync))).toBe(true);
     } finally {
       await next.stop();
     }
     expect((await space()).proxies).toEqual(before.proxies);
+    expect((await space()).mediaMeasures).toEqual(before.mediaMeasures);
+    await rm(file, { recursive: true });
   }, 120_000);
 
   it("serves no proxy that is a link, nor one through a linked folder", async () => {

@@ -136,7 +136,9 @@ child unit's render had none.
     made and those left by a gateway that was killed; freeing takes neither.
     What is measured of the files is kept in the same folder and counted and
     freed the same way, by itself (`mediaMeasures`): a proxy stands without its
-    measure, and is kept when the file is measured again.
+    measure, and is kept when the file is measured again. What a killed gateway
+    left half-made of a measure or a sheet is counted there and removed at the
+    next start, as a proxy's is.
 11. **No provider, no money.** A proxy is made by FFmpeg on the engine's
     machine, when a client asks. No tool that pays a provider makes one, and
     making one calls none.

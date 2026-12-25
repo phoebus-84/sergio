@@ -114,6 +114,12 @@ const round3 = (value: number): number => Math.round(value * 1000) / 1000;
 
 let made = 0;
 
+/** What this process is making now of measures and sheets, by where: no sweep takes it (media-proxies.ts). */
+export const measuresBeingMade = new Set<string>();
+/** A measure's folder, or a sheet in one, being made: the process that makes it is in its name. */
+export const HALF_MEASURE = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.partial$/;
+export const HALF_SHEET = /^\.sheet\.jpg\.([0-9]+)\.[0-9]+\.partial\.jpg$/;
+
 export class MediaMeasures {
   private readonly timeoutMs: number;
   private readonly atOnce: number;
@@ -201,6 +207,7 @@ export class MediaMeasures {
       if (await madeFile(sheet)) return sheet;
       this.started += 1;
       const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
+      measuresBeingMade.add(partial);
       try {
         // FFmpeg writes through a link: one planted at the partial's name is removed first, never its target.
         await fs.rm(partial, { force: true });
@@ -212,6 +219,7 @@ export class MediaMeasures {
         return sheet;
       } finally {
         await fs.rm(partial, { force: true });
+        measuresBeingMade.delete(partial);
       }
     }, signal);
   }
@@ -313,9 +321,10 @@ export class MediaMeasures {
   private async make(file: string, store: string, hex: string, signal: AbortSignal): Promise<KeptMeasure> {
     const bytes = (await fs.stat(file)).size;
     const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.partial`);
-    // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.
-    await fs.mkdir(partial);
+    measuresBeingMade.add(partial);
     try {
+      // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.
+      await fs.mkdir(partial);
       const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, signal);
       await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`);
       if (signal.aborted) throw refusalOf(signal);
@@ -335,6 +344,7 @@ export class MediaMeasures {
       return measure;
     } finally {
       await fs.rm(partial, { recursive: true, force: true });
+      measuresBeingMade.delete(partial);
     }
   }
 

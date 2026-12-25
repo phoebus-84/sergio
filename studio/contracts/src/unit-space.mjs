@@ -223,8 +223,12 @@ const OURS = {
   mediaMeasures: /^[0-9a-f]{64}\/(?:measure\.json|poster\.jpg|peaks\.json|sheet\.jpg)$/,
   cutHistory: /^(?:index|\d+)\.json$/,
 };
-/** A proxy being made, or that a gateway that was killed left half-made (media-proxies.ts, PARTIAL). */
-const HALF_MADE = /^\.[0-9a-f]{64}\.\d+\.\d+\.proxy\.partial\.mp4$/;
+/** What is being made there, or a gateway that was killed left half-made (media-proxies.ts, which removes it at the next start). */
+const HALF_MADE = {
+  proxies: /^\.[0-9a-f]{64}\.\d+\.\d+\.proxy\.partial\.mp4$/,
+  // Of a measure, a folder with what is made of it so far; of a sheet, a file in its file's folder (media-measures.ts).
+  mediaMeasures: /^(?:\.[0-9a-f]{64}\.\d+\.\d+\.partial\/.+|[0-9a-f]{64}\/\.sheet\.jpg\.\d+\.\d+\.partial\.jpg)$/,
+};
 /** What a writer at work has there for a moment: neither counted, nor dropped, nor anyone else's. */
 const AT_WORK = {
   previews: /^$/, mediaIndex: /^(?:writer\.lock.*|stills\/[0-9a-f-]{36}\.part\.jpg)$/,
@@ -263,7 +267,8 @@ const proxiesOf = ({ key, project }) => split("proxies", key.split("/")[0], proj
 const measuresOf = ({ key, project }) => split("mediaMeasures", key.split("/")[0], project, MEASURED);
 /** What goes of a project's `.cache/media/` when asked, by the rule's name. */
 const COPIES = { proxies: proxiesOf, mediaMeasures: measuresOf };
-const halfMadeOf = async ({ project }) => (await filesUnder(project, ...MEASURED)).filter(({ file }) => HALF_MADE.test(path.basename(file)));
+const halfMadeOf = async (what, { project }) => measured((await filesUnder(project, ...MEASURED))
+  .filter(({ file }) => HALF_MADE[what].test(path.relative(path.join(project, ...MEASURED), file).split(path.sep).join("/"))));
 
 // ── What there is ───────────────────────────────────────────────────────────
 
@@ -273,7 +278,7 @@ async function measure(root, scope) {
   const previews = await previewsOf(scope);
   const index = await indexOf(scope);
   const proxies = await proxiesOf(scope);
-  const halfMade = measured(await halfMadeOf(scope));
+  const halfMade = await halfMadeOf("proxies", scope);
   const measures = await measuresOf(scope);
   const cuts = await cutsOf(scope);
   for (const file of stored.files) {
@@ -294,12 +299,12 @@ async function measure(root, scope) {
     previews: { ...measured(previews.files), again: AGAIN.previews },
     mediaIndex: { of: scope.key.split("/")[0], ...measured(index.files), again: AGAIN.mediaIndex },
     proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
-    mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), again: AGAIN.mediaMeasures },
+    mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), halfMade: await halfMadeOf("mediaMeasures", scope), again: AGAIN.mediaMeasures },
     cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level) };
 }
 
 /**

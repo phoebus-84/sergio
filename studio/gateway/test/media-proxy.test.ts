@@ -546,6 +546,60 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
 });
 
 describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
+  /** An FFmpeg that never ends, and where it writes its process id. */
+  async function endlessFfmpeg(): Promise<{ pid: string; endless: string }> {
+    const pid = join(scratch, "pid");
+    const endless = join(scratch, "endless-ffmpeg");
+    await writeFile(endless, `#!/bin/sh\necho $$ > '${pid}.part'; mv '${pid}.part' '${pid}'\nwhile :; do sleep 0.05; done\n`);
+    await chmod(endless, 0o755);
+    return { pid, endless };
+  }
+
+  it.skipIf(process.platform === "win32")("holds nothing of a measure whose gateway was killed half-way, once another starts", async () => {
+    const file = film("take.mp4");
+    const { pid, endless } = await endlessFfmpeg();
+    await mkdir(store(), { recursive: true });
+    const gateway = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./media-measure-killed.worker.ts", import.meta.url)), file, store(), endless], { stdio: "ignore" });
+    const ended = new Promise((resolve) => gateway.on("close", resolve));
+    try {
+      expect(await until(() => existsSync(pid))).toBe(true);
+      const half = await readdir(store());
+      expect(half).toEqual([expect.stringMatching(new RegExp(`^\\.[0-9a-f]{64}\\.${gateway.pid}\\.1\\.partial$`))]);
+      // While it runs it is a live one's.
+      await new MediaProxies().sweepAll(root);
+      expect(await readdir(store())).toEqual(half);
+      gateway.kill("SIGKILL");
+      await ended;
+      expect(await readdir(store())).toEqual(half);
+      await new MediaProxies().sweepAll(root);
+      expect(await readdir(store())).toEqual([]);
+    } finally {
+      gateway.kill("SIGKILL");
+      if (existsSync(pid)) try { process.kill(Number(await readFile(pid, "utf8")), "SIGKILL"); } catch { /* gone */ }
+    }
+  }, 120_000);
+
+  it("holds no sheet half-made by one that is gone, and leaves a live one's, its own measure under way, and what is kept", async () => {
+    const hex = "ab".repeat(32);
+    const [dead, live] = [spawnSync("true").pid!, process.ppid].map((pid) => `.sheet.jpg.${pid}.2.partial.jpg`);
+    await mkdir(join(store(), hex), { recursive: true });
+    for (const name of [dead!, live!, "poster.jpg"]) await writeFile(join(store(), hex, name), "x");
+    await writeFile(join(outside, dead!), "x");
+    await symlink(outside, join(store(), "cd".repeat(32)));
+    const gate = join(scratch, "go");
+    const own = new MediaMeasures({ ffmpegPath: await gated(gate) });
+    const measuring = own.measure(film("take.mp4"), store());
+    const halves = async () => (await readdir(store())).filter((name) => name.endsWith(".partial"));
+    expect(await until(async () => (await halves()).length === 1)).toBe(true);
+    await proxies.sweepAll(root);
+    expect((await readdir(join(store(), hex))).sort()).toEqual([live!, "poster.jpg"].sort());
+    expect(await readdir(outside)).toEqual([dead]);
+    expect(await halves()).toHaveLength(1);
+    await writeFile(gate, "");
+    expect((await measuring).measure).toMatchObject({ kind: "film", poster: true });
+    expect(await halves()).toEqual([]);
+  }, 120_000);
+
   it("is ready only while the file at its name is the one that was made; another is made in its place", async () => {
     film("take.mp4");
     const { url } = await asked("assets/take.mp4", 202);
@@ -578,10 +632,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
 
   it.skipIf(process.platform === "win32")("has no FFmpeg left at work once the gateway that made it was killed", async () => {
     const file = film("take.mp4");
-    const pid = join(scratch, "pid");
-    const endless = join(scratch, "endless-ffmpeg");
-    await writeFile(endless, `#!/bin/sh\necho $$ > '${pid}.part'; mv '${pid}.part' '${pid}'\nwhile :; do sleep 0.05; done\n`);
-    await chmod(endless, 0o755);
+    const { pid, endless } = await endlessFfmpeg();
     await mkdir(join(store(), "ab".repeat(32)), { recursive: true });
     const gateway = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./media-proxy-killed.worker.ts", import.meta.url)), root, file, store(), endless], { stdio: "ignore" });
     const ended = new Promise((resolve) => gateway.on("close", resolve));

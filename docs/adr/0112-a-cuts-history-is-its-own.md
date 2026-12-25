@@ -126,7 +126,11 @@ cut:
 11. **What is offered can be done, by who asked.** `history` and the journal
    answer by the credential: a person is offered every step, the agent its
    own up to the first that is not, by the rule of point 6 (one function,
-   `isAgentsToTake`). A step taken back says who took it back (`takenBackBy`).
+   `isAgentsToTake`). Which answers for whom: `history` of `GET {unit}/cut` and
+   the `undo` and `cutStep` of a journal's page are a person's view with the
+   operator's key and the agent's with the gateway's token; the cut, its
+   `status`, `outside` and `history.damaged` are the same to both. A step taken
+   back says who took it back (`takenBackBy`).
    `history` lists a step only while the cut it leads to is there as it was
    kept and holds as a cut. A step that cannot
    be taken ends its list, a cut being taken back a step at a time, and

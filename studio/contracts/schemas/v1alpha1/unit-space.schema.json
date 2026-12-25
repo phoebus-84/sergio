@@ -322,6 +322,7 @@
             "of",
             "files",
             "bytes",
+            "halfMade",
             "again"
           ],
           "description": "What is measured of the files and what they are drawn small by: a poster, a contact sheet, the drawing of a sound (`.cache/media/<hash>/`, ADR-0081).",
@@ -338,6 +339,16 @@
             "bytes": {
               "type": "integer",
               "minimum": 0
+            },
+            "halfMade": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["files", "bytes"],
+              "description": "Those being made now, and those a gateway that was killed left: counted in the unit's `bytes` and not in `files` and `bytes` here, never freed by asking. What was left is removed when a gateway starts.",
+              "properties": {
+                "files": { "type": "integer", "minimum": 0 },
+                "bytes": { "type": "integer", "minimum": 0 }
+              }
             },
             "again": {
               "$ref": "#/$defs/Again"
