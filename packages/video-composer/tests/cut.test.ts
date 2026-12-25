@@ -347,6 +347,45 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(level.truePeak!).toBeLessThan(0);
   }, 60_000);
 
+  it("leaves a clip turned off out of the picture and of the sound, and keeps its place", async () => {
+    const mean = (path: string, at: number) => {
+      const out = spawnSync("ffmpeg", ["-hide_banner", "-ss", String(at), "-i", path, "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-frames:v", "1", "-f", "null", "-"]).stderr.toString();
+      return Number(/YAVG=([0-9.]+)/.exec(out)?.[1]);
+    };
+    /** The loudest sample of a file's sound between two instants, dB; -91 for silence. */
+    const loudest = (path: string, from: number, seconds: number) => {
+      const out = spawnSync("ffmpeg", ["-hide_banner", "-ss", String(from), "-t", String(seconds), "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"]).stderr.toString();
+      return Number(/max_volume: (-?[0-9.]+) dB/.exec(out)?.[1]);
+    };
+    // Black for two seconds; over its second half a white clip, and under it a tone: both can be turned off.
+    const cut = (enabled: boolean) => cutOf([
+      { id: "v1", kind: "video", clips: [{ id: "black", media: { color: "#000000" }, at: 0, duration: 24 }] },
+      { id: "v2", kind: "video", clips: [{ id: "white", media: { file: file("white.mp4") }, at: 24, duration: 24, ...(enabled ? {} : { enabled: false }) }] },
+      { id: "a1", kind: "audio", clips: [{ id: "tone", media: { file: file("music.wav") }, at: 0, duration: 48, ...(enabled ? {} : { enabled: false }) }] },
+    ]);
+    const on = await renderCut(cut(true), { output: file("out/enabled.mp4"), workDir: file("work-enabled"), resolveFile: (f) => file(f) });
+    expect(mean(on.output, 1.5)).toBeGreaterThan(200);
+    expect(on.hasAudio).toBe(true);
+    expect(loudest(on.output, 0.5, 1)).toBeGreaterThan(-40);
+
+    const off = await renderCut(cut(false), { output: file("out/disabled.mp4"), workDir: file("work-enabled"), resolveFile: (f) => file(f) });
+    // Its place is kept: the cut is as long as it was, and what was under the clip shows.
+    expect(off.frames).toBe(48);
+    expect(frames(off.output)).toBe(48);
+    expect(mean(off.output, 1.5)).toBeLessThan(30);
+    // Its sound is not in the mix: no sound at all here, or silence.
+    if (off.hasAudio) expect(loudest(off.output, 0.5, 1)).toBeLessThan(-80);
+    else expect((await probeFile(off.output)).hasAudio).toBe(false);
+    expect(off.sha256).not.toBe(on.sha256);
+    // Turned off, it is held to the cut's rules as any clip: a clip over it on its track is still refused.
+    const over = cut(false);
+    over.tracks[1]!.clips.push({ id: "over", media: { color: "#ffffff" }, at: 30, duration: 12 });
+    expect(validateCut(over).map((p) => p.code)).toContain("clip-overlap");
+    // One frame of it, the same.
+    expect(meanLuma(await renderCutFrame(cut(false), 36, file("frames/disabled.png"), { resolveFile: (f) => file(f) }))).toBeLessThan(30);
+    expect(meanLuma(await renderCutFrame(cut(true), 36, file("frames/enabled.png"), { resolveFile: (f) => file(f) }))).toBeGreaterThan(200);
+  }, 120_000);
+
   it("makes a proxy a browser shows any frame of: a key frame every so many frames exactly, no B-frame, a constant rate, never enlarged, and says how far it is", async () => {
     // What an encoder hands over: one long group of pictures, B-frames, an odd size.
     ffmpeg("-f", "lavfi", "-i", "testsrc2=size=321x181:rate=30:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",

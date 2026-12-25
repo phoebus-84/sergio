@@ -169,9 +169,9 @@ export function trackEdges(tracks: readonly CutTrack[]): number[] {
   return edges;
 }
 
-/** The clips of a track that play in a window, in order. */
+/** The clips of a track that play in a window, in order: one turned off keeps its place and plays nothing. */
 export function clipsIn(track: CutTrack, [from, to]: Window): CutClip[] {
-  return track.clips.filter((clip) => clip.at < to && clipEnd(clip) > from);
+  return track.clips.filter((clip) => clip.enabled !== false && clip.at < to && clipEnd(clip) > from);
 }
 
 /**
@@ -181,7 +181,7 @@ export function clipsIn(track: CutTrack, [from, to]: Window): CutClip[] {
 export interface Bus {
   id: string;
   track: CutTrack;
-  /** The clips that sound: muted ones and files with no sound are left out. */
+  /** The clips that sound: muted ones, ones turned off and files with no sound are left out. */
   clips: CutClip[];
 }
 
@@ -190,6 +190,7 @@ export function buses(cut: Cut, media: ReadonlyMap<string, MediaInfo>): Bus[] {
   for (const track of cut.tracks) {
     if (track.muted) continue;
     const clips = track.clips.filter((clip) => {
+      if (clip.enabled === false) return false;
       if (!("file" in clip.media)) return false;
       if (track.kind === "video" && clip.audio?.mute) return false;
       return media.get(clip.media.audioFile ?? clip.media.file)?.hasAudio === true;
