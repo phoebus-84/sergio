@@ -584,7 +584,9 @@ unit's journal a list, one for each of its `events`): `{ reason, last }`,
 that step made), `taken-back` (the cut's redo does it again), `not-a-step`
 (the line is itself an undo or a redo), `not-kept` (the cut before it is not
 kept, or it was the first cut), `changed-outside` and `held` (the cut was
-changed outside the tools since). The journal has no redo of its own: `POST
+changed outside the tools since), `persons` (it is the last step, and not the
+agent's to take back, whose token asked). A `taken-back` says who by
+(`takenBackBy`). The journal has no redo of its own: `POST
 …/cut/redo` is the cut's. Every
 other entry has `undo: null`; the other kinds are the engine's own records: a spend's
 line too, which says in its `note` that undoing what it paid for does not
@@ -708,8 +710,12 @@ nearest first, at most 20 of each:
 ```
 
 `by` is `person`, `agent`, `assemble`, or `outside` for a change found on
-disk, or the cut's file written whole with the gateway's token; `change` counts what the step did, by comparing the two cuts, for a
-client to say in its own words. `POST …/cut/undo` takes `undo[0]` back and
+disk, or the cut's file written whole with the gateway's token; `change`
+counts what the step did, by comparing the two cuts, for a client to say in
+its own words; `takenBackBy`, on a step of `redo`, is who took it back
+(`person` or `agent`). The lists are by the credential that asks: with the
+operator's key every step, with the gateway's token the agent's own, up to the
+first that is not. `POST …/cut/undo` takes `undo[0]` back and
 `POST …/cut/redo` does `redo[0]` again; each writes a new revision, a line
 of the journal and `cut.changed` (`change: "undo"` or `"redo"`). Any other
 write empties `redo`. The first cut of a unit is no step. A cut changed
@@ -976,7 +982,7 @@ making, which no listing shows), anything in a unit's `.cache/turns`
 removed then) or `journal/turns` (`turns` too), anything in a unit's
 `.cut/history` (`cut-history`: the cuts an undo puts back, ADR-0112), and
 anything in a project's `.cache/media` (`media-copies`: what is measured of
-its files, and their proxies, ADR-0111; a person drops the proxies with
+its files, and their proxies, ADR-0111; a person drops either with
 `POST {unit}/space/free`, and a project's `.cache` that holds any is removed by
 hand). Reading them stays. A folder that holds one is refused too,
 unless the record's owner is in it (a unit moved or deleted whole). So an
@@ -1777,14 +1783,15 @@ and their shots, a scene with its shots.
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
-| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
+| `GET {unit}/space` | — | `200 UnitSpace`: the kept versions, file by file and the largest first; the previews; the media index (the channel's or the film's, one for all its units); the proxies of the files (`proxies`, the channel's or the film's too, kept by a file's bytes: ADR-0111; `halfMade`, those being made or left by a gateway that was killed); what is measured of the same files, their posters, sheets and drawings of sound (`mediaMeasures`); the cuts that the units' cuts replaced (`cutHistory`, ADR-0112: what an undo puts back, never freed); the records of the agent's turns; what tools could not put in place. Each with its bytes and `again`: whether it can be made again, how, and what that costs. `bytes` is their total and not all there is: `notMeasured` says what it leaves out (the pieces of a cut, a channel's own files' versions, other caches), to be shown with it |
+| `POST {unit}/space/free` | `SpaceFreeRequest`: `{ dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures? }` | `200 SpaceFreed`. With `dryRun: true`, what the same request would drop, file by file, and nothing changes. With `false`, **operator only**, the drop, which cannot be undone |
 
 Versions replaced more than `olderThanDays` days ago go (30 by default, 1 at least),
 never the last `keepLast` of a file (5, 1 at least), nor one a file holds now or a
 record still points at: `spared` says how many stay, and why. `previews: true` and
 `mediaIndex: true` drop those whole; `proxies: true` drops every proxy of the channel's or
-the film's files, each made again when it is next asked for. A file being changed at that moment is left, and
+the film's files, and `mediaMeasures: true` what is measured of them (posters, sheets, the
+drawings of sounds), each made again when it is next asked for. A file being changed at that moment is left, and
 is in `skipped`. The journal of the unit asked has one line, `space-freed`; `journaled`
 is false when nothing went, or when the line could not be written, and it is then written
 at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with

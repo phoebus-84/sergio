@@ -37,10 +37,12 @@ import type {
   CutStepStanding, FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
-import { CUT_HISTORY_KEPT, FilmError, cutHistory, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
+import { CUT_HISTORY_KEPT, FilmError, cutHistory, isAgentsToTake, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
+import { originOf } from "../journal/edits.js";
+import type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { unfinishedAmong, unfinishedOf } from "../generations/unfinished.js";
 
 export interface JournalRouteOptions {
@@ -139,9 +141,10 @@ type CutsNow = Map<string, { revision: number; outside: "held" | "changed" | nul
  * The undo of a `cut-changed` entry: the cut's own (ADR-0112), offered on the
  * entry of the cut's last step alone, since a cut is taken back a step at a
  * time. It is the request `POST {unit}/cut/undo` takes, guarded by the cut's
- * revision as the page read it. Any other entry of a cut says why it has none.
+ * revision as the page read it, and offered to who may ask it: the agent has
+ * its own steps alone. Any other entry of a cut says why it has none.
  */
-function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow): { undo: Undo | null; cutStep: CutStepStanding | null } {
+function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow, asker: Origin): { undo: Undo | null; cutStep: CutStepStanding | null } {
   const key = unitKeyOf(ref);
   if (!cuts.has(key)) {
     try {
@@ -162,12 +165,14 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
   // A change kept from outside the tools keeps the revision its file had: told from a write of the same number by who made the step.
   const is = (step: { revision: number; by: string }) => step.revision === data.revision && (step.by === "outside") === (data.change === "accept");
   if (last && is(last)) {
+    if (asker === "agent" && !isAgentsToTake("undo", last)) return none("persons");
     return {
       undo: { kind: "cut-undo", method: "POST", path: `/api/films/${segment(ref.channel)}/units/${segment(ref.series)}/${segment(ref.episode)}/cut/undo`, body: { expectedRevision: now.revision } },
       cutStep: null,
     };
   }
-  if (now.history.redo.some(is)) return none("taken-back");
+  const back = now.history.redo.find(is);
+  if (back) return { undo: null, cutStep: { reason: "taken-back", last: last?.revision ?? null, ...(back.takenBackBy ? { takenBackBy: back.takenBackBy } : {}) } };
   return none(now.history.undo.some(is) ? "earlier" : "not-kept");
 }
 
@@ -181,8 +186,8 @@ function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsN
  * said in its place, so that a history shows why it cannot be undone rather
  * than offer what would be refused.
  */
-async function undoNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow = new Map()): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null; cutStep: CutStepStanding | null }> {
-  if (event.type === "cut-changed") return { noLongerKept: null, ...cutStepNow(root, ref, event, cuts) };
+async function undoNow(root: string, ref: UnitRef, event: JournalEvent, asker: Origin, cuts: CutsNow = new Map()): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null; cutStep: CutStepStanding | null }> {
+  if (event.type === "cut-changed") return { noLongerKept: null, ...cutStepNow(root, ref, event, cuts, asker) };
   const undo = undoOf(ref, event);
   const as = (now: Undo | null) => ({ undo: now, noLongerKept: null, cutStep: null });
   if (!undo || event.type !== "file-changed") return as(undo);
@@ -450,7 +455,7 @@ export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" |
  */
 export async function mergedJournal(
   reader: JournalReader, root: string, units: readonly UnitRef[],
-  { limit, before, step, type }: { limit: number; before?: string | undefined; step?: string | undefined; type?: string | undefined },
+  { limit, asker, before, step, type }: { limit: number; asker: Origin; before?: string | undefined; step?: string | undefined; type?: string | undefined },
 ): Promise<MergedJournal> {
   const cursor = cursorOf(before);
   const answer: MergedJournal = { entries: [], earlier: null, unread: [], malformed: [], unfinished: await unfinishedAmong(root, units) };
@@ -532,7 +537,7 @@ export async function mergedJournal(
     const event = events.get(`${unit}:${at}`);
     if (!event) continue;
     const ref = read[unit]!.ref;
-    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event, cuts)) };
+    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event, asker, cuts)) };
     answer.entries.push(entry);
   }
   const last = page.at(-1);
@@ -553,9 +558,9 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
   const reader = options.reader ?? new JournalReader();
 
   /** For each of a page's events, what puts it back, and what no longer can. */
-  const undosOf = async (ref: UnitRef, events: UnitJournal["events"]): Promise<Pick<UnitJournal, "undo" | "noLongerKept" | "cutStep">> => {
+  const undosOf = async (ref: UnitRef, events: UnitJournal["events"], asker: Origin): Promise<Pick<UnitJournal, "undo" | "noLongerKept" | "cutStep">> => {
     const cuts: CutsNow = new Map();
-    const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent, cuts)));
+    const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent, asker, cuts)));
     return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept), cutStep: each.map((one) => one.cutStep) };
   };
 
@@ -619,7 +624,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         const page = await unitPageFromFile(reader, index, limit, cursor, type, step);
         if (!page.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
         answer.events = page.events.map(({ event }) => event);
-        Object.assign(answer, await undosOf(ref, answer.events));
+        Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
         const oldest = page.events[0];
         answer.earlier = page.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
         return answer;
@@ -657,7 +662,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         }
         answer.events = await reader.events(index, places.reverse());
       }
-      Object.assign(answer, await undosOf(ref, answer.events));
+      Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
@@ -692,6 +697,6 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     const found = validateJournalAnswer("FilmJournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = JOURNAL_PAGE_LIMIT.default, before, correlationId: step } = query as FilmJournalQuery;
-    return { film, ...(await mergedJournal(reader, root, units, { limit, before, step })) } satisfies FilmJournal;
+    return { film, ...(await mergedJournal(reader, root, units, { limit, asker: originOf(request), before, step })) } satisfies FilmJournal;
   });
 }

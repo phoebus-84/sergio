@@ -231,8 +231,12 @@
       "description": "Why a `cut-changed` entry has no `undo` (ADR-0112): a cut is taken back a step at a time, the last first, and only the entry of the cut's last step offers it.",
       "properties": {
         "reason": {
-          "enum": ["earlier", "taken-back", "not-a-step", "not-kept", "changed-outside", "held"],
-          "description": "`earlier`: a later step is to be taken back first (`last` says which); `taken-back`: the step was taken back already, and the cut's redo does it again; `not-a-step`: the entry is itself an undo or a redo, which moves along the steps and is none; `not-kept`: the cut before it is no longer kept (the last 200 steps are), or it was the unit's first cut, with nothing before it; `changed-outside`: the cut was changed outside the studio's tools since, and that change is what an undo would take back; `held`: the cut is held for a change against a person's lock, and no step is taken until a person keeps it."
+          "enum": ["earlier", "taken-back", "not-a-step", "not-kept", "changed-outside", "held", "persons"],
+          "description": "`earlier`: a later step is to be taken back first (`last` says which); `taken-back`: the step was taken back already, and the cut's redo does it again; `not-a-step`: the entry is itself an undo or a redo, which moves along the steps and is none; `not-kept`: the cut before it is no longer kept (the last 200 steps are), or it was the unit's first cut, with nothing before it; `changed-outside`: the cut was changed outside the studio's tools since, and that change is what an undo would take back; `held`: the cut is held for a change against a person's lock, and no step is taken until a person keeps it; `persons`: it is the cut's last step, and not the agent's to take back, whose credential asked: a person's, or one not known to be the agent's alone."
+        },
+        "takenBackBy": {
+          "enum": ["person", "agent"],
+          "description": "Of a step `taken-back`: who took it back. One of the agent's that a person took back is a person's to do again."
         },
         "last": {
           "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }],

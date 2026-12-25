@@ -245,9 +245,20 @@ describe("a cut's history", () => {
     redoCut(root, scene, { by: "person" });
     undoCut(root, scene, { by: "agent" });
     expect(redoCut(root, scene, { by: "agent" }).step).toMatchObject({ revision: 2, by: "agent" });
-    // Who took it back is the engine's to know: an answer has it not.
+    // An answer says who took it back, and offers to each what each may do.
+    expect(cutHistory(root, scene, 20, "agent")).toEqual({ undo: [expect.objectContaining({ revision: 2 })], redo: [] });
+    undoCut(root, scene, { by: "agent" });
+    expect(cutHistory(root, scene, 20, "agent").redo).toEqual([expect.objectContaining({ revision: 2, takenBackBy: "agent" })]);
+    redoCut(root, scene, { by: "agent" });
+    expect(cutHistory(root, scene).undo[0]).not.toHaveProperty("takenBackBy");
     undoCut(root, scene, { by: "person" });
-    expect(cutHistory(root, scene).redo[0]).not.toHaveProperty("takenBackBy");
+    expect(cutHistory(root, scene).redo).toEqual([expect.objectContaining({ revision: 2, takenBackBy: "person" })]);
+    expect(cutHistory(root, scene, 20, "agent").redo).toEqual([]);
+    // The agent's lists end at the first step that is not its own, though one of its own is past it.
+    redoCut(root, scene, { by: "person" });
+    editCut(root, scene, [clip("c")], { editor: "person" });
+    expect(cutHistory(root, scene, 20, "agent").undo).toEqual([]);
+    expect(cutHistory(root, scene).undo).toHaveLength(2);
   });
 
   it("has no step of the agent's in a file it wrote whole: what was in it before is not known to be the agent's", () => {

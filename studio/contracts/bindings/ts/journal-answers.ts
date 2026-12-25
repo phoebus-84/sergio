@@ -152,8 +152,10 @@ export interface UndoCutStep {
 }
 
 export interface CutStepStanding {
-  /** `earlier`: a later step is to be taken back first (`last` says which); `taken-back`: the step was taken back already, and the cut's redo does it again; `not-a-step`: the entry is itself an undo or a redo, which moves along the steps and is none; `not-kept`: the cut before it is no longer kept (the last 200 steps are), or it was the unit's first cut, with nothing before it; `changed-outside`: the cut was changed outside the studio's tools since, and that change is what an undo would take back; `held`: the cut is held for a change against a person's lock, and no step is taken until a person keeps it. */
-  reason: "earlier" | "taken-back" | "not-a-step" | "not-kept" | "changed-outside" | "held";
+  /** `earlier`: a later step is to be taken back first (`last` says which); `taken-back`: the step was taken back already, and the cut's redo does it again; `not-a-step`: the entry is itself an undo or a redo, which moves along the steps and is none; `not-kept`: the cut before it is no longer kept (the last 200 steps are), or it was the unit's first cut, with nothing before it; `changed-outside`: the cut was changed outside the studio's tools since, and that change is what an undo would take back; `held`: the cut is held for a change against a person's lock, and no step is taken until a person keeps it; `persons`: it is the cut's last step, and not the agent's to take back, whose credential asked: a person's, or one not known to be the agent's alone. */
+  reason: "earlier" | "taken-back" | "not-a-step" | "not-kept" | "changed-outside" | "held" | "persons";
+  /** Of a step `taken-back`: who took it back. One of the agent's that a person took back is a person's to do again. */
+  takenBackBy?: "person" | "agent";
   /** The revision the cut's last step gave it, the one an undo takes back now; null when there is none. */
   last: number | null;
 }

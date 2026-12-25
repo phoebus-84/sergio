@@ -217,7 +217,8 @@ describe("every writer of a cut leaves its record: written through it, the cut i
     expect(put.statusCode, put.body).toBe(200);
     // The record says whose write it was; the history, that the step is not known to be the agent's alone.
     expect(readCutRecord(s.root, SHOT_REF)).toMatchObject({ by: "agent" });
-    const read = async () => (await s.app.inject({ method: "GET", url: `${SHOT}/cut` })).json();
+    const read = async (headers: Record<string, string> = OPERATOR) => (await s.app.inject({ method: "GET", url: `${SHOT}/cut`, headers })).json();
+    expect((await read({})).history.undo).toEqual([]);
     const view = await read();
     expect(view.history.undo[0]).toMatchObject({ by: "outside", change: { clips: { added: 1, changed: 1 } } });
     const undo = (headers: Record<string, string>) => s.app.inject({ method: "POST", url: `${SHOT}/cut/undo`, headers, payload: { expectedRevision: view.cut.revision } });

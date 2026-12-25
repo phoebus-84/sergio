@@ -435,14 +435,14 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   };
 
   /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
-  const cutView = (ref: UnitRef, kept: Kept = {}): CutAnswer => {
+  const cutView = (request: FastifyRequest, ref: UnitRef, kept: Kept = {}): CutAnswer => {
     const stored = readCut(root, ref);
-    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref), ...(kept.why ? { historyNotKept: kept.why } : {}), status: cutStatus(root, ref) };
+    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, history: cutHistory(root, ref, undefined, originOf(request) === "human" ? "person" : "agent"), ...(kept.why ? { historyNotKept: kept.why } : {}), status: cutStatus(root, ref) };
   };
 
   app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json; `exists: false` for a unit with no cut, 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
-      return cutView(existingUnitFrom(request));
+      return cutView(request, existingUnitFrom(request));
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -480,7 +480,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (kept && cut) {
         await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
       }
-      return cutView(ref, history);
+      return cutView(request, ref, history);
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -510,7 +510,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       await journalCut(request, ref, "edit", written);
       // Who wrote it is the request's credential, not a constant (#229).
       publish("cut.changed", ref, { by: originOf(request), change: "edit", revision: written.revision, previousRevision: written.revision - 1 });
-      return cutView(ref, history);
+      return cutView(request, ref, history);
     } catch (error) {
       return sendError(reply, error, root);
     }
@@ -539,7 +539,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision, historyNotKept: history.historyNotKept });
         await journalCut(request, ref, way, taken.cut, { step: taken.step });
         publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
-        return cutView(ref, history);
+        return cutView(request, ref, history);
       } catch (error) {
         return sendError(reply, error, root);
       }
@@ -563,7 +563,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const result = await assembleCut(root, ref, { ...(body as CutAssemble), askedBy: originOf(request) === "human" ? "person" : "agent", historyNotKept: history.historyNotKept });
       await journalCut(request, ref, "assemble", result.cut);
       publish("cut.changed", ref, { by: originOf(request), change: "assemble", revision: result.cut.revision, previousRevision: result.cut.revision - 1 });
-      const answer: CutAssembled = { ...cutView(ref, history), notes: result.notes };
+      const answer: CutAssembled = { ...cutView(request, ref, history), notes: result.notes };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);

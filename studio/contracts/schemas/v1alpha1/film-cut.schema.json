@@ -119,6 +119,10 @@
           "enum": ["person", "agent"],
           "description": "Of an `assemble`: who asked for it. Left out of any other step, whose `by` says it."
         },
+        "takenBackBy": {
+          "enum": ["person", "agent"],
+          "description": "Of a step in `redo`: who took it back. One of the agent's that a person took back is a person's to do again."
+        },
         "at": {
           "type": "string",
           "format": "date-time"
@@ -132,7 +136,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["undo", "redo"],
-      "description": "What can be taken back of a cut, and what can be done again (ADR-0112): the nearest step first, at most 20 of each; the engine keeps the last 200. `undo[0]` is the step POST …/cut/undo takes back, `redo[0]` the one POST …/cut/redo does again. The first cut of a unit is no step: nothing is before it. Any write that is neither empties `redo`.",
+      "description": "What can be taken back of a cut, and what can be done again (ADR-0112): the nearest step first, at most 20 of each; the engine keeps the last 200. `undo[0]` is the step POST …/cut/undo takes back, `redo[0]` the one POST …/cut/redo does again. The first cut of a unit is no step: nothing is before it. Any write that is neither empties `redo`. The lists are of what whose credential asked may take: a person any step; the agent its own, up to the first that is not.",
       "properties": {
         "undo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } },
         "redo": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/CutHistoryEntry" } },

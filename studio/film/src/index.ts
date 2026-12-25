@@ -6,7 +6,7 @@ export * from "./authoring.js";
 export * from "./cut-store.js";
 export * from "./cut-record.js";
 export * from "./cut-journal.js";
-export { CUT_HISTORY_DIR, CUT_HISTORY_KEPT, CUT_HISTORY_SHOWN, countChange, cutHistory, type CutChange, type CutHistory, type CutHistoryEntry, type CutStepBy } from "./cut-history.js";
+export { CUT_HISTORY_DIR, CUT_HISTORY_KEPT, CUT_HISTORY_SHOWN, countChange, cutHistory, isAgentsToTake, type CutChange, type CutHistory, type CutHistoryEntry, type CutStepBy, type StepMaker } from "./cut-history.js";
 export { withCutLock, type CutLockOptions } from "./cut-lock.js";
 export * from "./cut-render.js";
 export * from "./render-audit.js";

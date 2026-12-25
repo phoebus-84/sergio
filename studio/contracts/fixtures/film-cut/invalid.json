@@ -27,6 +27,7 @@
   {"name": "an answer that says nothing of the cut's history", "definition": "CutAnswer", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/history"}]},
   {"name": "a history that says not what can be done again", "definition": "CutHistory", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/redo"}]},
   {"name": "a damaged history that does not say how", "definition": "CutHistory", "base": 1, "code": "minLength", "patch": [{"op": "replace", "path": "/damaged", "value": ""}]},
+  {"name": "a step taken back by an assembly", "definition": "CutHistory", "base": 3, "code": "enum", "patch": [{"op": "replace", "path": "/redo/0/takenBackBy", "value": "assemble"}]},
   {"name": "a step by nobody the engine knows", "definition": "CutHistory", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/undo/0/by", "value": "sergio"}]},
   {"name": "a step that counts no clips", "definition": "CutHistory", "base": 2, "code": "required", "patch": [{"op": "remove", "path": "/undo/0/change/clips"}]},
   {"name": "a step that tells what it did in words", "definition": "CutHistory", "base": 2, "code": "additionalProperties", "patch": [{"op": "add", "path": "/undo/0/summary", "value": "3 clips moved"}]}

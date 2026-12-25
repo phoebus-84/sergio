@@ -59,6 +59,8 @@ export interface CutHistoryEntry {
   by: "person" | "agent" | "assemble" | "outside" | "unknown";
   /** Of an `assemble`: who asked for it. Left out of any other step, whose `by` says it. */
   askedBy?: "person" | "agent";
+  /** Of a step in `redo`: who took it back. One of the agent's that a person took back is a person's to do again. */
+  takenBackBy?: "person" | "agent";
   at: string;
   change: CutChange;
 }

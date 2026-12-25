@@ -134,6 +134,7 @@
         {
           "revision": 3,
           "by": "outside",
+          "takenBackBy": "person",
           "at": "2026-12-20T09:30:00.000Z",
           "change": {
             "clips": {

@@ -73,6 +73,8 @@ export interface CutHistoryEntry {
   by: CutStepBy;
   /** Of a step an assembly made: who asked for it, when that is known. */
   askedBy?: "person" | "agent";
+  /** Of a step taken back: who took it back. */
+  takenBackBy?: "person" | "agent";
   at: string;
   change: CutChange;
 }
@@ -102,8 +104,6 @@ interface Step extends CutHistoryEntry {
   /** The states it goes between. */
   before: Kept;
   after: Kept;
-  /** Of a step taken back: who took it back. */
-  takenBackBy?: CutStepBy;
 }
 
 interface Index {
@@ -150,7 +150,7 @@ const isStep = (step: unknown): step is Step => {
   const s = step as Partial<Step> | null;
   return !!s && isKept(s.before) && isKept(s.after) && isCount(s.revision) && WRITERS.has(s.by)
     && (s.askedBy === undefined || s.askedBy === "person" || s.askedBy === "agent")
-    && (s.takenBackBy === undefined || WRITERS.has(s.takenBackBy)) && typeof s.at === "string" && INSTANT.test(s.at) && !Number.isNaN(Date.parse(s.at))
+    && (s.takenBackBy === undefined || s.takenBackBy === "person" || s.takenBackBy === "agent") && typeof s.at === "string" && INSTANT.test(s.at) && !Number.isNaN(Date.parse(s.at))
     && !!s.change && areCounts(s.change.clips, ["added", "removed", "moved", "changed"]) && areCounts(s.change.tracks, ["added", "removed", "moved", "changed"])
     && areCounts(s.change.markers, ["added", "removed", "changed"]) && typeof s.change.other === "boolean";
 };
@@ -260,6 +260,17 @@ export function countChange(before: CutTimeline | null, after: CutTimeline): Cut
   return { clips, tracks, markers, other: before !== null && !same(rest(before), rest(after)) };
 }
 
+/** Whose a step is: who made it, who asked for it, and who took it back. */
+export type StepMaker = Pick<CutHistoryEntry, "by" | "askedBy" | "takenBackBy" | "revision">;
+
+/**
+ * Whether the agent may take a step back, or do it again (ADR-0112, point
+ * 6): its own alone, its edits and the assemblies it asked for, and none
+ * again that a person took back. A person may take any.
+ */
+export const isAgentsToTake = (way: "undo" | "redo", step: StepMaker): boolean =>
+  (step.by === "agent" || (step.by === "assemble" && step.askedBy === "agent")) && !(way === "redo" && step.takenBackBy === "person");
+
 // ── What is written ─────────────────────────────────────────────────────────
 // In the engine's own name, `cut-history`, and nowhere else in this package.
 
@@ -355,7 +366,7 @@ class Changing {
     const step = from.pop();
     if (!step) return;
     const { takenBackBy: _before, ...bare } = step;
-    to.push(way === "undo" ? { ...bare, takenBackBy: by } : bare);
+    to.push(way === "undo" ? { ...bare, takenBackBy: by === "agent" ? "agent" : "person" } : bare);
     this.index.head = { ...(way === "undo" ? step.before : step.after), content: hashOf(written) };
   }
 
@@ -416,7 +427,7 @@ export type NextCutStep = { entry: CutHistoryEntry; cut: CutTimeline } | { entry
  * `may` is asked of the step before anything is written, and throws when who
  * asks may not take it. The caller holds the cut's lock.
  */
-export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo", may: (entry: Pick<CutHistoryEntry, "by" | "askedBy" | "revision"> & { takenBackBy?: CutStepBy }) => void = () => undefined): NextCutStep {
+export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "undo" | "redo", may: (entry: StepMaker) => void = () => undefined): NextCutStep {
   const history = new Changing(root, ref);
   const { index } = history;
   if (!history.isHead(cut)) {
@@ -434,27 +445,32 @@ export function nextCutStep(root: string, ref: UnitRef, cut: CutTimeline, way: "
   return why === null ? { entry: entryOf(step), cut: history.state(leads)! } : { entry: null, damaged: `the step that made revision ${step.revision} cannot be ${way === "undo" ? "taken back" : "done again"}: ${why}` };
 }
 
-const entryOf = ({ revision, by, askedBy, at, change }: Step): CutHistoryEntry => ({ revision, by, ...(askedBy ? { askedBy } : {}), at, change });
+const entryOf = ({ revision, by, askedBy, takenBackBy, at, change }: Step): CutHistoryEntry =>
+  ({ revision, by, ...(askedBy ? { askedBy } : {}), ...(takenBackBy ? { takenBackBy } : {}), at, change });
 
 /**
  * What can be undone and done again of a unit's cut, the nearest first, at
  * most `shown` of each. Reads only. A step that cannot be taken is not
  * offered, nor what is past it: the nearest CUT_HISTORY_SHOWN are held to the
- * bytes that were kept, and any further only to being there.
+ * bytes that were kept, and any further only to being there. To the agent
+ * (`asker`) the lists end where a step is not its to take; what is damaged is
+ * said to it all the same.
  */
-export function cutHistory(root: string, ref: UnitRef, shown = CUT_HISTORY_SHOWN): CutHistory {
+export function cutHistory(root: string, ref: UnitRef, shown = CUT_HISTORY_SHOWN, asker: "person" | "agent" = "person"): CutHistory {
   const dir = folder(root, ref);
   const { index, damaged } = readIndex(dir);
   const said = damaged ? [damaged] : [];
   const offered = (steps: Step[], way: "undo" | "redo"): CutHistoryEntry[] => {
     const out: CutHistoryEntry[] = [];
+    let mayTake = true;
     for (const [i, step] of [...steps].reverse().slice(0, shown).entries()) {
       const why = whyNot(dir!, way === "undo" ? step.before : step.after, i >= CUT_HISTORY_SHOWN);
       if (why !== null) {
         said.push(`the step that made revision ${step.revision} cannot be ${way === "undo" ? "taken back, nor any before it" : "done again, nor any after it"}: ${why}`);
         break;
       }
-      out.push(entryOf(step));
+      mayTake &&= asker === "person" || isAgentsToTake(way, step);
+      if (mayTake) out.push(entryOf(step));
     }
     return out;
   };
