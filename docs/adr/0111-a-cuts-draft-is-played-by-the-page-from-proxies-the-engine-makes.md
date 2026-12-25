@@ -87,6 +87,10 @@ child unit's render had none.
    written through. One that is refused, or whose project was moved meanwhile,
    is not kept, and is tried again at the next ask. A `.cache` or
    `.cache/media` that is a link has neither.
+   A project whose `.cache`
+   was a link to another of its own folders had posters and measures before
+   this decision and has neither now: a person puts a folder in the link's
+   place, on the disk, or takes the link away and the engine makes one.
 4. **Asked for, never made by a measure.** `GET {level}/media/*?part=proxy`
    asks for it and answers where it stands, waiting for no proxy (`MediaProxy`: `absent`,
    `queued`, `making` with how far, `ready`, `failed` with why, or `none`

@@ -341,6 +341,8 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
             await mkdir(join(at(...names), ".."), { recursive: true });
             await symlink(target, at(...names));
             for (const part of ["", "?part=sheet", "?part=proxy"]) expect([403, 409], target).toContain((await by(key, part)).statusCode);
+            const space = await get(`${EPISODE}/space`, { authorization: `Bearer ${key}` });
+            expect([space.statusCode, space.json().error], target).toEqual([409, "ENGINE_FOLDER"]);
             expect(await seen(), target).toEqual(was);
           }
         }

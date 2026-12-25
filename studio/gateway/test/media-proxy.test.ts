@@ -593,7 +593,7 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     const linked = await get(`${EPISODE}/media/assets/take.mp4?part=proxy`);
     refused(linked, 409, "ENGINE_FOLDER");
     // What a person is to do, and what they need not.
-    expect(linked.json().message).toBe("the project's .cache/media is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away and ask again: the engine makes the folder itself");
+    expect(linked.json().message).toBe("the project's .cache/media is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away in the project's own folder on the disk, outside the application, whose routes do not write there; then ask again: the engine makes the folder itself");
     await rm(join(root, "acme", ".cache", "media"));
     expect((await get(`${EPISODE}/media/assets/take.mp4`)).statusCode).toBe(200);
     await rm(join(root, "acme", ".cache", "media"), { recursive: true });
