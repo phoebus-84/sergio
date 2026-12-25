@@ -34,10 +34,10 @@ import { noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions
 import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { EPISODES_CONTAINER, SERIES_CONTAINER, unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
-  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
+  CutStepStanding, FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, NoLongerKept, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
-import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
+import { CUT_HISTORY_KEPT, FilmError, cutHistory, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
@@ -77,8 +77,9 @@ const unitRoute = (ref: UnitRef) =>
  * keeps what was there (#189): a file's earlier content kept by the gateway
  * (`file-changed` with `previous`), restored over the file as the event
  * left it, or, for one put where nothing was, taken away again; the take a stage stood on before (`take-selected` with
- * `previous`), selected while the event's take is still the one. Nothing
- * for a cut, whose earlier state is overwritten, nor for anything else.
+ * `previous`), selected while the event's take is still the one. A cut's
+ * step is offered by `undoNow`, which reads where the cut stands (ADR-0112);
+ * nothing for anything else.
  */
 export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   const data = event.data as Record<string, unknown>;
@@ -131,6 +132,45 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   return null;
 }
 
+/** Where each unit's cut stands, read once for a page: its revision, whether it is held or changed outside, and its steps. */
+type CutsNow = Map<string, { revision: number; outside: "held" | "changed" | null; history: CutHistory } | null>;
+
+/**
+ * The undo of a `cut-changed` entry: the cut's own (ADR-0112), offered on the
+ * entry of the cut's last step alone, since a cut is taken back a step at a
+ * time. It is the request `POST {unit}/cut/undo` takes, guarded by the cut's
+ * revision as the page read it. Any other entry of a cut says why it has none.
+ */
+function cutStepNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow): { undo: Undo | null; cutStep: CutStepStanding | null } {
+  const key = unitKeyOf(ref);
+  if (!cuts.has(key)) {
+    try {
+      const stored = readCut(root, ref);
+      cuts.set(key, stored.cut ? { revision: revisionOf(stored.cut), outside: stored.outside ? (stored.outside.held ? "held" : "changed") : null, history: cutHistory(root, ref, CUT_HISTORY_KEPT) } : null);
+    } catch {
+      cuts.set(key, null); // no film's unit: it has no cut
+    }
+  }
+  const now = cuts.get(key) ?? null;
+  const data = event.data as { change?: unknown; revision?: unknown };
+  const last = now?.history.undo[0] ?? null;
+  const none = (reason: CutStepStanding["reason"]) => ({ undo: null, cutStep: { reason, last: last?.revision ?? null } });
+  if (data.change === "undo" || data.change === "redo") return none("not-a-step");
+  if (!now) return none("not-kept");
+  if (now.outside === "held") return none("held");
+  if (now.outside === "changed") return none("changed-outside");
+  // A change kept from outside the tools keeps the revision its file had: told from a write of the same number by who made the step.
+  const is = (step: { revision: number; by: string }) => step.revision === data.revision && (step.by === "outside") === (data.change === "accept");
+  if (last && is(last)) {
+    return {
+      undo: { kind: "cut-undo", method: "POST", path: `/api/films/${segment(ref.channel)}/units/${segment(ref.series)}/${segment(ref.episode)}/cut/undo`, body: { expectedRevision: now.revision } },
+      cutStep: null,
+    };
+  }
+  if (now.history.redo.some(is)) return none("taken-back");
+  return none(now.history.undo.some(is) ? "earlier" : "not-kept");
+}
+
 /**
  * The undo of an event, unless it is of a file whose path goes through a link
  * now, or is one: what it would write or delete is another file, the link's
@@ -141,9 +181,10 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
  * said in its place, so that a history shows why it cannot be undone rather
  * than offer what would be refused.
  */
-async function undoNow(root: string, ref: UnitRef, event: JournalEvent): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null }> {
+async function undoNow(root: string, ref: UnitRef, event: JournalEvent, cuts: CutsNow = new Map()): Promise<{ undo: Undo | null; noLongerKept: NoLongerKept | null; cutStep: CutStepStanding | null }> {
+  if (event.type === "cut-changed") return { noLongerKept: null, ...cutStepNow(root, ref, event, cuts) };
   const undo = undoOf(ref, event);
-  const as = (now: Undo | null) => ({ undo: now, noLongerKept: null });
+  const as = (now: Undo | null) => ({ undo: now, noLongerKept: null, cutStep: null });
   if (!undo || event.type !== "file-changed") return as(undo);
   const folder = unitFolder(root, ref);
   if (!folder) return as(undo);
@@ -155,7 +196,7 @@ async function undoNow(root: string, ref: UnitRef, event: JournalEvent): Promise
   try {
     const store = (await placeAt(root, unit, file))?.store ?? [];
     if (store.length === 0 || (await revisionFile(store, id))) return as(undo);
-    return { undo: null, noLongerKept: { id, droppedAt: (await noLongerKept(store, id))?.droppedAt ?? null } };
+    return { undo: null, noLongerKept: { id, droppedAt: (await noLongerKept(store, id))?.droppedAt ?? null }, cutStep: null };
   } catch (error) {
     // The store is a link: the restore refuses it, and says so.
     if (error instanceof EngineFolderRefused) return as(undo);
@@ -486,11 +527,12 @@ export async function mergedJournal(
       answer.unread.push({ unit: unitKeyOf(source.ref), reason: error.reason });
     }
   }
+  const cuts: CutsNow = new Map();
   for (const { unit, at } of page) {
     const event = events.get(`${unit}:${at}`);
     if (!event) continue;
     const ref = read[unit]!.ref;
-    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event)) };
+    const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event, cuts)) };
     answer.entries.push(entry);
   }
   const last = page.at(-1);
@@ -511,9 +553,10 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
   const reader = options.reader ?? new JournalReader();
 
   /** For each of a page's events, what puts it back, and what no longer can. */
-  const undosOf = async (ref: UnitRef, events: UnitJournal["events"]): Promise<Pick<UnitJournal, "undo" | "noLongerKept">> => {
-    const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent)));
-    return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept) };
+  const undosOf = async (ref: UnitRef, events: UnitJournal["events"]): Promise<Pick<UnitJournal, "undo" | "noLongerKept" | "cutStep">> => {
+    const cuts: CutsNow = new Map();
+    const each = await Promise.all(events.map((event) => undoNow(root, ref, event as JournalEvent, cuts)));
+    return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept), cutStep: each.map((one) => one.cutStep) };
   };
 
   const journalOf = (ref: UnitRef) => join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH);
@@ -565,7 +608,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
+    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
     if (!index) {
       if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
       return answer;

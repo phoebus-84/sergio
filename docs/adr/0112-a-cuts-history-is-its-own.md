@@ -76,7 +76,22 @@ cut:
    goes) loses a step back, not the edit. It knows the cut it last saw by a
    hash of its content; a cut that is not that one is taken as a step of its
    own before anything else.
-9. **One function for both.** `undoCut` and `redoCut` of `@studio/film`.
+9. **One history, the journal's, seen from the cut.** Every step is a
+   `cut-changed` line of the unit's journal, whoever made it: one function,
+   `journalCutChange` of `@studio/film`, writes it for the gateway's routes
+   and for the agent's tools (`pva_edit_cut`, `pva_assemble_cut`), with whose
+   request it was. So a unit's history lists a cut's edits with everything
+   else that happened to it, and an undo is a line there too. The journal's
+   own undo (the `undo` a page of `{unit}/journal` gives for an entry) offers,
+   on the `cut-changed` entry of the cut's last step, the cut's undo: the
+   request `POST {unit}/cut/undo`, at the revision the cut is at. It runs the
+   function the cut's route runs, being that route. A cut is taken back a
+   step at a time, so every other `cut-changed` entry offers nothing and says
+   why (`cutStep`): a later step goes first, it was taken back already, it is
+   itself an undo or a redo, the cut before it is not kept, or the cut was
+   changed outside the tools since. The journal offers no redo of any kind;
+   the cut's is `POST {unit}/cut/redo`.
+10. **One function for both.** `undoCut` and `redoCut` of `@studio/film`.
    The gateway: `POST {unit}/cut/undo` and `…/cut/redo`, `{
    expectedRevision }`, by the credential as `PUT …/cut` is, answering the
    cut's answer; journaled as `cut-changed` with `change: "undo"` or
@@ -91,9 +106,13 @@ cut:
   holds what the agent did.
 - A revision is never reused: after an undo the cut's number goes on. Two
   revisions may hold the same content.
-- The agent's undo and redo through its tool write no line in the journal,
-  as its edits do not (#229): the stream says `cut.changed` with `by:
-  "file"`. The history itself says who made each step.
+- A line and a step are matched by the revision the write made. A cut
+  written past the store and the journal (by hand, by a file route) is a
+  step with no `cut-changed` line: it is taken back from the cut, and the
+  journal says of the lines before it that a later step goes first.
+- The stream says the agent's tool's write as `cut.changed` with `by:
+  "file"`, as before: the tool is another process. The journal's line says
+  who.
 - An undo takes back the whole of the last write. An edit of many operations
   is one step; a ripple a client composes of several operations in one
   request is one step.

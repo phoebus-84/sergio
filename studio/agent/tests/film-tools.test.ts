@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
 import { editCut, readCut, sceneUnit } from "@studio/film";
+import { parseJournal } from "@studio/contracts/src/journal.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
@@ -121,6 +122,9 @@ describe("film tools", () => {
   it.skipIf(!hasFfmpeg)("assembles, checks, renders the film through its levels, and renders only what changed", async () => {
     expect((await run("pva_assemble_cut", { film: "tide", scene: "010-shore", transition: { type: "dissolve", duration: 6 } })).text).toMatch(/cut revision 1, 1\.3s \(30 frames\)/);
     expect((await run("pva_assemble_cut", { film: "tide" })).text).toContain("010-shore: added, 30 frames (its cut)");
+    // An assembly is a step of the cut, and a line of its unit's journal as the gateway writes one (ADR-0112).
+    expect(parseJournal(readFileSync(join(root, "tide", "scenes", "010-shore", "journal", "events.jsonl"), "utf-8"), { type: "cut-changed" }).at(-1))
+      .toMatchObject({ actor: "pi", data: { change: "assemble", revision: 1, previousRevision: 0, origin: "agent" } });
     const before = await run("pva_film", { film: "tide" });
     expect(before.text).toContain("⏸ tide — Tide");
     expect(before.text).toContain("▸ Night");
@@ -208,11 +212,25 @@ describe("film tools", () => {
       expect(ids()).toEqual(["a", "b"]);
       expect((await run("pva_edit_cut", { ...at, expectedRevision: 4, step: "redo" })).text).toMatch(/nothing-to-redo/);
 
+      // Each step is a line of the unit's journal, as the gateway writes a person's: one history of the cut (ADR-0112).
+      const lines = () => parseJournal(readFileSync(join(library, "undo", "scenes", "010-shore", "journal", "events.jsonl"), "utf-8"), { type: "cut-changed" });
+      expect(lines().map((line) => [line.data.change, line.data.revision, line.data.previousRevision, line.data.origin, line.actor, line.data.step ?? null])).toEqual([
+        ["edit", 1, 0, "agent", "pi", null],
+        ["edit", 2, 1, "agent", "pi", null],
+        ["undo", 3, 2, "agent", "pi", { revision: 2, by: "agent" }],
+        ["redo", 4, 3, "agent", "pi", { revision: 2, by: "agent" }],
+      ]);
+      // A step refused writes none; a write of another kind takes the cut on by one.
+      expect((await run("pva_edit_cut", { ...at, expectedRevision: 4, step: "redo" })).text).toMatch(/nothing-to-redo/);
+      await run("pva_edit_cut", { ...at, expectedRevision: 4, ops: [{ op: "set-marker", marker: { id: "m", at: 0 } }] });
+      expect(lines()).toHaveLength(5);
+
       // A person's lock: the step that set it is not the agent's to take back.
       editCut(library, ref, [{ op: "set-clip", clip: "a", set: { locked: true } }], { editor: "person" });
-      const refused = await run("pva_edit_cut", { ...at, expectedRevision: 5, step: "undo" });
+      const refused = await run("pva_edit_cut", { ...at, expectedRevision: 6, step: "undo" });
       expect(refused.text).toMatch(/bad-edit: the agent.s cut was not written: clip "a" is locked by a person/);
-      expect(readCut(library, ref).cut).toMatchObject({ revision: 5 });
+      expect(readCut(library, ref).cut).toMatchObject({ revision: 6 });
+      expect(lines()).toHaveLength(5);
     }
   });
 });

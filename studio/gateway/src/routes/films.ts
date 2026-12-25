@@ -29,6 +29,7 @@ import {
   FilmError, acceptOutsideCut, assembleCut, assertSlug, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutHistory, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readManifest, readRenderLease, redoCut, renderUnit, revisionOf, undoCut, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
   filmUnit,
+  journalCutChange, type CutChangeKind, type CutLine,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
@@ -414,21 +415,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   /**
    * The cut just written, journaled (#229, ADR-0070): how, the revision
-   * before and after, its clips and tracks, and whose credential asked. The
-   * cut before is kept by the cut's own history (ADR-0112).
+   * before and after, its clips and tracks, and whose credential asked, by
+   * the one function that makes the line, the agent's tool's too (ADR-0112).
    */
-  const journalCut = (request: FastifyRequest, ref: UnitRef, change: "edit" | "assemble", cut: CutTimeline) =>
-    journalEdit(root, ref, {
-      type: "cut-changed",
-      data: {
-        change,
-        revision: cut.revision,
-        previousRevision: cut.revision - 1,
-        clips: cut.tracks.reduce((count, track) => count + track.clips.length, 0),
-        tracks: cut.tracks.length,
-        origin: originOf(request),
-      },
-    }, request.log);
+  const journalCut = (request: FastifyRequest, ref: UnitRef, change: CutChangeKind, cut: CutTimeline, more: Pick<CutLine, "previousRevision" | "touched" | "step"> = {}) =>
+    journalCutChange(root, ref, { change, cut, origin: originOf(request), ...more }, { warn: (message) => request.log.warn(message) });
 
   /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
   const cutView = (ref: UnitRef): CutAnswer => {
@@ -473,18 +464,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const kept = acceptOutsideCut(root, ref, "person");
       const cut = readCut(root, ref).cut;
       if (kept && cut) {
-        await journalEdit(root, ref, {
-          type: "cut-changed",
-          data: {
-            change: "accept",
-            revision: revisionOf(cut),
-            previousRevision: kept.recorded.revision,
-            clips: cut.tracks.reduce((count, track) => count + track.clips.length, 0),
-            tracks: cut.tracks.length,
-            touched: kept.touched,
-            origin: originOf(request),
-          },
-        }, request.log);
+        await journalCut(request, ref, "accept", cut, { previousRevision: kept.recorded.revision, touched: kept.touched });
       }
       return cutView(ref);
     } catch (error) {
@@ -540,18 +520,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         }
         const by = originOf(request) === "human" ? "person" : "agent";
         const taken = (way === "undo" ? undoCut : redoCut)(root, ref, { by, expectedRevision: (body as CutStepBack).expectedRevision });
-        await journalEdit(root, ref, {
-          type: "cut-changed",
-          data: {
-            change: way,
-            revision: taken.cut.revision,
-            previousRevision: taken.cut.revision - 1,
-            clips: taken.cut.tracks.reduce((count, track) => count + track.clips.length, 0),
-            tracks: taken.cut.tracks.length,
-            step: { revision: taken.step.revision, by: taken.step.by },
-            origin: originOf(request),
-          },
-        }, request.log);
+        await journalCut(request, ref, way, taken.cut, { step: taken.step });
         publish("cut.changed", ref, { by: originOf(request), change: way, revision: taken.cut.revision, previousRevision: taken.cut.revision - 1 });
         return cutView(ref);
       } catch (error) {

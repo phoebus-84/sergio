@@ -107,6 +107,11 @@
         null,
         null
       ],
+      "cutStep": [
+        null,
+        null,
+        null
+      ],
       "unfinished": [
         {
           "step": "undo_01K6000000000000000000000D",
@@ -214,6 +219,9 @@
       "noLongerKept": [
         null
       ],
+      "cutStep": [
+        null
+      ],
       "unfinished": []
     },
     {
@@ -223,6 +231,7 @@
       "earlier": null,
       "malformed": 0,
       "noLongerKept": [],
+      "cutStep": [],
       "unfinished": []
     },
     {
@@ -326,6 +335,11 @@
         },
         null
       ],
+      "cutStep": [
+        null,
+        null,
+        null
+      ],
       "unfinished": []
     }
   ],
@@ -357,7 +371,8 @@
             }
           },
           "undo": null,
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": null
         },
         {
           "unit": "lighthouse/010-shore/020-close",
@@ -403,7 +418,8 @@
               "expected": 2
             }
           },
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": null
         },
         {
           "unit": "lighthouse/010-shore/_",
@@ -430,7 +446,11 @@
             }
           },
           "undo": null,
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": {
+            "reason": "earlier",
+            "last": 9
+          }
         },
         {
           "unit": "lighthouse/010-shore/020-close",
@@ -466,7 +486,8 @@
               "expectedRevision": "0123456789abcdef"
             }
           },
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": null
         },
         {
           "unit": "lighthouse/010-shore/020-close",
@@ -500,7 +521,8 @@
             "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png&expectedRevision=0123456789abcdef",
             "body": null
           },
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": null
         }
       ],
       "earlier": "evt_01KCAW2Q000000000000000001@lighthouse/010-shore/020-close#206",
@@ -630,7 +652,8 @@
         }
       },
       "undo": null,
-      "noLongerKept": null
+      "noLongerKept": null,
+      "cutStep": null
     }
   ],
   "Undo": [

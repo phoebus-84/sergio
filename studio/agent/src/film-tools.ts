@@ -25,7 +25,7 @@ import {
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
-  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, redoCut, undoCut,
+  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, type CutLine,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
   changeManifest, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
@@ -176,6 +176,16 @@ function describeRender(render: UnitRender, depth = 0): string[] {
   lines.push(`${pad}${render.reused ? "● kept" : "✅ rendered"} ${unitLabel(render.unit)} → ${render.path} (${render.quality}, ${formatRuntime(render.durationSeconds)}${size})${work}${loudness}`);
   for (const warning of render.warnings) lines.push(`${pad}  ⚠️ ${warning.message}`);
   return lines;
+}
+
+/**
+ * The line of a cut's step in its unit's journal, as the gateway writes it
+ * for a person (ADR-0112): by whom the run is made for, the agent unless a
+ * person runs the tool. One history of the cut, whoever edits it.
+ */
+function sayCutStep(library: string, ref: UnitRef, line: Omit<CutLine, "origin">): Promise<boolean> {
+  const by = runBy();
+  return journalCutChange(library, ref, { ...line, origin: by.origin === "human" ? "human" : "agent" }, { writer: by.writer, correlationId: by.correlationId });
 }
 
 export function registerFilmTools(pi: ExtensionAPI): void {
@@ -568,6 +578,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           const { film: _film, scene: _scene, shot: _shot, ...options } = params;
           const result = await assembleCut(library, ref, options as Parameters<typeof assembleCut>[2]);
+          await sayCutStep(library, ref, { change: "assemble", cut: result.cut });
           return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`)].join("\n"),
             { cut: result.cut, notes: result.notes });
         });
@@ -624,6 +635,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           if (ops === undefined) {
             const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard });
+            await sayCutStep(library, ref, { change: params.step as "undo" | "redo", cut: taken.cut, step: taken.step });
             const { clips, tracks, markers } = taken.step.change;
             const counted = [
               ...(["added", "removed", "moved", "changed"] as const).flatMap((how) => (clips[how] ? [`${clips[how]} clip(s) ${how}`] : [])),
@@ -638,6 +650,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
             ].join("\n"), { cut: taken.cut, step: taken.step });
           }
           const result = editCut(library, ref, ops, { editor: "agent", ...guard });
+          await sayCutStep(library, ref, { change: "edit", cut: result.cut });
           return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems)].join("\n"), { cut: result.cut });
         });
       } catch (error) {
