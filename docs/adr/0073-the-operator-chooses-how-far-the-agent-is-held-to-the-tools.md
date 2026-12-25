@@ -144,9 +144,11 @@ Rules that follow:
     looked at again, twenty times at most, until nothing was. A folder that was moved
     itself is not made again where it was, and whoever asked is told to try again.
   - What was made is not lost by it. Where its note goes is asked for before a paid job is sent:
-    refused there, nothing is spent. A job a provider took whose note could not be written is waited
-    for by the call that sent it; asked for again after that call, it is a paid step of its own,
-    reserved and counted anew. A job's result that may not have its place is kept in the run's folder;
+    refused there, nothing is spent. A job a provider took is waited for by the call that sent it,
+    though its note could not be written, and that is said. One exception is left to a step of its own,
+    on the notes of paid jobs: when a location's set is posed, and its record cannot be written once
+    the provider has the job, the call ends there with no note, and asking again does not collect
+    what was made. A job's result that may not have its place is kept in the run's folder;
     an alignment, a hearing, a fetch, a comparison and a medium made here, as ADR-0088 keeps what has
     no place. The answer says where, and so does the status of a run whose work was done and whose
     results, or last step, had no place. The record of a run is the engine's own, in the library's
