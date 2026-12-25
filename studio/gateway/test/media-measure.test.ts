@@ -37,7 +37,7 @@ const store = () => join(root, "acme", ".cache", "media");
 async function serve(options: MediaMeasuresOptions = {}): Promise<void> {
   await app?.close();
   app = Fastify();
-  measures = new MediaMeasures(options);
+  measures = new MediaMeasures({ root, ...options });
   registerEditorRoutes(app, { root });
   registerChannelFileRoutes(app, root);
   registerSeriesFileRoutes(app, root);

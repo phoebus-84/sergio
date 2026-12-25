@@ -24,10 +24,9 @@
 // proxy's name that is not that one is no proxy, and one is made in its place.
 //
 // The store is one of the engine's records (contracts engine-records.mjs): no
-// route of files writes in it. All this module writes or takes away is under
-// "What is written", in the engine's own name, whoever asked; where FFmpeg
-// writes, and the names given, are asked for as every writer of a library's
-// files asks (contracts guarded-write.mjs).
+// route of files writes in it. All that is written or taken away of it is in
+// media-store.ts, in the engine's own name whoever asked, FFmpeg's own place
+// among it.
 //
 // A failure is for good only when FFmpeg read the file and gave it up. What
 // passes (the file moved, FFmpeg killed, the disk full, another change at
@@ -38,11 +37,10 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { MediaError, fileIdentity, makeProxy } from "@av/video-composer";
-import { DoorRefused, atTheDoors } from "@studio/contracts/src/doors.mjs";
-import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
-import { placeAsked, putFile, putMade } from "@studio/contracts/src/guarded-write.mjs";
+import { MediaError, fileIdentity, fileIdentitySync, makeProxy } from "@av/video-composer";
+import { isRefusal } from "@studio/contracts/src/doors.mjs";
 import { HALF_MEASURE, HALF_SHEET, MEASURES_DIR, PROOF_FILE, PROXY_FILE, measuresBeingMade, type KeptMeasure } from "./media-measures.js";
+import { StoreGone, dropHalfMade, placeForFfmpeg, putProxy } from "./media-store.js";
 
 export { PROOF_FILE, PROXY_FILE };
 /** The most a proxy is high, pixels: a smaller film keeps its size. */
@@ -162,26 +160,6 @@ function alive(pid: number): boolean {
 async function madeFile(file: string): Promise<boolean> {
   return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
 }
-
-// ── What is written ─────────────────────────────────────────────────────────
-// In the engine's own name, `media-copies`, for whoever asked. FFmpeg writes
-// at the place `placeForFfmpeg` was given; nothing else here writes.
-
-const OWN = { own: "media-copies" } as const;
-/** The place FFmpeg is given. It writes through a link: one planted there is removed first, never its target. */
-const placeForFfmpeg = async (root: string, partial: string): Promise<void> => {
-  await dropPartial(partial);
-  await atTheDoors(root, () => placeAsked(partial, OWN));
-};
-/** Give the proxy its name, a link there replaced and never followed; and say beside it which file it is. */
-const putProxy = async (root: string, partial: string, dir: string): Promise<void> => {
-  const file = path.join(dir, PROXY_FILE);
-  const [sha256, { size }] = await Promise.all([hashOf(partial), fs.stat(partial)]);
-  await atTheDoors(root, () => putMade(partial, file, OWN));
-  const proof: Proof = { sha256, bytes: size, identity: await fileIdentity(file) };
-  await atTheDoors(root, () => putFile(path.join(dir, PROOF_FILE), `${JSON.stringify(proof)}\n`, OWN));
-};
-const dropPartial = (partial: string): Promise<void> => fs.rm(partial, { recursive: true, force: true });
 
 async function hashOf(file: string): Promise<string> {
   const hash = createHash("sha256");
@@ -348,8 +326,9 @@ export class MediaProxies {
     const ended: unknown = job.controller.signal.aborted ? job.controller.signal.reason : error;
     if (ended instanceof Ended) return ended.code === "stopping" ? undefined : { reason: ended.message, again: true };
     if (error instanceof Again) return { reason: error.message, again: true };
+    if (error instanceof StoreGone) return { reason: GONE, again: true };
     // Another change of the library at work, or a place that is not to be written: nothing about the film.
-    if (error instanceof FilesBusyError || error instanceof DoorRefused) return { reason: this.placeless(job, error.message), again: true };
+    if (isRefusal(error)) return { reason: this.placeless(job, (error as Error).message), again: true };
     const e = error as NodeJS.ErrnoException | undefined;
     if (e?.code === "ENOSPC" || e?.code === "EDQUOT") return { reason: FULL, again: true };
     // Looked at again now: what FFmpeg says of a file that went, or that changed under it, is not said of the file.
@@ -393,11 +372,11 @@ export class MediaProxies {
     const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.proxy.partial.mp4`);
     this.partials.add(partial);
     try {
-      await this.sweep(store);
+      await this.sweep(root, store);
       // It may have waited long.
       const moved = await this.movedSince(job);
       if (moved) throw new Again(moved);
-      await placeForFfmpeg(root, partial);
+      await placeForFfmpeg(root, store, partial);
       if (signal.aborted) throw signal.reason;
       const length = measure.durationSeconds;
       await makeProxy(file, partial, {
@@ -407,13 +386,15 @@ export class MediaProxies {
         },
       });
       if (signal.aborted) throw signal.reason;
-      if (!(await madeFile(partial))) throw new Again("FFmpeg ended well and wrote nothing: ask again");
       const since = await this.movedSince(job);
       if (since) throw new Again(since);
+      if (!(await madeFile(partial))) throw new Again("FFmpeg ended well and wrote nothing: ask again");
       const dir = path.join(store, hex);
       // The measure's folder, made by the measure: one cleaned away meanwhile, or a link planted there, takes no proxy.
-      if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) throw new Again("its measure was cleaned away while its proxy was made: ask again");
-      await putProxy(root, partial, dir);
+      if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) throw new Again(GONE);
+      const [sha256, { size }] = await Promise.all([hashOf(partial), fs.stat(partial)]);
+      await putProxy(root, store, partial, path.join(dir, PROXY_FILE), path.join(dir, PROOF_FILE), (file) =>
+        `${JSON.stringify({ sha256, bytes: size, identity: fileIdentitySync(file) ?? "" } satisfies Proof)}\n`);
     } catch (error) {
       // Asked before what was written is taken away, which makes room again.
       const room = signal.aborted || error instanceof Again ? null : await this.roomAt(store).catch(() => null);
@@ -421,7 +402,7 @@ export class MediaProxies {
     } finally {
       clearTimeout(timer);
       this.atOnce -= 1;
-      await dropPartial(partial).catch(() => undefined);
+      await dropHalfMade(root, store, partial);
       this.partials.delete(partial);
     }
   }
@@ -435,12 +416,12 @@ export class MediaProxies {
     for (const project of await fs.readdir(root).catch(() => [] as string[])) {
       if (project.startsWith(".")) continue;
       const [folder, store] = await Promise.all([path.join(root, project), path.join(root, project, MEASURES_DIR)].map((at) => fs.realpath(at).catch(() => null)));
-      if (folder && store?.startsWith(folder + path.sep)) await this.sweep(store);
+      if (folder && store?.startsWith(folder + path.sep)) await this.sweep(root, store);
     }
   }
 
   /** Remove what a gateway that is gone left half-made in `store`, once for each store. */
-  private async sweep(store: string): Promise<void> {
+  private async sweep(root: string, store: string): Promise<void> {
     if (this.swept.has(store)) return;
     this.swept.add(store);
     const entries = await fs.readdir(store, { withFileTypes: true }).catch(() => []);
@@ -454,13 +435,14 @@ export class MediaProxies {
     for (const { at, pid } of left) {
       // Another gateway on the same library may be making its own: left alone while its process runs.
       if (this.partials.has(at) || measuresBeingMade.has(at) || (pid !== process.pid && alive(pid))) continue;
-      await dropPartial(at).catch(() => undefined);
+      await dropHalfMade(root, store, at);
     }
   }
 }
 
 /** A failure that another ask may mend. */
 class Again extends Error {}
+const GONE = "its measure was cleaned away while its proxy was made: ask again";
 const FULL = "the disk is full: make room on it, and ask again";
 
 const keyOf = (ask: Pick<ProxyAsk, "store" | "hex">): string => `${ask.store}\0${ask.hex}`;

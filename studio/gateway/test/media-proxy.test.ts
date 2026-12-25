@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { askedThrough } from "@studio/contracts/src/doors.mjs";
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { registerEditorRoutes } from "../src/routes/editor.js";
@@ -25,7 +26,7 @@ const doors = vi.hoisted(() => ({ busy: false }));
 vi.mock("@studio/contracts/src/doors.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/doors.mjs")>();
   const { FilesBusyError } = await import("@studio/contracts/src/file-locks.mjs");
-  return { ...real, atTheDoors: (root: string, work: () => unknown) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${root} now: try again`)) : real.atTheDoors(root, work)) };
+  return { ...real, inOneGo: (root: string, work: () => unknown) => (doors.busy ? Promise.reject(new FilesBusyError(`Something is moved in ${root} now: try again`)) : real.inOneGo(root, work)) };
 });
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
@@ -47,7 +48,7 @@ async function serve(options: MediaProxiesOptions = {}): Promise<void> {
   await app?.close();
   await proxies?.stop();
   app = Fastify();
-  measures = new MediaMeasures();
+  measures = new MediaMeasures({ root });
   settled = [];
   proxies = new MediaProxies({ onSettled: (one) => settled.push(one), ...options });
   registerEditorRoutes(app, { root });
@@ -518,6 +519,64 @@ describe.skipIf(!hasFfmpeg)("a proxy that could not be made for what passes", ()
     await passes("FFmpeg ended well and wrote nothing: ask again", () => writeFile(mended, ""));
   }, 120_000);
 
+  it("puts none where its project was, once that was moved while it was made, and makes it where the project is now", async () => {
+    const gate = join(scratch, "go");
+    await serve({ ffmpegPath: await gated(gate) });
+    film("take.mp4");
+    await asked("assets/take.mp4", 202);
+    expect(await until(() => proxies.load.making === 1)).toBe(true);
+    await rename(join(root, "acme"), join(root, "moved"));
+    await writeFile(gate, "");
+    await proxies.idle();
+    expect(settled).toEqual([{ project: "acme", hash: expect.any(String), state: "failed", reason: expect.stringMatching(/^take\.mp4 is not there any more: it was moved or taken away/) }]);
+    // Nothing is made again at the name it had.
+    expect(existsSync(join(root, "acme"))).toBe(false);
+    const there = `${EPISODE.replace("acme", "moved")}/media/assets/take.mp4?part=proxy`;
+    expect((await get(there)).statusCode).toBe(202);
+    await proxies.idle();
+    expect((await get(there)).json().state).toBe("ready");
+  }, 120_000);
+
+  it("is the engine's own to write, whoever asked and whatever it is part of", async () => {
+    film("take.mp4");
+    const before = await measured("assets/take.mp4");
+    const ask = {
+      root, file: join(unit(), "assets", "take.mp4"), store: store(), hex: before.hash.slice(7), name: "take.mp4", project: "acme",
+      measure: JSON.parse(await readFile(join(store(), before.hash.slice(7), "measure.json"), "utf8")),
+    };
+    for (const by of ["agent", "human"] as const) {
+      await rm(join(store(), ask.hex, "proxy.mp4"), { force: true });
+      // With no look taken, which would refuse the agent any write of its own.
+      await askedThrough({ by, entry: "GET /media" }, async () => {
+        expect((await proxies.ask(ask)).state, by).toMatch(/queued|making/);
+        await proxies.idle();
+      });
+      expect((await proxies.status(ask)).state, by).toBe("ready");
+      await rm(join(store(), ask.hex), { recursive: true });
+      expect((await askedThrough({ by, entry: "GET /media" }, () => measures.measure(ask.file, store()))).measure.kind, by).toBe("film");
+    }
+  }, 120_000);
+
+  it("is made in no store that is a link, inside the project or out of it, and no measure is", async () => {
+    film("take.mp4");
+    const inside = join(root, "acme", "elsewhere");
+    await mkdir(join(inside, "media"), { recursive: true });
+    await mkdir(join(outside, "media"), { recursive: true });
+    for (const [to, status, code] of [[inside, 409, "ENGINE_FOLDER"], [outside, 403, "FORBIDDEN"]] as const) {
+      await rm(join(root, "acme", ".cache"), { recursive: true, force: true });
+      await symlink(to, join(root, "acme", ".cache"));
+      refused(await get(`${EPISODE}/media/assets/take.mp4?part=proxy`), status, code);
+      refused(await get(`${EPISODE}/media/assets/take.mp4`), status, code);
+      expect(await readdir(join(to, "media"))).toEqual([]);
+    }
+    await rm(join(root, "acme", ".cache"));
+    await mkdir(join(root, "acme", ".cache"));
+    await symlink(join(inside, "media"), join(root, "acme", ".cache", "media"));
+    refused(await get(`${EPISODE}/media/assets/take.mp4?part=proxy`), 409, "ENGINE_FOLDER");
+    expect(await readdir(join(inside, "media"))).toEqual([]);
+    expect(proxies.started + measures.started).toBe(0);
+  }, 60_000);
+
   it("puts none through a link that took the place of the measure's folder meanwhile", async () => {
     const gate = join(scratch, "go");
     await serve({ ffmpegPath: await gated(gate) });
@@ -559,7 +618,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     const file = film("take.mp4");
     const { pid, endless } = await endlessFfmpeg();
     await mkdir(store(), { recursive: true });
-    const gateway = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./media-measure-killed.worker.ts", import.meta.url)), file, store(), endless], { stdio: "ignore" });
+    const gateway = spawn(process.execPath, ["--import", "tsx", fileURLToPath(new URL("./media-measure-killed.worker.ts", import.meta.url)), root, file, store(), endless], { stdio: "ignore" });
     const ended = new Promise((resolve) => gateway.on("close", resolve));
     try {
       expect(await until(() => existsSync(pid))).toBe(true);
@@ -587,7 +646,7 @@ describe.skipIf(!hasFfmpeg)("what is kept of a proxy", () => {
     await writeFile(join(outside, dead!), "x");
     await symlink(outside, join(store(), "cd".repeat(32)));
     const gate = join(scratch, "go");
-    const own = new MediaMeasures({ ffmpegPath: await gated(gate) });
+    const own = new MediaMeasures({ root, ffmpegPath: await gated(gate) });
     const measuring = own.measure(film("take.mp4"), store());
     const halves = async () => (await readdir(store())).filter((name) => name.endsWith(".partial"));
     expect(await until(async () => (await halves()).length === 1)).toBe(true);

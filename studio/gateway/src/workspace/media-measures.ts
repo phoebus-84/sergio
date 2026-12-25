@@ -22,6 +22,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { contactSheet, extractStill, fileIdentity, MediaError, probeFile, type MediaInfo } from "@av/video-composer";
 import { scan } from "@av/audio-edit";
+import { isRefusal } from "@studio/contracts/src/doors.mjs";
+import { StoreGone, dropHalfMade, folderForMeasure, placeForFfmpeg, putMeasure, putPart, replaceMeasure } from "./media-store.js";
 
 /** What a file is to a client that draws it: a film (a moving picture, with or without sound), a sound, a still picture, or anything else. */
 export type MediaKind = "film" | "sound" | "picture" | "other";
@@ -65,6 +67,8 @@ export class MeasureRefusal extends Error {
 }
 
 export interface MediaMeasuresOptions {
+  /** The library the measures are of: what is written of them is asked of it (media-store.ts). */
+  root: string;
   ffmpegPath?: string;
   ffprobePath?: string;
   /** How long one measure (or one sheet) may run, ms: MEASURE_TIMEOUT_MS by default. */
@@ -121,6 +125,7 @@ export const HALF_MEASURE = /^\.[0-9a-f]{64}\.([0-9]+)\.[0-9]+\.partial$/;
 export const HALF_SHEET = /^\.sheet\.jpg\.([0-9]+)\.[0-9]+\.partial\.jpg$/;
 
 export class MediaMeasures {
+  private readonly root: string;
   private readonly timeoutMs: number;
   private readonly atOnce: number;
   private readonly peaksAtMost: number;
@@ -135,7 +140,8 @@ export class MediaMeasures {
   /** Hashes started: what a test counts to see that a file is read once. */
   hashed = 0;
 
-  constructor(options: MediaMeasuresOptions = {}) {
+  constructor(options: MediaMeasuresOptions) {
+    this.root = options.root;
     this.timeoutMs = options.timeoutMs ?? MEASURE_TIMEOUT_MS;
     this.atOnce = Math.max(1, options.atOnce ?? MEASURES_AT_ONCE);
     this.peaksAtMost = Math.max(1, options.peaksAtMost ?? PEAKS_AT_MOST);
@@ -206,19 +212,19 @@ export class MediaMeasures {
     return this.join(`${path.basename(dir)}:sheet`, async (own) => {
       if (await madeFile(sheet)) return sheet;
       this.started += 1;
+      const store = path.dirname(dir);
       const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
       measuresBeingMade.add(partial);
       try {
-        // FFmpeg writes through a link: one planted at the partial's name is removed first, never its target.
-        await fs.rm(partial, { force: true });
+        await placeForFfmpeg(this.root, store, partial);
         const done = await this.tool(own, () => contactSheet(file, partial, {
           ...this.tools, signal: own, tileWidth: SHEET_TILE_WIDTH, ...(measure.durationSeconds ? { duration: measure.durationSeconds } : {}),
         })).then(() => madeFile(partial), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
         if (!done) return null;
-        await fs.rename(partial, sheet);
+        await putPart(this.root, store, partial, sheet);
         return sheet;
       } finally {
-        await fs.rm(partial, { force: true });
+        await dropHalfMade(this.root, store, partial);
         measuresBeingMade.delete(partial);
       }
     }, signal);
@@ -324,26 +330,26 @@ export class MediaMeasures {
     measuresBeingMade.add(partial);
     try {
       // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.
-      await fs.mkdir(partial);
+      await folderForMeasure(this.root, store, partial);
       const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, signal);
       await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`);
       if (signal.aborted) throw refusalOf(signal);
       const dir = path.join(store, hex);
       try {
-        await fs.rename(partial, dir);
-      } catch {
+        await putMeasure(this.root, store, partial, dir);
+      } catch (error) {
+        // Not to be written now: nothing of what is there says otherwise.
+        if (isRefusal(error) || error instanceof StoreGone) throw error;
         // Kept meanwhile by another gateway on the same library: theirs is the same measure.
         const theirs = await readKept(dir);
         if (theirs) return theirs;
         // A kept measure missing what it lists (cleaned by hand): this one takes its place.
         // The file's proxy stands without its measure, which a person may have freed: it goes along.
-        for (const name of [PROXY_FILE, PROOF_FILE]) if (await isFolder(dir)) await fs.rename(path.join(dir, name), path.join(partial, name)).catch(() => undefined);
-        await fs.rm(dir, { recursive: true, force: true });
-        await fs.rename(partial, dir);
+        await replaceMeasure(this.root, store, partial, dir, [PROXY_FILE, PROOF_FILE]);
       }
       return measure;
     } finally {
-      await fs.rm(partial, { recursive: true, force: true });
+      await dropHalfMade(this.root, store, partial);
       measuresBeingMade.delete(partial);
     }
   }

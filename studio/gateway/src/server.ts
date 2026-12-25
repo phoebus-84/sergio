@@ -502,7 +502,7 @@ export async function createGateway(
   registerChannelFileRoutes(app, libraryRoot);
   registerSeriesFileRoutes(app, libraryRoot);
   // A file of a level measured to be drawn small, kept by its hash (#220, ADR-0081).
-  const measures = new MediaMeasures();
+  const measures = new MediaMeasures({ root: libraryRoot });
   // Its proxy, the light copy a page scrubs, made one at a time and said on the stream when it is ready or failed (ADR-0111).
   const proxies = new MediaProxies({
     onSettled: ({ project, hash, state, reason }) => {

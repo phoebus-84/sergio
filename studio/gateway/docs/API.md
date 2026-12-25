@@ -1189,8 +1189,9 @@ the library at work) says which it was, and is tried again at the next ask.
 the proxy's name is not `ready`, and is replaced at the next ask. No route of
 files writes in `.cache/media/` (`403 ENGINE_RECORD`, `record:
 "media-copies"`).
-The route refuses as the measure does. A project whose `.cache` is a link
-has its proxies made and not served: the mount follows none. Footage keeps
+The route refuses as the measure does. A project whose `.cache` or
+`.cache/media` is a link has no measure and no proxy: `409 ENGINE_FOLDER` where
+it leads inside the project, `403 FORBIDDEN` where it leads out. Footage keeps
 its own copy (`footage/proxies/`), which this does not replace.
 
 ### A unit's pipeline (authenticated)

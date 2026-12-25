@@ -210,6 +210,19 @@ describe.skipIf(!hasFfmpeg)("a proxy made by a whole gateway", () => {
     expect(await until(() => events.slice(events_).some((event) => event.type === "proxy-ready"))).toBe(true);
   }, 120_000);
 
+  it("is made for whoever asks: with the gateway's token and with the operator's key, the store's writes are the engine's", async () => {
+    for (const [i, key] of [gateway.token, operator].entries()) {
+      ffmpeg("-f", "lavfi", "-i", `testsrc2=size=64x36:rate=${10 + i}:duration=1`, "-c:v", "libx264", join(unit(), "assets", `by-${i}.mp4`));
+      const ask = (part = "") => gateway.app.inject({ method: "GET", url: `${EPISODE}/media/assets/by-${i}.mp4${part}`, headers: { authorization: `Bearer ${key}` } });
+      expect((await ask("?part=proxy")).statusCode).toBe(202);
+      expect(await until(async () => (await ask()).json().proxy.state === "ready")).toBe(true);
+      expect((await ask("?part=sheet")).statusCode).toBe(200);
+    }
+    // No line of a unit's journal, and no file of the agent's: they are the engine's.
+    const lines = existsSync(join(unit(), "journal", "events.jsonl")) ? await readFile(join(unit(), "journal", "events.jsonl"), "utf-8") : "";
+    expect(lines).not.toMatch(/\.cache/);
+  }, 120_000);
+
   it("is the engine's own to write: no route of files changes what the measures' folder holds, by either key", async () => {
     const { hash, proxy } = (await get(`${EPISODE}/media/assets/take.mp4`)).json();
     expect(proxy.state).toBe("ready");

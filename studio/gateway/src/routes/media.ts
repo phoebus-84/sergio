@@ -21,7 +21,10 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
 import type { MediaMeasure, MediaProxy } from "@studio/contracts/bindings/ts/level-files.ts";
+import { isRefusal } from "@studio/contracts/src/doors.mjs";
+import { EngineFolderRefused, engineFolder } from "@studio/contracts/src/engine-folder.mjs";
 import { ErrorCode, refuse } from "../errors/index.js";
+import { StoreGone } from "../workspace/media-store.js";
 import type { FileLevel } from "../journal/edits.js";
 import { placeIn, realPathOf } from "@studio/contracts/src/file-place.mjs";
 import { MEASURES_DIR, MeasureRefusal, keptFile, type KeptMeasure, type MediaMeasures } from "../workspace/media-measures.js";
@@ -188,6 +191,10 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       if (!(await placeIn(root, project, store))) {
         return refuse(reply, 403, ErrorCode.FORBIDDEN, `the project's ${MEASURES_DIR.split(path.sep).join("/")} leads out of it: no measure is kept there`, { path: filePath });
       }
+      // The engine's own folder: one that is a link, wherever it leads, is written by nobody (ADR-0088).
+      if (await engineFolder(project, ...MEASURES_DIR.split(path.sep)).then(() => false, (error: unknown) => error instanceof EngineFolderRefused)) {
+        return refuse(reply, 409, ErrorCode.ENGINE_FOLDER, `the project's ${MEASURES_DIR.split(path.sep).join("/")} is a link, or a file, where the engine keeps its work: no measure is kept there. Take it away and ask again`, { path: filePath });
+      }
       try {
         // Kept under the cache folder's real place: what lies under it is then never followed through a link.
         const realStore = await realPathOf(store);
@@ -243,6 +250,9 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
           .send(opened.createReadStream());
       } catch (error) {
         if (error instanceof MeasureRefusal) return refuseMeasure(reply, error, filePath);
+        // The store may not be written now: said as every refusal of the doors is (errors/middleware.ts).
+        if (isRefusal(error)) throw error;
+        if (error instanceof StoreGone) return refuse(reply, 409, ErrorCode.FILE_BUSY, `${filePath} was not measured: the project was moved, or its cache taken away, meanwhile. Try again`, { path: filePath });
         return refuseRead(request, reply, error, filePath);
       }
     });

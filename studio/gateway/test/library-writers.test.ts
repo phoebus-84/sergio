@@ -71,6 +71,7 @@ const APART: Record<string, readonly [string, string]> = {
   "episode/src/template-code.ts": ["a fixture's own folder, until it is whole and is asked for (putMade)", "rmSync writeFileSync"],
   "episode/src/testing.ts": ["what tests make their libraries with", "appendFileSync cpSync×2 renameSync×2 writeFileSync×6"],
   "episode/src/version-compare.ts": ["a comparison's own hidden folders, until it is whole and is asked for; and the one before it, put back", "renameSync×2 rmSync×5 writeFileSync×2"],
+  "film/src/cut-history.ts": ["a cut kept that no step names any more, where nobody took a look: the door is asked and the others told (movingIn); else by takeAway", "rmSync"],
   "film/src/cut-lock.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
   "film/src/footage.ts": ["a link the person's own file is brought in by, asked for before (placeAsked), and what a stopped making leaves", "rmSync symlinkSync"],
   "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
@@ -82,8 +83,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/codex-manager.ts": ["a session's folder, outside the library", "rmSync×3"],
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
-  "gateway/src/workspace/media-measures.ts": ["the cache of measures", "rename×4 rm×4 writeFile×2"],
-  "gateway/src/workspace/media-proxies.ts": ["what FFmpeg leaves half-made of a proxy in the cache of measures, its own or a dead gateway's; the proxy is given its name by the helper (putMade)", "rm"],
+  "gateway/src/workspace/media-measures.ts": ["in a measure's own folder until it is whole: that, and every name given or taken away in the store, is asked for by media-store.ts", "writeFile×2"],
   "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
@@ -99,7 +99,7 @@ const APART: Record<string, readonly [string, string]> = {
 
 /** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
 const TELLING = [
-  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/footage.ts",
+  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/cut-history.ts", "film/src/footage.ts",
   "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
 ];
 /** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
@@ -140,7 +140,6 @@ const QUIET = [
   "gateway/src/rpc/run-choice.ts",
   "gateway/src/server.ts",
   "gateway/src/workspace/create-units.ts",
-  "gateway/src/workspace/media-measures.ts",
   "runtime/src/execution/takes.ts",
   "runtime/src/ports/file-lock.ts",
   "runtime/src/sheet-review.ts",
@@ -325,6 +324,7 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
     // With no look taken nothing says it, and the helper moves nothing.
     "contracts/src/doors.mjs: undefined",
     "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
+    "film/src/cut-history.ts: root",
     "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
     "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
     "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
