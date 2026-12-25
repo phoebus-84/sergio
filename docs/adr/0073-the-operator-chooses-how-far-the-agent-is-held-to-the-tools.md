@@ -278,7 +278,9 @@ Rules that follow:
     does not answer, is known all the same, and the others are asked of another thread. What lies beside
     the library's root is asked nothing. A folder a channel is in is its library, whatever else it holds;
     no command of the engine writes for a unit whose library was not named. A library of thousands of
-    channels is not one the engine is made for.
+    channels is not one the engine is made for. A tool that makes a unit, or applies a style, takes its
+    look as it writes, and none as it is called: an episode is made in some 15 ms beside 10 projects, 45
+    beside 1,000, 0.2 s beside 5,000 and 0.65 beside 20,000.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.
     A person's change elsewhere costs what it did. Measured with a project of 100 episodes on

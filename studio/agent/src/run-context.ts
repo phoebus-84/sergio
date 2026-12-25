@@ -124,6 +124,13 @@ async function asRun(context: RunContext, call: () => unknown): Promise<unknown>
   }));
 }
 
+/**
+ * Tools that take a look of their own as they write (`inOneGo`), all they
+ * write: one before it would be asked for in vain, of every project there is.
+ * What a tool wrote without one would be refused, and so found (contracts doors.mjs).
+ */
+const LOOKING_THEMSELVES = new Set(["pva_create_channel", "pva_create_series", "pva_create_episode", "pva_create_film", "pva_create_scene", "pva_create_shot", "pva_apply_style", "pva_save_style"]);
+
 type Registers = { registerTool(tool: { execute: (...args: never[]) => unknown }): unknown };
 
 /** The extension's API, with every tool it registers run as a run: the one in progress, or the agent's, one a call; and its failure says what it leaves. */
@@ -136,7 +143,7 @@ export function stepPerCall<T extends object>(api: T, library?: () => string): T
       return asRun({ ...run, ...(signal instanceof AbortSignal ? { signal } : {}) }, () => askedThrough({ by: run.origin, entry: tool.name ?? "a tool" }, () => {
         const root = library?.();
         // What the tool writes at once is asked for by the look taken here (contracts doors.mjs).
-        return root === undefined ? tool.execute(...args) : atTheDoors(root, () => tool.execute(...args));
+        return root === undefined || LOOKING_THEMSELVES.has(tool.name ?? "") ? tool.execute(...args) : atTheDoors(root, () => tool.execute(...args));
       }));
     },
   });
