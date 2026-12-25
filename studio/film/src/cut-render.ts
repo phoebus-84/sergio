@@ -248,7 +248,8 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
         else media = { file };
       }
       if (!media) return [];
-      const { source: _source, label: _label, locked: _locked, note: _note, ...rest } = clip;
+      // `enabled` goes on to the renderer, which leaves a clip turned off out; a link is the editor's.
+      const { source: _source, label: _label, locked: _locked, note: _note, link: _link, ...rest } = clip;
       return [{ ...rest, media }];
     }),
   }));

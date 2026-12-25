@@ -367,6 +367,11 @@ line of the journal may say `change: "undo"` or `"redo"`, then with `step`, and 
 **What breaks for a client**, the schemas being closed: a `CutAnswer` and a `CutAssembled` have `history`, required, and
 the two `change`s have two values more.
 
+**0.37.0** (ADR-0113) has what a cut lacked for an editor (`cut-timeline.schema.json`): a clip's `enabled`, false for a
+clip turned off, which keeps its place and is neither seen nor heard, and its `link`, a word the clips that belong
+together share. It only adds: a cut without them is as it was. A reader at an earlier version refuses a cut that has
+either, the schema being closed.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

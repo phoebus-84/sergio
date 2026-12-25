@@ -1,0 +1,75 @@
+# ADR-0113: A clip is turned off or linked, and a track is moved, in the cut itself
+
+## Status
+
+Proposed; accepted when the change that implements it is merged. Builds on
+[ADR-0050](0050-a-film-is-produced-at-three-levels.md) (the cut and
+its operations),
+[ADR-0073](0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)
+(a person's locks) and
+[ADR-0112](0112-a-cuts-history-is-its-own.md) (a step is taken back).
+Supersedes nothing.
+
+## Context
+
+The cut's document holds what an edit needs: a clip's place, its trim, its
+speed, its transitions, its sound, a track's mute, lock and gain. An editor
+a person works in by hand asks three things more of it, and each was missing
+where it has to be: in the document, so that the agent and a person see the
+same cut, and a render does what the timeline shows.
+
+- **Trying a cut without a clip.** A clip removed loses its place, its trim
+  and its effects; putting it back is making it again.
+- **A picture and the sound that came with it.** Once the sound is on a
+  track of its own, nothing says the two clips are one take. An editor that
+  moves one and not the other has lost sync without a word.
+- **The order of the tracks.** Picture tracks stack in the order they are
+  listed. A track could be added at a place, never moved to one: reordering
+  was removing it and adding it again, clips and all.
+
+What is how a person looks and aims is not the cut's: which track is soloed,
+which is a target, the marks, the selection, the zoom. The agent does not
+see them, and a render does not read them.
+
+## Decision
+
+1. **A clip has `enabled`.** False: the clip is turned off. It keeps its
+   place on its track, and a render draws and plays none of it: what is under
+   it shows, and its sound is not in the mix. Left out or true, it plays. A
+   clip turned off is held to every rule of the cut as any clip is: nothing
+   overlaps it more than its transition, its source is one source. So turning
+   it on again never makes a cut that does not hold. The cut is as long as
+   it was: a clip turned off at its end still ends it. What a render checks
+   of a clip's source it checks of this one too.
+2. **A clip has `link`**, a local id: the clips that carry the same word
+   belong together. The engine keeps it and does nothing with it: no
+   operation moves, trims or removes a clip for another's link. Moving them
+   as one is the editor's, which sends an operation for each, in one request,
+   applied together or not at all. `split-clip` gives both halves the link:
+   cut at the same frame, a picture and its sound are four clips of one
+   take, and an editor pairs them by where they are. A rule that named the
+   halves apart would be the engine's guess at an editor's intent.
+3. **`move-track { track, index }`** puts a track at a place among the
+   tracks, counted from 0 once it is taken out, with its clips. Nothing else
+   of the cut changes: a duck names tracks by their ids. The agent moves no
+   track a person locked; a locked track's place may change when another is
+   moved round it, which changes nothing of the track.
+4. **Once, for both.** The schema, `applyCutOps` and the renderer: `PUT
+   {unit}/cut` and `pva_edit_cut` take the same operations and fields. A
+   person's lock holds each: the agent turns off, links or moves nothing
+   locked.
+
+## Consequences
+
+- A cut with a clip turned off, or a link, is refused by a reader of the
+  contracts before 0.37.0: the schema is closed.
+- A unit a clip turned off names must still be rendered before its parent
+  is: the check does not look at `enabled`. Removing the clip is the way to
+  cut loose of a unit that is not there.
+- A render of a cut whose clips are all turned off is the cut's length of
+  black and no sound.
+- Solo is not in the cut. An editor that solos a track mutes the others in
+  what it plays, and writes nothing.
+- A link is as good as the editor that keeps it: a clip the agent adds with
+  no link is alone, and one it moves leaves its partner where it was. The
+  tool's description and the editing skill say so.

@@ -94,6 +94,7 @@ only for an edit that is right whatever the cut holds, such as a marker.
 | --- | --- |
 | `{ "op": "add-track", "track": { "id", "kind": "video"\|"audio", "name"?, "role"?, "gain"?, "duck"?, "effects"? }, "index"? }` | adds a track. Picture tracks stack: a later one is drawn over an earlier one |
 | `{ "op": "set-track", "track": "<id>", "set": { … } }` | changes a track's fields; `null` removes one |
+| `{ "op": "move-track", "track": "<id>", "index": <n> }` | puts it at that place among the tracks, from 0, with its clips; picture tracks stack in that order |
 | `{ "op": "remove-track", "track": "<id>" }` | removes it and its clips |
 | `{ "op": "add-clip", "track": "<id>", "clip": { "id", "source", "duration", "at"?, … }, "after"?: "<clip>", "ripple"? }` | adds a clip at `at`, or straight after another clip; `ripple` pushes what follows |
 | `{ "op": "set-clip", "clip": "<id>", "set": { … } }` | changes a clip's fields; `null` removes one |
@@ -116,6 +117,8 @@ A clip's fields:
 | `effects` | a chain of `{ "type", "params" }`: picture effects on a picture clip, sound effects on a sound clip |
 | `audio` | a picture clip's own sound: `{ "mute", "gain", "fadeIn", "fadeOut", "effects" }` |
 | `gain`, `fadeIn`, `fadeOut` | a sound clip's level and fades |
+| `enabled` | `false` turns the clip off: it keeps its place and is neither seen nor heard. To try a cut without a clip, turn it off rather than remove it |
+| `link` | a word the clips that belong together share, as a picture and the sound that came with it. A person's editor moves and trims them as one; an operation moves only the clip it names, so move, trim or remove each. Both halves of a split keep it |
 | `label`, `note` | for whoever reads the timeline |
 
 Rules the cut is held to — `pva_edit_cut` refuses an edit that breaks one,

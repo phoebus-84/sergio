@@ -584,10 +584,12 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "Edit a unit's cut with a list of operations, applied together or not at all; the result must be a valid cut. Positions and lengths are frames, " +
       "positions in a source are seconds, gains are dB. Operations: " +
       "add-track { track: { id, kind: video|audio, name?, role?, gain?, duck?: { under: [trackIds], gain }, effects? }, index? } · remove-track { track } · " +
-      "set-track { track, set } · add-clip { track, clip: { id, source: { unit } | { path } | { project } | { color }, duration, at?, in?, speed?, fit?, opacity?, " +
-      "transitionIn?, transitionOut?, effects?, audio?: { mute?, gain?, fadeIn?, fadeOut?, effects? }, gain?, fadeIn?, fadeOut? }, after?: clipId, ripple? } · " +
+      "set-track { track, set } · move-track { track, index } (its place among the tracks, from 0; picture tracks stack in that order) · " +
+      "add-clip { track, clip: { id, source: { unit } | { path } | { project } | { color }, duration, at?, in?, speed?, fit?, opacity?, " +
+      "transitionIn?, transitionOut?, effects?, audio?: { mute?, gain?, fadeIn?, fadeOut?, effects? }, gain?, fadeIn?, fadeOut?, enabled?, link? }, after?: clipId, ripple? } · " +
       "set-clip { clip, set } · remove-clip { clip, ripple? } · move-clip { clip, at?, track?, after?, ripple? } · split-clip { clip, at, newId } · " +
       "set-master { set: { video?, audio?, loudness? } } · set-marker { marker: { id, at, label?, note? } } · remove-marker { marker }. In `set`, null removes a field. " +
+      "A clip with enabled: false keeps its place and is neither seen nor heard; link is a word clips that belong together share (a picture and its sound), which you keep when you split or copy one. " +
       "An effect is { type, params } from pva_cut_effects. A clip or track a person locked is theirs: an operation on it is refused. " +
       "Change a cut through this tool, not by writing artifacts/cut.json: a cut written directly is noticed, and when it changes what a person locked " +
       "the cut is not edited, assembled or rendered until a person keeps it (unless the operator's settings.yaml says agent.mode: free, where it is recorded and accepted). " +

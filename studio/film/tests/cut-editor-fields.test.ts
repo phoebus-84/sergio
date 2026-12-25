@@ -1,0 +1,124 @@
+// What a cut's document holds for an editor (ADR-0113): a clip turned off, a
+// link between clips that belong together, and a track moved among the
+// tracks in one operation. The store keeps each; the render leaves a clip
+// turned off out, and the agent is held to a person's locks as for any edit.
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FilmError, applyCutOps, createFilm, createScene, cutOrEmpty, editCut, readCut, renderUnitFrame, sceneUnit, undoCut, type CutOp, type CutTimeline } from "../src/index.js";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+const scene = sceneUnit("tide", "010");
+let root: string;
+
+const colour = (id: string, color: string, at: number, more: Record<string, unknown> = {}): CutOp =>
+  ({ op: "add-clip", track: "v1", clip: { id, source: { color }, duration: 24, at, ...more } });
+const order = (cut: CutTimeline): string[] => cut.tracks.map((track) => track.id);
+const refusal = (work: () => unknown): string => {
+  try {
+    work();
+  } catch (error) {
+    if (error instanceof FilmError) return `${error.code}: ${error.message}`;
+    throw error;
+  }
+  return "written";
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "film-cut-editor-"));
+  createFilm(root, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+  createScene(root, { film: "tide", slug: "010", title: "Shore" });
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe("a cut for an editor", () => {
+  it("keeps a clip turned off in its place, held to the cut's rules as any clip, and turns it on again", () => {
+    editCut(root, scene, [colour("a", "#000000", 0), colour("b", "#ffffff", 24, { enabled: false })]);
+    expect(readCut(root, scene).cut!.tracks[0]!.clips.map((clip) => [clip.id, clip.at, clip.enabled])).toEqual([["a", 0, undefined], ["b", 24, false]]);
+    expect(readCut(root, scene).problems).toEqual([]);
+    // Turned off, it still takes its place: nothing is laid over it.
+    expect(refusal(() => editCut(root, scene, [colour("c", "#808080", 30)]))).toMatch(/^invalid-cut: .*overlaps/);
+    // A ripple moves it with the others.
+    editCut(root, scene, [{ op: "remove-clip", clip: "a", ripple: true }]);
+    expect(readCut(root, scene).cut!.tracks[0]!.clips[0]).toMatchObject({ id: "b", at: 0, enabled: false });
+    editCut(root, scene, [{ op: "set-clip", clip: "b", set: { enabled: null } }]);
+    expect(readCut(root, scene).cut!.tracks[0]!.clips[0]!.enabled).toBeUndefined();
+    expect(refusal(() => editCut(root, scene, [{ op: "set-clip", clip: "b", set: { enabled: "no" as never } }]))).toMatch(/^invalid-cut: /);
+    // The agent turns off no clip a person locked.
+    editCut(root, scene, [{ op: "set-clip", clip: "b", set: { locked: true } }]);
+    expect(refusal(() => editCut(root, scene, [{ op: "set-clip", clip: "b", set: { enabled: false } }], { editor: "agent" }))).toMatch(/^bad-edit: .*locked by a person/);
+  });
+
+  it.skipIf(!hasFfmpeg)("draws no clip that is turned off: what is under it shows", async () => {
+    editCut(root, scene, [
+      colour("ground", "#000000", 0), { op: "add-track", track: { id: "v2", kind: "video" } },
+      { op: "add-clip", track: "v2", clip: { id: "over", source: { color: "#ffffff" }, duration: 24, at: 0 } },
+    ]);
+    const luma = async () => {
+      const shown = await renderUnitFrame(root, scene, 6);
+      const out = spawnSync("ffmpeg", ["-hide_banner", "-i", join(root, shown.path), "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG", "-frames:v", "1", "-f", "null", "-"]).stderr.toString();
+      return Number(/YAVG=([0-9.]+)/.exec(out)?.[1]);
+    };
+    expect(await luma()).toBeGreaterThan(200);
+    editCut(root, scene, [{ op: "set-clip", clip: "over", set: { enabled: false } }]);
+    expect(await luma()).toBeLessThan(30);
+  }, 120_000);
+
+  it("keeps a link, a word clips share, and gives it to both halves of a clip cut in two", () => {
+    editCut(root, scene, [
+      colour("picture", "#203050", 0, { link: "take-3" }), { op: "add-track", track: { id: "v2", kind: "video" } },
+      { op: "add-clip", track: "v2", clip: { id: "with-it", source: { color: "#305020" }, duration: 24, at: 0, link: "take-3" } },
+      colour("alone", "#502030", 24),
+    ]);
+    const links = () => Object.fromEntries(readCut(root, scene).cut!.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip.link])));
+    expect(links()).toEqual({ picture: "take-3", "with-it": "take-3", alone: undefined });
+    // Cut in two at the same frame, each half is still of the take: the engine pairs nothing further.
+    editCut(root, scene, [{ op: "split-clip", clip: "picture", at: 12, newId: "picture-b" }, { op: "split-clip", clip: "with-it", at: 12, newId: "with-it-b" }]);
+    expect(links()).toEqual({ picture: "take-3", "picture-b": "take-3", "with-it": "take-3", "with-it-b": "take-3", alone: undefined });
+    // Moved alone: the engine moves no clip for another's link.
+    editCut(root, scene, [{ op: "move-clip", clip: "picture-b", at: 100 }]);
+    expect(readCut(root, scene).cut!.tracks.find((track) => track.id === "v2")!.clips.map((clip) => clip.at)).toEqual([0, 12]);
+    editCut(root, scene, [{ op: "set-clip", clip: "picture", set: { link: null } }]);
+    expect(links().picture).toBeUndefined();
+    expect(refusal(() => editCut(root, scene, [{ op: "set-clip", clip: "alone", set: { link: "take 3 / sound" } }]))).toMatch(/^invalid-cut: /);
+  });
+
+  it("moves a track among the tracks in one operation, with its clips, and leaves what a duck names alone", () => {
+    editCut(root, scene, [
+      colour("a", "#000000", 0),
+      { op: "add-track", track: { id: "v2", kind: "video", name: "Titles" } },
+      { op: "add-clip", track: "v2", clip: { id: "t", source: { color: "#ffffff" }, duration: 12, at: 0 } },
+      { op: "add-track", track: { id: "voice", kind: "audio", role: "dialogue" } },
+      { op: "add-track", track: { id: "bed", kind: "audio", role: "music", duck: { under: ["voice"], gain: -9 } } },
+    ]);
+    const before = readCut(root, scene).cut!;
+    const start = order(before);
+    expect(start.slice(-3)).toEqual(["v2", "voice", "bed"]);
+    const moved = editCut(root, scene, [{ op: "move-track", track: "bed", index: 0 }]).cut;
+    expect(order(moved)).toEqual(["bed", ...start.filter((id) => id !== "bed")]);
+    // The track is as it was: its clips, its duck.
+    const track = (cut: CutTimeline, id: string) => cut.tracks.find((candidate) => candidate.id === id)!;
+    for (const id of start) expect(track(moved, id)).toEqual(track(before, id));
+    // To the end, and to where it is.
+    expect(order(editCut(root, scene, [{ op: "move-track", track: "bed", index: start.length - 1 }]).cut)).toEqual(start);
+    expect(order(editCut(root, scene, [{ op: "move-track", track: "v2", index: start.indexOf("v2") }]).cut)).toEqual(start);
+    // Taken back as one step.
+    editCut(root, scene, [{ op: "move-track", track: "v2", index: 0 }]);
+    expect(undoCut(root, scene).step.change.tracks).toMatchObject({ moved: expect.any(Number), added: 0, removed: 0, changed: 0 });
+    expect(order(readCut(root, scene).cut!)).toEqual(start);
+
+    for (const index of [-1, start.length, 1.5, "0" as never]) {
+      expect(refusal(() => editCut(root, scene, [{ op: "move-track", track: "v2", index }])), String(index)).toMatch(/^bad-edit: operation 1 \(move-track\): index .* is no place among/);
+    }
+    expect(refusal(() => editCut(root, scene, [{ op: "move-track", track: "nowhere", index: 0 }]))).toMatch(/there is no track "nowhere"/);
+    expect(order(readCut(root, scene).cut!)).toEqual(start);
+    // A person's locked track is not the agent's to move; the others are, around it.
+    editCut(root, scene, [{ op: "set-track", track: "v2", set: { locked: true } }]);
+    const cut = cutOrEmpty(root, scene);
+    expect(refusal(() => applyCutOps(cut, [{ op: "move-track", track: "v2", index: 0 }], "agent"))).toMatch(/track "v2" is locked by a person/);
+    expect(order(applyCutOps(cut, [{ op: "move-track", track: "bed", index: 0 }], "agent"))[0]).toBe("bed");
+  });
+});

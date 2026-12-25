@@ -74,6 +74,10 @@ export interface CutClip {
   /** A sound clip's fades, frames. */
   fadeIn?: number;
   fadeOut?: number;
+  /** False: turned off, neither seen nor heard, its place kept. */
+  enabled?: boolean;
+  /** A word the clips that belong together share. */
+  link?: string;
   locked?: boolean;
   note?: string;
 }

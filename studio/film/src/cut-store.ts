@@ -315,6 +315,7 @@ export type CutOp =
   | { op: "add-track"; track: Omit<CutTrack, "clips"> & { clips?: CutClip[] }; index?: number }
   | { op: "remove-track"; track: string }
   | { op: "set-track"; track: string; set: Patch<Omit<CutTrack, "id" | "kind" | "clips">> }
+  | { op: "move-track"; track: string; index: number }
   | { op: "add-clip"; track: string; clip: Omit<CutClip, "at"> & { at?: number }; after?: string; ripple?: boolean }
   | { op: "set-clip"; clip: string; set: Patch<Omit<CutClip, "id">> }
   | { op: "remove-clip"; clip: string; ripple?: boolean }
@@ -409,6 +410,17 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         applyPatch(track, operation.set);
         break;
       }
+      case "move-track": {
+        const track = trackOf(index, operation.track);
+        guard(index, track);
+        if (!Number.isInteger(operation.index) || operation.index < 0 || operation.index >= next.tracks.length) {
+          refuse(index, `index ${String(operation.index)} is no place among ${next.tracks.length} track(s): 0 to ${next.tracks.length - 1}`);
+        }
+        // Its place among the tracks, counted once it is taken out. Picture tracks stack in this order; a duck names tracks by id, and stays.
+        next.tracks = next.tracks.filter((candidate) => candidate !== track);
+        next.tracks.splice(operation.index, 0, track);
+        break;
+      }
       case "add-clip": {
         const track = trackOf(index, operation.track);
         guard(index, track);
@@ -471,6 +483,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         if (!(operation.at > clip.at && operation.at < clipEnd(clip))) refuse(index, `frame ${operation.at} is not inside clip "${clip.id}" (${clip.at}–${clipEnd(clip)})`);
         if (next.tracks.some((t) => t.clips.some((candidate) => candidate.id === operation.newId))) refuse(index, `clip "${operation.newId}" already exists`);
         const first = operation.at - clip.at;
+        // Whole, with its link: both halves belong with what the clip belonged with.
         const second: CutClip = { ...structuredClone(clip), id: operation.newId, at: operation.at, duration: clip.duration - first };
         // The second half starts where the first stops in the source, at the clip's speed.
         second.in = Math.round(((clip.in ?? 0) + (first / next.format.fps) * (clip.speed ?? 1)) * 1e6) / 1e6;
