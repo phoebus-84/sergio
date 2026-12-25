@@ -209,7 +209,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (style) assertSlug("film", input.slug);
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
       const created = await inOneGo(root, () => createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat }));
-      const applied = chosen && created.createdFiles.length > 0 ? await applyStyle(root, { project: input.slug }, { style: chosen.id }) : null;
+      const applied = chosen && created.createdFiles.length > 0
+        ? await applyStyle(root, { project: input.slug }, { style: chosen.id }).catch((error: unknown) => {
+          if (error instanceof Error) error.message += `. ${input.slug} is made, without its style: apply one to it`;
+          throw error;
+        })
+        : null;
       const answer: FilmCreated = { ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null };
       return reply.status(201).send(answer);
     } catch (error) {

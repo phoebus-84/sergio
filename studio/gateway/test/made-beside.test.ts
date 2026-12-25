@@ -7,10 +7,11 @@
 // is looked at: no clock is counted on.
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { looks } from "@studio/contracts/src/doors.mjs";
+import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../../agent/src/workspace-authoring.js";
+import { askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
 import { movesBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -21,7 +22,8 @@ let top: string;
 let root: string;
 let moves: ReturnType<typeof movesBeside>;
 const at = (...parts: string[]) => join(root, ...parts);
-const post = (url: string, payload: object) => gateway.app.inject({ method: "POST", url, payload, headers: { authorization: "Bearer the-agent" } });
+let person = "";
+const post = (url: string, payload: object, by = "the-agent") => gateway.app.inject({ method: "POST", url, payload, headers: { authorization: `Bearer ${by}` } });
 
 beforeAll(async () => {
   delete process.env.AVG_LIBRARY_ROOT;
@@ -36,6 +38,7 @@ beforeAll(async () => {
   config.logging.level = "fatal";
   gateway = await createGateway(config, "the-agent");
   await gateway.app.ready();
+  person = readFileSync(config.operatorKey.file, "utf-8").trim();
 }, 60_000);
 beforeEach(() => { moves.left = 0; });
 afterAll(async () => {
@@ -85,19 +88,91 @@ describe.each(KINDS)("%s", (kind, dir, ask) => {
     const most = looks.most;
     looks.most = 3;
     moves.left = Infinity;
+    const names = [`${word}-never`, `${word}-nor-this`];
     try {
-      const refused = await post(...ask(`${word}-never`));
-      expect(refused.statusCode, refused.body).toBe(409);
-      expect(refused.json()).toMatchObject({ error: "FILE_BUSY" });
-      expect(beside(`${word}-never`)).toEqual([]);
+      for (const name of names) {
+        const refused = await post(...ask(name));
+        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.json()).toMatchObject({ error: "FILE_BUSY" });
+        expect(beside(name)).toEqual([]);
+      }
     } finally {
       looks.most = most;
     }
-    // Its name is free.
+    // Each name is free: for a person, and for the agent.
     moves.left = 0;
-    const again = await post(...ask(`${word}-never`));
-    expect(again.statusCode, again.body).toBeLessThan(300);
+    for (const [i, by] of [person, "the-agent"].entries()) {
+      const again = await post(...ask(names[i]!), by);
+      expect(again.statusCode, again.body).toBeLessThan(300);
+    }
   });
+}, 60_000);
+
+it.each<[string, (name: string) => string, (name: string) => [string, object]]>([
+  ["a film", (name) => name, (slug) => ["/api/films", { slug, title: "New", style: "risograph" }]],
+  ["a channel", (name) => name, (slug) => ["/api/channels", { slug, title: "New", style: "risograph" }]],
+  ["a series", (name) => `harbour/series/${name}`, (slug) => ["/api/channels/harbour/series", { slug, title: "New", style: "risograph" }]],
+])("%s asked for with a style: made whole beside a move told once it is there; where the moves never end from then on, it stays without its style, and that is said", async (what, dir, ask) => {
+  const word = what.replaceAll(" ", "-");
+  const style = (name: string) => existsSync(at(dir(name), "style/style.yaml"));
+  try {
+    for (const [name, left] of [[`${word}-once`, 5], [`${word}-unstyled`, Infinity]] as const) {
+      moves.left = left;
+      moves.when = () => existsSync(at(dir(name)));
+      const most = looks.most;
+      if (left === Infinity) looks.most = 3;
+      const made = await post(...ask(name)).finally(() => { looks.most = most; });
+      if (left !== Infinity) {
+        expect(made.statusCode, made.body).toBe(201);
+        expect([moves.left, style(name)]).toEqual([0, true]);
+        continue;
+      }
+      expect([made.statusCode, made.json().error], made.body).toEqual([409, "FILE_BUSY"]);
+      expect(made.json().message).toMatch(new RegExp(`${name} is made, without its style`));
+      expect([existsSync(at(dir(name), what === "a film" ? "film.yaml" : "README.md")), existsSync(at(dir(name), "style"))]).toEqual([true, false]);
+      moves.left = 0;
+      const applied = await post(what === "a series" ? `/api/style/harbour/${name}` : `/api/style/${name}/_`, { style: "risograph" }, person);
+      expect(applied.statusCode, applied.body).toBe(201);
+      expect(style(name)).toBe(true);
+    }
+  } finally {
+    moves.when = () => true;
+    moves.left = 0;
+  }
+}, 60_000);
+
+it.each([
+  ["a channel", (name: string) => name, (slug: string) => createChannelWorkspace({ slug, title: "New", description: "x" }, root), (slug: string) => ["/api/channels", { slug, title: "New" }]],
+  ["a series", (name: string) => `harbour/series/${name}`, (slug: string) => createSeriesWorkspace({ channel: "harbour", slug, title: "New", description: "x" }, root), (slug: string) => ["/api/channels/harbour/series", { slug, title: "New" }]],
+  ["an episode", (name: string) => `harbour/series/boats/episodes/${name}`, (slug: string) => createEpisodeWorkspace({ channel: "harbour", series: "boats", slug, title: "New", description: "x" }, root), (slug: string) => ["/api/channels/harbour/series/boats/episodes", { slug, title: "New" }]],
+] as const)("%s the agent's tool begins is whole, or not there: a person is never stopped by a part of one", async (what, dir, tool, ask) => {
+  const word = `tool-${what.replaceAll(" ", "-")}`;
+  const asAgent = (work: () => Promise<unknown>) => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, work));
+  const most = looks.most;
+  looks.most = 3;
+  try {
+    // The moves begin once something of it is there, and never end.
+    moves.left = Infinity;
+    moves.when = () => existsSync(at(dir(`${word}-moved`)));
+    await asAgent(() => tool(`${word}-moved`)).catch(() => undefined);
+    // One of its files would be a person's settings.
+    moves.left = 0;
+    mkdirSync(at("harbour/series/kept"), { recursive: true });
+    symlinkSync(at(dir(`${word}-held`), ".workspace/metadata.json"), at("harbour/series/kept/settings.yaml"));
+    await expect(asAgent(() => tool(`${word}-held`))).rejects.toMatchObject({ code: "operator" });
+    expect(existsSync(at(dir(`${word}-held`)))).toBe(false);
+    rmSync(at("harbour/series/kept"), { recursive: true });
+  } finally {
+    looks.most = most;
+    moves.left = 0;
+    moves.when = () => true;
+  }
+  const made = await post(...(ask(`${word}-held`) as unknown as [string, object]), person);
+  expect(made.statusCode, made.body).toBe(201);
+  // What the tool began is whole, and is there; or the person has the name.
+  const other = await post(...(ask(`${word}-moved`) as unknown as [string, object]), person);
+  const whole = [".workspace/metadata.json", "settings.yaml", what === "an episode" ? "journal/events.jsonl" : "README.md"].filter((file) => what !== "an episode" || file !== "settings.yaml");
+  expect([other.statusCode, whole.filter((file) => !existsSync(at(dir(`${word}-moved`), file)))]).toEqual([other.statusCode, []]);
 }, 60_000);
 
 it("a style is applied, and takes the place of another, or leaves what was there, and can be asked for again", async () => {

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { looks } from "@studio/contracts/src/doors.mjs";
 import { movesBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
-import { stepPerCall } from "../src/run-context.js";
+import { stepPerCall, withRunContext } from "../src/run-context.js";
 import { registerStyleTools } from "../src/style-tools.js";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 
@@ -17,6 +17,7 @@ const saved = process.env.AVG_LIBRARY_ROOT;
 let root: string;
 let moves: ReturnType<typeof movesBeside>;
 const tools = new Map<string, { execute: (...asked: unknown[]) => Promise<{ content: { text: string }[]; isError?: boolean }> }>();
+const byPerson = (tool: string, params: object) => withRunContext({ origin: "human", actor: "human", correlationId: "a-person" }, () => run(tool, params));
 const run = async (tool: string, params: object) => {
   const answer = await tools.get(tool)!.execute("1", params, undefined, undefined, {}).catch((error: Error) => ({ isError: true, content: [{ text: error.message }] }));
   return { failed: Boolean(answer.isError), text: answer.content[0]!.text };
@@ -49,16 +50,42 @@ it.each<[tool: string, params: (name: string) => object, place: (name: string) =
   ["pva_apply_style", () => ({ channel: "plain", style: "risograph" }), () => "plain/style"],
 ])("%s", async (tool, params, place) => {
   const name = tool.replaceAll("_", "-");
+  const other = `${name}-too`;
   const most = looks.most;
   looks.most = 3;
   moves.left = Infinity;
   try {
     expect(await run(tool, params(name))).toMatchObject({ failed: true, text: expect.stringMatching(/moved in the library/) });
     expect(existsSync(join(root, place(name)))).toBe(false);
+    if (tool !== "pva_apply_style") {
+      expect(await run(tool, params(other))).toMatchObject({ failed: true });
+      expect(existsSync(join(root, place(other)))).toBe(false);
+    }
   } finally {
     looks.most = most;
   }
   moves.left = 7;
   expect(await run(tool, params(name))).toMatchObject({ failed: false });
   expect([moves.left, existsSync(join(root, place(name)))]).toEqual([0, true]);
+  // And a person has the name that was refused to the agent.
+  if (tool !== "pva_apply_style") expect(await byPerson(tool, params(other))).toMatchObject({ failed: false });
+  expect(existsSync(join(root, place(other)))).toBe(true);
+});
+
+it("a film whose style could not be applied says so, and why, and takes one when it is applied", async () => {
+  const film = { slug: "unstyled", title: "New", style: "risograph" };
+  const most = looks.most;
+  looks.most = 3;
+  moves.when = () => existsSync(join(root, "unstyled"));
+  moves.left = Infinity;
+  try {
+    expect(await run("pva_create_film", film)).toMatchObject({ failed: false, text: expect.stringMatching(/The style was not applied: Something was moved.*Everything else was made/) });
+    expect([existsSync(join(root, "unstyled/film.yaml")), existsSync(join(root, "unstyled/style"))]).toEqual([true, false]);
+  } finally {
+    looks.most = most;
+    moves.when = () => true;
+    moves.left = 0;
+  }
+  expect(await run("pva_apply_style", { channel: "unstyled", style: "risograph" })).toMatchObject({ failed: false });
+  expect(existsSync(join(root, "unstyled/style/style.yaml"))).toBe(true);
 });

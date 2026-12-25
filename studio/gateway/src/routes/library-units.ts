@@ -110,7 +110,8 @@ async function undoStyle(root: string, dir: string, template: string): Promise<s
 
 /** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
 class TakenBack extends Error {
-  constructor(readonly refusal: unknown, readonly left: string[]) {
+  /** `whole`: the unit, as this refusal names it, when nothing of it could be taken back. */
+  constructor(readonly refusal: unknown, readonly left: string[], readonly whole: string | null = null) {
     super("taken back");
   }
 }
@@ -127,7 +128,9 @@ async function styled(root: string, made: MadeUnit, target: StyleTarget, chosen:
       if (!isRefusal(refused)) throw refused;
       return [relative(root, join(made.dir, STYLE_DIR))];
     });
-    throw new TakenBack(error, [...styleLeft, ...(await made.undo())].sort());
+    const left = [...styleLeft, ...(await made.undo())].sort();
+    const isWhole = left.length > 0 && made.createdFiles.every((file) => existsSync(join(root, file)));
+    throw new TakenBack(error, left, isWhole ? made.slug : null);
   }
 }
 
@@ -136,7 +139,7 @@ function refuseMaking(reply: FastifyReply, error: unknown, root: string): Fastif
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
+    refusal.message = error.whole !== null ? `${refusal.message}. ${error.whole} is made, without its style: apply one to it` : `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }

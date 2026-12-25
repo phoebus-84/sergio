@@ -12,10 +12,10 @@ import { threads } from "../../src/look-threads.mjs";
 /** Whose moves are told of now: the threads are kept from one library to the next. */
 let now = null;
 
-/** Have the looks of this process answered here, beside moves of the library `root()`; `end` puts back what was. */
+/** Have the looks of this process answered here, beside moves of the library `root()`, told of only `when()`; `end` puts back what was. */
 export function movesBeside(root) {
   const was = threads.begin;
-  const moves = { left: 0, root, end: () => { threads.begin = was; now = null; } };
+  const moves = { left: 0, when: () => true, root, end: () => { threads.begin = was; now = null; } };
   now = moves;
   threads.begin = () => {
     const answer = answering();
@@ -23,7 +23,7 @@ export function movesBeside(root) {
     return {
       ask: (question, done) => {
         calls += 1;
-        if (now?.left > 0) {
+        if (now?.left > 0 && now.when()) {
           now.left -= 1;
           mkdirSync(join(now.root(), ".locks"), { recursive: true });
           appendFileSync(join(now.root(), ".locks/moves"), ".");
