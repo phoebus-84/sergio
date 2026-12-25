@@ -143,6 +143,11 @@ Rules that follow:
     nothing; and while something is moved during that very look, by any process, the library is
     looked at again, twenty times at most, until nothing was. A folder that was moved
     itself is not made again where it was, and whoever asked is told to try again.
+  - A unit that is there whole is never answered as refused. A film, a channel or a series made
+    while its style could not be applied, and a scene, a shot or an episode whose pin could not
+    be written, is `201` with `styleNotApplied`, which says why and what to do; the agent's tools
+    say it in a line. A channel, a series or an episode is taken back only for a style that does not
+    hold, or a file of it that is not the asker's to write.
   - What was made is not lost by it. Where its note goes is asked for before a paid job is sent:
     refused there, nothing is spent. A job a provider took is waited for by the call that sent it,
     though its note could not be written, and that is said. One exception is left to a step of its own,

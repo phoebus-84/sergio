@@ -83,7 +83,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       return withFileMutationQueue(mutationPath, async () => {
         const { style, ...input } = params;
         const result = await createChannelWorkspace(input);
-        const styled = style && result.createdFiles.length > 0 ? await styleAfterCreate(config.libraryRoot, { target: { project: params.slug }, style }) : [];
+        const styled = await styleAfterCreate(config.libraryRoot, { target: { project: params.slug }, style, there: result.createdFiles.length === 0 });
         return {
           content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],
           details: { workspace: result },
@@ -114,9 +114,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       return withFileMutationQueue(mutationPath, async () => {
         const { style, ...input } = params;
         const result = await createSeriesWorkspace(input);
-        const styled = style && result.createdFiles.length > 0
-          ? await styleAfterCreate(config.libraryRoot, { target: { project: params.channel, series: params.slug }, style })
-          : [];
+        const styled = await styleAfterCreate(config.libraryRoot, { target: { project: params.channel, series: params.slug }, style, there: result.createdFiles.length === 0 });
         return {
           content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],
           details: { workspace: result },

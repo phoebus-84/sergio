@@ -10,6 +10,7 @@
    */
   import { library } from "$lib/library-store.svelte.ts";
   import { filmApi, FilmApiError } from "$lib/film-api";
+  import type { FilmCreated } from "@studio/contracts/bindings/ts/film-units.ts";
   import { slugify } from "$lib/film-format";
   import { DEFAULT_FILM_FORMAT, FILM_FORMATS } from "@studio/contracts/src/film.mjs";
   import { styleApi, type StyleSummary } from "$lib/style-edit";
@@ -27,6 +28,8 @@
   let minutes = $state<number | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
+  /** What the film made last does not have of its style, in the gateway's words. */
+  let unstyled = $state<string | null>(null);
 
   $effect(() => {
     if (!slugTouched) slug = slugify(title);
@@ -58,8 +61,9 @@
     if (!title.trim() || !slug || busy) return;
     busy = true;
     error = null;
+    unstyled = null;
     try {
-      await filmApi("/api/films", {
+      const { styleNotApplied } = await filmApi<Pick<FilmCreated, "styleNotApplied">>("/api/films", {
         method: "POST",
         body: {
           slug, title: title.trim(), format,
@@ -71,6 +75,7 @@
       await library.reload();
       library.selectChannel(made);
       cancel();
+      unstyled = styleNotApplied?.message ?? null;
     } catch (cause) {
       error = cause instanceof FilmApiError ? cause.message : String(cause);
     } finally {
@@ -104,7 +109,8 @@
     </div>
   </form>
 {:else}
-  <button class="nf-open" onclick={() => (open = true)}>+ Film</button>
+  {#if unstyled}<p class="nf-unstyled" role="status">{unstyled}</p>{/if}
+  <button class="nf-open" onclick={() => { open = true; unstyled = null; }}>+ Film</button>
 {/if}
 
 <style>
@@ -164,6 +170,13 @@
 
   .nf-runtime input {
     width: 64px;
+  }
+
+  .nf-unstyled {
+    margin: var(--vs-space-1) var(--vs-space-3);
+    font-size: var(--vs-text-xs);
+    color: var(--vs-text-secondary);
+    line-height: var(--vs-leading-normal);
   }
 
   .nf-error {

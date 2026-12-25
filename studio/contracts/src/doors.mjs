@@ -51,6 +51,12 @@ export class MovedMeanwhile extends FilesBusyError {
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). It is said as it is, whatever was being made. */
 export const isRefusal = (error) => error instanceof DoorRefused || error instanceof FilesBusyError;
 
+const NOTHING = /\s*[:.,;]\s*nothing (?:more )?was [^.]*(?:\.|$)/i;
+const AGAIN = /[\s.,;]*(?:and )?try again\b.*$/is;
+
+/** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
+export const reasonOf = (message) => message.replace(NOTHING, ". ").replace(AGAIN, "").trim().replace(/\.+$/, "");
+
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export function agentsProcess() {
   shared.by = "agent";

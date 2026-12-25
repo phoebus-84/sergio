@@ -495,16 +495,19 @@ what it lists it as. Two clients making the same unit at once get one 201
 and one 409. A refused call keeps nothing it wrote, and removes nothing it
 did not write: a unit is built whole beside its place and given its name
 in one step, so another writer making it, or a write the system refused, is
-found before any of it is there (ADR-0098). On a style that cannot be applied
-to it, the unit's files and the style's copy are taken back, and whatever
-something else wrote into it meanwhile stays, named in `details.left`. A channel and a
+found before any of it is there (ADR-0098). On a style that does not hold, or one
+with a file that is not the asker's to write, the unit's files and the style's copy are taken back, and whatever
+something else wrote into it meanwhile stays, named in `details.left`. On a style that
+could not be applied because the library was busy, the unit stays: `201`, with `style: null` and
+`styleNotApplied: { code, message }`, a sentence that says why and what to do. No route refuses
+a unit that is there whole. A channel and a
 series keep no journal; their making is said on the event stream,
 `workspace` `unit-created` with `{ kind, channel, series, unit }`.
 
 | Route | Answer |
 |---|---|
-| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
-| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
+| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style, styleNotApplied? }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
+| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style, styleNotApplied? }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
 
 ### A series and its episodes (authenticated)
 
@@ -518,7 +521,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 
 | Route | Answer |
 |---|---|
-| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles }`, `episode` as the listing gives it. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
+| `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles, styleNotApplied? }`, `episode` as the listing gives it, `styleNotApplied` when which style it reads could not be noted, the library being busy. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
 | `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
 | `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed, unfinished }`: the episodes' journals as one list, newest first by event id, paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId` |
@@ -613,7 +616,10 @@ request is guarded by itself: one refused `409` leaves the others as they are.
 Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
 ref, path, createdFiles, existingFiles }`, and for a film `style`, the style
-applied or `null`. `ref` names the unit as every route does; `path` is its
+applied or `null`. `styleNotApplied`, `{ code, message }`, is there when the unit is made and
+something of its style is not: for a film, the style asked for was not applied (also `film-exists`: the film was
+there already, and nothing is applied to it), or was, and its pin does not say so yet; for a scene or a shot, its pin does
+not say yet which style it reads. `message` is a sentence for a person, with what to do. `ref` names the unit as every route does; `path` is its
 folder as a full path on the machine the gateway runs on; the two lists are
 paths inside the library. Making never overwrites: asked again, a unit is
 answered `201` with what it found in `existingFiles`. A client holds these

@@ -65,6 +65,10 @@
         },
         "createdFiles": {
           "$ref": "library-answers.schema.json#/$defs/CreatedFiles"
+        },
+        "styleNotApplied": {
+          "$ref": "film-units.schema.json#/$defs/StyleNotApplied",
+          "description": "There only when the episode reads a style and its pin does not say so yet: it is noted when its style is next read for it."
         }
       }
     },
@@ -75,7 +79,7 @@
           "$ref": "gateway-error.schema.json#/$defs/GatewayError"
         }
       ],
-      "description": "How the making of an episode refuses, as a channel's and a series' does (UnitCreationRefusal): 400 `bad-slug` or `bad-input` with `details.field`, `BAD_REQUEST` for a channel or a series that is no unit's name (ADR-0097); 404 `CHANNEL_NOT_FOUND` (no channel, or a film) or `SERIES_NOT_FOUND`; 409 `name-taken`; 403 `outside-library`; 500 `write-failed`. Nothing the call wrote is kept.",
+      "description": "How the making of an episode refuses, as a channel's and a series' does (UnitCreationRefusal): 400 `bad-slug` or `bad-input` with `details.field`, `BAD_REQUEST` for a channel or a series that is no unit's name (ADR-0097); 404 `CHANNEL_NOT_FOUND` (no channel, or a film) or `SERIES_NOT_FOUND`; 409 `name-taken`; 403 `outside-library`, and `operator` or `ENGINE_RECORD` for a file it is made with that is not the asker's to write; 409 `FILE_BUSY` (retryable) while the library is; 500 `write-failed`. Nothing the call wrote is kept.",
       "properties": {
         "error": {
           "enum": [
@@ -85,6 +89,9 @@
             "name-taken",
             "outside-library",
             "write-failed",
+            "operator",
+            "ENGINE_RECORD",
+            "FILE_BUSY",
             "CHANNEL_NOT_FOUND",
             "SERIES_NOT_FOUND"
           ]

@@ -12,7 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../../agent/src/workspace-authoring.js";
 import { askedThrough, atTheDoors, looks } from "@studio/contracts/src/doors.mjs";
+import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
+import { validateLibraryAnswer } from "@studio/contracts/src/library-answers.mjs";
+import { validateSeriesAnswer } from "@studio/contracts/src/series-answers.mjs";
 import { movesBeside } from "../../contracts/scripts/lib/moves-beside.mjs";
+import { syncStylePin } from "@studio/style";
 import { loadConfig } from "../src/config/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 
@@ -127,8 +131,12 @@ it.each<[string, (name: string) => string, (name: string) => [string, object]]>(
         expect([moves.left, style(name)]).toEqual([0, true]);
         continue;
       }
-      expect([made.statusCode, made.json().error], made.body).toEqual([409, "FILE_BUSY"]);
-      expect(made.json().message).toMatch(new RegExp(`${name} is made, without its style`));
+      const answer = made.json();
+      expect([made.statusCode, answer.style, answer.styleNotApplied?.code], made.body).toEqual([201, null, "FILE_BUSY"]);
+      expect(answer.createdFiles.length).toBeGreaterThan(0);
+      expect(answer.styleNotApplied.message).toMatch(new RegExp(`${name} is made, without its style: .*Apply one to it`));
+      expect(answer.styleNotApplied.message).not.toMatch(/nothing (more )?was|try again/i);
+      expect(what === "a film" ? validateFilmUnits("FilmCreated", answer) : validateLibraryAnswer(what === "a channel" ? "ChannelCreated" : "SeriesCreated", answer)).toEqual([]);
       expect([existsSync(at(dir(name), what === "a film" ? "film.yaml" : "README.md")), existsSync(at(dir(name), "style"))]).toEqual([true, false]);
       moves.left = 0;
       const applied = await post(what === "a series" ? `/api/style/harbour/${name}` : `/api/style/${name}/_`, { style: "risograph" }, person);
@@ -140,6 +148,99 @@ it.each<[string, (name: string) => string, (name: string) => [string, object]]>(
     moves.left = 0;
   }
 }, 60_000);
+
+it.each<[string, (name: string) => string, (name: string) => [string, object], (answer: unknown) => unknown[]]>([
+  ["an episode", (name) => `harbour/series/worn/episodes/${name}`, (slug) => ["/api/channels/harbour/series/worn/episodes", { slug, title: "New" }], (answer) => validateSeriesAnswer("EpisodeCreated", answer)],
+  ["a scene", (name) => `tide/scenes/${name}`, (slug) => ["/api/films/tide/scenes", { slug, title: "New", sequence: "one" }], (answer) => validateFilmUnits("SceneCreated", answer)],
+  ["a shot", (name) => `tide/scenes/storm/shots/${name}`, (slug) => ["/api/films/tide/scenes/storm/shots", { slug, title: "New", source: "footage" }], (answer) => validateFilmUnits("ShotCreated", answer)],
+])("%s under a style, where the moves never end once it is there, is made, and what was not noted of its style is said", async (what, dir, ask, problems) => {
+  if (!existsSync(at("harbour/series/worn"))) expect((await post("/api/channels/harbour/series", { slug: "worn", title: "Worn", style: "risograph" })).statusCode).toBe(201);
+  const name = `${what.split(" ")[1]}-unnoted`;
+  const pin = () => existsSync(at(dir(name), "source/pins/style.json"));
+  const most = looks.most;
+  try {
+    looks.most = 3;
+    moves.left = Infinity;
+    moves.when = () => existsSync(at(dir(name)));
+    const made = await post(...ask(name));
+    expect([made.statusCode, made.json().styleNotApplied?.code], made.body).toEqual([201, "FILE_BUSY"]);
+    expect(made.json().styleNotApplied.message).not.toMatch(/nothing (more )?was|try again/i);
+    expect(problems(made.json())).toEqual([]);
+    expect([existsSync(at(dir(name), ".workspace/metadata.json")), pin()]).toEqual([true, false]);
+  } finally {
+    looks.most = most;
+    moves.when = () => true;
+    moves.left = 0;
+  }
+  // It is noted as its style is next read for it.
+  const [channel, series, episode] = what === "an episode" ? ["harbour", "worn", name] : what === "a scene" ? ["tide", name, "_"] : ["tide", "storm", name];
+  expect((await syncStylePin(root, { channel, series, episode } as never)).outcome).toBe("pinned");
+  expect(pin()).toBe(true);
+}, 60_000);
+
+it("an episode whose note of its style would be a person's file is refused as that, and is not there", async () => {
+  if (!existsSync(at("harbour/series/worn"))) expect((await post("/api/channels/harbour/series", { slug: "worn", title: "Worn", style: "risograph" })).statusCode).toBe(201);
+  mkdirSync(at("harbour/series/kept"), { recursive: true });
+  symlinkSync(at("harbour/series/worn/episodes/held/source/pins/style.json"), at("harbour/series/kept/settings.yaml"));
+  try {
+    const refused = await post("/api/channels/harbour/series/worn/episodes", { slug: "held", title: "New" });
+    expect([refused.statusCode, refused.json().error], refused.body).toEqual([403, "operator"]);
+    expect(validateSeriesAnswer("EpisodeCreationRefusal", refused.json())).toEqual([]);
+    expect(existsSync(at("harbour/series/worn/episodes/held"))).toBe(false);
+  } finally {
+    rmSync(at("harbour/series/kept"), { recursive: true });
+  }
+});
+
+it("a film that has its style, where what notes it was refused, says both", async () => {
+  const most = looks.most;
+  try {
+    looks.most = 3;
+    moves.left = Infinity;
+    moves.when = () => existsSync(at("noted-not/style/style.yaml"));
+    const made = await post("/api/films", { slug: "noted-not", title: "F", style: "risograph" });
+    expect([made.statusCode, made.json().style?.id, made.json().styleNotApplied?.code], made.body).toEqual([201, "risograph", "FILE_BUSY"]);
+    expect(validateFilmUnits("FilmCreated", made.json())).toEqual([]);
+    expect([existsSync(at("noted-not/style/style.yaml")), existsSync(at("noted-not/source/pins/style.json"))]).toEqual([true, false]);
+  } finally {
+    looks.most = most;
+    moves.when = () => true;
+    moves.left = 0;
+  }
+});
+
+it("a film that is there already, asked for again with a style, says that the style is not applied to it", async () => {
+  expect((await post("/api/films", { slug: "found", title: "Found" })).statusCode).toBe(201);
+  const again = await post("/api/films", { slug: "found", title: "Found", style: "risograph" });
+  expect(again.json(), again.body).toMatchObject({ createdFiles: [], style: null, styleNotApplied: { code: "film-exists", message: expect.stringMatching(/found was there already/) } });
+  expect(validateFilmUnits("FilmCreated", again.json())).toEqual([]);
+  expect(existsSync(at("found/style"))).toBe(false);
+  const plain = await post("/api/films", { slug: "found", title: "Found" });
+  expect(plain.json()).not.toHaveProperty("styleNotApplied");
+});
+
+it.each([
+  ["a film", (name: string) => name, (slug: string) => ["/api/films", { slug, title: "New", style: "risograph" }], 201],
+  ["a channel", (name: string) => name, (slug: string) => ["/api/channels", { slug, title: "New", style: "risograph" }], 403],
+  ["a series", (name: string) => `harbour/series/${name}`, (slug: string) => ["/api/channels/harbour/series", { slug, title: "New", style: "risograph" }], 403],
+] as const)("%s whose style would be written where a person's settings are read stays, or is taken back, by its kind", async (what, dir, ask, status) => {
+  const name = `${what.split(" ")[1]}-persons`;
+  mkdirSync(at("harbour/series/kept"), { recursive: true });
+  symlinkSync(at(dir(name), "style/STYLE.md"), at("harbour/series/kept/settings.yaml"));
+  try {
+    const made = await post(...(ask(name) as unknown as [string, object]));
+    expect(made.statusCode, made.body).toBe(status);
+    if (status === 201) {
+      expect(made.json()).toMatchObject({ style: null, styleNotApplied: { code: "operator" } });
+      expect([existsSync(at(name, "film.yaml")), existsSync(at(name, "style"))]).toEqual([true, false]);
+    } else {
+      expect(made.json().error).toBe("operator");
+      expect(existsSync(at(dir(name)))).toBe(false);
+    }
+  } finally {
+    rmSync(at("harbour/series/kept"), { recursive: true });
+  }
+});
 
 it.each([
   ["a channel", (name: string) => name, (slug: string) => createChannelWorkspace({ slug, title: "New", description: "x" }, root), (slug: string) => ["/api/channels", { slug, title: "New" }]],
