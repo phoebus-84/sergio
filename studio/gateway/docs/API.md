@@ -960,6 +960,12 @@ request was served; and, to the agent's credential, a project of the library is 
 a disk that does not answer. Then the agent changes nothing in the library until the disk answers,
 or the project's link is taken out of it; a person's changes elsewhere are made.
 
+**What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
+change of a `settings.yaml`, of any level, that would make, change or remove its `budget`, or leave the file
+unreadable; the rest of the file is its own. A level renamed, or deleted whole, takes its budget with it. What the
+library's `.render` keeps of rented machines is a record of the engine's, `rentals`, where a link has a
+route reach it; the prices a person writes there are refused to the agent, `403 operator`.
+
 **The routes that write a unit's files beside these** are refused by the same doors: a review and its
 messages, an asset's selection, a stage's take, an episode's or a film unit's manifest, a cut and its
 control, footage, a style and its brief, a scene, a shot, a film, a channel, a series, an episode, also one begun

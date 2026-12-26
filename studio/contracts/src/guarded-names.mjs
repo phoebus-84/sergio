@@ -24,7 +24,7 @@
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
 import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
-import { PAIRINGS_DIR, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, guardedName } from "./engine-records.mjs";
+import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, guardedName } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
 import { Lost, Silent, askOf, isSilent, threads } from "./look-threads.mjs";
@@ -40,6 +40,8 @@ const letterOf = (entry) => (entry.isSymbolicLink() ? "l" : entry.isDirectory() 
 /** What a folder holds, a kind by each name, from what the thread says of it. */
 const namesOf = (said) => new Map(said ? said.split("/").map((one) => [one.slice(1), KINDS[one[0]]]) : []);
 const mayBeLevel = (name) => !/^[._]/.test(name);
+/** Whether a level is a unit that is in another: an episode, a scene, a shot. */
+const isUnit = ({ kind }) => kind === "episode" || kind === "scene" || kind === "shot";
 
 /** How long a look holds the process at once: a small part of what a write holds it for. */
 const HOLD_MS = 4;
@@ -329,7 +331,7 @@ async function walked(base, project, disk) {
    * none, and nothing more is asked of those.
    */
   const withLinks = async (some) => {
-    const linked = new Set(some.filter(({ linked: through, real }) => through || [...disk.listed.get(real)].some(([name, kind]) => kind === "link" && HEADS.has(named(name)))));
+    const linked = new Set(some.filter((level) => level.linked || [...disk.listed.get(level.real)].some(([name, kind]) => kind === "link" && (HEADS.has(named(name)) || (isUnit(level) && named(name) === SETTINGS)))));
     const rest = some.filter((level) => !linked.has(level));
     const reals = rest.map(({ real }) => real);
     const note = (folders) => folders.forEach((folder, i) => folder !== null && anyLink(folder) && linked.add(rest[i]));
@@ -423,6 +425,8 @@ async function walked(base, project, disk) {
       }
     };
     if (film) await look("cut-record", CUT_RECORD);
+    // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
+    if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
@@ -460,6 +464,20 @@ async function walked(base, project, disk) {
     const there = await disk.names(base);
     if (there.some((name) => named(name) === PAIRINGS_DIR)) {
       say(itself, "pairings", path.join(base, PAIRINGS_DIR), await disk.resolve(base, [PAIRINGS_DIR]), { folder: true });
+    }
+    // And in its `.render` what a person says is paid, and what the engine records of rented machines (ADR-0115): by a link, as elsewhere.
+    const render = there.find((name) => named(name) === RENDER_DIR);
+    if (render !== undefined) {
+      const at = await disk.resolve(base, [render]);
+      const kept = at.kind === "folder" ? await disk.names(at.real) : [];
+      const links = new Set(kept.filter((name) => disk.said(at.real, name) === "link").map(named));
+      for (const [record, names, more] of [["prices", PRICE_FILES], ["settings", [SETTINGS]], ["rentals", RENTAL_FILES], ["rentals", RENTAL_FOLDERS, { folder: true }]]) {
+        for (const name of names) {
+          if (!at.linked && !links.has(name)) continue;
+          const found = await disk.resolve(at.real, [name]);
+          say(itself, record, path.join(base, RENDER_DIR, name), { ...found, linked: true, hops: [...at.hops, ...found.hops] }, more);
+        }
+      }
     }
     projects.push(...there.filter((name) => mayBeLevel(name) && disk.said(base, name) !== "file").map((name) => ({ name, linked: disk.said(base, name) === "link" })));
     return { disk, levels, names, patterns, lost, marks, projects };
@@ -721,13 +739,13 @@ const INNER = {
  */
 function ofNewLevel(kind, [level, ...parts]) {
   if (level === undefined || !mayBeLevel(level)) return null;
-  if (kind === "series" && parts.length === 1 && parts[0] === SETTINGS) return "settings";
-  if (kind === "scene" && parts.length === 4 && parts[0] === INNER.scene.container && mayBeLevel(parts[1])) return ofNewLevel("shot", parts.slice(1));
+  if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
+  if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
   return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;
 }
 
 /** What of the guarded names is not the engine's: a person's, held to the agent alone. */
-const A_PERSONS = new Set(["settings", "cut-record", "reference-picture"]);
+const A_PERSONS = new Set(["settings", "cut-record", "reference-picture", "prices"]);
 export const isPersons = (record) => A_PERSONS.has(record);
 
 /** Whether a level's settings are read from the file at `real`, by whatever name: a move is judged by what they say. */

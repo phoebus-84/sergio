@@ -19,7 +19,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
-import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
+import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
@@ -228,6 +228,7 @@ const PERSONS = {
   settings: "where a person's settings are read",
   "cut-record": "the record a cut is held to",
   "reference-picture": "the record of a reference picture, which says whether it may be used",
+  prices: "where a person says what is paid",
 };
 
 const refusal = (record, named) => (isPersons(record)
@@ -262,7 +263,10 @@ function byName(look, real) {
   const names = parts.map(guardedName);
   const film = look.levels.get(path.join(root, parts[0]))?.kind === "film";
   if (parts.length > 2 && names.at(-1).endsWith(REFERENCE_SUFFIX) && names.at(-2) === REFERENCES_DIR) return "reference-picture";
-  if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (!film && parts.length === 4 && parts[1] === CONTAINERS.channel[0]))) return "settings";
+  // A level's, or the library's own: also a unit's, whose budget is a person's (ADR-0115).
+  const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
+  if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
+  if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
   if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
   return null;
 }

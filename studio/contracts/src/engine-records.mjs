@@ -55,6 +55,16 @@
 //   pairings        `<library>/.pairings/…`: the models a person's approval has
 //                   proven in a stage (model-pairings.mjs, ADR-0102), written
 //                   by the review alone.
+//   rentals         what is kept of rented machines in `<library>/.render`
+//                   (ADR-0060, ADR-0115): `leases/…`, a machine started and not
+//                   seen gone, with who pays for it (@av/machines lease.ts);
+//                   `unsettled/…`, one stopped whose cost is not in every
+//                   ledger yet (agent rented-ledger.ts); `approvals/…`, the
+//                   terms a person was asked to approve (agent
+//                   rented-approval.ts); `rented-speeds.json` and
+//                   `executor-measurements.json`, what runs took, which the
+//                   next estimate and its cap are made from; `images.json`,
+//                   the prepared images and those that still bill.
 //   requests        `<level>/.requests/…`: the keys clients sent with the requests
 //                   that started paid or long work, each with its answer (the
 //                   gateway's requests/keys.ts, ADR-0103): one removed lets the
@@ -105,6 +115,13 @@ export const STAGING_DIR = ".making";
 
 /** The folder of the library's proven pairings (model-pairings.mjs). */
 export const PAIRINGS_DIR = ".pairings";
+/** The folder of the library where its machines, its own ledger and its runs are kept. */
+export const RENDER_DIR = ".render";
+/** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */
+export const RENTAL_FOLDERS = Object.freeze(["leases", "unsettled", "approvals"]);
+export const RENTAL_FILES = Object.freeze(["rented-speeds.json", "executor-measurements.json", "images.json"]);
+/** What a person writes there that says what is paid: the machines' prices and the account's own (ADR-0115). */
+export const PRICE_FILES = Object.freeze(["machines.json", "worldlabs-atlas.json"]);
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export const REQUESTS_DIR = ".requests";
 
@@ -191,6 +208,8 @@ export function engineRecordIn(parts, folds = false) {
   if (staging >= 0) return { record: "staging", owner: staging };
   const pairings = at.indexOf(PAIRINGS_DIR);
   if (pairings >= 0) return { record: "pairings", owner: pairings };
+  const render = at.findIndex((name, i) => name === RENDER_DIR && (RENTAL_FOLDERS.includes(at[i + 1]) || (at.length === i + 2 && RENTAL_FILES.includes(at[i + 1]))));
+  if (render >= 0) return { record: "rentals", owner: render };
   const requests = at.indexOf(REQUESTS_DIR);
   if (requests >= 0) return { record: "requests", owner: requests };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {

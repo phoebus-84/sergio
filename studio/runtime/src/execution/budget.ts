@@ -21,7 +21,7 @@
 import { load as loadYaml } from "js-yaml";
 import { err, ok, type Result } from "../result.js";
 import {
-  PAID_CAPABILITIES, formatMoney, readBudget, resolveBudgetEnvelope,
+  PAID_CAPABILITIES, budgetSaid, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
@@ -35,6 +35,9 @@ export interface BudgetReport extends BudgetState {
 
 /** The YAML reader contracts asks for: it carries no parser of its own. */
 const parseYaml = (text: string): unknown => loadYaml(text);
+
+/** What a settings.yaml's text says of a budget, read as the ledger reads it: for who asks whether a change of the file changes it (ADR-0115). */
+export const budgetInSettings = (text: string | null): string | null => budgetSaid(text, parseYaml);
 
 /** Where a unit's spend is recorded: what `releaseSpend` and the paid tools write to. */
 export async function ledgerDirOf(libraryRoot: string, ref: EpisodeRef): Promise<string> {

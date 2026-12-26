@@ -138,7 +138,13 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
       return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator can release a reservation: it frees budget. Nothing was recorded.");
     }
     const note = (request.body as { note?: string } | undefined)?.note?.trim();
-    const released = await releaseSpend(await ledgerDirOf(root, p), {
+    const ledger = await ledgerDirOf(root, p).catch((e: unknown) => {
+      // Which budget holds cannot be told, so nor can whose ledger it is. Why names where the library is (#255).
+      request.log.error({ err: e }, "budget unreadable");
+      return null;
+    });
+    if (ledger === null) return refuse(reply, 503, "BUDGET_UNAVAILABLE", "A settings.yaml that may set this unit's budget cannot be read: see the gateway's log. Nothing was recorded.");
+    const released = await releaseSpend(ledger, {
       episode: p, actor: "human", reserveId,
       reason: note ? `released by the operator: ${note}` : "released by the operator",
     });

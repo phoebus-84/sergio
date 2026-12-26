@@ -5,7 +5,7 @@ import type { EngineRecord } from "./engine-records.mjs";
 import type { FilesBusyError } from "./file-locks.mjs";
 
 /** What a guarded name is: a record only the engine writes, or a file of a person's. */
-export type Guarded = EngineRecord | "settings" | "cut-record" | "reference-picture";
+export type Guarded = EngineRecord | "settings" | "cut-record" | "reference-picture" | "prices";
 
 /** A name the engine reads a guarded file by. */
 export interface GuardedName {

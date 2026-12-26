@@ -267,6 +267,7 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   turns: "in the note of the unit's files that the agent's turn in progress is told from",
   staging: "in the folder where the unit's tools at work make things",
   pairings: "among the library's proven pairings, which a person's approval alone makes",
+  rentals: "among what is kept of the library's rented machines: what runs, what was approved and what each cost",
   requests: "in the folder of the keys of the requests that started work here",
   "media-copies": "in the folder of what is measured of the files and of their light copies",
   "cut-history": "in the folder of the cuts that a unit's cut replaced, which an undo puts back",

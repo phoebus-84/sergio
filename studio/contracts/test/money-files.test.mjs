@@ -1,0 +1,64 @@
+// Whose the files of the library's .render are (ADR-0115): by the doors every
+// writer of the engine asks (doors.mjs), the prices a person writes are not the
+// agent's, and what the engine records of rented machines is nobody else's.
+
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { askedThrough, atTheDoors } from "../src/doors.mjs";
+import { putFile, takeAway } from "../src/guarded-write.mjs";
+
+let root;
+const at = (...names) => join(root, ...names);
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "money-files-")));
+  mkdirSync(at("chan", "series", "ser", "episodes", "ep1"), { recursive: true });
+  mkdirSync(at("film", "scenes", "one", "shots", "a"), { recursive: true });
+  writeFileSync(at("film", "film.yaml"), "slug: film\n");
+  mkdirSync(at(".render"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+const as = (by, work) => askedThrough({ by, entry: "a test" }, () => atTheDoors(root, work));
+
+const PRICES = [".render/machines.json", ".render/worldlabs-atlas.json", ".render/settings.yaml"];
+const RENTALS = [
+  ".render/leases/gpu-pod1.json", ".render/unsettled/pod1.json", ".render/approvals/gpu.json", ".render/rented-speeds.json", ".render/executor-measurements.json", ".render/images.json",
+];
+const UNITS = ["chan/series/ser/episodes/ep1/settings.yaml", "film/scenes/one/settings.yaml", "film/scenes/one/shots/a/settings.yaml"];
+
+test("a person's prices, and the settings of every unit, are a person's to write", async () => {
+  for (const file of [...PRICES, ...UNITS]) {
+    await assert.rejects(as("agent", () => putFile(at(file), "budget: 1\n")), { code: "operator" }, file);
+    assert.equal(existsSync(at(file)), false, file);
+    await as("human", () => putFile(at(file), "{}"));
+    await assert.rejects(as("agent", () => takeAway(at(file))), { code: "operator" }, file);
+    assert.equal(readFileSync(at(file), "utf-8"), "{}", file);
+  }
+});
+
+test("what the engine records of rented machines is written by nobody else", async () => {
+  for (const file of RENTALS) for (const by of ["agent", "human"]) {
+    await assert.rejects(as(by, () => putFile(at(file), "{}")), { code: "ENGINE_RECORD", details: { path: file, record: "rentals" } }, `${by} ${file}`);
+    assert.equal(existsSync(at(file)), false, file);
+  }
+});
+
+test("they are known where a link has them, by the real place", async () => {
+  mkdirSync(at("chan", "kept", "leases"), { recursive: true });
+  writeFileSync(at("chan", "kept", "m.json"), "{}");
+  symlinkSync(at("chan", "kept", "m.json"), at(".render", "machines.json"));
+  symlinkSync(at("chan", "kept", "leases"), at(".render", "leases"));
+  await assert.rejects(as("agent", () => putFile(at("chan", "kept", "m.json"), "x")), { code: "operator" });
+  await assert.rejects(as("human", () => putFile(at("chan", "kept", "leases", "a.json"), "x")), { code: "ENGINE_RECORD" });
+  rmSync(at(".render"), { recursive: true });
+  mkdirSync(at("chan", "kept", "all"));
+  symlinkSync(at("chan", "kept", "all"), at(".render"));
+  await assert.rejects(as("agent", () => putFile(at("chan", "kept", "all", "machines.json"), "x")), { code: "operator" });
+  await assert.rejects(as("agent", () => putFile(at("chan", "kept", "all", "unsettled", "p.json"), "x")), { code: "ENGINE_RECORD" });
+});
+
+test("what else is in .render, and a job's results there, stay the agent's", async () => {
+  for (const file of [".render/render-speeds.json", ".render/job-runs/one/kept/a.png", ".render/comfyui/workflows/mine.json"]) await as("agent", () => putFile(at(file), "{}"));
+});

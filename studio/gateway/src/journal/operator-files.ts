@@ -21,6 +21,13 @@
 // neither makes, changes, moves, deletes nor restores one. A series, an episode,
 // a scene or a shot renamed takes its own with it, as they were: that is no
 // change of them.
+// And a budget is a person's at every level (ADR-0115): a unit's own settings,
+// which say nothing of the mode, may declare one, and it is what holds for that
+// unit. The agent's credential is refused what makes, changes or removes the
+// `budget` of any settings.yaml; the rest of the file stays its own, and a level
+// that travels or goes whole takes its budget with it, as it takes its ledger.
+// So are the prices a person writes in the library's `.render`, where a link
+// has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
 // path as asked, its real place, and the names of the library that lead there,
 // or would no longer, through whatever links (contracts guarded-names.mjs). A
@@ -41,6 +48,7 @@ import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks 
 import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
+import { budgetInSettings } from "@studio/runtime";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
@@ -55,6 +63,8 @@ export interface FileChange {
   after: Buffer | string | null | (() => string);
   /** It is a folder that is made there. */
   folder?: true;
+  /** It goes, or comes, with the level it is of: what that says of its budget is said as before. */
+  withItsLevel?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
@@ -114,6 +124,29 @@ function modeAt(names: GuardedLibrary, place: string, written?: { real: string; 
     if (written && (candidate === place || (name && same(name.real, written.real)))) return written.text ?? gone(candidate);
     return name?.origin ? readFileSync(name.origin, "utf-8") : gone(candidate);
   }).mode;
+}
+
+/** The text that is at `place`, by the names of the library as `names` has it, with `written` as `modeAt` takes it. */
+function textAt(names: GuardedLibrary, place: string, written?: { real: string; text: string | null }): string | null {
+  const name = names.names.get(place);
+  // One that is not there yet is where the text is written.
+  if (written && (!name || same(name.real, written.real))) return written.text;
+  return name?.origin ? textIn(name.origin) : null;
+}
+
+/** What is in a file now; null when there is none. What is there and cannot be read says no settings that can be told. */
+function textIn(file: string): string | null {
+  try {
+    return readFileSync(file, "utf-8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : ": unreadable: [";
+  }
+}
+
+/** Whether the mode is read from the settings at `place`: a channel's, a film's or a series', and no unit's. */
+function setsMode(names: GuardedLibrary, place: string): boolean {
+  const parts = partsOf(names.root, place);
+  return parts !== null && (parts.length === 2 || (parts.length === 4 && names.levels.get(path.join(names.root, parts[0]!))?.kind !== "film"));
 }
 
 // ── What a place is ─────────────────────────────────────────────────────────
@@ -177,6 +210,13 @@ function modeSettingsAt(root: string, place: string): string[] | null {
   }
 }
 
+/** Whether `place` is where a level's settings are, of any level: a project's, a series', an episode's, a scene's or a shot's. */
+function isSettingsPlace(root: string, place: string): boolean {
+  const parts = partsOf(root, place);
+  if (!parts || guardedName(parts.at(-1)!) !== SETTINGS) return false;
+  return parts.length === 2 || levelAt(root, path.dirname(place)) !== null;
+}
+
 const gone = (file: string): never => {
   throw Object.assign(new Error(`${file} is not there`), { code: "ENOENT" });
 };
@@ -194,6 +234,8 @@ const refusals = {
   "cut-record": (named: string) => `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
+  prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
+  budget: (named: string, after: string | null) => `${named} ${after === "unreadable" ? "would not be readable as settings, so what budget it sets could not be told" : "would change the budget it sets, or that it sets none"} (ADR-0115): what may be spent is a person's to say, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
 };
 
@@ -212,6 +254,12 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     const after = modeWith(files, files[0]!, textOf(change));
     if (before !== after) return refusals.settings(named, before, after);
   }
+  for (const place of change.withItsLevel ? [] : places) {
+    if (!isSettingsPlace(library, place)) continue;
+    if (change.folder) return refusals.place(named);
+    const after = budgetInSettings(textOf(change));
+    if (budgetInSettings(textIn(place)) !== after) return refusals.budget(named, after);
+  }
   return null;
 }
 
@@ -220,14 +268,18 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
   const real = realPathOfSync(path.resolve(change.absolute));
   const settings: string[] = [];
   for (const { record, place } of guardedAt(names, real)) {
-    if (record === "cut-record" || record === "reference-picture") return refusals[record](named);
+    if (record === "cut-record" || record === "reference-picture" || record === "prices") return refusals[record](named);
     if (record === "settings") settings.push(place);
   }
   for (const place of settings) {
     if (change.folder) return refusals.place(named);
-    const before = modeAt(names, place);
-    const after = modeAt(names, place, { real, text: textOf(change) });
-    if (before !== after) return refusals.settings(named, before, after);
+    const written = { real, text: textOf(change) };
+    if (setsMode(names, place)) {
+      const [before, after] = [modeAt(names, place), modeAt(names, place, written)];
+      if (before !== after) return refusals.settings(named, before, after);
+    }
+    const after = budgetInSettings(textAt(names, place, written));
+    if (budgetInSettings(textAt(names, place)) !== after) return refusals.budget(named, after);
   }
   const made = refusedToMake(names, real);
   return made === null ? null : `${named} ${made}`;
@@ -286,14 +338,24 @@ export async function refusedMove(
       return { path: named(from), message: `${named(from)} would leave ${inLibrary(change.left)} where it is not read as what it is, with a person's file in it that the agent may not change (ADR-0073). Ask the person to set it aside; the agent may rename it, or move it to another place of the same kind. Nothing was changed` };
     }
     const as = change.before || to === null ? named(from) : named(to);
-    if (record === "cut-record" || record === "reference-picture") return { path: as, message: refusals[record](as) };
+    if (record === "cut-record" || record === "reference-picture" || record === "prices") return { path: as, message: refusals[record](as) };
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
+  /** The settings that levels which are not where they were had: such a level takes its budget with it. */
+  const taken = new Set([...before.names.values()].filter((name) => name.record === "settings" && !after.levels.has(name.level)).map((name) => name.origin));
   for (const place of settings) {
-    if (before.names.get(place)?.origin === after.names.get(place)?.origin) continue;
-    const [was, would] = [modeAt(before, place), modeAt(after, place)];
-    if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
+    const [then, now] = [before.names.get(place), after.names.get(place)];
+    if (then?.origin === now?.origin) continue;
+    if (setsMode(before, place)) {
+      const [was, would] = [modeAt(before, place), modeAt(after, place)];
+      if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
+    }
+    const goes = then !== undefined && !after.levels.has(then.level);
+    const comes = now !== undefined && !before.levels.has(now.level) && taken.has(now.origin);
+    if (goes || comes) continue;
+    const would = budgetInSettings(textAt(after, place));
+    if (budgetInSettings(textAt(before, place)) !== would) return { path: named(from), message: refusals.budget(named(from), would) };
   }
   return null;
 }
@@ -328,10 +390,12 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
   const library = realPathOfSync(path.resolve(root));
   const add = async (file: string): Promise<void> => {
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
-    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
+    // A level that is in what goes has gone whole; one that is renamed is where it is read, as it was.
+    const whole = path.resolve(file) !== path.resolve(from) && levelOf(path.dirname(file)) !== null;
+    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}), ...(whole ? { withItsLevel: true as const } : {}) });
     if (to !== null) {
       const text = await fs.readFile(file).catch(() => null);
-      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
+      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text, ...(whole && renamed ? { withItsLevel: true as const } : {}) });
     }
   };
   /** Whether `file` is at a unit's record place, and that unit's folder is `from` or inside it. */
