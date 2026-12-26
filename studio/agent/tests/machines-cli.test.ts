@@ -472,7 +472,6 @@ describe("a lease that names another host than the provider's", () => {
       }, /was not made for another-gpu/],
       ["one released", ({ reserveId }) => closedBy(reserveId, "released"), /was released: nothing is counted for it/],
       ["one settled for another machine", ({ reserveId }) => closedBy(reserveId, "settled", { lease: "pod-other" }), /was settled for pod-other, not for this machine/],
-      ["one settled that names no machine", ({ reserveId }) => closedBy(reserveId, "settled"), /was settled without naming a machine/],
       ["one there is not", ({ file }) => {
         const lease = JSON.parse(readFileSync(file, "utf-8"));
         lease.meta.spend.reserveId = NOWHERE;
@@ -506,9 +505,10 @@ describe("a lease that names another host than the provider's", () => {
   });
 
   it("is closed by gone where its reservation was settled for this very machine: it says so, at what, and that an amount typed is not added", async () => {
-    for (const args of [[], ["--cost-usd=0.05"]]) {
+    // a run whose own cost could not be told is settled at what was reserved, and names no lease
+    for (const [args, isNamed] of [[[], true], [["--cost-usd=0.05"], true], [[], false]] as const) {
       const { pod, before } = await changed(100, {});
-      await closedBy(before.open.at(-1)!.reserveId, "settled", { lease: pod });
+      await closedBy(before.open.at(-1)!.reserveId, "settled", isNamed ? { lease: pod } : undefined);
       const now = await ledger();
       const out = await sergioMachines(["gone", pod, ...args]);
       expect(out, out.stderr).toMatchObject({ code: 0, stderr: "" });
@@ -518,6 +518,24 @@ describe("a lease that names another host than the provider's", () => {
       expect(leaseFiles()).toEqual([]);
       expect(await ledger()).toEqual(now);
     }
+  });
+
+  it("is closed by gone with the record of a stop that ended half way: nothing is left to settle by hand", async () => {
+    const { pod } = await changed(100, {});
+    const { file: _file, ...lease } = JSON.parse(readFileSync(join(root, ".render", "leases", leaseFiles()[0]!), "utf-8"));
+    const record = join(root, ".render", "unsettled", `${pod}.json`);
+    mkdirSync(join(root, ".render", "unsettled"), { recursive: true });
+    writeFileSync(record, JSON.stringify({ lease, at: new Date(clock).toISOString() }));
+    // kept while the lease is
+    const journal = join(episodePath(root, "chan", "ser", "ep1"), JOURNAL_RELATIVE_PATH);
+    const whole = readFileSync(journal, "utf-8");
+    writeFileSync(journal, `${whole}{ cut short\n`);
+    expect((await sergioMachines(["gone", pod])).code).toBe(1);
+    expect([existsSync(record), leaseFiles().length]).toEqual([true, 1]);
+    writeFileSync(journal, whole);
+    expect((await sergioMachines(["gone", pod])).code).toBe(0);
+    expect([existsSync(record), leaseFiles().length]).toEqual([false, 0]);
+    expect((await sergioMachines([])).stdout).not.toContain("cost not settled yet");
   });
 
   it("stays where nothing says what its machine cost and no amount is typed", async () => {

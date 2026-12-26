@@ -38,7 +38,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
-  aboveReserved, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleLeftover, settleUnsettled, stopAndSettle, stopCommand,
+  aboveReserved, forgetUnsettled, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleLeftover, settleUnsettled, stopAndSettle, stopCommand,
   suggestedCap, UNREAD_WAY_OUT,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
@@ -409,6 +409,8 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
     throw new Error(`${id} is not settled everywhere, so its lease stays: ${budget.reason}. What was settled is not settled again. ${then}`);
   }
   if (budget.before && costUsd !== undefined) budget = { ...budget, reason: `${budget.reason}; $${costUsd} was typed and is not added to it` };
+  // a stop that ended half way left a record of its own: what it says is left to settle is settled
+  forgetUnsettled(libraryRoot, lease.id);
   forgetLease(lease);
   return {
     stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,

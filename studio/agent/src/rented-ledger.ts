@@ -146,20 +146,21 @@ export interface OperatorWord {
 
 /**
  * How a reservation that is not open ended, as a lease that names it reads it:
- * settled for that lease's own machine (its settlement names the lease), so
- * what the machine cost is counted; or released, or settled for another
- * machine or for none named, so nothing says that it is.
+ * settled for that lease's own machine (its settlement names the lease, or
+ * none, as a run's whose cost could not be told, settled at what was
+ * reserved), so what the machine cost is counted; or released, or settled for
+ * another machine, so nothing says that it is.
  */
 function closedFor(budget: BudgetState, spend: LeaseSpend, lease: Lease): Due | null {
   const run = budget.rentedMachines.find((r) => r.reserveId === spend.reserveId);
   if (!run) return null;
   const named = `reservation ${spend.reserveId}`;
   if (run.status === "released" || !run.cost) return { reason: `${named} was released: nothing is counted for it` };
-  if (run.detail.lease === lease.id && run.provider === lease.provider && run.detail.machine === lease.machine) {
+  if ((run.detail.lease ?? lease.id) === lease.id && run.provider === lease.provider && run.detail.machine === lease.machine) {
     const usd = run.cost.micros / 1e6;
     return { reason: `${named} was settled earlier for this machine, at $${usd}`, before: true, cost: usd / (typeof run.detail.share === "number" ? run.detail.share : 1) };
   }
-  return { reason: typeof run.detail.lease === "string" ? `${named} was settled for ${run.detail.lease}, not for this machine` : `${named} was settled without naming a machine` };
+  return { reason: `${named} was settled for ${String(run.detail.lease ?? run.detail.machine)}, not for this machine` };
 }
 
 async function dueOf(libraryRoot: string, spend: LeaseSpend, lease: Lease, report: StopReport, word?: OperatorWord): Promise<Due> {
@@ -320,6 +321,9 @@ export async function stopAndSettle(libraryRoot: string, lease: Lease, stop: () 
   writeUnsettled(libraryRoot, { lease: body, report, at });
   return { report, budget: await settleKeeping(libraryRoot, body, report) };
 }
+
+/** Takes away a stopped machine's unsettled record, once its cost is written. */
+export const forgetUnsettled = (libraryRoot: string, id: string): void => rmSync(unsettledFile(libraryRoot, id), { force: true });
 
 /** What to do, for a tool's message as for the operator's, about a lease whose machine they saw gone in its provider's console, when no stop can be asked. */
 export const goneCommand = (lease: Pick<Lease, "id">): string => `ask the operator to run \`sergio machines gone ${shellQuote(lease.id)}\`, which closes its lease and settles what it cost`;
