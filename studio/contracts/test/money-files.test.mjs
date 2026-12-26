@@ -105,4 +105,10 @@ test("what was spent before the ledger is taken in before a tool of the agent's 
     assert.equal((await reserve(4_000_000)).code, "BUDGET_EXCEEDED", String(act));
     assert.equal((await reserve(100_000)).ok, true, String(act));
   }
+  // An empty folder that goes, as one just made does when its unit is not, brings nothing and leaves nothing.
+  rmSync(at(EPISODE, "journal"), { recursive: true });
+  rmSync(at(EPISODE, "assets"), { recursive: true, force: true });
+  mkdirSync(at(EPISODE, "assets"));
+  await as("agent", () => takeFolder(at(EPISODE, "assets"), { empty: true }));
+  assert.equal(existsSync(at(EPISODE, "journal")), false);
 });

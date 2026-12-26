@@ -138,16 +138,17 @@ function refOf(look, { place }) {
 
 /**
  * Take in the older spend that a change at the real place `real` would touch,
- * before it is made: what is there, or that there is nothing. Throws, and the
+ * before it is made: what is there, or that there is nothing; of what goes
+ * (`gone`), which brings nothing, only what is there. Throws, and the
  * change is not to be made, when what is there cannot be read.
  */
-export function carryTouched(look, real) {
+export function carryTouched(look, real, { gone = false } = {}) {
   const { byReal, linked } = unitsOf(look);
   const name = guardedName(path.basename(real));
   const folder = path.dirname(real);
   const unit = name === "assets" ? folder : name === "manifest.json" && guardedName(path.basename(folder)) === "assets" ? path.dirname(folder) : null;
   const touched = unit === null ? undefined : byReal.get(look.disk.key(unit));
-  for (const each of touched ? [...linked, touched] : linked) carryOlder(each.real, refOf(look, each), { always: true });
+  for (const each of touched ? [...linked, touched] : linked) carryOlder(each.real, refOf(look, each), { always: !gone });
 }
 
 /** Take in the older spend of every unit the folder at the real place `real` is, or holds, before it is moved: at its new place a unit may be none for a while, and its file any other. Throws as `carryTouched` does. */

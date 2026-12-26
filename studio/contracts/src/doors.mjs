@@ -256,9 +256,9 @@ export function askForPerson(look, asked, real, own) {
 }
 
 /** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
-function carryFirst(look, real, named) {
+function carryFirst(look, real, named, gone = false) {
   try {
-    carryTouched(look, real);
+    carryTouched(look, real, { gone });
   } catch (error) {
     throw new DoorRefused("operator", `${named} was not changed: ${error.message}`, { path: named });
   }
@@ -347,7 +347,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
-  if (by === "agent") carryFirst(look, real, named);
+  if (by === "agent") carryFirst(look, real, named, gone);
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
