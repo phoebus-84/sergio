@@ -169,7 +169,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
       throw new StyleError(`${targetLabel(t)} already has ${id}: change its parameters, or replace it`, "style-exists");
     }
     const files = folderFiles(source.dir).filter((path) => path !== STYLE_BINDING);
-    for (const path of [...files, STYLE_BINDING]) placeAsked(join(dir, path));
+    for (const path of [...files, STYLE_BINDING]) placeAsked(join(dir, path), { here: true });
     const aside = there ? setAside(root, t, now) : null;
     for (const path of files) putCopy(join(source.dir, path), join(dir, path));
     writeAtomically(join(dir, STYLE_BINDING), bound);
@@ -269,7 +269,7 @@ export function saveStyleAsTemplate(root: string, from: StyleTarget, input: Save
   if (problems.length > 0) refuse("the template cannot be described that way", problems);
   const files = folderFiles(style.dir).filter((path) => path !== STYLE_BINDING && path !== STYLE_MANIFEST);
   // Every place is asked for before the first is written, and its folder is made with it: a folder of nothing would hold the name.
-  for (const path of [...files, STYLE_MANIFEST]) placeAsked(join(dir, path));
+  for (const path of [...files, STYLE_MANIFEST]) placeAsked(join(dir, path), { here: true });
   for (const path of files) putCopy(join(style.dir, path), join(dir, path));
   writeAtomically(join(dir, STYLE_MANIFEST), jsonDocument(template));
   return { id: input.id, path: dir, origin: scope };

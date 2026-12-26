@@ -21,6 +21,9 @@ const UNIT = "/api/films/:film/units/:scene/:shot";
 /** The body a route takes, by the definition of film-cut.schema.json that describes it. */
 export const FILM_CUT_BODIES = Object.freeze({
   [`POST ${UNIT}/cut/assemble`]: "CutAssemble",
+  // A step of the cut's history taken back, or done again (ADR-0112).
+  [`POST ${UNIT}/cut/undo`]: "CutStepBack",
+  [`POST ${UNIT}/cut/redo`]: "CutStepBack",
 });
 
 /** Each route's answer, by its definition (#190). */
@@ -28,6 +31,8 @@ export const FILM_CUT_ROUTES = Object.freeze({
   [`GET ${UNIT}/cut`]: "CutAnswer",
   [`PUT ${UNIT}/cut`]: "CutAnswer",
   [`POST ${UNIT}/cut/accept`]: "CutAnswer",
+  [`POST ${UNIT}/cut/undo`]: "CutAnswer",
+  [`POST ${UNIT}/cut/redo`]: "CutAnswer",
   [`POST ${UNIT}/cut/assemble`]: "CutAssembled",
   [`GET ${UNIT}/cut/check`]: "CutCheck",
   [`POST ${UNIT}/cut/render`]: "CutRenderStarted",
@@ -38,7 +43,7 @@ export const FILM_CUT_ROUTES = Object.freeze({
 export const FILM_CUT_ANSWERS = Object.freeze([...new Set(Object.values(FILM_CUT_ROUTES))]);
 
 /** Every definition a document can be held to: the bodies, the revision a writer names, and the answers. */
-export const FILM_CUT_DEFINITIONS = Object.freeze([...Object.values(FILM_CUT_BODIES), "CutRevisionExpected", ...FILM_CUT_ANSWERS]);
+export const FILM_CUT_DEFINITIONS = Object.freeze([...new Set(Object.values(FILM_CUT_BODIES)), "CutRevisionExpected", "CutHistory", ...FILM_CUT_ANSWERS]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

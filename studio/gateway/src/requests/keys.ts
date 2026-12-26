@@ -88,6 +88,8 @@ export const LEFT_OUT: Readonly<Record<string, string>> = {
   [`POST ${UNIT}/generations/drop`]: "lets go of a step left undone, and changes no file: a second finds no such step",
   [`POST ${UNIT}/agent/stop`]: "stops a turn: a second finds none",
   [`POST ${FILM_UNIT}/cut/accept`]: DECISION,
+  [`POST ${FILM_UNIT}/cut/undo`]: "takes back one step of a cut in moments and spends nothing; `expectedRevision`, which it requires, refuses a second",
+  [`POST ${FILM_UNIT}/cut/redo`]: "does one step of a cut again in moments and spends nothing; `expectedRevision`, which it requires, refuses a second",
   [`POST ${FILM_UNIT}/cut/assemble`]: "makes a cut's document in moments and spends nothing; `expectedRevision`, when it is sent, refuses a second",
   [`POST ${FILM_UNIT}/cut/frame`]: "draws one frame into a cache, about a second's work, at each move of a playhead: a key each would be kept for good",
   "POST /api/styles": STYLE,

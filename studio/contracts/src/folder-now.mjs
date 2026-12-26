@@ -5,17 +5,11 @@
 // by the time they have something to write, and their folder may be elsewhere.
 // ---------------------------------------------------------------------------
 
-import { statSync } from "node:fs";
 import * as path from "node:path";
 import { inOneGo, lookedAt } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { whichFolder } from "./move-at-once.mjs";
 import { whereUnitIs } from "./unit-outputs.mjs";
-
-/** Which folder is at a place, whatever it is called: null when none is. */
-function whichFolder(dir) {
-  const stat = statSync(dir, { bigint: true, throwIfNoEntry: false });
-  return stat ? `${stat.dev} ${stat.ino}` : null;
-}
 
 /**
  * The folder of work `dir` as it is now, for what takes a while before it

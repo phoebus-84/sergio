@@ -351,6 +351,32 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
+(`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a
+`spend-reserved` line may have `older: "none"`. An `EngineRecord` may be `rentals`, what the library's `.render` keeps of
+rented machines. **What breaks for a client**, the schemas being closed: a validator of 0.38.0 refuses a journal line, and a
+refusal, that has them. What a client meets anew: `403 operator`, to the agent's credential, for a `settings.yaml` of any level whose
+`budget` a change would make, change, remove or leave unreadable, and for a move, a rename or a delete that takes a level with a
+`budget` of its own, or has a unit held to another than it is, or deletes one that spent under one; `500 BUDGET_UNREADABLE` from `GET …/budget`, and
+`503 BUDGET_UNAVAILABLE` from the release of a reservation, where a `settings.yaml` that may set the budget cannot be read,
+which was read as no budget. In `src/`: `isLevelName` and `holdLevelName` (`layout.mjs`), what a level may be called, which
+`episodePath` and `seriesPath` now hold: they throw `UnitNameError`, `UNIT_NAME`, for a name that is no level's, and for `_` in a channel;
+`budgetSaid`, `carryOlder` and `BudgetUnreadable`, which says the `level` (`budget.mjs`); `carryTouched`, `carryMoved`, `saysSpend` and
+`hasLedger` (`older-spend.mjs`); `budgetChange` and `readsSettingsBy` (`budget-said.mjs`), and `askForBudget` (`doors.mjs`): the one rule of whose a budget is to change, for every writer, which refuses the agent every `settings.yaml` that says anything in a process that has said no reader of YAML; `textHeld`, what is to be written as a text; `askNoUnit` (`doors.mjs`), which `takeFolder` and `moveFolder` ask, so that no tool of the agent's
+moves or takes away a unit; `disk` of a `GuardedLibrary`; `resolveBudgetEnvelope` and `readLegacySpend` throw for a file that is there
+and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `RENDER_DIR`, `RENTAL_FOLDERS`, `RENTAL_FILES` and
+`PRICE_FILES` (`engine-records.mjs`).
+
+**0.38.0** (ADR-0073, amended) says of a unit that is made what of its style is not there: `styleNotApplied`, `{ code, message }`
+(`StyleNotApplied`, `film-units.schema.json`), may be in `FilmCreated`, `SceneCreated`, `ShotCreated`, `ChannelCreated`, `SeriesCreated`
+and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists`.
+**What changes for a client**, the schemas being closed: a validator of 0.37.0 refuses an answer that has it; and what was
+answered `409 FILE_BUSY` for a unit that had been made is `201`. A channel or a series is still refused, and not there, for a
+style that does not hold or a file that is not the asker's to write. `EpisodeCreationRefusal` names the codes the route has
+answered since 0.36.0: `operator`, `ENGINE_RECORD`, `FILE_BUSY`. In `src/`: `reasonOf` (`doors.mjs`), why, of a refusal said about what was made all the same;
+`recordOf` of a `FileHistory`, and `putWithRecord` and `RecordNotKept` (`guarded-write.mjs`), for a file the engine keeps a record of,
+which are written both or neither; `askedFirst` and `LibraryGone` (`doors.mjs`); `refuseLinkToNothing` (`write-place.mjs`).
+
 **0.36.0** (ADR-0073, amended) changes no shape: an answer valid at 0.35.0 is valid, and no code is new. Every writer of
 a level's files asks for its place, so these routes may answer a code where they could not:
 `POST /api/channels`, `POST /api/channels/:channel/series` and `POST …/series/:series/episodes` answer
@@ -372,6 +398,58 @@ client meets more often, or anew:
   folder that would be one, moved with a guarded file in it. Where both hold it is `ENGINE_RECORD`;
 - `409 FILE_BUSY`, `retryable`, is answered by the same routes, and says in `message` what is waited for: another change
   of the file, or of the library; or, to the agent's credential, a project on a disk that does not answer.
+
+**0.37.0** (ADR-0111, ADR-0112, ADR-0113) is what an editor of cuts reads and asks. In short, each told below:
+
+- a file has a proxy: `?part=proxy`, a measure's `proxy`, the events `proxy-ready` and `proxy-failed`;
+- a cut has a history: `POST …/cut/undo` and `…/cut/redo`, `history` in its answers, `cutStep` and an undo in the journal;
+- a clip has `enabled` and `link`; a unit's space counts and frees `proxies` and `mediaMeasures`, and counts `cutHistory`;
+- **what breaks for a client**, the schemas being closed: required fields new in `MediaMeasure`, `CutAnswer`, `CutAssembled`,
+  `UnitJournal`, `FilmJournalEntry`, `UnitSpace` and `SpaceFreed`; and new values of kinds, changes, reasons and records.
+
+A file's proxy (ADR-0111) is the light copy a page scrubs and plays a cut's draft from: `MediaProxy`
+(`level-files.schema.json`) says where it stands (`none`, `absent`, `queued`, `making`, `ready`, `failed`), where it is
+(`url`, a path under `/library/` to be signed as any other), how far its making is and why there is none. It is what
+`GET {level}/media/*?part=proxy` answers, having asked for it, and what a measure says as `proxy`. Two events say its
+end, `workspace` `proxy-ready` and `proxy-failed` (`gateway-event.schema.json`), with the project and the file's hash.
+**What breaks for a client**, the schemas being closed: a `MediaMeasure` has `proxy`, required, and the event stream has
+two kinds more.
+
+A cut has its own history (ADR-0112): what can be taken back and what can be done again. `CutHistory`
+(`film-cut.schema.json`) is two lists of steps, the nearest first, each a `CutHistoryEntry`: the revision it gave the
+cut, who made it (`person`, `agent`, `assemble`, `outside`), when, and `CutChange`, what it changed, counted. `POST
+…/cut/undo` and `POST …/cut/redo` take `CutStepBack`, `{ expectedRevision }`, and answer `CutAnswer`. A `cut-changed`
+line of the journal may say `change: "undo"` or `"redo"`, then with `step`, and so may the stream's `cut.changed`.
+**What breaks for a client**, the schemas being closed: a `CutAnswer` and a `CutAssembled` have `history`, required, and
+the two `change`s have two values more.
+
+A cut has what it lacked for an editor (ADR-0113, `cut-timeline.schema.json`): a clip's `enabled`, false for a
+clip turned off, which keeps its place and is neither seen nor heard, and its `link`, a word the clips that belong
+together share. It only adds: a cut without them is as it was. A reader at an earlier version refuses a cut that has
+either, the schema being closed.
+
+The cut's undo is the journal's too, and the proxies have their space (ADR-0112, ADR-0111). An `Undo`
+(`journal-answers.schema.json`) may be `UndoCutStep`, `kind: "cut-undo"`: the cut's own `POST …/cut/undo`, offered on
+the `cut-changed` entry of the cut's last step; every other `cut-changed` entry says why it has none in `cutStep`
+(`CutStepStanding`: `reason` and `last`). A `UnitSpace` has `proxies` (`unit-space.schema.json`), a `SpaceFreeRequest`
+takes `proxies`, a `SpaceFreed` and its `rule` say it, and a `space-freed` line may. **What breaks for a client**, the
+schemas being closed: a `UnitJournal` and a `FilmJournalEntry` (a series' too) have `cutStep`, required; a `UnitSpace`
+and a `SpaceFreed` have `proxies`, required; an `Undo` has one kind more.
+
+What of a cut's history can be used is said, and counted (ADR-0112, ADR-0111, ADR-0113). `CutHistory` may have
+`damaged`, why a step kept cannot be taken: its two lists hold only what can be, by who asked. A step made by an `assemble`
+may say who asked for it, `askedBy`; one in `redo` says who took it back, `takenBackBy`, and so does a `CutStepStanding` of a
+step `taken-back`, whose `reason` may be `persons` too. A `CutAnswer` and a `CutAssembled` may have `historyNotKept`, of a
+cut written whose step back could not be kept. The routes of a cut's steps refuse 409 `history-damaged`, and the agent's
+credential 403 `operator` for a step that is not its own. An `EngineRecord` may be `cut-history` or `media-copies`: no route
+of files writes in a unit's `.cut/history/` or a project's `.cache/media/`. What is measured of the files (posters, sheets,
+the drawings of sounds) is counted in a unit's space, `mediaMeasures`, with its own `halfMade`, and a `SpaceFreeRequest` takes it. A cut's problems may
+have the warning `link-alone`. **What breaks for a client**, the schemas being closed: a `UnitSpace` has `cutHistory` and
+`mediaMeasures`, required, and its `proxies` have `halfMade`, required; a `SpaceFreed` and its `rule` have `mediaMeasures`,
+required; a `Stray` may be of `cutHistory`; an answer may have the fields above.
+
+In `src/`: `enginesOwn` (`doors.mjs`), by which the engine writes what it keeps for itself, in one go and in the one store
+it names, whoever asked for what it is part of.
 
 ## A signed address of a library file
 

@@ -175,8 +175,21 @@ export interface MediaMeasure {
   sheetUrl: string | null;
   /** The peaks of its sound (MediaPeaks): `?part=peaks`. Null without sound, and when they could not be made. */
   peaksUrl: string | null;
+  /** Where the file's proxy stands, and where it is (ADR-0111). A measure asks for none: `?part=proxy` does. */
+  proxy: MediaProxy;
   measuredAt: string;
   /** Why the file is `other`: not a media file, or what FFprobe said of it. */
+  reason?: string;
+}
+
+export interface MediaProxy {
+  /** `none`: no proxy is made of such a file, which a page shows or plays as it is (a picture, a sound in a container a page plays, anything that is not media); `absent`: none was asked for yet; `queued`: asked for, waiting for its turn; `making`: FFmpeg is making it; `ready`: it is at `url`; `failed`: it could not be made, and `reason` says why. */
+  state: "none" | "absent" | "queued" | "making" | "ready" | "failed";
+  /** Where the proxy is, or will be: a path under `/library/`, to be signed as any library path is (`POST /api/library/signatures`), since a media element sends no header; served with ranges. Something is there only when `state` is `ready`. Null when `state` is `none`. */
+  url: string | null;
+  /** How far the making is, from 0 to 1, while `state` is `making`; absent until FFmpeg has said, and for a film whose length is not known. */
+  progress?: number;
+  /** Why there is none, or why it failed: what FFmpeg said, by the file's name. */
   reason?: string;
 }
 
@@ -193,7 +206,7 @@ export type FileRefusal = GatewayError & {
   };
 };
 
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history";
 
 export type EngineRecordRefusal = GatewayError & {
   error?: "ENGINE_RECORD";

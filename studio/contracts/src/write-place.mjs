@@ -10,7 +10,7 @@
 // (disk.mjs, ADR-0094).
 // ---------------------------------------------------------------------------
 
-import { readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { PATH_ENGINE_ONLY, PATH_LINK_ESCAPE, climbs, guardPath, isEngineOnly, isWithin } from "./path-guard.mjs";
 
@@ -75,4 +75,30 @@ export function writePlaceSync(libraryRoot, unitDir, target) {
   const unitRelative = path.relative(path.resolve(libraryRoot), path.resolve(unitDir));
   if (unitRelative !== "") placeWithinSync(libraryRoot, unitRelative, "library root");
   return placeWithinSync(unitDir, path.relative(path.resolve(unitDir), path.resolve(target)), "its unit");
+}
+
+/** Whether the link at `at` leads to nothing, or only to itself. */
+function leadsToNothing(at) {
+  try {
+    return !statSync(at, { throwIfNoEntry: false });
+  } catch (error) {
+    return error.code === "ELOOP" || error.code === "ENOTDIR";
+  }
+}
+
+/**
+ * Refuse `target`, in the library at `libraryRoot`, where a link that leads to
+ * nothing is, or is on the way to it: made through one, it would be wherever
+ * the link says.
+ */
+export function refuseLinkToNothing(libraryRoot, target) {
+  const root = path.resolve(libraryRoot);
+  for (let at = path.resolve(target); at !== root && isWithin(root, at); at = path.dirname(at)) {
+    const stat = lstatSync(at, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (stat.isSymbolicLink() && leadsToNothing(at)) {
+      throw new PathRefused(`${path.relative(root, at)} is not made: a symbolic link is there, and leads to nothing`, "LINK_TO_NOTHING");
+    }
+    return;
+  }
 }

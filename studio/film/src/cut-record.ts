@@ -106,6 +106,11 @@ function canonical(value: unknown): string {
  * What a person had locked in `before` that `after` does not keep as it was,
  * and the locks `after` carries that `before` did not: locking is a person's
  * too. `after` is null when the cut on disk cannot be read.
+ *
+ * The place of a locked track, and of one that holds a locked clip, is kept
+ * with it: picture tracks stack in the order they are listed. It is its place
+ * against the tracks that both cuts have, so it changes whichever of the two
+ * was moved past the other, and not when a track is added or removed.
  */
 export function lockedTouched(before: CutTimeline, after: CutTimeline | null): string[] {
   const touched: string[] = [];
@@ -120,6 +125,15 @@ export function lockedTouched(before: CutTimeline, after: CutTimeline | null): s
       const kept = now?.clips.find((candidate) => candidate.id === clip.id);
       if (!kept || canonical(kept) !== canonical(clip)) touched.push(`clip "${clip.id}"`);
     }
+  }
+  const [ids, now] = [before.tracks, after?.tracks ?? []].map((tracks) => tracks.map((track) => track.id)) as [string[], string[]];
+  const [order, orderNow] = [ids.filter((id) => now.includes(id)), now.filter((id) => ids.includes(id))];
+  for (const track of before.tracks) {
+    if (!track.locked && !track.clips.some((clip) => clip.locked)) continue;
+    const [at, atNow] = [order.indexOf(track.id), orderNow.indexOf(track.id)];
+    if (at < 0) continue;
+    const under = new Set(order.slice(0, at));
+    if (atNow !== at || orderNow.slice(0, atNow).some((id) => !under.has(id))) touched.push(`the place of track "${track.id}"`);
   }
   const wasLocked = new Set(before.tracks.flatMap((track) => track.clips.filter((clip) => clip.locked).map((clip) => clip.id)));
   for (const track of after?.tracks ?? []) {

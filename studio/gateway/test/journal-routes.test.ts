@@ -184,7 +184,7 @@ describe("GET …/episodes/:episode/journal (#228)", () => {
     const { root, get } = await library();
     expect((await get("/api/channels/lessons/series/physics/episodes/nobody/journal", UNIT_ROUTE, 404)).error).toBe("UNIT_NOT_FOUND");
     await rm(join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl"));
-    expect(await get(EPISODE_URL, UNIT_ROUTE)).toEqual({ unit: "lessons/physics/tides", events: [], undo: [], noLongerKept: [], earlier: null, malformed: 0, unfinished: [] });
+    expect(await get(EPISODE_URL, UNIT_ROUTE)).toEqual({ unit: "lessons/physics/tides", events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: 0, unfinished: [] });
   });
 
   it("refuses a journal that cannot be read, saying why with no path of the machine, never 200 with nothing", async () => {

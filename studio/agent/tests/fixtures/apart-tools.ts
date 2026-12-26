@@ -120,6 +120,32 @@ export default function (api: never): void {
       await putInUnit(library, unit, [{ path: join(unit, "assets/slow.txt"), content: "whole" }], { by });
       return { content: text("placed") };
     },
+    /**
+     * Is putting a file in place until it was asked so many times (`micros`) whether it is: from the stop on, and by
+     * no clock of its own. Each ask is in `asked` once it is answered. Then, as `text` says: it has done; it is at a
+     * second step, having been asked once between the two; it holds its process; it stays, and puts nothing.
+     */
+    async placesUntilAsked({ text: then, micros: times = 1 }, unit) {
+      let asked = 0;
+      let heard = () => {};
+      // Heard after the run's own listener, which has answered.
+      process.on("message", (message: object) => { if ("placing" in message) { say("asked", (asked += 1)); heard(); } });
+      const until = (count: number) => new Promise<void>((resolve) => { heard = () => { if (asked >= count) resolve(); }; heard(); });
+      const slow = [join(unit, "assets/slow.txt")];
+      await withFileLocks(slow, async () => {
+        say("placing", process.pid);
+        await until(times);
+        if (then === "holds") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+      });
+      if (then === "stays") await new Promise(() => {});
+      if (then === "twice") {
+        await until(asked + 1);
+        await withFileLocks(slow, () => until(asked + 2));
+      }
+      const { signal: _stopped, ...by } = runBy();
+      await putInUnit(library, unit, [{ path: slow[0]!, content: "whole" }], { by });
+      return { content: text("placed") };
+    },
     /** Hears the stop, as a tool that waits for a provider does. */
     async listens(_params, _unit, signal) {
       say("listening", process.pid);

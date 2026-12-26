@@ -14,7 +14,7 @@
 // and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import {
@@ -26,7 +26,7 @@ import {
   type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
 import { placeAsked, putFile } from "@studio/contracts/src/guarded-write.mjs";
-import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
+import { PathRefused, refuseLinkToNothing, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** What making a unit did; `level` is the level made, so a film's result says `film`. */
@@ -56,11 +56,13 @@ const ownOf = (target: string) => (target.split(sep).slice(-2).join("/") === "jo
  */
 function makeNew(root: string, { files, folders }: NewUnit, result: CreateResult, changed: string[] = []): void {
   // Written through, a link that leads nowhere would have the unit made wherever it says.
-  if (!existsSync(result.path) && lstatSync(result.path, { throwIfNoEntry: false })) {
-    throw new FilmError(`${relative(root, result.path)} is not made: a symbolic link is there, and leads to nothing`, "bad-input");
+  try {
+    refuseLinkToNothing(root, result.path);
+  } catch (error) {
+    throw error instanceof PathRefused ? new FilmError(error.message, "bad-input") : error;
   }
   for (const [target, content] of files) if (!existsSync(target)) placeAsked(target, { ...ownOf(target), content });
-  for (const target of changed) placeAsked(target);
+  for (const target of changed) placeAsked(target, { here: true });
   for (const [target, content] of files) {
     if (existsSync(target)) result.existingFiles.push(relative(root, target));
     else writeNew(root, target, content, result);
@@ -91,7 +93,7 @@ function refuseElsewhere(root: string, within: string, dir: string): void {
 }
 
 /** Write through a temporary file, so no reader ever sees half a document; `own`, the record it is that this package keeps. */
-export function writeAtomically(target: string, content: string, own?: "cut-record"): void {
+export function writeAtomically(target: string, content: string, own?: "cut-record" | "cut-history"): void {
   putFile(target, content, own ? { own } : {});
 }
 

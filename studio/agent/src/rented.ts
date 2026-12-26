@@ -51,27 +51,28 @@
 // machines file's, and the measurements are the installation's.
 // ---------------------------------------------------------------------------
 //
-// The door is in five files: this one (runRented, and the types of a run),
-// rented-estimates.ts, rented-approval.ts, rented-ledger.ts and
-// rented-exit.ts. This file re-exports the other four, so a tool imports the
+// The door is in six files: this one (runRented, and the types of a run),
+// rented-estimates.ts, rented-approval.ts, rented-ledger.ts, rented-records.ts
+// and rented-exit.ts. This file re-exports the others, so a tool imports the
 // door from here.
 // ---------------------------------------------------------------------------
 
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  MachineError, readLeases, rentedMachine, withRentedMachine,
-  type Lease, type RentedSession, type StopReport, type WithRentedOptions,
+  MachineError, rentedMachine, withRentedMachine,
+  type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
   formatMoney, LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, toMicros, withSpend,
   type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 import { machineDeps, studioMachines } from "./machines.js";
-import { leastCap, RENTED_HOLD_WAIT_SECONDS, rentedCeiling, rentedTimeLimit, requireApproval } from "./rented-approval.js";
+import { leastCap, RENTED_HOLD_WAIT_SECONDS, rentedCeiling, rentedTimeLimit, requireApproval, termsOf } from "./rented-approval.js";
 import { estimateLine, recordSpeed, type RentedEstimate } from "./rented-estimates.js";
 import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, type InFlightRun } from "./rented-exit.js";
-import { goneCommand, ledgerRelative, leaseSpends, nothingMade, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
+import { goneCommand, ledgerRelative, leaseSpends, nothingMade, readUnsettled, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
+import { LEASES_RELATIVE, readLibraryLeases, UNREAD_WAY_OUT } from "./rented-records.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { withStagingTaken } from "./paid-work.js";
 import { runActor, runStep } from "./run-context.js";
@@ -80,8 +81,8 @@ export * from "./rented-approval.js";
 export * from "./rented-estimates.js";
 export * from "./rented-exit.js";
 export * from "./rented-ledger.js";
+export * from "./rented-records.js";
 
-export const LEASES_RELATIVE = join(".render", "leases");
 export const IMAGES_RELATIVE = join(".render", "images.json");
 
 /** A unit whose budget pays: an episode, or a film's shot, scene or film. */
@@ -165,6 +166,22 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
   return { stateDir: join(libraryRoot, LEASES_RELATIVE), closeIt: goneCommand, ...(machineDeps().rent ?? {}) };
 }
 
+/** Throws when something kept of the library's rented machines is there and cannot be read: what runs, or what is owed, is then not known, and no other machine starts on it (ADR-0115). */
+export function refuseWhileUnread(libraryRoot: string): void {
+  const problems = [...readLibraryLeases(libraryRoot).problems, ...readUnsettled(libraryRoot).problems];
+  if (problems.length > 0) throw new MachineError("bad-record", `no rented machine starts while a record of one cannot be read: ${problems.join("; ")}. ${UNREAD_WAY_OUT}. Nothing was reserved or started`);
+}
+
+/** Throws when the machine, as the file is now, is not the one the estimate was made of. */
+export function holdToEstimate(machine: Machine, estimate: RentedEstimate): void {
+  if (estimate.terms === undefined || estimate.terms === termsOf(machine)) return;
+  throw new MachineError("price-changed", `${machine.name} changed since its cost was worked out: at up to $${estimate.pricePerHour}/h then, and $${machine.provision!.maxPerHour}/h in the machines file now. Nothing was reserved or started: ask again`);
+}
+
+/** The lease that names a reservation, for a message: none when it cannot be told. */
+export const leaseOf = (libraryRoot: string, reserveId: string | undefined): Lease | undefined =>
+  readLibraryLeases(libraryRoot).found.find((lease) => leaseSpends(lease).some((spend) => spend.reserveId === reserveId));
+
 /**
  * Runs `work` on the rented machine, its ceiling reserved before and its real
  * cost settled after in the unit's ledger (or the library's). Throws
@@ -174,7 +191,8 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
  */
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
   rentedMachine(studioMachines(run.libraryRoot), run.machine);
-  requireApproval([run.estimate], run.approvedUsd);
+  refuseWhileUnread(run.libraryRoot);
+  requireApproval(run.libraryRoot, [run.estimate], run.approvedUsd);
   // A place to work in each unit it is for, proven, before a machine is started or anything reserved (paid-work.ts).
   const units = run.split?.filter((s) => s.weight > 0).map((s) => s.unit) ?? (run.unit ? [run.unit] : []);
   const dirs = units.map((unit) => episodePath(run.libraryRoot, unit.channel, unit.series, unit.episode));
@@ -184,6 +202,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
 async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
+  holdToEstimate(machine, run.estimate);
   const provider = machine.provision!.provider;
   const nameOf = (u: RentedUnit) => `${u.channel}/${u.series}/${u.episode}`;
   // Who pays, and how much of it: one unit (or the library), or a batch's units by weight.
@@ -317,7 +336,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
         // Created and not shown gone: it may still be billing. Every payer's reservation stays open, the lease names them.
         else if (e instanceof MachineError && e.code === "lease-left") {
           for (const s of spends) s.keepOpen();
-          const lease = readLeases(options.stateDir).find((l) => leaseSpends(l).some((x) => x.reserveId === spends[0]?.reserveId));
+          const lease = leaseOf(run.libraryRoot, spends[0]?.reserveId);
           e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(ceiling.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
             `until it is stopped: ask the operator to run ${stopCommand(lease?.id)}, which settles what it really cost`;
         }

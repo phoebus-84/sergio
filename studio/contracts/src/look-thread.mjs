@@ -18,6 +18,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
+import { SHARED } from "./look-cells.mjs";
 import { namedBy, standing } from "./named-renders.mjs";
 import { readRegularFileSync } from "./regular-file.mjs";
 
@@ -130,15 +131,29 @@ export function answering(beat = () => undefined) {
   };
 }
 
+/** How long answers are kept before they are said, in milliseconds: many are said at once, and who waits for one waits no longer than this for others. */
+const SAID_AFTER_MS = 5;
+
 if (!isMainThread && workerData?.looks) {
-  const beats = new Int32Array(workerData.looks);
-  const answer = answering(() => Atomics.add(beats, 0, 1));
-  parentPort.on("message", (asked) => {
-    Atomics.add(beats, 0, 1); // it is heard, whether or not the disk is asked
-    try {
-      parentPort.postMessage({ value: answer(asked) });
-    } catch (error) {
-      parentPort.postMessage({ error: String(error?.message ?? error) });
+  const cells = new Int32Array(workerData.looks);
+  const answer = answering(() => Atomics.add(cells, SHARED.beats, 1));
+  parentPort.on("message", (questions) => {
+    Atomics.add(cells, SHARED.beats, 1); // it is heard, whether or not the disk is asked
+    let answers = [];
+    let since = performance.now();
+    for (const [i, asked] of questions.entries()) {
+      Atomics.store(cells, SHARED.at, i);
+      if (i > 0 && Atomics.load(cells, SHARED.left) === 1) break;
+      try {
+        answers.push({ value: answer(asked) });
+      } catch (error) {
+        answers.push({ error: String(error?.message ?? error) });
+      }
+      if (performance.now() - since < SAID_AFTER_MS) continue;
+      parentPort.postMessage({ answers });
+      answers = [];
+      since = performance.now();
     }
+    parentPort.postMessage({ answers, isAll: true });
   });
 }

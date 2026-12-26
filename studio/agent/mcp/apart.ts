@@ -36,9 +36,9 @@ export const STOP_MS = 3_000;
 /** The same for one that is putting what it made in its unit, which is not cut in two: the bound of any stop. */
 export const STOP_PLACING_MS = 8_000;
 /** How often it is asked whether it is, from the stop on. */
-const ASK_MS = 250;
+export const ASK_MS = 250;
 /** How old its answer may be: a loaded machine answers late, and one that holds its process does not answer. */
-const ANSWER_MS = 1_000;
+export const ANSWER_MS = 1_000;
 /** What is kept of what the process printed, to tell whether it ran out of memory: it is said nowhere. */
 const MOST_SAID = 4 * 1024;
 
@@ -158,7 +158,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
     /** End it with all under it: from here it says nothing more. */
     const end = () => (ending ??= child.pid === undefined ? Promise.resolve() : endTree(child.pid));
 
-    /** When it last said that it is putting files in place; 0 when it last said that it is not. */
+    /** When it last said that it is putting files in place. A "no" after it takes nothing back: between two files it holds none, and the next may be begun. */
     let placing = 0;
     child.on("message", (message: FromRun) => {
       if ("ready" in message) {
@@ -174,7 +174,7 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
       else if ("lost" in message) context.lost?.(message.lost);
       else if ("asset" in message) context.asset?.(message.asset);
       else if ("log" in message) log(...message.log);
-      else if ("placing" in message) placing = message.placing ? Date.now() : 0;
+      else if ("placing" in message) { if (message.placing) placing = Date.now(); }
       else {
         if ("answer" in message) result = message.answer;
         else if ("broke" in message) broke ??= message.broke;
@@ -194,7 +194,13 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
         const now = Date.now();
         if (now - from < (now - placing < ANSWER_MS ? STOP_PLACING_MS : STOP_MS) - ASK_MS) {
           send({ placing: true });
-          timer = setTimeout(look, ASK_MS);
+          timer = setTimeout(() => {
+            // The time this process was kept from its turn, neither asking nor reading, is not the run's silence.
+            const kept = Date.now() - now - ASK_MS;
+            placing = Math.min(Date.now(), placing + Math.max(0, kept));
+            // A timer comes before what waits on the pipe: that is read first, and then judged.
+            setImmediate(look);
+          }, ASK_MS);
           return;
         }
         unheard = true;

@@ -66,7 +66,8 @@ run commands, or a script, that would inherit the gateway's environment, its tok
   and every process under it are killed, so that a run leaves nothing at work (but see the
   consequences, for one that dies by itself).
 - **A stop has a bound: 3 s**, and 8 s for a run that is putting files in its unit, which is
-  not cut in two. The tool is told first, by its signal, and one that listens ends in its own
+  not cut in two; one that said so less than a second ago still is, for between two files it
+  holds none. The tool is told first, by its signal, and one that listens ends in its own
   words, as in the gateway. One that does not, because it computes or waits for a program, is
   killed with what it started; the run is `cancelled`, and its answer and its line name what
   it had put in the unit (`partial`). One that had not begun is ended at once.

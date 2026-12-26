@@ -271,6 +271,13 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     const made = await make("a picture and no stranger", ASKS["a picture"]!, { [CHANNEL]: says({ "speech-from-text": "local:worker" }) });
     expect([made.said, made.price, made.before].join("\n")).not.toMatch(/no kind of work|This call uses/);
   });
+  it("nor does a film's tool asked by a channel's name, or by one of a folder set aside", () => {
+    const library = process.env.AVG_LIBRARY_ROOT!;
+    mkdirSync(join(library, "harbour", "series"), { recursive: true });
+    for (const params of [{ film: "harbour" }, { film: "nowhere" }, { film: "_old" }, { channel: "harbour", series: "boats", episode: "_" }, { channel: "harbour", series: "_", episode: "_" }]) {
+      expect(passedOver(library, params), JSON.stringify(params)).toEqual([]);
+    }
+  });
   it("reads no file of a unit whose names lead out of the library, nor for its estimate", async () => {
     const library = process.env.AVG_LIBRARY_ROOT!;
     const away = mkdtempSync(join(dirname(library), "away-"));

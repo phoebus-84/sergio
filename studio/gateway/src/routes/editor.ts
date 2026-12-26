@@ -24,7 +24,6 @@ import {
   type TextWrite,
 } from "./workspace-files.js";
 import { historyOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
-import { noteCutWrites } from "../journal/cut-writes.js";
 import { refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
@@ -158,7 +157,6 @@ async function putText(
     return refuse(reply, 400, ErrorCode.BAD_REQUEST, `Not a file's path: ${filePath} names a folder, or goes through a file`, { path: filePath });
   }
   if (result.outcome !== "written") return refuseChange(reply, result, expected);
-  await noteCutWrites(journal.root, request, [absPath], request.log);
   return written(result);
 }
 

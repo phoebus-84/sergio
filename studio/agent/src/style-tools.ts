@@ -16,7 +16,7 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { inOneGo } from "@studio/contracts/src/doors.mjs";
+import { inOneGo, reasonOf } from "@studio/contracts/src/doors.mjs";
 import { formatFieldValue, paramFile, setParamValue, type StyleParams } from "@studio/contracts/src/style.mjs";
 import {
   StyleError, applyStyle, dependentsOf, findStyle, inheritedTarget, listStyles, readStyleFolder, readTargetStyle,
@@ -294,22 +294,31 @@ export function registerStyleTools(pi: ExtensionAPI): void {
   });
 }
 
+const why = (error: unknown) => reasonOf(error instanceof Error ? error.message : String(error));
+
 /**
  * For the creation tools: apply a style when one was asked for, and pin the
- * style a new unit inherits. Returns lines to add to the tool's answer.
+ * style a new unit inherits. Returns lines to add to the tool's answer: the
+ * unit is made, so what of its style is not there is said, never thrown. Of
+ * one that was `there` already, a style asked for is not applied, and that is said.
  */
-export async function styleAfterCreate(root: string, input: { target?: StyleTarget; style?: string; unit?: UnitRef }): Promise<string[]> {
+export async function styleAfterCreate(root: string, input: { target?: StyleTarget; style?: string; unit?: UnitRef; there?: boolean }): Promise<string[]> {
   const lines: string[] = [];
-  if (input.target && input.style) {
+  if (input.target && input.style && input.there) {
+    lines.push(`⚠️ ${targetLabel(input.target)} was there already: the style asked for is not applied to it. pva_apply_style applies it, if it is to have it.`);
+  } else if (input.target && input.style) {
     try {
       lines.push(describeApply(await applyStyle(root, input.target, { style: input.style })));
     } catch (error) {
-      lines.push(`⚠️ The style was not applied: ${error instanceof Error ? error.message : String(error)}. Everything else was made.`);
+      lines.push(`⚠️ The style was not applied: ${why(error)}. Everything else was made.`);
     }
   }
   if (input.unit) {
-    const pin = await syncStylePin(root, input.unit);
-    if (pin.target) lines.push(`Reads ${targetLabel(pin.target)}'s style (pin ${pin.outcome}): read it with pva_style before making anything.`);
+    const pin = await syncStylePin(root, input.unit).catch((error: unknown) => {
+      lines.push(`⚠️ Which style it reads could not be noted: ${why(error)}. Everything else was made; pva_style notes it when it is read.`);
+      return null;
+    });
+    if (pin?.target) lines.push(`Reads ${targetLabel(pin.target)}'s style (pin ${pin.outcome}): read it with pva_style before making anything.`);
   }
   return lines;
 }

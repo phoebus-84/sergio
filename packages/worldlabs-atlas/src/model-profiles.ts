@@ -86,7 +86,7 @@ const TASKS: Readonly<Record<Exclude<PriceKey, "atlasChisel">, Task>> = {
   },
 };
 
-/** The tasks; `operator` is the account's own rate card, which goes before a published price. */
+/** The tasks; `operator` is the account's own rate card, which raises a published price. */
 export function modelProfiles(operator: OperatorCredits = {}) {
   return Object.entries(TASKS).map(([key, { task, refine, description, inputs, outputs, properties, required }]) => {
     const { priced, usd, basis } = estimate(task, refine === undefined ? {} : { refine }, operator);

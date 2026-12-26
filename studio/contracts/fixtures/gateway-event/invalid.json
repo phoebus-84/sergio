@@ -54,5 +54,8 @@
   {"name":"a channel made that says an episode","definition":"UnitCreated","base":0,"code":"not","patch":[{"op":"add","path":"/data/episode","value":"first-light"}]},
   {"name": "a decision fallen for a code there is not", "definition": "ReviewInvalidated", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/data/code", "value": "old"}]},
   {"name": "a pin changed in a way there is not", "definition": "PinChanged", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/data/change", "value": "copied"}]},
-  {"name": "a pin changed by nobody", "definition": "PinChanged", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/data/by"}]}
+  {"name": "a pin changed by nobody", "definition": "PinChanged", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/data/by"}]},
+  {"name": "a proxy said ready that says not where it is", "definition": "ProxyReady", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/data/url"}]},
+  {"name": "a proxy said ready of bytes it does not name by their hash", "definition": "ProxyReady", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/data/hash", "value": "bbbb"}]},
+  {"name": "a proxy said failed with no reason", "definition": "ProxyFailed", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/data/reason"}]}
 ]

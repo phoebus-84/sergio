@@ -5,7 +5,7 @@ import type { EngineRecord } from "./engine-records.mjs";
 import type { FilesBusyError } from "./file-locks.mjs";
 
 /** What a guarded name is: a record only the engine writes, or a file of a person's. */
-export type Guarded = EngineRecord | "settings" | "cut-record" | "reference-picture";
+export type Guarded = EngineRecord | "settings" | "cut-record" | "reference-picture" | "prices";
 
 /** A name the engine reads a guarded file by. */
 export interface GuardedName {
@@ -40,6 +40,8 @@ export interface GuardedLibrary {
   /** The library's root, where it really is. */
   root: string;
   names: Map<string, GuardedName>;
+  /** The disk as it was looked at: `key`, a place in the one spelling the disk takes it by; `holds`, whether a folder is, or has in it, a place. */
+  disk: { key(place: string): string; holds(folder: string, place: string): boolean };
   levels: Map<string, { kind: "library" | "channel" | "series" | "episode" | "film" | "scene" | "shot"; place: string; real: string; origin: string | null; record: boolean }>;
   /** Folders kept through a link in which a file so placed is guarded, whether or not it is there. */
   patterns: { place: string; real: string; level: string; at: (names: string[]) => Guarded | null }[];
@@ -72,7 +74,7 @@ export declare function refuseWhileUnknown(look: GuardedLibrary): void;
 /** Whether a guarded name is a person's, held to the agent alone, and not the engine's. */
 export declare function isPersons(record: Guarded): boolean;
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it. */
-export declare function isUntouchedBy(library: GuardedLibrary, place: string): boolean;
+export declare function isUntouchedBy(library: GuardedLibrary, place: string | { quiet: string }): boolean;
 /** Whether a level's settings are read from the file at `real`, by whatever name. */
 export declare function isSettings(library: GuardedLibrary, real: string): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */

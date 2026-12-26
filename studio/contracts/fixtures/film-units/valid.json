@@ -61,6 +61,24 @@
         "tide\\README.md"
       ],
       "style": null
+    },
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "path": "/srv/library/tide",
+      "createdFiles": [],
+      "existingFiles": [
+        "tide/film.yaml"
+      ],
+      "style": null,
+      "styleNotApplied": {
+        "code": "film-exists",
+        "message": "tide was there already, and is as it was: the style asked for is not applied to it. Apply it, if it is to have it."
+      }
     }
   ],
   "SceneCreated": [
@@ -77,6 +95,23 @@
         "tide/scenes/010-shore/journal/events.jsonl"
       ],
       "existingFiles": []
+    },
+    {
+      "level": "scene",
+      "ref": {
+        "channel": "tide",
+        "series": "020-harbour",
+        "episode": "_"
+      },
+      "path": "/srv/library/tide/scenes/020-harbour",
+      "createdFiles": [
+        "tide/scenes/020-harbour/scene.yaml"
+      ],
+      "existingFiles": [],
+      "styleNotApplied": {
+        "code": "FILE_BUSY",
+        "message": "tide/020-harbour/_ is made, but which style it reads could not be noted: Something was moved in the library while this request was served. It is noted when its style is next read for it."
+      }
     }
   ],
   "ShotCreated": [

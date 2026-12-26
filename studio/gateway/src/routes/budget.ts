@@ -20,9 +20,11 @@
 // rather than believed.
 // ---------------------------------------------------------------------------
 
+import * as path from "node:path";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { readEpisodeBudget, ledgerDirOf, type BudgetReport as LedgerReport } from "@studio/runtime";
-import { releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { BudgetUnreadable, budgetSettingsFiles, releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { refuse } from "../errors/index.js";
 
 type EpisodeParams = { channel: string; series: string; episode: string };
@@ -100,6 +102,13 @@ export async function buildBudgetReport(root: string, p: EpisodeParams): Promise
   return toReport(await readEpisodeBudget(root, p));
 }
 
+/** Why a budget cannot be told, where it is a settings file and no ledger: which, by its place in the library (#255), and whose. */
+function settingsAtFault(e: unknown, root: string, p: EpisodeParams): string | null {
+  if (!(e instanceof BudgetUnreadable)) return null;
+  const { file } = budgetSettingsFiles(root, p).find(({ level }) => level === e.level)!;
+  return `${path.relative(root, file).split(path.sep).join("/")}, the settings of the ${e.level}, cannot be read, or its budget has no limitMicros that is a whole number, so what may be spent cannot be told: mend that file.`;
+}
+
 export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
   app.get("/api/channels/:channel/series/:series/episodes/:episode/budget", {
     schema: {
@@ -111,10 +120,11 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     try {
       return reply.send(await buildBudgetReport(root, p));
     } catch (e) {
+      if (e instanceof UnitNameError) throw e; // no unit is so named: the error handler's 400
       // A ledger that cannot be read is not a ledger that says $0. Why is
       // logged: the system's message names where the library is (#255).
-      request.log.error({ err: e }, "spend ledger unreadable");
-      return refuse(reply, 500, "BUDGET_UNREADABLE", "The episode's spend ledger cannot be read: see the gateway's log.");
+      request.log.error({ err: e }, "budget unreadable");
+      return refuse(reply, 500, "BUDGET_UNREADABLE", settingsAtFault(e, root, p) ?? "The episode's spend ledger, or what was spent before it, cannot be read: see the gateway's log.");
     }
   });
 
@@ -138,7 +148,14 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
       return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator can release a reservation: it frees budget. Nothing was recorded.");
     }
     const note = (request.body as { note?: string } | undefined)?.note?.trim();
-    const released = await releaseSpend(await ledgerDirOf(root, p), {
+    // Which budget holds, where that cannot be told, is not known, nor whose ledger it is.
+    const ledger = await ledgerDirOf(root, p).catch((e: unknown) => {
+      if (e instanceof UnitNameError) throw e;
+      request.log.error({ err: e }, "budget unreadable");
+      return { why: settingsAtFault(e, root, p) ?? "The unit's budget cannot be read: see the gateway's log." };
+    });
+    if (typeof ledger !== "string") return refuse(reply, 503, "BUDGET_UNAVAILABLE", `${ledger.why} Nothing was recorded.`);
+    const released = await releaseSpend(ledger, {
       episode: p, actor: "human", reserveId,
       reason: note ? `released by the operator: ${note}` : "released by the operator",
     });

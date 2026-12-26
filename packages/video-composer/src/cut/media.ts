@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { runProcess } from "../process-runner.js";
 import { fileIdentity } from "./identity.js";
 import type { MediaInfo } from "./types.js";
-import { ProcessCancelledError } from "../types.js";
+import { ProcessCancelledError, type ProcessOptions } from "../types.js";
 
 const STILL_CODECS = new Set([
   "png", "mjpeg", "jpeg", "jpegls", "jpeg2000", "jpegxl", "bmp", "gif", "webp", "tiff", "targa", "ppm", "pgm", "pam", "qoi", "avif", "heif",
@@ -27,8 +27,15 @@ export interface Tools {
   signal?: AbortSignal;
 }
 
+/** How the program an error is about ended: by itself, with its exit code, or by a signal; and all it said. */
+export interface ProgramEnd {
+  exitCode: number | null;
+  signal: string | null;
+  stderr: string;
+}
+
 export class MediaError extends Error {
-  constructor(message: string, readonly code: string, readonly file?: string) {
+  constructor(message: string, readonly code: string, readonly file?: string, readonly ended?: ProgramEnd) {
     super(message);
     this.name = "MediaError";
   }
@@ -55,7 +62,7 @@ export async function probeFile(file: string, tools: Tools = {}): Promise<MediaI
   ], tools.signal ? { signal: tools.signal } : {});
   // Ended by the stop, it said nothing of the file: the same error as a stop asked before it started.
   if (result.exitCode !== 0 && result.cancelled) throw new ProcessCancelledError("aborted");
-  if (result.exitCode !== 0) throw new MediaError(`${file} is not media FFmpeg can read: ${refusedAsList(result.stderr) ?? result.stderr.trim().split("\n").pop() ?? ""}`, "unreadable-media", file);
+  if (result.exitCode !== 0) throw new MediaError(`${file} is not media FFmpeg can read: ${refusedAsList(result.stderr) ?? result.stderr.trim().split("\n").pop() ?? ""}`, "unreadable-media", file, result);
   let raw: { streams?: Record<string, unknown>[]; format?: Record<string, unknown> };
   try {
     raw = JSON.parse(result.stdout);
@@ -98,10 +105,11 @@ export async function probeFile(file: string, tools: Tools = {}): Promise<MediaI
   };
 }
 
-async function ffmpeg(args: string[], tools: Tools, what: string): Promise<string> {
-  const result = await runProcess(tools.ffmpegPath ?? "ffmpeg", ["-hide_banner", "-nostdin", "-y", ...args], tools.signal ? { signal: tools.signal } : {});
+async function ffmpeg(args: string[], tools: Tools, what: string, how: Pick<ProcessOptions, "onStdout" | "endsWithParent"> = {}): Promise<string> {
+  const result = await runProcess(tools.ffmpegPath ?? "ffmpeg", ["-hide_banner", "-nostdin", "-y", ...args], { ...(tools.signal ? { signal: tools.signal } : {}), ...how });
   if (result.cancelled) throw new MediaError(`${what} was cancelled`, "cancelled");
-  if (result.exitCode !== 0) throw new MediaError(`${what} failed: ${result.stderr.trim().split("\n").slice(-4).join(" | ")}`, "ffmpeg-failed");
+  if (result.signal) throw new MediaError(`${what} failed: FFmpeg was ended by ${result.signal}`, "ffmpeg-failed", undefined, result);
+  if (result.exitCode !== 0) throw new MediaError(`${what} failed: ${result.stderr.trim().split("\n").slice(-4).join(" | ")}`, "ffmpeg-failed", undefined, result);
   return result.stderr;
 }
 
@@ -228,21 +236,67 @@ export async function detectSegments(
   return edges.slice(0, -1).map((start, k) => ({ start: Math.round(start * 1000) / 1000, end: Math.round(edges[k + 1]! * 1000) / 1000 }));
 }
 
+export interface ProxyOptions extends Tools {
+  /** How high the proxy is, pixels: 540 by default. */
+  height?: number;
+  /**
+   * A key frame every this many frames, exactly, with no B-frame and the
+   * source's frame rate held constant: a browser then shows any frame asked
+   * within a frame's time. The picture is never enlarged (`height` is the
+   * most it is high), an odd size is made even, and a file with sound alone
+   * is made a proxy of its sound. Without it: a key frame every 24 frames at
+   * most, the encoder's choice of the rest, at `height` whatever the source's.
+   */
+  keyFrameEvery?: number;
+  /** Called as FFmpeg says how far it is, with the seconds of the proxy written. */
+  onProgress?: (seconds: number) => void;
+  /** End FFmpeg when this process is gone, killed included, where the platform lets it. */
+  endsWithParent?: boolean;
+}
+
 /**
  * A small H.264/AAC copy of a clip a browser can play and scrub: camera
  * originals often are neither. The original is what a final render reads.
  */
-export async function makeProxy(file: string, output: string, options: Tools & { height?: number } = {}): Promise<string> {
+export async function makeProxy(file: string, output: string, options: ProxyOptions = {}): Promise<string> {
   await mkdir(path.dirname(output), { recursive: true });
   const info = await probeFile(file, options);
   const args = fileInput(file);
-  if (info.hasVideo && info.kind !== "audio") {
-    args.push("-vf", `scale=-2:${options.height ?? 540}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "24");
+  const picture = info.hasVideo && info.kind !== "audio";
+  const most = options.height ?? 540;
+  const every = options.keyFrameEvery;
+  if (every === undefined) {
+    if (picture) args.push("-vf", `scale=-2:${most}`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p", "-g", "24");
+  } else {
+    if (!Number.isInteger(every) || every < 1) throw new MediaError(`a key frame every ${every} frames is no number of frames`, "invalid-option");
+    // Subtitles and data have no place in what a page scrubs; a cover of a sound is no picture of it.
+    args.push("-sn", "-dn");
+    if (picture) {
+      // Never enlarged, and even: yuv420p has no odd size.
+      const height = Math.max(2, 2 * Math.floor(Math.min(most, info.height ?? most) / 2));
+      args.push(
+        "-vf", `scale=-2:${height}`, ...(info.fps ? ["-r", String(info.fps)] : []), "-fps_mode", "cfr",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+        "-g", String(every), "-keyint_min", String(every), "-sc_threshold", "0", "-bf", "0",
+      );
+    } else {
+      args.push("-vn");
+    }
   }
   if (info.hasAudio) args.push("-c:a", "aac", "-b:a", "128k", "-ac", "2");
   else args.push("-an");
-  args.push("-movflags", "+faststart", output);
-  await ffmpeg(args, options, `a proxy of ${path.basename(file)}`);
+  if (options.onProgress) args.push("-progress", "pipe:1", "-nostats");
+  args.push("-movflags", "+faststart", "-f", "mp4", output);
+  const said = options.onProgress;
+  let rest = "";
+  await ffmpeg(args, options, `a proxy of ${path.basename(file)}`, { ...(options.endsWithParent ? { endsWithParent: true } : {}), ...(said ? { onStdout: (chunk: string) => {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      const micros = /^out_time_(?:us|ms)=(-?[0-9]+)/.exec(line.trim());
+      if (micros) said(Math.max(0, Number(micros[1]) / 1e6));
+    }
+  } } : {}) });
   return output;
 }
 

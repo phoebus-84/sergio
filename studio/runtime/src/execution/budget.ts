@@ -21,9 +21,10 @@
 import { load as loadYaml } from "js-yaml";
 import { err, ok, type Result } from "../result.js";
 import {
-  PAID_CAPABILITIES, formatMoney, readBudget, resolveBudgetEnvelope,
+  PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
+import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { BudgetGuard, DispatchContext, EpisodeRef, Reservation } from "./types.js";
 
@@ -35,6 +36,11 @@ export interface BudgetReport extends BudgetState {
 
 /** The YAML reader contracts asks for: it carries no parser of its own. */
 const parseYaml = (text: string): unknown => loadYaml(text);
+// And for what it asks of a settings.yaml that a route of the gateway writes for the agent; the tools say theirs (studio/agent/src/run-context.ts).
+readsSettingsBy(parseYaml);
+
+/** What a settings.yaml's text says of a budget, read as the ledger reads it: for who asks whether a change of the file changes it (ADR-0115). */
+export const budgetInSettings = (text: string | null): string | null => budgetSaid(text, parseYaml);
 
 /** Where a unit's spend is recorded: what `releaseSpend` and the paid tools write to. */
 export async function ledgerDirOf(libraryRoot: string, ref: EpisodeRef): Promise<string> {
@@ -45,6 +51,12 @@ export async function ledgerDirOf(libraryRoot: string, ref: EpisodeRef): Promise
 export async function readEpisodeBudget(libraryRoot: string, ref: EpisodeRef): Promise<BudgetReport> {
   // In a film the ledger is the journal of the level that declares the budget, shared by every unit under it.
   const { envelope, from, ledgerDir } = await resolveBudgetEnvelope(libraryRoot, ref, parseYaml);
+  try {
+    // What was spent before the ledger is the journal's from the first time anyone asks (ADR-0115).
+    carryOlder(ledgerDir, ref);
+  } catch {
+    // Read below: what cannot be read is said there, and what cannot be written is read again next time.
+  }
   return { ...(await readBudget(ledgerDir, { envelope })), limitFrom: from };
 }
 

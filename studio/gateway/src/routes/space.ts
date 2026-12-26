@@ -62,7 +62,7 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
   const gone = (reply: FastifyReply, ref: UnitRef) => refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
 
   app.get<{ Params: UnitParams }>(`${UNIT}/space`, {
-    schema: { description: "What a unit and every unit below it take on disk beside their files (kept versions, previews, the media index, the turns' records), and whether each can be made again: UnitSpace in unit-space.schema.json.", tags: ["workspace"] } as never,
+    schema: { description: "What a unit and every unit below it take on disk beside their files (kept versions, previews, the media index, the files' proxies and what is measured of them, the turns' records), and whether each can be made again: UnitSpace in unit-space.schema.json.", tags: ["workspace"] } as never,
   }, async (request, reply) => {
     const ref = unitOf(request.params, reply);
     if (!ref) return reply;
@@ -71,11 +71,11 @@ export function registerSpaceRoutes(app: FastifyInstance, { root, now }: SpaceRo
   });
 
   app.post<{ Params: UnitParams; Body: unknown }>(`${UNIT}/space/free`, {
-    schema: { description: "Free space of a unit and every unit below it: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex? } (SpaceFreeRequest in unit-space.schema.json), answered SpaceFreed. With dryRun true, what the same request would drop, to either credential; the drop itself is the operator's only, and cannot be undone. 409 FILE_BUSY while space of the same channel or film is being freed.", tags: ["workspace"] } as never,
+    schema: { description: "Free space of a unit and every unit below it: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures? } (SpaceFreeRequest in unit-space.schema.json), answered SpaceFreed. With dryRun true, what the same request would drop, to either credential; the drop itself is the operator's only, and cannot be undone. 409 FILE_BUSY while space of the same channel or film is being freed.", tags: ["workspace"] } as never,
   }, async (request, reply) => {
     const found = validateUnitSpace("SpaceFreeRequest", request.body ?? null);
     if (found.length > 0) {
-      return refuse(reply, 400, "BAD_REQUEST", "This is not a request to free space: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex? }. Nothing was dropped.", { problems: found.map(({ path, message }) => ({ path, message })) });
+      return refuse(reply, 400, "BAD_REQUEST", "This is not a request to free space: { dryRun, olderThanDays?, keepLast?, keptVersions?, previews?, mediaIndex?, proxies?, mediaMeasures? }. Nothing was dropped.", { problems: found.map(({ path, message }) => ({ path, message })) });
     }
     const asked = request.body as SpaceFreeRequest;
     if (!asked.dryRun && request.principal !== "operator") {

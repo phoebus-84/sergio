@@ -180,15 +180,17 @@ export async function includedCall<T>(
   perform: (reserveId?: string) => Promise<T>,
 ): Promise<T> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
-  const { envelope, ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const nothing: Money = { currency: envelope?.currency ?? "USD", micros: 0 };
   const warn = (e: Error): void => console.warn(`spend ledger: ${e.message}`);
+  // Settings nobody can read stop what is paid, and not this: it is drawn, with no line on a ledger that cannot be told.
+  const budget = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text)).catch((error: Error) => void warn(error));
+  const nothing: Money = { currency: budget?.envelope?.currency ?? "USD", micros: 0 };
   let reached = false;
   const unit = episodePath(target.libraryRoot, target.channel, target.series, target.episode);
   const drawn = (reserveId?: string) => madeFor(unit, call.purpose, () => perform(reserveId));
   return withStagingTaken([unit], async () => {
+    if (!budget) return drawn();
     try {
-      return await withSpend(ledgerDir, {
+      return await withSpend(budget.ledgerDir, {
         episode: ref, actor: runActor(), correlationId: runStep(),
         capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose, binding: call.binding,
         // No envelope: there is no price to hold against a limit.

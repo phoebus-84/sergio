@@ -44,7 +44,9 @@ const result = await renderCut(cut, {output: 'out/film.mp4', workDir: '.cut', qu
   the timeline; `quality: "preview"` renders at most 960 wide.
 - Before cutting: `probeFile`, `extractStill`, `contactSheet` (a stamped grid
   to read a take at a glance), `detectSegments` (where a reel's picture cuts),
-  `makeProxy` (a copy a browser can scrub), `measureLoudness`.
+  `makeProxy` (a copy a browser can scrub; with `keyFrameEvery`, one it
+  shows any frame of within a frame's time: a key frame every so many frames
+  exactly, no B-frame, a constant rate, never enlarged), `measureLoudness`.
 
 Nothing here knows what a clip's file is a render of: resolving a shot or a
 scene to a file is the caller's.

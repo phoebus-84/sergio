@@ -120,4 +120,19 @@ describe("a manifest no unit reads any more (#253)", () => {
       'pipeline "stray" in stray.yaml is not read: a library\'s pipelines are read from pipelines/ folders only (ADR-0066); move it to pipelines/',
     );
   });
+
+  it("passes over what is in a folder set aside, whatever it is called, and still finds every other", async () => {
+    const { root } = await library();
+    const named = (id: string) => manifest("9.0.0").replace(`"${ID}"`, `"${id}"`);
+    for (const [i, folder] of ["chan/series/_old", "chan/series/_", "chan/series/.x", "chan/series/show/episodes/_ep", "a-film/scenes/_", "a-film/scenes/_cut/shots/_", "_kept/series/_old", "_archive"].entries()) {
+      await mkdir(join(root, folder), { recursive: true });
+      await writeFile(join(root, folder, "settings.yaml"), "# nothing\n");
+      await writeFile(join(root, folder, `aside-${i}.yaml`), "title: x\n");
+    }
+    await mkdir(join(root, "chan", "series", "_old", "pipelines"), { recursive: true });
+    await writeFile(join(root, "chan", "series", "_old", "pipelines", "own.yaml"), named("aside"));
+    await writeFile(join(root, "stray.yaml"), named("stray"));
+    const { misplacedPipelines } = await import("../../../src/pipeline/fs-loader.js");
+    expect((await misplacedPipelines(root)).map(({ id }) => id)).toEqual(["stray"]);
+  });
 });

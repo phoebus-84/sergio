@@ -73,6 +73,8 @@ export interface SpendReserved {
   estimate: Money;
   /** Present only when no price is known for the model, so the estimate is a placeholder 0. */
   priced?: false;
+  /** On the first reservation of a ledger with nothing spent before it (ADR-0115): what is asked of older files is answered, and they are asked no more. Where something was, a `spend-carried` line says it. */
+  older?: "none";
 }
 
 export interface SpendSettled {
@@ -85,6 +87,17 @@ export interface SpendSettled {
 export interface SpendReleased {
   reserveId: string;
   reason: string;
+}
+
+export interface SpendCarried {
+  /** The file it was read from, by its place in the unit. */
+  from?: string;
+  /** Integer micros, by their ISO currency. */
+  byCurrency: Record<string, number>;
+  /** Attempts whose cost is in it. */
+  costed: number;
+  /** Attempts whose cost nobody knows: none was recorded, or what was is no money. */
+  uncosted: number;
 }
 
 export interface StageFailed {

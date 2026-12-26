@@ -45,6 +45,7 @@ export type {
   LibraryFile,
   UnitDirectory,
   AppliedStyle,
+  StyleNotApplied,
   FilmCreated,
   SceneCreated,
   ShotCreated,

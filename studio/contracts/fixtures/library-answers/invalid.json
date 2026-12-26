@@ -37,6 +37,7 @@
   { "name": "a channel made with no title", "answer": "ChannelCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/title" }] },
   { "name": "a channel made with the machine's path to it", "answer": "ChannelCreated", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/path", "value": "/srv/library/harbour" }] },
   { "name": "a channel made that says nothing of a style", "answer": "ChannelCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/style" }] },
+  { "name": "a style not applied that is only a word", "answer": "ChannelCreated", "base": 2, "code": "type", "patch": [{ "op": "replace", "path": "/styleNotApplied", "value": "busy" }] },
   { "name": "a series made that does not say its channel", "answer": "SeriesCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/channel" }] },
   { "name": "a series made named with its channel", "answer": "SeriesCreated", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/slug", "value": "harbour/tides" }] },
   { "name": "a series said to be a channel", "answer": "SeriesCreated", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/kind", "value": "channel" }] },

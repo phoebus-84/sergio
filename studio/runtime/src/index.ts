@@ -297,7 +297,7 @@ export type {
 export {
   provenBy,
   ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
-  JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability, stalenessOf,
+  JournalBudgetGuard, budgetInSettings, readEpisodeBudget, ledgerDirOf, declaresPaidCapability, stalenessOf,
 } from "./execution/index.js";
 export type {
   BudgetReport, StalenessSummary,

@@ -25,6 +25,15 @@ export declare const CHANNEL_KNOWLEDGE: readonly string[];
 export declare const SERIES_KNOWLEDGE: readonly string[];
 export declare const LEGACY_SERIES_SUPPORT_DIRECTORIES: readonly string[];
 
+/** The code of a name that is no unit's. */
+export declare const UNIT_NAME: "UNIT_NAME";
+/** Whether `name` is one folder's name: not empty, no separator, no NUL, not `.` nor `..`. */
+export declare function isName(name: unknown): name is string;
+/** Whether a folder so named is a level of the library where levels are: the one answer for its guard, its readers and the tools. */
+export declare function isLevelName(name: unknown): name is string;
+/** Refuse (UnitNameError) a name that is no level's. */
+export declare function holdLevelName(name: unknown): void;
+
 export type ProjectKind = "channel" | "film";
 export type UnitLevel = "episode" | "film" | "scene" | "shot";
 export interface UnitRef { channel: string; series: string; episode: string }

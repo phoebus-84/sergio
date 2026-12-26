@@ -14,6 +14,25 @@
       "createdFiles": [
         "harbour/series/tides/episodes/first-light/episode.json"
       ]
+    },
+    {
+      "kind": "episode",
+      "channel": "harbour",
+      "series": "tides",
+      "episode": {
+        "slug": "first-light",
+        "title": "First light",
+        "status": "idle",
+        "pipeline": "narrated-illustrated-video",
+        "updatedAt": "2026-12-10T10:00:00.000Z"
+      },
+      "createdFiles": [
+        "harbour/series/tides/episodes/first-light/episode.json"
+      ],
+      "styleNotApplied": {
+        "code": "FILE_BUSY",
+        "message": "harbour/tides/first-light is made, but which style it reads could not be noted: Something was moved in the library while this request was served. It is noted when its style is next read for it."
+      }
     }
   ],
   "EpisodeManifestAnswer": [
@@ -195,7 +214,8 @@
             }
           },
           "undo": null,
-          "noLongerKept": null
+          "noLongerKept": null,
+          "cutStep": null
         }
       ],
       "earlier": "evt_01J00000000000000000000104@harbour/tides/first-light#0",

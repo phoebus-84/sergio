@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { alignTake } from "../src/take-align.js";
-import { AlignError } from "../src/speech-align.js";
+import { AlignError, MOST_SOUND_BYTES, ownSound } from "../src/speech-align.js";
 import { sha256, specEpisode } from "../src/testing.js";
 
 /**
@@ -62,6 +63,7 @@ beforeEach(async () => {
   workerUrl = `http://127.0.0.1:${(worker.address() as { port: number }).port}`;
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   worker.closeAllConnections();
   await new Promise<void>((resolve) => worker.close(() => resolve()));
   rmSync(root, { recursive: true, force: true });
@@ -197,6 +199,186 @@ describe("alignTake with ElevenLabs", () => {
     await expect(alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: refuse } }))
       .rejects.toMatchObject({ code: "budget" });
     expect(apiCalls).toBe(0);
+  });
+
+  describe("what it is priced by", () => {
+    /** A take of `seconds` of sound, whose list says `said`, and whose file's own header says it holds `held` seconds. */
+    const lyingTake = (seconds: number, said: number, held: number) => {
+      const file = at("artifacts/narration/long.wav");
+      mkdirSync(dirname(file), { recursive: true });
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=440:duration=${seconds}`, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", file]);
+      const bytes = readFileSync(file);
+      bytes.writeUInt32LE(held * 32_000, bytes.indexOf("data") + 4);
+      writeFileSync(file, bytes);
+      const doc = takes();
+      const take = doc.takes.find((t: { id: string }) => t.id === "light");
+      take.audio = { ...take.audio, path: "artifacts/narration/long.wav", hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, durationSeconds: said };
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    };
+    const priced = async () => {
+      let minutes = 0;
+      const real = globalThis.fetch;
+      let sent = 0;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        if (init?.body instanceof FormData) {
+          const wav = Buffer.from(await (init.body.get("file") as Blob).arrayBuffer());
+          sent = (wav.length - 44) / wav.readUInt32LE(28) / 60;
+        }
+        return real(url, init);
+      }) as typeof fetch;
+      try {
+        await alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (given, call) => { minutes = given; return call(); } } }).catch(() => undefined);
+      } finally {
+        globalThis.fetch = real;
+      }
+      return { minutes, sent };
+    };
+
+    it("is the sound the engine sends, whatever the take's record says it lasts", async () => {
+      lyingTake(6, 0.5, 6);
+      const { minutes, sent } = await priced();
+      expect(minutes).toBeCloseTo(0.1, 6);
+      expect(sent).toBeCloseTo(minutes, 9);
+    });
+
+    it("keeps every sample of a WAV of 16 or 24 bits, and leaves no file of it", async () => {
+      const files = () => [...readdirSync(dir(), { recursive: true, encoding: "utf-8" }).filter((name) => !/timing|takes\.json/.test(name)).sort(), ...readdirSync(temporary)];
+      const temporary = mkdtempSync(join(root, "temporary-"));
+      vi.stubEnv("TMPDIR", temporary);
+      const before = files();
+      for (const [codec, bits] of [["pcm_s16le", 16], ["pcm_s24le", 24]] as const) {
+        const file = join(root, `${bits}.wav`);
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=1:sample_rate=44100", "-ac", "2", "-c:a", codec, "-fflags", "+bitexact", "-flags", "+bitexact", file]);
+        const bytes = readFileSync(file);
+        const { wav, seconds, notes } = await ownSound(file, { mostSeconds: 5 });
+        expect(notes).toEqual([]);
+        expect([seconds, wav.readUInt16LE(34), wav.readUInt32LE(24), wav.readUInt16LE(22)]).toEqual([1, bits, 44_100, 2]);
+        expect(wav.subarray(44).equals(bytes.subarray(bytes.indexOf("data") + 8))).toBe(true);
+      }
+      expect((await ownSound(join(root, "16.wav"), { mostSeconds: 0.1 })).seconds).toBeGreaterThan(0.1);
+      await expect(ownSound(join(root, "16.wav"), { mostSeconds: 5, mostBytes: 1000 })).rejects.toMatchObject({ code: "too-long" });
+      expect(files()).toEqual(before);
+    });
+
+    it("says what of the sound was converted", async () => {
+      const made = async (codec: string, ...more: string[]) => {
+        const file = join(root, "other.wav");
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=1:sample_rate=44100", "-c:a", codec, ...more, file]);
+        const { wav, notes } = await ownSound(file, { mostSeconds: 5 });
+        return { channels: wav.readUInt16LE(22), rate: wav.readUInt32LE(24), bits: wav.readUInt16LE(34), notes: notes.join("; ") };
+      };
+      expect(await made("pcm_f32le")).toMatchObject({ bits: 24, notes: expect.stringMatching(/^its samples, floating point, were sent as 24 bits$/) });
+      expect(await made("pcm_s32le")).toMatchObject({ bits: 24, notes: expect.stringMatching(/^its samples, 32 bits, were sent as 24 bits$/) });
+      expect(await made("pcm_s16le", "-ac", "6")).toMatchObject({ channels: 2, notes: expect.stringMatching(/^its 6 channels were mixed into 2$/) });
+      expect(await made("pcm_s16le", "-ar", "4000")).toMatchObject({ rate: 8000, notes: expect.stringMatching(/^it was sent at 8000 Hz, not at its own 4000$/) });
+    });
+
+    it("is refused before anything is reserved where it is longer than an hour", async () => {
+      const file = at("artifacts/narration/hours.mp3");
+      mkdirSync(dirname(file), { recursive: true });
+      // Silence at 8 kHz: some 4 MB, and 58 decoded.
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=3603", "-c:a", "libmp3lame", "-b:a", "8k", file]);
+      const doc = takes();
+      const take = doc.takes.find((t: { id: string }) => t.id === "light");
+      take.audio = { ...take.audio, path: "artifacts/narration/hours.mp3", hash: `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}` };
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+      let asked = 0;
+      const pay = async <T>(_minutes: number, call: () => Promise<T>) => { asked += 1; return call(); };
+      await expect(alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay } }))
+        .rejects.toMatchObject({ code: "too-long", message: expect.stringContaining("60 minutes") });
+      expect([asked, apiCalls]).toEqual([0, 0]);
+    }, 60_000);
+
+    it("is refused before anything is reserved where it, or its file, is larger than is taken, however small the file", async () => {
+      const file = join(root, "long.mp3");
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=20", "-c:a", "libmp3lame", "-b:a", "32k", file]);
+      const mostBytes = 1024 * 1024;
+      expect(statSync(file).size).toBeLessThan(mostBytes);
+      await expect(ownSound(file, { mostSeconds: 3600, mostBytes })).rejects.toMatchObject({ code: "too-long", message: expect.stringMatching(/decoded more than 1 MB.*Nothing was reserved or sent/) });
+      await expect(ownSound(file, { mostSeconds: 3600, mostBytes: 1000 })).rejects.toMatchObject({ code: "too-long", message: expect.stringMatching(/a file of more than/) });
+      // The most is what a take may be: a WAV that is one is never refused for it.
+      expect(MOST_SOUND_BYTES).toBe(256 * 1024 * 1024);
+      expect((await ownSound(file, { mostSeconds: 3600 })).seconds).toBeGreaterThan(19);
+    });
+
+    it.skipIf(process.platform === "win32")("is read of no pipe, which is not waited on, nor of a folder", async () => {
+      const pipe = join(root, "pipe.wav");
+      execFileSync("mkfifo", [pipe]);
+      for (const file of [pipe, root]) await expect(ownSound(file, { mostSeconds: 5 })).rejects.toMatchObject({ code: "bad-audio", message: expect.stringMatching(/a folder, a pipe or a device|EISDIR/) });
+    });
+
+    it("is never less than what is sent, where the file says it holds less than it does", async () => {
+      lyingTake(6, 6, 1);
+      const { minutes, sent } = await priced();
+      expect(minutes).toBeGreaterThan(0);
+      expect(sent).toBeCloseTo(minutes, 9);
+      const { seconds, notes } = await ownSound(at("artifacts/narration/long.wav"), { mostSeconds: 60 });
+      expect(seconds).toBeCloseTo(1, 1);
+      expect(notes).toEqual([expect.stringMatching(/cut to what it declares.*says 1\.0 s/)]);
+    });
+
+    describe.skipIf(process.platform === "win32")("as FFmpeg is asked", () => {
+      /** FFmpeg and ffprobe, each after `before`; FFmpeg then says how large what it wrote is. */
+      const between = (before: string) => {
+        const bin = mkdtempSync(join(root, "bin-"));
+        for (const program of ["ffmpeg", "ffprobe"]) {
+          const real = execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf-8" }).trim();
+          writeFileSync(join(bin, program), `#!/bin/sh\n${before}\n"${real}" "$@"\ncode=$?\nfor last; do :; done\n[ ${program} = ffmpeg ] && wc -c < "$last" >> "${bin}/wrote"\nexit $code\n`, { mode: 0o755 });
+        }
+        // Named by no variable: an empty one names none.
+        for (const name of ["FFMPEG_PATH", "FFPROBE_PATH"]) vi.stubEnv(name, "");
+        vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+        return () => Number(readFileSync(join(bin, "wrote"), "utf-8"));
+      };
+      const silence = (name: string, seconds: number, layout = "stereo") => {
+        const file = join(root, name);
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `anullsrc=r=48000:cl=${layout}:d=${seconds}`, "-c:a", "libmp3lame", "-b:a", "32k", file]);
+        return file;
+      };
+
+      it("it is the one FFMPEG_PATH and FFPROBE_PATH name, with none on the PATH", async () => {
+        const file = silence("two.mp3", 2);
+        const bin = mkdtempSync(join(root, "named-"));
+        for (const program of ["ffmpeg", "ffprobe"]) {
+          const real = execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf-8" }).trim();
+          writeFileSync(join(bin, `my-${program}`), `#!/bin/sh\necho ${program} >> "${bin}/ran"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+          vi.stubEnv(`${program.toUpperCase()}_PATH`, join(bin, `my-${program}`));
+        }
+        vi.stubEnv("PATH", bin);
+        expect((await ownSound(file, { mostSeconds: 60 })).seconds).toBeCloseTo(2, 0);
+        expect(readFileSync(join(bin, "ran"), "utf-8")).toBe("ffprobe\nffmpeg\n");
+      });
+
+      it("no more is written on the disk than is taken of one sound", async () => {
+        const file = silence("long.mp3", 60);
+        const wrote = between(":");
+        const mostBytes = 1024 * 1024;
+        await expect(ownSound(file, { mostSeconds: 3600, mostBytes })).rejects.toMatchObject({ code: "too-long" });
+        expect(wrote()).toBeGreaterThan(mostBytes);
+        expect(wrote()).toBeLessThan(mostBytes * 1.5);
+      });
+
+      it("what is measured and decoded is what was read of the file, whatever is put there meanwhile", async () => {
+        const [file, other] = [silence("two.mp3", 2), silence("nine.mp3", 9, "mono")];
+        between(`cp "${other}" "${file}"`);
+        const { seconds, wav } = await ownSound(file, { mostSeconds: 60 });
+        expect(seconds).toBeLessThan(3);
+        expect(wav.readUInt16LE(22)).toBe(2);
+        expect(readFileSync(file).equals(readFileSync(other))).toBe(true);
+      });
+    });
+
+    it("is not said to be cut where nothing was: a chunk after the sound, or a length a recorder did not know", async () => {
+      const file = join(root, "tagged.wav");
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=1", "-c:a", "pcm_s16le", file]);
+      const bytes = readFileSync(file);
+      const note = Buffer.concat([Buffer.from("note"), Buffer.from([0, 0x40, 0, 0]), Buffer.alloc(0x4000)]);
+      writeFileSync(file, Buffer.concat([bytes, note]));
+      expect((await ownSound(file, { mostSeconds: 5 })).notes).toEqual([]);
+      bytes.writeUInt32LE(0xffffffff, bytes.indexOf("data") + 4);
+      writeFileSync(file, bytes);
+      expect(await ownSound(file, { mostSeconds: 5 })).toMatchObject({ seconds: 1, notes: [] });
+    });
   });
 });
 

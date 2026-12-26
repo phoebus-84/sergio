@@ -5,7 +5,7 @@
  * the gateway's to test (studio/gateway/test/tool-runs-apart.test.ts).
  */
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -18,7 +18,7 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal, ulid, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
-import { AT_ONCE, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
+import { ANSWER_MS, ASK_MS, AT_ONCE, STOP_MS, STOP_PLACING_MS, environmentFor } from "../mcp/apart.js";
 import { askingTools, payingTools } from "./asking-tools.js";
 import { apartInside, apartOutside } from "./fixtures/made-up-tools.js";
 import { registerIntegrations } from "../src/integration-host.js";
@@ -331,6 +331,91 @@ describe("its end", () => {
     stop.abort();
     expect(await ended).toMatchObject({ isError: false, stopped: false });
     expect(readFileSync(join(at, "assets/slow.txt"), "utf8")).toBe("whole");
+  }, 60_000);
+
+  // Asked so many times, a run was stopped STOP_MS ago and more: only that it is putting a file in place keeps it.
+  const PAST_STOP = STOP_MS / ASK_MS + 1;
+  /** Keep this process from its turn, as a loaded machine does, for `ms` and until `also`: its timers come first after it, and then what waits on the pipe. */
+  const keptFromItsTurn = async (ms: number, also = () => true) => {
+    await new Promise((resolve) => setImmediate(resolve)); // after which Node goes to its timers, whatever waits
+    for (const from = Date.now(); Date.now() - from < ms || !also();) {
+      if (Date.now() - from > 30_000) throw new Error("it never came");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  };
+  /** A run that is putting a file in place, stopped. */
+  const stoppedWhilePlacing = async (params: { micros: number; text?: string }) => {
+    await open();
+    const { ref, at } = unit();
+    const stop = new AbortController();
+    const { ended } = run(ref, "placesUntilAsked", { signal: stop.signal, ...params });
+    await until(() => said("placing").length === 1);
+    const from = Date.now();
+    stop.abort();
+    return { ended, from, whole: async () => {
+      expect(await ended).toMatchObject({ isError: false, stopped: false });
+      expect(readFileSync(join(at, "assets/slow.txt"), "utf8")).toBe("whole");
+    } };
+  };
+
+  it("a stop does not cut a second step because the run was asked between the two, when it held no file", async () => {
+    await (await stoppedWhilePlacing({ micros: PAST_STOP, text: "twice" })).whole();
+  }, 60_000);
+
+  it("a stop does not cut a step because this process was kept from asking for longer than an answer may be old", async () => {
+    const { whole } = await stoppedWhilePlacing({ micros: PAST_STOP + 3 });
+    await until(() => said("asked").length >= PAST_STOP);
+    await keptFromItsTurn(ANSWER_MS + ASK_MS);
+    await whole();
+  }, 60_000);
+
+  it("a stop does not cut a step whose first answer waits to be read", async () => {
+    const { whole } = await stoppedWhilePlacing({ micros: 3 });
+    await keptFromItsTurn(STOP_MS, () => said("asked").length > 0);
+    await whole();
+  }, 60_000);
+
+  it.each(["holds", "stays"])("a stop does not wait on the word of an old answer: a run that was putting a file in place, and then %s, is ended as any other", async (then) => {
+    const { ended, from } = await stoppedWhilePlacing({ micros: 1, text: then });
+    const result = await ended;
+    expect(Date.now() - from).toBeLessThan(STOP_PLACING_MS - ANSWER_MS); // one waited for is ended an ask before the bound
+    expect(result).toMatchObject({ isError: true, stopped: true });
+    expect(wordsOf(result)).toBe("pva_synthesize_sound was stopped: it did not end by itself in time, and was ended with all it had started");
+  }, 60_000);
+
+  /** This process's clock, moved on as if it had been kept from its turn for so long: nothing is waited for.
+   * Put back when the test is over, and by nothing in the test: one cut by its time limit goes on, and would take the next one's clock away. */
+  const movedClock = () => {
+    const real = Date.now.bind(Date);
+    let moved = 0;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + moved);
+    onTestFinished(() => { spy.mockRestore(); });
+    return { on: (ms: number) => { moved += ms; } };
+  };
+
+  it("the bound of a stop is counted from the stop, however often this process is kept from its turn: a run at a step without end is ended", async () => {
+    // Left to itself it is done after so many asks, and has not been stopped.
+    const { ended } = await stoppedWhilePlacing({ micros: 24 });
+    // On a machine that holds this process too it may be ended before the last of them: no answer comes then.
+    let over = false;
+    const isOver = () => { over = true; };
+    ended.then(isOver, isOver);
+    const clock = movedClock();
+    const held = 2_000;
+    for (let times = 1; times * held <= STOP_PLACING_MS; times += 1) {
+      await until(() => over || said("asked").length >= times);
+      clock.on(held);
+    }
+    expect(await ended).toMatchObject({ isError: true, stopped: true });
+  }, 60_000);
+
+  it("an answer read after this process was kept from its turn is no younger for it: what puts nothing more is ended when it is old", async () => {
+    const { ended } = await stoppedWhilePlacing({ micros: 1, text: "stays" });
+    // Kept from the first ask on, for as long as a stop waits: its one "yes" is read after, and the timer comes late.
+    movedClock().on(STOP_MS);
+    expect(await ended).toMatchObject({ isError: true, stopped: true });
+    // The first ask, then those of the time an answer may be old, by their number and no clock.
+    expect(said("asked").length).toBeLessThanOrEqual(1 + ANSWER_MS / ASK_MS + 1);
   }, 60_000);
 
   it("a process that runs out of memory, is killed, or gives up is a failure said plainly, and the next run works", async () => {

@@ -18,6 +18,13 @@ export interface AppliedStyle {
   scaffold: StyleScaffold;
 }
 
+export interface StyleNotApplied {
+  /** `film-exists` for a film that was there already, to which nothing is applied; the code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused. */
+  code: string;
+  /** A sentence for a person: the unit, why, and what to do. */
+  message: string;
+}
+
 export interface FilmCreated {
   level: "film";
   /** The film as every unit route names it: its slug, `_`, `_`. */
@@ -27,6 +34,8 @@ export interface FilmCreated {
   existingFiles: LibraryFile[];
   /** The style applied, when one was asked for and the film was made by this call; null otherwise. */
   style: AppliedStyle | null;
+  /** There only when a style was asked for and the film does not have it: `style` is null; or has it, and its pin does not say so yet: `style` is what was applied. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export interface SceneCreated {
@@ -36,6 +45,8 @@ export interface SceneCreated {
   path: UnitDirectory;
   createdFiles: LibraryFile[];
   existingFiles: LibraryFile[];
+  /** There only when the unit reads a style and its pin does not say so yet; asked for again, it is noted. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export interface ShotCreated {
@@ -45,6 +56,8 @@ export interface ShotCreated {
   path: UnitDirectory;
   createdFiles: LibraryFile[];
   existingFiles: LibraryFile[];
+  /** There only when the unit reads a style and its pin does not say so yet; asked for again, it is noted. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export type UnitManifestHash = string | null;

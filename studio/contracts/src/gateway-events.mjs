@@ -30,6 +30,8 @@ export const GATEWAY_EVENTS = Object.freeze({
   "workspace file-changed": "FileChanged",
   "workspace artifact-written": "ArtifactWritten",
   "workspace unit-created": "UnitCreated",
+  "workspace proxy-ready": "ProxyReady",
+  "workspace proxy-failed": "ProxyFailed",
   "pipeline stage.started": "StageStarted",
   "pipeline stage.completed": "StageCompleted",
   "pipeline stage.failed": "StageFailed",

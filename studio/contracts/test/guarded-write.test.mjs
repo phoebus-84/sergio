@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
-import { moveFolder, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 /** A channel whose settings are kept in `kept/`, and an episode of it whose journal is. */
 function library(t) {
@@ -95,12 +95,39 @@ test("a file that says nothing is made with its unit where a person's settings a
   }
   await askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, () => putFile(join(root, "c/series/new/settings.yaml"), "# nothing\n")));
   assert.equal(text("c/series/new/settings.yaml"), "# nothing\n");
+  // By its own name: a text that is only a heading is not one, where a link has it read as settings.
+  mkdirSync(at("c/series/kept"), { recursive: true });
+  symlinkSync(at("c/README.md"), at("c/series/kept/settings.yaml"));
+  for (const ask of [() => putFile(join(root, "c/README.md"), "# C\n"), () => placeAsked(join(root, "c/README.md"), { content: "# C\n" })]) {
+    await assert.rejects(askedThrough({ by: "agent", entry: "a tool" }, () => atTheDoors(root, ask)), refused("operator"));
+  }
+  assert.equal(existsSync(at("c/README.md")), false);
 });
 
 test("no film is made of a channel where a journal is read through a link, by anyone", async (t) => {
   const { root, at } = library(t);
   for (const by of ["agent", "human"]) await assert.rejects(as(by, root, () => putFile(at("c/film.yaml"), "slug: c\n")), refused(by === "agent" ? "operator" : "ENGINE_RECORD"), by);
   assert.equal(existsSync(at("c/film.yaml")), false);
+});
+
+test("the helper makes no film of a folder that stands, empty or not, for the agent; a person's asking makes it", async (t) => {
+  const { root, at } = library(t);
+  for (const [name, holds] of [["empty", null], ["holds", "notes.md"]]) {
+    mkdirSync(at(name));
+    if (holds) writeFileSync(at(name, holds), "x");
+    writeFileSync(at(`${name}.made`), "slug: x\n");
+    const ways = {
+      put: () => putFile(at(name, "film.yaml"), "slug: x\n"),
+      several: () => putFiles([{ file: at(name, "film.yaml"), content: "slug: x\n" }]),
+      asked: () => placeAsked(at(name, "film.yaml"), { content: "slug: x\n" }),
+      copied: () => putCopy(at(`${name}.made`), at(name, "film.yaml")),
+      made: () => putMade(at(`${name}.made`), at(name, "film.yaml")),
+    };
+    for (const [way, write] of Object.entries(ways)) await assert.rejects(as("agent", root, write), refused("operator"), `${name}, ${way}`);
+    assert.deepEqual(readdirSync(at(name)), holds ? [holds] : []);
+    await as("human", root, ways.put);
+    assert.equal(existsSync(at(name, "film.yaml")), true);
+  }
 });
 
 test("a write judged before a move was made beside it is not made by that look: the agent's is asked again", async (t) => {

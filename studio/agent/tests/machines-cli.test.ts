@@ -20,6 +20,7 @@ import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/c
 import { remotionRecipe } from "@av/render-worker";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { machinesCommand, parseArgs } from "../cli/machines.js";
 import { machineDeps, setMachineDeps, studioMachines } from "../src/machines.js";
 import { buildPreparedImage } from "../src/rented-admin.js";
@@ -326,22 +327,53 @@ describe("a lease that names another host than the provider's", () => {
     expect((await sergioMachines(["stop", "x", "--cost-usd=1"])).code).toBe(2);
   });
 
-  it("is not settled by gone above what was reserved, whatever its price says, unless the operator says what was billed: it says what to pass", async () => {
+  /** A lease left, changed as the library's files may be, `seconds` after its start. */
+  async function changed(seconds: number, change: Record<string, unknown>) {
     const pod = await leftRun();
     const file = join(root, ".render", "leases", leaseFiles()[0]!);
     const lease = JSON.parse(readFileSync(file, "utf-8")) as { started: string };
-    writeFileSync(file, JSON.stringify({ ...lease, pricePerHour: 1e9 }));
-    clock = Date.parse(lease.started) + 100_000;
-    const before = await ledger();
+    writeFileSync(file, JSON.stringify({ ...lease, ...change }));
+    clock = Date.parse(lease.started) + seconds * 1000;
+    return { pod, before: await ledger() };
+  }
+
+  it("is not settled by gone above what was reserved, unless the operator says what was billed: it says what to pass", async () => {
+    // $1 an hour is the most its reservation allows, and $0.39 is reserved
+    const { pod, before } = await changed(3_000, { pricePerHour: 1e9 });
     const out = await sergioMachines(["gone", pod]);
     expect(out.code).toBe(1);
-    for (const said of ["$27777777", "chan/ser/ep1", "is reserved for it", `sergio machines gone ${pod} --cost-usd=`]) expect(out.stderr).toContain(said);
+    for (const said of ["$0.8333", "chan/ser/ep1", "$0.39 is reserved for it", `sergio machines gone ${pod} --cost-usd=`]) expect(out.stderr).toContain(said);
     expect(leaseFiles()).toHaveLength(1);
     expect(existsSync(join(root, ".render", "unsettled", `${pod}.json`))).toBe(false);
     expect(await ledger()).toEqual(before);
-    // more than reserved is settled when the operator says it
+    // more than reserved is settled when the operator says it, and as they say it
     expect(await sergioMachines(["gone", pod, "--cost-usd=3"])).toMatchObject({ code: 0, stderr: "" });
     expect((await ledger()).spentMicros - before.spentMicros).toBe(3e6);
+  });
+
+  it("is settled by gone at a price and a time its reservation allows, whatever its file says", async () => {
+    const priced = await changed(100, { pricePerHour: 1e9 });
+    const out = await sergioMachines(["gone", priced.pod, "--json"]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ cost: 0.027778, budget: { settled: true, note: expect.stringContaining("which its reservation does not allow") } });
+    expect((await ledger()).spentMicros - priced.before.spentMicros).toBe(27_778);
+  });
+
+  it("stays where its ledger cannot be read as it is closed: nothing is settled, and it is closed once that is mended", async () => {
+    const { pod } = await changed(100, {});
+    const journal = join(episodePath(root, "chan", "ser", "ep1"), JOURNAL_RELATIVE_PATH);
+    const whole = readFileSync(journal, "utf-8");
+    writeFileSync(journal, `${whole}{ cut short\n`);
+    for (const args of [[], ["--cost-usd=0.05"]]) {
+      const out = await sergioMachines(["gone", pod, ...args]);
+      expect(out).toMatchObject({ code: 1, stderr: expect.stringContaining("its lease stays") });
+      expect(leaseFiles()).toHaveLength(1);
+    }
+    writeFileSync(journal, whole);
+    const before = await ledger();
+    expect((await sergioMachines(["gone", pod, "--cost-usd=0.05"])).code).toBe(0);
+    expect((await ledger()).spentMicros - before.spentMicros).toBe(50_000);
+    expect(leaseFiles()).toEqual([]);
   });
 
   it("is not closed by gone while a run holds it", async () => {

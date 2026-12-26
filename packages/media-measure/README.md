@@ -6,7 +6,8 @@ script, not what whoever made the file says about it. The same file gives the
 same numbers.
 
 It knows nothing about episodes, films or any studio. It needs `ffmpeg` and
-`ffprobe` (`FFMPEG_PATH`, `FFPROBE_PATH`, else on the PATH).
+`ffprobe` (`FFMPEG_PATH`, `FFPROBE_PATH`, else on the PATH); `ffmpegOf()` and
+`ffprobeOf()` say which, for who runs them beside it.
 
 Every measure takes a `signal` among its options: on it, the FFmpeg and
 FFprobe it started are killed and the measure is refused as `aborted` once

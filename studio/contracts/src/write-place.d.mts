@@ -14,3 +14,6 @@ export declare function writePlaceSync(libraryRoot: string, unitDir: string, tar
 
 /** realPathOf (path-guard.mjs), for code that cannot wait. */
 export declare function realPathOfSync(target: string, depth?: number): string;
+
+/** Refuse `target` (PathRefused, `LINK_TO_NOTHING`) where a link that leads to nothing is, or is on the way to it. */
+export declare function refuseLinkToNothing(libraryRoot: string, target: string): void;

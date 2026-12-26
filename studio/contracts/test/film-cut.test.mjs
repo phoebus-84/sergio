@@ -10,7 +10,11 @@ const invalid = read("../fixtures/film-cut/invalid.json");
 const schema = read("../schemas/v1alpha1/film-cut.schema.json");
 
 test("the assemble names the body it takes (#250)", () => {
-  assert.deepEqual(FILM_CUT_BODIES, { "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssemble" });
+  assert.deepEqual(FILM_CUT_BODIES, {
+    "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssemble",
+    "POST /api/films/:film/units/:scene/:shot/cut/undo": "CutStepBack",
+    "POST /api/films/:film/units/:scene/:shot/cut/redo": "CutStepBack",
+  });
   for (const name of FILM_CUT_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });
 
@@ -32,6 +36,8 @@ test("each route of a unit's cut names the answer it gives (#190)", () => {
     [`GET ${unit}/cut`]: "CutAnswer",
     [`PUT ${unit}/cut`]: "CutAnswer",
     [`POST ${unit}/cut/accept`]: "CutAnswer",
+    [`POST ${unit}/cut/undo`]: "CutAnswer",
+    [`POST ${unit}/cut/redo`]: "CutAnswer",
     [`POST ${unit}/cut/assemble`]: "CutAssembled",
     [`GET ${unit}/cut/check`]: "CutCheck",
     [`POST ${unit}/cut/render`]: "CutRenderStarted",

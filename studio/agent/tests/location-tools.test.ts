@@ -230,6 +230,14 @@ describe("a location's set", () => {
     }
   });
 
+  it("begins no paid step while the operator's prices cannot be read", async () => {
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ATLAS_SETTINGS_RELATIVE), "{");
+    expect((await failed(pose())).message).toMatch(/worldlabs-atlas\.json could not be read.*nothing was submitted or reserved/);
+    expect(fake.requests).toEqual([]);
+    expect(ledger()).toEqual([]);
+  });
+
   it("refuses a step nobody priced when the film has a budget, and says where the price goes", async () => {
     budget(20);
     const failure = await failed(pose());

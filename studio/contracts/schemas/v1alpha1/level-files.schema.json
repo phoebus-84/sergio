@@ -273,9 +273,10 @@
         "posterUrl",
         "sheetUrl",
         "peaksUrl",
+        "proxy",
         "measuredAt"
       ],
-      "description": "`GET {level}/media/*` (#220, ADR-0081): what a client needs to draw a file of the level small, measured at the first ask and kept by the file's content hash, so that a changed file is measured again and an unchanged one never is. The file is found as `…/file/*` finds it and refused as it refuses (a path out of the level, by its text or through a link: 403 `FORBIDDEN`; a file that is not there: 404 `NOT_FOUND`; a folder: 400 `BAD_REQUEST`). FFmpeg missing on the gateway's machine is 503 `FFMPEG_UNAVAILABLE`; a measure past its time-out 503 `MEASURE_TIMEOUT`, which may be asked again. A file that is not media, or that FFmpeg cannot read, is answered with kind `other` and its `reason`.",
+      "description": "`GET {level}/media/*` (#220, ADR-0081): what a client needs to draw a file of the level small, measured at the first ask and kept by the file's content hash, so that a changed file is measured again and an unchanged one never is. The file is found as `…/file/*` finds it and refused as it refuses (a path out of the level, by its text or through a link: 403 `FORBIDDEN`; a file that is not there: 404 `NOT_FOUND`; a folder: 400 `BAD_REQUEST`). Its `ETag` is the file's hash and, once a proxy was asked for, where the proxy stands. FFmpeg missing on the gateway's machine is 503 `FFMPEG_UNAVAILABLE`; a measure past its time-out 503 `MEASURE_TIMEOUT`, which may be asked again. A file that is not media, or that FFmpeg cannot read, is answered with kind `other` and its `reason`.",
       "properties": {
         "path": {
           "$ref": "#/$defs/LevelPath",
@@ -354,6 +355,10 @@
           ],
           "description": "The peaks of its sound (MediaPeaks): `?part=peaks`. Null without sound, and when they could not be made."
         },
+        "proxy": {
+          "$ref": "#/$defs/MediaProxy",
+          "description": "Where the file's proxy stands, and where it is (ADR-0111). A measure asks for none: `?part=proxy` does."
+        },
         "measuredAt": {
           "type": "string",
           "format": "date-time"
@@ -364,6 +369,61 @@
           "description": "Why the file is `other`: not a media file, or what FFprobe said of it."
         }
       }
+    },
+    "MediaProxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "url"
+      ],
+      "description": "`GET {level}/media/*?part=proxy`, and a measure's `proxy` (ADR-0111): where a file's proxy stands. A proxy is a light copy of a film that a page scrubs and plays in the film's place: at most 540 pixels high and never enlarged, H.264 with a key frame every 12 frames exactly and no B-frame, the film's frame rate held constant, AAC stereo when it has sound, its index first; kept by the file's content hash, so a changed file has another. `?part=proxy` asks for it and answers at once, `202` while it waits or is made and `200` otherwise; it is made in the background, one at a time for the whole gateway, and its end is said on the event stream (`workspace` `proxy-ready`, `proxy-failed`). A measure says the same and asks for nothing. The route refuses as the measure does.",
+      "properties": {
+        "state": {
+          "enum": [
+            "none",
+            "absent",
+            "queued",
+            "making",
+            "ready",
+            "failed"
+          ],
+          "description": "`none`: no proxy is made of such a file, which a page shows or plays as it is (a picture, a sound in a container a page plays, anything that is not media); `absent`: none was asked for yet; `queued`: asked for, waiting for its turn; `making`: FFmpeg is making it; `ready`: it is at `url`; `failed`: it could not be made, and `reason` says why."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the proxy is, or will be: a path under `/library/`, to be signed as any library path is (`POST /api/library/signatures`), since a media element sends no header; served with ranges. Something is there only when `state` is `ready`. Null when `state` is `none`."
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How far the making is, from 0 to 1, while `state` is `making`; absent until FFmpeg has said, and for a film whose length is not known."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is none, or why it failed: what FFmpeg said, by the file's name."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "none" } } },
+          "then": { "required": ["reason"], "properties": { "url": { "type": "null" }, "reason": true } },
+          "else": { "properties": { "url": { "type": "string", "pattern": "^/library/" } } }
+        },
+        {
+          "if": { "properties": { "state": { "const": "failed" } } },
+          "then": { "required": ["reason"], "properties": { "reason": true } }
+        },
+        {
+          "if": { "required": ["progress"], "properties": { "progress": true } },
+          "then": { "properties": { "state": { "const": "making" } } }
+        }
+      ]
     },
     "MediaPeaks": {
       "type": "object",
@@ -406,8 +466,8 @@
       }
     },
     "EngineRecord": {
-      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions", "locks", "steps", "staging", "turns", "pairings", "requests"],
-      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents; anything in a `.locks`, the lock files of a unit's writers (ADR-0084) and the count of the library's moves (ADR-0073); anything in a unit's `journal/steps/`, what a step of several files is about to do (ADR-0106); anything in a `.making`, where a unit's tools at work make things (ADR-0088); anything in a `.requests`, the keys of the requests that started a level's work, each with its answer (ADR-0103); anything in a unit's `.cache/turns/`, there while the agent's turn is, and its `journal/turns/<turn>.json`, the whole lists a turn's line counts (ADR-0090)."
+      "enum": ["journal", "agent-session", "sheet-review", "reference", "reference-snapshot", "reference-source", "revisions", "locks", "steps", "staging", "turns", "pairings", "rentals", "requests", "media-copies", "cut-history"],
+      "description": "A record only the engine writes (#264): a unit's `journal/events.jsonl`; its `journal/agent-session.jsonl` (ADR-0064); an episode's signed `artifacts/layout-sheet/review.json`; a series' signed `templates/<id>/references/<ref>.json` or `<ref>.withdrawal.json`; anything in an episode's `reviews/references/` (a reference's frozen snapshot, made once and bound by its approval); an episode's `output/<render>.mp4` or its `.report.json` while a reference of the series that is not withdrawn names it; anything in a level's `.revisions` store of earlier contents; anything in a `.locks`, the lock files of a unit's writers (ADR-0084) and the count of the library's moves (ADR-0073); anything in a unit's `journal/steps/`, what a step of several files is about to do (ADR-0106); anything in a `.making`, where a unit's tools at work make things (ADR-0088); anything in a `.requests`, the keys of the requests that started a level's work, each with its answer (ADR-0103); anything in a unit's `.cache/turns/`, there while the agent's turn is, and its `journal/turns/<turn>.json`, the whole lists a turn's line counts (ADR-0090); anything in a project's `.cache/media/`, what is measured of its files and their light copies (ADR-0111); anything in a unit's `.cut/history/`, the cuts its cut replaced (ADR-0112); `rentals`, what the library's `.render` keeps of rented machines (ADR-0115): anything in `leases/`, `unsettled/` and `approvals/`, and `rented-speeds.json`, `executor-measurements.json` and `images.json`."
     },
     "EngineRecordRefusal": {
       "type": "object",

@@ -72,6 +72,34 @@ it.each<[tool: string, params: (name: string) => object, place: (name: string) =
   expect(existsSync(join(root, place(other)))).toBe(true);
 });
 
+it("a style asked for with what is there already is said not to be applied, and an episode or a shot whose style could not be noted is made", async () => {
+  for (const [tool, params] of [["pva_create_film", { slug: "again" }], ["pva_create_channel", { slug: "shore", description: "x" }], ["pva_create_series", { channel: "shore", slug: "worn", description: "x" }]] as const) {
+    expect(await run(tool, { title: "New", ...params })).toMatchObject({ failed: false });
+    expect(await run(tool, { title: "New", ...params, style: "risograph" })).toMatchObject({ failed: false, text: expect.stringMatching(/was there already: the style asked for is not applied/) });
+  }
+  expect(await run("pva_apply_style", { channel: "shore", series: "worn", style: "risograph" })).toMatchObject({ failed: false });
+  expect(await run("pva_apply_style", { channel: "again", style: "risograph" })).toMatchObject({ failed: false });
+  const most = looks.most;
+  for (const [tool, params, where] of [
+    ["pva_create_episode", { channel: "shore", series: "worn", slug: "first", title: "New", description: "x" }, "shore/series/worn/episodes/first"],
+    ["pva_create_scene", { film: "again", slug: "storm", title: "New" }, "again/scenes/storm"],
+  ] as const) {
+    looks.most = 3;
+    moves.when = () => existsSync(join(root, where));
+    moves.left = Infinity;
+    try {
+      const made = await run(tool, params);
+      expect(made).toMatchObject({ failed: false, text: expect.stringMatching(/could not be noted: Something was moved.*Everything else was made/) });
+      expect(made.text).not.toMatch(/try again|nothing more was/);
+      expect([existsSync(join(root, where)), existsSync(join(root, where, "source/pins/style.json"))]).toEqual([true, false]);
+    } finally {
+      looks.most = most;
+      moves.when = () => true;
+      moves.left = 0;
+    }
+  }
+});
+
 it("a film whose style could not be applied says so, and why, and takes one when it is applied", async () => {
   const film = { slug: "unstyled", title: "New", style: "risograph" };
   const most = looks.most;

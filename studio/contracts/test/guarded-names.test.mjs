@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { changedNames, guardedAt, guardedNames } from "../src/guarded-names.mjs";
+import { changedNames, guardedAt, guardedNames, isUntouchedBy } from "../src/guarded-names.mjs";
 import { namedByReference, recordTouched } from "../src/file-place.mjs";
 
 const library = (t) => {
@@ -169,4 +169,23 @@ test("a link made by hand is known at the agent's next write, however large the 
   for (const origin of ["human", "agent"]) assert.equal(await ask(origin), null);
   link("c/series/s1/episodes/e1/journal/events.jsonl", join(root, "c/kept/lines.jsonl"));
   assert.equal((await ask("agent"))?.record, "journal");
+});
+
+test("what is written counts for a move where it is settings, a cut's record, a reference picture, or makes a film of a folder; and no other way by its name", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "untouched-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["c/series/s", "c/series/linked", "tide/scenes/a/shots/x"]) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+  symlinkSync(join(root, "c/kept.md"), join(root, "c/series/linked/settings.yaml"));
+  const look = await guardedNames(root);
+  const says = (place) => isUntouchedBy(look, typeof place === "string" ? join(root, place) : { quiet: join(root, place.quiet) });
+  const counts = [
+    "c/settings.yaml", "c/series/s/settings.yaml", "c/series/new/settings.yaml", "new/settings.yaml", "tide/scenes/a/shots/x/settings.yaml", "c/series/s/Settings.YAML",
+    "tide/artifacts/cut-record.json", "tide/scenes/a/shots/x/artifacts/cut-record.json", "tide/scenes/new/artifacts/cut-record.json", "c/notes/cut-record.json",
+    "c/references/one.reference.json", "c/series/s/references/one.reference.json", "new/references/one.reference.json", "tide/references/One.Reference.JSON",
+    "c/film.yaml", "c/kept.md", { quiet: "c/kept.md" },
+  ];
+  const nothing = ["c/notes.md", "c/series/new/series.json", "c/series/s/episodes/e/episode.json", "new/film.yaml", "new/README.md", "tide/film.yaml", "tide/artifacts/cut.json", { quiet: "c/series/new/settings.yaml" }, { quiet: "new/settings.yaml" }];
+  for (const place of counts) assert.equal(says(place), false, JSON.stringify(place));
+  for (const place of nothing) assert.equal(says(place), true, JSON.stringify(place));
 });

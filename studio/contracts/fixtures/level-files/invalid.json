@@ -42,6 +42,14 @@
   {"name": "a measure that says not which bytes it is of", "definition": "MediaMeasure", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/hash"}]},
   {"name": "a measure kept by a hash that is not a SHA-256", "definition": "MediaMeasure", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/hash", "value": "sha256:abc"}]},
   {"name": "a measure that says a field of its own", "definition": "MediaMeasure", "base": 2, "code": "additionalProperties", "patch": [{"op": "add", "path": "/thumbnail", "value": "x.jpg"}]},
+  {"name": "a measure that says nothing of the file's proxy", "definition": "MediaMeasure", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/proxy"}]},
+  {"name": "a proxy in a state there is not", "definition": "MediaProxy", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/state", "value": "done"}]},
+  {"name": "a proxy that is not under the library's mount", "definition": "MediaProxy", "base": 3, "code": "pattern", "patch": [{"op": "replace", "path": "/url", "value": "/api/channels/acme/media/sky.mp4?part=proxy"}]},
+  {"name": "a proxy that may be made and says not where", "definition": "MediaProxy", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/url", "value": null}]},
+  {"name": "a proxy of what has none that says where it is", "definition": "MediaProxy", "base": 5, "code": "type", "patch": [{"op": "replace", "path": "/url", "value": "/library/acme/.cache/media/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/proxy.mp4"}]},
+  {"name": "a proxy that failed and says not why", "definition": "MediaProxy", "base": 4, "code": "required", "patch": [{"op": "remove", "path": "/reason"}]},
+  {"name": "a proxy that is ready and still says how far", "definition": "MediaProxy", "base": 3, "code": "const", "patch": [{"op": "add", "path": "/progress", "value": 1}]},
+  {"name": "a proxy made further than whole", "definition": "MediaProxy", "base": 2, "code": "maximum", "patch": [{"op": "replace", "path": "/progress", "value": 1.2}]},
   {"name": "peaks without their window", "definition": "MediaPeaks", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/window"}]},
   {"name": "a peak past full scale", "definition": "MediaPeaks", "base": 0, "code": "maximum", "patch": [{"op": "replace", "path": "/peaks/1/1", "value": 1.5}]}
 ]

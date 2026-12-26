@@ -141,14 +141,14 @@ describe("the agent's credential cannot touch what a held cut stands on", () => 
   });
 
   it("the operator's mode: refused a settings.yaml that changes it, by any route; another setting is the agent's to write", async () => {
-    const { app, refused, view } = await held("budget:\n  limit: 5\n");
+    const { app, refused, view } = await held("sheet:\n  columns: 5\n");
     const free = "agent:\n  mode: free\n";
     await refused(await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "settings.yaml", content: free } }), "PUT files");
     await refused(await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/file/settings.yaml`, payload: { content: free } }), "PUT file/*");
     await refused(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/upload`, ...upload("settings.yaml", free) }), "uploaded");
 
     // Leaving the mode as it is: the agent's.
-    const other = await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "settings.yaml", content: "budget:\n  limit: 6\nagent:\n  mode: guarded\n" } });
+    const other = await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/files`, payload: { path: "settings.yaml", content: "sheet:\n  columns: 6\nagent:\n  mode: guarded\n" } });
     expect(other.statusCode, other.body).toBe(200);
     // Now that it says guarded, removing it (the default is guarded too) changes nothing either.
     expect((await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/move`, payload: { from: "settings.yaml", to: "old-settings.yaml" } })).statusCode).toBe(200);
@@ -265,14 +265,14 @@ describe("a person's file is known by what it is, whatever name reaches it", () 
   };
 
   it("settings kept through a link: refused the mode by either name, by every route; another setting is the agent's by either", async () => {
-    const { app, film, refused } = await linked("budget:\n  limit: 5\n");
+    const { app, film, refused } = await linked("sheet:\n  columns: 5\n");
     for (const path of ["settings.yaml", "shared/common.yaml"]) {
       await refused(await put(app, CHANNEL_LEVEL, path, free), `PUT files ${path}`);
       await refused(await app.inject({ method: "PUT", url: `${CHANNEL_LEVEL}/file/${path}`, payload: { content: free } }), `PUT file/* ${path}`);
     }
     await refused(await app.inject({ method: "POST", url: `${CHANNEL_LEVEL}/upload`, ...upload("common.yaml", free, "shared") }), "uploaded where the link leads");
     for (const path of ["settings.yaml", "shared/common.yaml"]) {
-      const other = await put(app, CHANNEL_LEVEL, path, `budget:\n  limit: 6\n# ${path}\n`);
+      const other = await put(app, CHANNEL_LEVEL, path, `sheet:\n  columns: 6\n# ${path}\n`);
       expect(other.statusCode, other.body).toBe(200);
     }
     expect(lstatSync(join(film, "settings.yaml")).isSymbolicLink()).toBe(true);

@@ -50,6 +50,40 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "of": "lighthouse",
+        "files": 2,
+        "bytes": 1712330,
+        "halfMade": {
+          "files": 1,
+          "bytes": 48
+        },
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
+      "mediaMeasures": {
+        "of": "lighthouse",
+        "files": 3,
+        "bytes": 40960,
+        "halfMade": {
+          "files": 0,
+          "bytes": 0
+        },
+        "again": {
+          "possible": true,
+          "how": "Made again when the file is shown, at no cost"
+        }
+      },
+      "cutHistory": {
+        "files": 4,
+        "bytes": 9120,
+        "again": {
+          "possible": false,
+          "how": "Without them no edit of the cut can be undone"
+        }
+      },
       "turnRecords": {
         "files": 1,
         "bytes": 1000,
@@ -117,6 +151,40 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "of": "lessons",
+        "files": 2,
+        "bytes": 1712330,
+        "halfMade": {
+          "files": 1,
+          "bytes": 48
+        },
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
+      "mediaMeasures": {
+        "of": "lessons",
+        "files": 3,
+        "bytes": 40960,
+        "halfMade": {
+          "files": 0,
+          "bytes": 0
+        },
+        "again": {
+          "possible": true,
+          "how": "Made again when the file is shown, at no cost"
+        }
+      },
+      "cutHistory": {
+        "files": 4,
+        "bytes": 9120,
+        "again": {
+          "possible": false,
+          "how": "Without them no edit of the cut can be undone"
+        }
+      },
       "turnRecords": {
         "files": 0,
         "bytes": 0,
@@ -158,7 +226,9 @@
         "keepLast": 5,
         "keptVersions": true,
         "previews": false,
-        "mediaIndex": false
+        "mediaIndex": false,
+        "proxies": false,
+        "mediaMeasures": false
       },
       "bytes": 3000,
       "keptVersions": {
@@ -195,6 +265,8 @@
       "skipped": [],
       "previews": null,
       "mediaIndex": null,
+      "proxies": null,
+      "mediaMeasures": null,
       "note": "No undo brings it back",
       "strays": [
         {
@@ -213,7 +285,9 @@
         "keepLast": 5,
         "keptVersions": true,
         "previews": true,
-        "mediaIndex": true
+        "mediaIndex": true,
+        "proxies": true,
+        "mediaMeasures": false
       },
       "bytes": 3500,
       "keptVersions": {
@@ -279,6 +353,15 @@
           "how": "Drawn again when it is looked at, at no cost"
         }
       },
+      "proxies": {
+        "files": 1,
+        "bytes": 856165,
+        "again": {
+          "possible": true,
+          "how": "Made again when it is asked for, at no cost"
+        }
+      },
+      "mediaMeasures": null,
       "note": "No undo brings it back",
       "run": "space_01KCAW2Q000000000000000001",
       "stopped": false,
@@ -296,7 +379,8 @@
       "keepLast": 1,
       "keptVersions": true,
       "previews": true,
-      "mediaIndex": true
+      "mediaIndex": true,
+      "proxies": true
     }
   ],
   "SpaceRefusal": [

@@ -21,6 +21,7 @@ import { registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRout
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { registerMediaRoutes } from "../src/routes/media.js";
 import { MediaMeasures, type MediaMeasuresOptions } from "../src/workspace/media-measures.js";
+import { MediaProxies } from "../src/workspace/media-proxies.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
@@ -36,14 +37,14 @@ const store = () => join(root, "acme", ".cache", "media");
 async function serve(options: MediaMeasuresOptions = {}): Promise<void> {
   await app?.close();
   app = Fastify();
-  measures = new MediaMeasures(options);
+  measures = new MediaMeasures({ root, ...options });
   registerEditorRoutes(app, { root });
   registerChannelFileRoutes(app, root);
   registerSeriesFileRoutes(app, root);
   for (const [level, prefix] of [["channel", "/api/channels/:channel"], ["series", "/api/channels/:channel/series/:series"], ["episode", EPISODE.replace("acme", ":channel").replace("s1", ":series").replace("ep-01", ":episode")]] as const) {
     registerWorkspaceFileRoutes(app, { root, level, prefix });
   }
-  registerMediaRoutes(app, { root, measures });
+  registerMediaRoutes(app, { root, measures, proxies: new MediaProxies() });
   await app.ready();
 }
 

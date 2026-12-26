@@ -104,7 +104,9 @@ and `_` for the level itself: `tide/010-shore/020-close` is a shot,
 A render is immutable (`output/<render-id>.mp4`, with the cut it rendered and
 a report). `output/current.json` names a unit's final render and
 `output/preview.json` its latest preview. The renderer keeps the windows it
-has rendered in the unit's `.cut/`; they are a cache and can be deleted.
+has rendered in the unit's `.cut/pieces/`; they are a cache and can be deleted.
+`.cut/history/` beside them is not: it holds the cuts that an undo puts back
+([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)).
 
 ### Characters and casts
 

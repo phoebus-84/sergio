@@ -35,7 +35,7 @@ import { findMachine, isRented, LOCAL } from "@av/machines";
 import { formatMoney } from "@studio/contracts/src/budget.mjs";
 import type { CostEstimate, EstimatedCall, RefusedPart } from "@studio/contracts/src/cost-estimate.mjs";
 import { voiceCleaner } from "./audio-tools.js";
-import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarModel, avatarPrice, checkAvatar, measure } from "./avatar-tools.js";
+import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarModel, avatarPrice, avatarSound, checkAvatar } from "./avatar-tools.js";
 import { checkRentedSpeech, checkSpeech, checkSpeechPlace, h3Model, h3Price, SPEECH_PROVIDERS, speechMachine, type SpeechAsk } from "./capability-tools.js";
 import { COMFYUI_PROVIDER } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechPrice } from "./elevenlabs-speech.js";
@@ -139,8 +139,7 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     const audio = await guardEpisodePath(root, p.channel, p.series, p.episode, p.audioPath);
     if (!audio.allowed) throw new Error(audio.reason ?? `Audio path rejected: ${p.audioPath}`);
     if (!existsSync(audio.resolved!)) return notKnown(`it is priced by the second of the audio the person says, and there is no ${p.audioPath} yet`);
-    const { durationSeconds } = await measure(audio.resolved!, signal);
-    if (durationSeconds === undefined) return notKnown(`it is priced by the second, and ${p.audioPath} has no duration ffprobe can read`);
+    const { seconds: durationSeconds } = await avatarSound(audio.resolved!, signal);
     const problem = avatarAudioProblem(durationSeconds);
     if (problem) throw new Error(`${p.audioPath}: ${problem}`);
     return costOf([avatarPrice(p.resolution ?? H3_MAX_LIP_SYNC.defaultResolution, durationSeconds)]);

@@ -6,7 +6,7 @@
 
 import type { GatewayError } from "./gateway-error.js";
 import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film.js";
-import type { AppliedStyle } from "./film-units.js";
+import type { AppliedStyle, StyleNotApplied } from "./film-units.js";
 
 export type Name = string;
 
@@ -323,6 +323,8 @@ export interface ChannelCreated {
   createdFiles: CreatedFiles;
   /** The style applied to the channel, when one was asked for; null otherwise. Its series read it unless they have their own. */
   style: AppliedStyle | null;
+  /** There only when a style was asked for and could not be applied, and the channel is made without it: `style` is null. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export interface SeriesCreated {
@@ -334,6 +336,8 @@ export interface SeriesCreated {
   createdFiles: CreatedFiles;
   /** The style applied to the series, when one was asked for; null otherwise. Its episodes read it. */
   style: AppliedStyle | null;
+  /** There only when a style was asked for and could not be applied, and the series is made without it: `style` is null. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export type UnitCreationRefusal = GatewayError & {

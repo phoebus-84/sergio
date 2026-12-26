@@ -5,6 +5,7 @@
  */
 
 import type { Name, EpisodeSummary, UnitRef, MadeName, CreatedFiles, ReviewRecord } from "./library-answers.js";
+import type { StyleNotApplied } from "./film-units.js";
 import type { GatewayError } from "./gateway-error.js";
 import type { UnitKey } from "./agent-session.js";
 import type { StageStatusReport } from "./production-answers.js";
@@ -30,10 +31,12 @@ export interface EpisodeCreated {
   /** The episode as the listing of its series gives it: its name is `slug`. */
   episode: EpisodeSummary;
   createdFiles: CreatedFiles;
+  /** There only when the episode reads a style and its pin does not say so yet: it is noted when its style is next read for it. */
+  styleNotApplied?: StyleNotApplied;
 }
 
 export type EpisodeCreationRefusal = GatewayError & {
-  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
+  error?: "BAD_REQUEST" | "bad-slug" | "bad-input" | "name-taken" | "outside-library" | "write-failed" | "operator" | "ENGINE_RECORD" | "FILE_BUSY" | "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND";
   details?: {
     /** With `bad-slug` and `bad-input`: what of the request is refused. */
     field?: string;

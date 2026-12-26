@@ -329,7 +329,8 @@ export interface MisplacedPipeline {
  * The `pipelines/` folder nearest to a file of the library: its series' (or
  * scene's) when it lies in one, else its project's (a channel's or a film's),
  * else the library's. Where a manifest there would be read, by the units
- * nearest to it.
+ * nearest to it. A series set aside (`_old`) is no level, and its files are
+ * passed over like any other's: the path is said, and no unit asked for.
  */
 function nearestPipelinesFolder(root: string, relative: string): string {
   const parts = relative.split(path.sep);
@@ -338,7 +339,7 @@ function nearestPipelinesFolder(root: string, relative: string): string {
   if (!existsDir(path.join(root, project))) return LIBRARY_PIPELINES_FOLDER;
   const container = projectKind(root, project) === "film" ? "scenes" : "series";
   if (parts[1] === container && parts.length >= 4) {
-    return path.join(path.relative(root, seriesPath(root, project, parts[2]!)), LIBRARY_PIPELINES_FOLDER);
+    return path.join(project, container, parts[2]!, LIBRARY_PIPELINES_FOLDER);
   }
   return path.join(path.relative(root, channelPath(root, project)), LIBRARY_PIPELINES_FOLDER);
 }

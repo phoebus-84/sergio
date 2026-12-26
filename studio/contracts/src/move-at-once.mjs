@@ -5,22 +5,31 @@
 // (guarded-write.mjs), and what moves something beside it.
 // ---------------------------------------------------------------------------
 
-import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import * as path from "node:path";
-import { NONE, TOLD, countOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
+import { NONE, TOLD, countOf, folderOf, goOn, movesFile, uncounted } from "./library-moves.mjs";
 
 /** The count of the library at `root` (its real path) as it is now, to be compared with itself. */
 export function movesOf(root) {
   const file = movesFile(root);
   try {
     const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
-    // One that could not be made then was told by the look.
-    if (!stat) return NONE;
+    // None is told of in a folder there is not, or that is one: a link to nothing has the name of one that cannot be made.
+    if (!stat) return lstatSync(path.dirname(file), { throwIfNoEntry: false })?.isSymbolicLink() && !existsSync(path.dirname(file)) ? uncounted() : NONE;
     const count = countOf(stat);
     if (count !== null) accessSync(file, constants.W_OK);
     return count ?? uncounted();
   } catch {
     return uncounted();
+  }
+}
+
+/** Which folder is at a place, whatever it is called: null when none is, or it cannot be told. */
+export function whichFolder(dir) {
+  try {
+    return folderOf(statSync(dir, { bigint: true, throwIfNoEntry: false }));
+  } catch {
+    return null;
   }
 }
 

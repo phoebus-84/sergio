@@ -177,6 +177,9 @@ function keptIn(root: string, unit: UnitRef, pointer: RenderPointer, quality: Re
   return null;
 }
 
+/** What stands for the source of a clip turned off: nothing is read of it, and nothing drawn or heard. */
+const NOTHING: RenderClip["media"] = { color: "#000000" };
+
 /**
  * Resolve a unit's cut to the files it reads. Never throws for what is wrong
  * with the cut or its sources: every problem is in the result.
@@ -231,6 +234,10 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
     ...(track.duck ? { duck: track.duck } : {}),
     ...(track.effects ? { effects: track.effects } : {}),
     clips: track.clips.flatMap((clip, c): RenderClip[] => {
+      // `enabled` goes on to the renderer, which leaves a clip turned off out; a link is the editor's.
+      const { source: _source, label: _label, locked: _locked, note: _note, link: _link, ...rest } = clip;
+      // Turned off, it holds its place and its source is not looked for: one that is not there, or not rendered yet, stops nothing (ADR-0113).
+      if (clip.enabled === false) return [{ ...rest, media: NOTHING }];
       const path = `$.tracks[${t}].clips[${c}].source`;
       const kind = sourceKind(clip.source);
       let media: RenderClip["media"] | null = null;
@@ -249,7 +256,6 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
         else media = { file };
       }
       if (!media) return [];
-      const { source: _source, label: _label, locked: _locked, note: _note, ...rest } = clip;
       return [{ ...rest, media }];
     }),
   }));
@@ -295,7 +301,7 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   });
   const effectsAt: [string, readonly EffectSpec[]][] = [
     ["$.master.video", timeline.master?.video ?? []],
-    ...timeline.tracks.flatMap((track, t) => track.clips.map((clip, c): [string, readonly EffectSpec[]] => [`$.tracks[${t}].clips[${c}].effects`, clip.effects ?? []])),
+    ...timeline.tracks.flatMap((track, t) => track.clips.map((clip, c): [string, readonly EffectSpec[]] => [`$.tracks[${t}].clips[${c}].effects`, clip.enabled === false ? [] : clip.effects ?? []])),
   ];
   for (const [at, effects] of effectsAt) {
     for (const [e, effect] of effects.entries()) {
@@ -486,7 +492,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   await settleRenderJournal(dir);
   // A cut changed outside the tools is taken note of before it is rendered,
   // and refused when it goes against a person's lock (cut-record.ts).
-  acceptOutsideCut(root, ref, "render");
+  await inOneGo(root, () => acceptOutsideCut(root, ref, "render"));
   const stored = readCut(root, ref);
   if (!stored.exists || !stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut to render: assemble or write ${CUT_TIMELINE_PATH} first`, "no-cut", stored.problems);
   if (hasCutErrors(stored.problems)) {

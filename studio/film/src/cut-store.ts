@@ -14,6 +14,10 @@
 //
 // Every write leaves a record of what was stored (cut-record.ts), so a cut
 // changed without going through here is noticed the next time it is read.
+//
+// Every write keeps the cut it replaced too (cut-history.ts), whoever wrote
+// it: the last step can be undone, and done again, as a new revision: any by
+// a person, its own by the agent.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -26,9 +30,11 @@ import {
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { placeAsked, putWithRecord, takeAway, type PutInPlace } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
+import { isAgentsToTake, nextCutStep, noteCutSeen, noteCutStored, type CutHistoryEntry, type HistoryOptions, type StepMaker } from "./cut-history.js";
 import {
   describeDrift, driftOf, lockedTouched, modeOf, readCutRecord, recordPath,
   type CutDrift, type CutRecord, type CutWriter, type OutsideChange,
@@ -59,17 +65,21 @@ export function readCut(root: string, ref: UnitRef): StoredCut {
   if (!existsSync(path)) return { cut: null, exists: false, hash: null, problems: [], outside: null };
   const text = readFileSync(path, "utf-8");
   const hash = sha256(text);
-  const drift = (cut: CutTimeline | null): CutDrift | null => driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref));
+  const { cut, problems } = cutIn(text);
+  return { cut, exists: true, hash, problems, outside: driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref)) };
+}
+
+/** The cut that a file's text says, with what is wrong with it. */
+function cutIn(text: string): Pick<StoredCut, "cut" | "problems"> {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch (error) {
-    return { cut: null, exists: true, hash, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }], outside: drift(null) };
+    return { cut: null, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }] };
   }
   const problems = validateCutTimeline(doc);
   const usable = doc !== null && typeof doc === "object" && !Array.isArray(doc) && Array.isArray((doc as CutTimeline).tracks);
-  const cut = usable ? (doc as CutTimeline) : null;
-  return { cut, exists: true, hash, problems, outside: drift(cut) };
+  return { cut: usable ? (doc as CutTimeline) : null, problems };
 }
 
 /**
@@ -122,11 +132,13 @@ export function formatOf(root: string, ref: UnitRef): CutFormat {
   return { id: format.id, width: format.width, height: format.height, fps: format.fps };
 }
 
-export interface WriteCutOptions extends CutLockOptions {
+export interface WriteCutOptions extends CutLockOptions, HistoryOptions {
   /** The revision the writer read. A cut that moved on since is not overwritten. */
   expectedRevision?: number;
   /** Who writes: a person (the default), the agent, or an assembly. */
   by?: CutWriter;
+  /** Of an assembly: who asked for it, kept with its step. */
+  askedBy?: Editor;
 }
 
 /**
@@ -188,14 +200,32 @@ function refuseReferences(root: string, ref: UnitRef, before: CutTimeline | null
   }
 }
 
+/**
+ * Refuse a cut that comes to name a file in one of the engine's own folders,
+ * whose names begin with a dot: a file's proxy, a kept version, a piece of a
+ * render (ADR-0111). They are made from the work and dropped to free space;
+ * a clip names the file itself. No route shows, measures or makes a proxy of
+ * a file so named, so an editor could not show the clip. One that names such
+ * a file already is read, rendered and edited as ever, as for a reference; so
+ * a step of the cut's history that leads to one is not asked.
+ */
+function refuseEngineFiles(ref: UnitRef, before: CutTimeline | null, after: CutTimeline): void {
+  const sources = (cut: CutTimeline | null): string[] => (cut?.tracks ?? []).flatMap((track) => (Array.isArray(track?.clips) ? track.clips : []))
+    .flatMap(({ source }) => [source?.path, source?.project].filter((file): file is string => typeof file === "string"));
+  const had = new Set(sources(before));
+  const own = sources(after).find((file) => !had.has(file) && file.split("/").some((name) => name.startsWith(".")));
+  if (own) throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${own} is in one of the engine's own folders, not a file of the work, or has a name of that kind, beginning with a dot. A clip names the file itself; its proxy is played in its place, and is never its source`, "bad-edit");
+}
+
 /** Check and write a cut, and record what was written. The caller holds the cut's lock. */
 function storeCut(
-  root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter,
+  root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter, way?: "undo" | "redo", options: Pick<WriteCutOptions, "askedBy" | "historyNotKept"> = {},
 ): CutTimeline {
   const stored = readCut(root, ref);
   refuseHeld(ref, stored, by);
   if (by === "agent") refuseLockedToAgent(stored.cut, cut);
   refuseReferences(root, ref, stored.cut, cut);
+  if (!way) refuseEngineFiles(ref, stored.cut, cut);
   const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(
@@ -211,9 +241,20 @@ function storeCut(
   }
   stillHeld();
   const text = serialize(next);
-  writeAtomically(cutPath(root, ref), text);
+  const path = cutPath(root, ref);
   const earlier = readCutRecord(root, ref)?.outside ?? [];
-  record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+  // Both asked for before either is written; and with no record, no cut.
+  placeAsked(path, { here: true });
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
+  const was = stored.exists ? readFileSync(path, "utf-8") : null;
+  putWithRecord({
+    named: `the cut of ${unitLabel(ref)}`,
+    put: () => writeAtomically(path, text),
+    back: () => (was === null ? takeAway(path) : writeAtomically(path, was)),
+    record: () => record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier),
+  });
+  // After the pair, and still under the lock: the history follows the cut. It may fail alone, and says so.
+  noteCutStored(root, ref, stored.cut, next, { by, ...(options.askedBy ? { askedBy: options.askedBy } : {}) }, way, options);
   return next;
 }
 
@@ -226,7 +267,7 @@ function storeCut(
  * than the record gets its first one. Returns the change that was accepted,
  * or null when the cut is the one the studio stored.
  */
-export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "render", options: CutLockOptions = {}): CutDrift | null {
+export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "render", options: CutLockOptions & HistoryOptions = {}): CutDrift | null {
   existingUnitDir(root, ref);
   const before = readCut(root, ref);
   if (!before.exists || !before.cut || before.hash === null) return null;
@@ -242,41 +283,75 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
     if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
     const earlier = known?.outside ?? [];
     record(root, ref, stored.cut, text, known ? "outside" : "unknown", stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+    // A change kept is a step like another: it can be taken back.
+    noteCutSeen(root, ref, stored.cut, "outside", options);
     return stored.outside;
   }, options);
 }
 
 /**
- * Take note of a cut written to its file by a writer the caller knows, not
- * through the store: the gateway's file routes (a text written, created,
- * uploaded, moved in or restored, the journal's undo among them), with the
- * credential that asked. Without this the record would read their write as
- * a change made outside the tools, and hold a person's legitimate edit.
+ * Ask whether the record of a unit's cut may be written, before the cut is:
+ * refused as the doors refuse (contracts doors.mjs), or as a cut that a link
+ * leads out of its unit is.
+ */
+export function askCutRecord(root: string, ref: UnitRef): void {
+  cutToWrite(root, ref);
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
+}
+
+/**
+ * Put a cut in its file with its record, or neither, for a writer the caller
+ * knows that does not go through the store: the gateway's file routes (a text
+ * written, created, uploaded, moved in or restored, the journal's undo among
+ * them), with the credential that asked. Without the record their write reads as
+ * a change made outside the tools, and a person's legitimate edit is held.
+ *
+ * `text` is what is put there, and that alone is recorded as the asker's: what
+ * another writes in the file after it is a change like any other. Null, for a
+ * folder that brings its cut with it: what is there once it is put. Both are made
+ * under the cut's lock, so that whoever edits the cut finds it before or after.
  *
  * A person's write is kept, as a save in the editor is. The agent's is
  * recorded as the agent's unless it went against a person's lock in guarded
  * mode: then it is left held, as any change against a lock made outside the
- * cut's own tools is, and that change is returned. Returns what the write
- * changed against the record, or null.
+ * cut's own tools is. What is no cut has no record: its status says so.
+ *
+ * The history follows the pair, under the same lock, and may fail alone
+ * (`historyNotKept`). In it the agent's write is a step `outside`: a file is
+ * replaced whole, and nobody here knows that what it held was the cut last
+ * kept, so the step is not known to be the agent's alone (ADR-0112, point 6).
+ *
+ * Answers what puts the record, and the history, back as they were.
  */
-export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent", options: CutLockOptions = {}): CutDrift | null {
-  existingUnitDir(root, ref);
-  const before = readCut(root, ref);
-  if (!before.exists || !before.cut || before.hash === null) return null;
-  if (!before.outside && readCutRecord(root, ref)) return null;
-  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
-    const stored = readCut(root, ref);
-    if (!stored.cut || stored.hash === null) return null;
+export function putCutWithRecord(root: string, ref: UnitRef, by: "person" | "agent", text: string | null, { named, put, back }: PutInPlace, options: CutLockOptions & HistoryOptions = {}): () => void {
+  const path = cutToWrite(root, ref);
+  const file = recordPath(root, ref);
+  /** The record of `content`; answers what comes after it: the history, and then what puts both back. */
+  const write = (content: string): (() => () => void) => {
+    const none = () => () => undefined;
+    const { cut } = cutIn(content);
     const known = readCutRecord(root, ref);
-    if (known && !stored.outside) return null;
-    if (stored.outside?.held && by === "agent") return stored.outside;
-    stillHeld();
-    const text = readFileSync(cutPath(root, ref), "utf-8");
-    if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
+    const drift = driftOf(known, sha256(content), cut, () => modeOf(root, ref));
+    if (!cut || (known && !drift) || (drift?.held && by === "agent")) return none;
+    const was = existsSync(file) ? readFileSync(file, "utf-8") : null;
     const earlier = known?.outside ?? [];
-    record(root, ref, stored.cut, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
-    return stored.outside;
-  }, options);
+    record(root, ref, cut, content, by, drift ? [...earlier, accepted(drift, by)] : earlier);
+    return () => {
+      const unnoted = noteCutSeen(root, ref, cut, by === "agent" ? "outside" : by, options);
+      return () => locked(() => {
+        if (was === null) takeAway(file, { own: "cut-record" });
+        else writeAtomically(file, was, "cut-record");
+        unnoted();
+      });
+    };
+  };
+  const locked = <T>(work: (stillHeld: () => void) => T): T => withCutLock(path, unitLabel(ref), work, options);
+  // Its lock is in the folder that comes, and is taken once it is there.
+  if (text === null) return putWithRecord({ named, put, back, record: () => locked(() => (existsSync(path) ? write(readFileSync(path, "utf-8"))() : () => undefined)) });
+  return locked((stillHeld) => {
+    stillHeld();
+    return putWithRecord({ named, put, back, record: () => write(text) })();
+  });
 }
 
 /**
@@ -287,7 +362,7 @@ export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent
  */
 export function writeCut(root: string, ref: UnitRef, cut: CutTimeline, options: WriteCutOptions = {}): CutTimeline {
   existingUnitDir(root, ref);
-  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld, options.by ?? "person"), options);
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld, options.by ?? "person", undefined, options), options);
 }
 
 /** The unit's cut, or an empty one in the film's format when it has none yet. */
@@ -305,6 +380,7 @@ export type CutOp =
   | { op: "add-track"; track: Omit<CutTrack, "clips"> & { clips?: CutClip[] }; index?: number }
   | { op: "remove-track"; track: string }
   | { op: "set-track"; track: string; set: Patch<Omit<CutTrack, "id" | "kind" | "clips">> }
+  | { op: "move-track"; track: string; index: number }
   | { op: "add-clip"; track: string; clip: Omit<CutClip, "at"> & { at?: number }; after?: string; ripple?: boolean }
   | { op: "set-clip"; clip: string; set: Patch<Omit<CutClip, "id">> }
   | { op: "remove-clip"; clip: string; ripple?: boolean }
@@ -399,6 +475,17 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         applyPatch(track, operation.set);
         break;
       }
+      case "move-track": {
+        const track = trackOf(index, operation.track);
+        guard(index, track);
+        if (!Number.isInteger(operation.index) || operation.index < 0 || operation.index >= next.tracks.length) {
+          refuse(index, `index ${String(operation.index)} is no place among ${next.tracks.length} track(s): 0 to ${next.tracks.length - 1}`);
+        }
+        // Its place among the tracks, counted once it is taken out. Picture tracks stack in this order; a duck names tracks by id, and stays.
+        next.tracks = next.tracks.filter((candidate) => candidate !== track);
+        next.tracks.splice(operation.index, 0, track);
+        break;
+      }
       case "add-clip": {
         const track = trackOf(index, operation.track);
         guard(index, track);
@@ -461,6 +548,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         if (!(operation.at > clip.at && operation.at < clipEnd(clip))) refuse(index, `frame ${operation.at} is not inside clip "${clip.id}" (${clip.at}–${clipEnd(clip)})`);
         if (next.tracks.some((t) => t.clips.some((candidate) => candidate.id === operation.newId))) refuse(index, `clip "${operation.newId}" already exists`);
         const first = operation.at - clip.at;
+        // Whole, with its link: both halves belong with what the clip belonged with.
         const second: CutClip = { ...structuredClone(clip), id: operation.newId, at: operation.at, duration: clip.duration - first };
         // The second half starts where the first stops in the source, at the clip's speed.
         second.in = Math.round(((clip.in ?? 0) + (first / next.format.fps) * (clip.speed ?? 1)) * 1e6) / 1e6;
@@ -534,7 +622,80 @@ export function editCut(
       );
     }
     const edited = applyCutOps(current, ops, editor);
-    return storeCut(root, ref, edited, at, stillHeld, editor);
+    return storeCut(root, ref, edited, at, stillHeld, editor, undefined, { historyNotKept: options.historyNotKept });
   }, options);
   return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written) };
+}
+
+// ── Taking a step back, and doing it again ──────────────────────────────────
+
+export interface CutStepOptions extends CutLockOptions, HistoryOptions {
+  /** The revision the asker read. A cut that moved on since is left as it is. */
+  expectedRevision?: number;
+  /** Who asks: a person (the default) or the agent. */
+  by?: Editor;
+}
+
+export interface CutStepResult extends EditCutResult {
+  /** The step taken back, or done again: who had made it, when, and what it changed. */
+  step: CutHistoryEntry;
+}
+
+/**
+ * Refuse the agent a step that is not its own: a person's edit is a person's
+ * to take back and to do again (ADR-0112, as ADR-0106 has it of a result
+ * chosen). Its own are its edits and the assemblies it asked for. A change
+ * found on disk is anyone's, a person's by hand as well, so it is not its own.
+ * One of its own that a person took back is the person's to do again.
+ */
+function refuseOthersStep(ref: UnitRef, way: "undo" | "redo", step: StepMaker): void {
+  if (isAgentsToTake(way, step)) return;
+  if (way === "redo" && step.takenBackBy === "person") {
+    throw new FilmError(`the step that made revision ${step.revision} of the cut of ${unitLabel(ref)} was taken back by a person: it is a person's to do again. Ask them, or leave the cut as it is`, "operator");
+  }
+  const whose = step.by === "person" || step.askedBy === "person" ? "a person's" : step.by === "outside" ? "a change made outside the tools, which may be a person's" : "not the agent's own";
+  throw new FilmError(`the step that made revision ${step.revision} of the cut of ${unitLabel(ref)} is ${whose}: the agent ${way === "undo" ? "takes back" : "does again"} only its own. Edit the cut as it is, or ask the person to ${way === "undo" ? "take it back" : "do it again"}`, "operator");
+}
+
+function stepCut(root: string, ref: UnitRef, way: "undo" | "redo", options: CutStepOptions): CutStepResult {
+  existingUnitDir(root, ref);
+  const by = options.by ?? "person";
+  const nothing = `nothing-to-${way}` as const;
+  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
+    const stored = readCut(root, ref);
+    if (!stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut a step can be ${way === "undo" ? "taken back in" : "done again in"}`, nothing);
+    // A cut held for a change against a lock waits for a person to keep it, or to put back what was locked: a step is neither.
+    if (stored.outside?.held) throw new FilmError(describeDrift(unitLabel(ref), stored.outside), "outside-change");
+    const current = revisionOf(stored.cut);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== current) {
+      throw new FilmError(
+        `the cut of ${unitLabel(ref)} is at revision ${current}, not ${options.expectedRevision}: someone changed it since it was read. Read it again before a step is ${way === "undo" ? "taken back" : "done again"}`,
+        "revision-conflict",
+      );
+    }
+    const next = nextCutStep(root, ref, stored.cut, way, by === "agent" ? (step) => refuseOthersStep(ref, way, step) : undefined);
+    if (!next.entry && next.damaged) throw new FilmError(`no step of the cut of ${unitLabel(ref)} was ${way === "undo" ? "taken back" : "done again"}, and nothing was written: ${next.damaged}. The cut itself is as it was; its history goes on from the next edit`, "history-damaged");
+    if (!next.entry) throw new FilmError(way === "undo" ? `the cut of ${unitLabel(ref)} has no step to take back: none was made since its history is kept, or the cut before is no longer kept` : `the cut of ${unitLabel(ref)} has no step to do again: none was taken back since it was last written`, nothing);
+    // Written as any cut is: held to its contract, refused to the agent when it would not keep what a person locked, at the next revision.
+    const written = storeCut(root, ref, next.cut, current, stillHeld, by, way, { historyNotKept: options.historyNotKept });
+    return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written), step: next.entry };
+  }, options);
+}
+
+/**
+ * Take back the last step of a unit's cut: the cut before it is written as a
+ * new revision, and the step can be done again until the cut is written
+ * otherwise. A person takes back anyone's; the agent its own, else refused
+ * `operator`. Refused `nothing-to-undo`, `revision-conflict`,
+ * `outside-change` for a cut held, `history-damaged` when what was kept is
+ * not there as it was, and to the agent `bad-edit` when the step back would
+ * change what a person locked.
+ */
+export function undoCut(root: string, ref: UnitRef, options: CutStepOptions = {}): CutStepResult {
+  return stepCut(root, ref, "undo", options);
+}
+
+/** Do again the step last taken back: `undoCut`'s other way, refused `nothing-to-redo`. */
+export function redoCut(root: string, ref: UnitRef, options: CutStepOptions = {}): CutStepResult {
+  return stepCut(root, ref, "redo", options);
 }

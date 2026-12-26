@@ -72,6 +72,15 @@ describe("pva_generate_image through the operator's subscription", () => {
   const generate = (sceneId = "s1") => tool.execute("call-1", {
     channel: CHANNEL, series: SERIES, episode: EPISODE, sceneId, prompt: "a wolf at the door",
   }, undefined, undefined, { modelRegistry: { getApiKeyForProvider: async () => "a-subscription-token" } });
+  it("is drawn though the settings cannot be read, which stops only what is paid", async () => {
+    writeFileSync(join(root, CHANNEL, "series", SERIES, "settings.yaml"), "budget: [");
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await generate()).isError).toBeFalsy();
+    expect(generated).toBe(1);
+    expect(warned.mock.calls.flat().join()).toMatch(/settings\.yaml/);
+    warned.mockRestore();
+  });
+
   const journal = () => existsSync(join(dir, JOURNAL_RELATIVE_PATH))
     ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8"))
     : [];

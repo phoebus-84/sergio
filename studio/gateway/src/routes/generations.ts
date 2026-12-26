@@ -22,7 +22,6 @@
 // All are a person's here: the agent has its tool.
 // ---------------------------------------------------------------------------
 
-import { join } from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { GenerationChoice, GenerationChosen, Generations, GenerationsErrorCode, GenerationsQuery, StepDropped, StepFinished, StepToDrop, StepToFinish, StepToUndo, StepUndone } from "@studio/contracts/bindings/ts/generations.ts";
 import { makesAsset } from "@studio/agent/mcp/made-assets.mjs";
@@ -35,7 +34,6 @@ import { refuse as refuseInOneShape } from "../errors/index.js";
 import { NoSuchPlace, listGenerations, type ListingOptions } from "../generations/listing.js";
 import { historyOf } from "../journal/edits.js";
 import { JournalUnreadable } from "../journal/reader.js";
-import { noteCutWrites } from "../journal/cut-writes.js";
 import { problems, queryOf } from "./journal.js";
 
 type UnitParams = { channel: string; series: string; episode: string };
@@ -131,7 +129,6 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     });
     if (chosen.outcome === "in-place") return { asset, run, result, step: null, files: [], takes: [], takesLeft: null } satisfies GenerationChosen;
     if (chosen.outcome !== "chosen") return refused(reply, chosen);
-    await noteCutWrites(root, request, chosen.files.map((file) => join(call.dir, file.path)), request.log);
     return { asset, run, result, step: chosen.step, files: chosen.files, takes: chosen.said?.takes ?? [], takesLeft: chosen.said?.left ?? null } satisfies GenerationChosen;
   });
 
@@ -147,7 +144,6 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (!call) return reply;
     const undone = await undoStep(call.history, call.body.step);
     if (undone.outcome !== "undone") return refused(reply, undone);
-    await noteCutWrites(root, request, undone.files.map((file) => join(call.dir, file.path)), request.log);
     return { undone: call.body.step, step: undone.step, files: undone.files } satisfies StepUndone;
   });
 
@@ -163,7 +159,6 @@ export function registerGenerationRoutes(app: FastifyInstance, options: ListingO
     if (!call) return reply;
     const finished = await finishStep(call.history, call.body.step);
     if (finished.outcome !== "finished") return refused(reply, finished);
-    await noteCutWrites(root, request, finished.files.map((file) => join(call.dir, file.path)), request.log);
     return { step: finished.step, files: finished.files } satisfies StepFinished;
   });
 

@@ -10,9 +10,37 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { constants } from "node:os";
 import { getSpawn } from "./process-factory.js";
 import type { ProcessOptions, ProcessResult } from "./types.js";
 import { ProcessCancelledError, ProcessTimeoutError } from "./types.js";
+
+/**
+ * What runs a process that ends with this one. This one holds the other end
+ * of its standard input, which closes when it is gone, killed or not: the
+ * watcher then kills the process group, its own. The command is given as
+ * arguments and never read as a script. Its exit code is the command's.
+ */
+const TIED = [
+  'exec 3<&0',
+  '"$@" 3<&- </dev/null &',
+  'child=$!',
+  '( read -r _ <&3; kill -9 0 ) </dev/null >/dev/null 2>&1 &',
+  'watcher=$!',
+  'exec 3<&-',
+  'wait "$child"',
+  'code=$?',
+  'kill "$watcher" 2>/dev/null',
+  'exit "$code"',
+].join("\n");
+const SHELL = "/bin/sh";
+
+/** How a command run by a shell ended, as if it had been run by itself: a shell says a signal as 128 and its number. */
+function endedAs(code: number | null, signal: string | null): { exitCode: number | null; signal: string | null } {
+  const name = code !== null && code > 128 && code < 160 ? Object.entries(constants.signals).find(([, number]) => number === code - 128)?.[0] : undefined;
+  return name ? { exitCode: null, signal: name } : { exitCode: code, signal };
+}
 
 /**
  * Run a process with argv-only arguments (no shell interpolation).
@@ -32,7 +60,10 @@ export function runProcess(
     signal,
     captureStderr = true,
     redact = [],
+    onStdout,
+    endsWithParent = false,
   } = options;
+  const tied = endsWithParent && process.platform !== "win32" && existsSync(SHELL);
 
   return new Promise<ProcessResult>((resolve, reject) => {
     const startMs = Date.now();
@@ -43,10 +74,10 @@ export function runProcess(
     let stderr = "";
 
     const spawnFn = getSpawn();
-    const proc: ChildProcess = spawnFn(command, args, {
+    const proc: ChildProcess = spawnFn(tied ? SHELL : command, tied ? ["-c", TIED, "sh", command, ...args] : args, {
       cwd: cwd ?? process.cwd(),
       env: env ? { ...process.env, ...env } : process.env,
-      stdio: ["ignore", "pipe", captureStderr ? "pipe" : "ignore"],
+      stdio: [tied ? "pipe" : "ignore", "pipe", captureStderr ? "pipe" : "ignore"],
       windowsHide: true,
       // A new Unix process group lets cancellation reach FFmpeg descendants.
       // Windows uses taskkill /T and does not require detached process groups.
@@ -65,6 +96,7 @@ export function runProcess(
 
     proc.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
+      onStdout?.(chunk.toString());
     });
 
     if (captureStderr) {
@@ -109,9 +141,16 @@ export function runProcess(
     });
 
     proc.on("close", (code, sig) => {
+      // A shell says a command it did not find by its exit code: said as a spawn says it.
+      if (tied && code === 127 && !settled && !signal?.aborted) {
+        settled = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        if (signalHandler && signal) signal.removeEventListener("abort", signalHandler);
+        reject(Object.assign(new Error(`spawn ${command} ENOENT`), { code: "ENOENT", syscall: `spawn ${command}`, path: command }));
+        return;
+      }
       settle({
-        exitCode: code,
-        signal: sig,
+        ...(tied ? endedAs(code, sig) : { exitCode: code, signal: sig }),
         stdout,
         stderr,
         durationMs: 0,

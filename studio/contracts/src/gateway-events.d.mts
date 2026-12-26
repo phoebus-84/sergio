@@ -2,7 +2,7 @@
 // The events' types are generated from the schema into bindings/ts/gateway-event.ts.
 
 export type GatewayEventDefinition =
-  | "Connected" | "FileChanged" | "ArtifactWritten"
+  | "Connected" | "FileChanged" | "ArtifactWritten" | "ProxyReady" | "ProxyFailed"
   | "StageStarted" | "StageCompleted" | "StageFailed" | "StageChanged" | "StageClaimLapsed" | "StageTakeSelected" | "ReviewRequested" | "ReviewAnswered" | "ReviewInvalidated"
   | "CutChanged" | "UnitManifestChanged" | "UnitControlChanged"
   | "RenderStarted" | "RenderProgress" | "RenderCompleted" | "RenderFailed" | "StyleRenewed" | "PinChanged"

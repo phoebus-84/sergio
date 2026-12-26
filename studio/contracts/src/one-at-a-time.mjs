@@ -46,8 +46,8 @@ export function madeSoFar(root) {
   return { alone, beside };
 }
 
-/** How many of the last writes are told by their places. */
-const MOST_TOLD = 1_000;
+/** How many of the last writes are told by their places: more than are made while a large library is looked at. */
+const MOST_TOLD = 50_000;
 
 /** The places of the files and folders written in the library since `beside` of its writes were; null when they are not all told. */
 export function madeSince(root, beside) {
@@ -64,10 +64,10 @@ function isWritten(library, places) {
   if (library.made.length > MOST_TOLD) library.made.splice(0, MOST_TOLD / 2);
 }
 
-/** Say that a change of the library at `root` is made at once, by what does not make it here; `alone`, one that moves or takes something away. */
-export function madeAtOnce(root, { alone = false } = {}) {
+/** Say that a change of the library at `root` is made at once, by what does not make it here; `alone`, one that moves or takes something away; `places`, where it writes, when that is all it does. */
+export function madeAtOnce(root, { alone = false, places = null } = {}) {
   if (alone) of(root).alone += 1;
-  else isWritten(of(root), null);
+  else isWritten(of(root), places);
 }
 
 function of(root) {

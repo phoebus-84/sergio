@@ -39,6 +39,11 @@ describe("the gateway's start (#253)", () => {
     writeFileSync(join(episode, "own.yaml"), manifest("own"));
     mkdirSync(join(root, "chan", "pipelines"), { recursive: true });
     writeFileSync(join(root, "chan", "pipelines", "kept.yaml"), manifest("kept"));
+    // A series set aside, as pva_create_series made it, is passed over.
+    for (const name of ["_old", "_"]) {
+      mkdirSync(join(root, "chan", "series", name), { recursive: true });
+      writeFileSync(join(root, "chan", "series", name, "settings.yaml"), "# Series settings\n");
+    }
 
     const config = loadConfig();
     config.port = 0;

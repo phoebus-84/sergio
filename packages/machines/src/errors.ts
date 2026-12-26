@@ -11,6 +11,14 @@ export class MachineError extends Error {
     super(message, options);
     this.name = "MachineError";
   }
+
+  /**
+   * Set on the error of a start that made nothing for certain: it was refused
+   * before a machine was asked for, or the provider's own answer refused it.
+   * False where a machine may have been made, whatever the error is: the answer
+   * to a launch was lost, or could not be read. Absent, only the code says.
+   */
+  madeNothing?: boolean;
 }
 
 /** What another check refused (an error with a code of this kind), in this package's own error, with what to do about the machine after it. */

@@ -514,6 +514,10 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `pva_budget_status` reports when called without channel, series and episode.
   The reservation is the approved cap, and the detail records the estimate,
   the approved cap and the time limit.
+- **The price approved.** What you are asked names the machine's cap per hour.
+  Change that machine's `provision` in the machines file afterwards, and its next
+  run starts nothing and asks you again. While a lease or an unsettled stop in
+  `.render` cannot be read, no rented machine starts: the refusal names the file.
 - **Leftovers.** A start writes a lease in `.render/leases` (with the account
   that made the machine) and a verified stop removes it. Every rented machine
   also stops itself: its time limit (from the approved cap; 6 h when a caller
@@ -535,7 +539,7 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   the machine in the provider's console, then to run
   `sergio machines gone <lease>`, which closes the lease and settles what
   `--cost-usd` says was billed, else its price until now, and refuses where that is
-  more than was reserved); a stop whose ledger could not be written is kept in
+  more than was reserved; where a ledger cannot be written the lease stays); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
@@ -1075,6 +1079,12 @@ do by hand at any point:
   together or not at all; `pva_cut_effects` lists the picture and sound
   effects; `pva_cut_frame` composes one frame with every effect, to judge a
   grade without rendering.
+- **An edit can be taken back.** Every write of a cut keeps the cut it
+  replaced (the last 200, in the unit's `.cut/history/`), whoever wrote it.
+  A person takes the last step back, anyone's, with `POST …/cut/undo`, as a
+  new revision, and does it again with `…/cut/redo`; the agent does the same
+  of its own steps, with `pva_edit_cut` and `step: "undo"` or `"redo"`
+  ([ADR-0112](adr/0112-a-cuts-history-is-its-own.md)).
 - **An edit names the revision it read.** `pva_edit_cut` takes
   `expectedRevision` — printed as `cut revision N` by `pva_check_cut` and by
   every edit; 0 for a unit with no cut yet — or `latest: true` for an edit
@@ -1239,7 +1249,11 @@ committed to this repository.
   ```
 
   - `credits` are the prices of your rate card, in credits (1,000 to the
-    dollar). Atlas's documentation prices only a splat: 500 for a draft,
+    dollar). One raises a published price and never lowers it, and a 0 is a
+    price not known; while the file cannot be read, no paid step begins
+    ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
+    The file is yours: the agent's tools do not write it.
+    Atlas's documentation prices only a splat: 500 for a draft,
     5,000 refined; for the rest it sends you to the rate card in the
     platform. The numbers above are placeholders, not prices. A step with no
     price is refused by a film that has a budget, and recorded as unpriced
@@ -2159,6 +2173,11 @@ budget:
   a stage that declares a paid capability (`image.generate`, `image.edit`,
   `video.generate`) is reported `blocked` and refuses to start. Stages that
   spend nothing still run.
+- **A budget is a person's to set**, at any level: the agent's credential may edit
+  a `settings.yaml`, but not its `budget`
+  ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
+  Settings that cannot be read, or a budget with no whole `limitMicros`, stop
+  every paid call until they are mended.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.

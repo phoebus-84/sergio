@@ -26,7 +26,7 @@ import { inOneGo } from "@studio/contracts/src/doors.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
-  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
+  FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, journalCutChange, redoCut, undoCut, type CutLine,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
   changeManifest, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
@@ -179,6 +179,22 @@ function describeRender(render: UnitRender, depth = 0): string[] {
   return lines;
 }
 
+/**
+ * The line of a cut's step in its unit's journal, as the gateway writes it
+ * for a person (ADR-0112): by whom the run is made for, the agent unless a
+ * person runs the tool. One history of the cut, whoever edits it.
+ */
+function sayCutStep(library: string, ref: UnitRef, line: Omit<CutLine, "origin">): Promise<boolean> {
+  const by = runBy();
+  return journalCutChange(library, ref, { ...line, origin: by.origin === "human" ? "human" : "agent" }, { writer: by.writer, correlationId: by.correlationId });
+}
+
+/** Hears why a cut's step back was not kept (ADR-0112), and says it with the answer. */
+function hearHistory(): { historyNotKept: (why: string) => void; lines: string[] } {
+  const lines: string[] = [];
+  return { lines, historyNotKept: (why) => { lines.push(`⚠️ ${why}`); } };
+}
+
 export function registerFilmTools(pi: ExtensionAPI): void {
   const root = async (): Promise<string> => (await resolveConfig()).libraryRoot;
   const unit = (params: UnitParams): UnitRef => unitOf(params.film, params.scene, params.shot);
@@ -216,7 +232,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { style, ...film } = params;
           const format = film.format ?? styleFilmFormat(library, style, params.slug);
           const result = await inOneGo(library, () => createFilm(library, { ...film, format }));
-          const styled = result.createdFiles.length > 0 ? await styleAfterCreate(library, { target: { project: params.slug }, style }) : [];
+          const styled = await styleAfterCreate(library, { target: { project: params.slug }, style, there: result.createdFiles.length === 0 });
           return ok(
             `${result.createdFiles.length > 0 ? "✅ film created" : "● film already there, nothing changed"}: ${params.slug}\n` +
             `Its own unit, for the pipeline, budget and approval tools: ${address(result.ref)}\n` +
@@ -265,7 +281,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { style, ...scene } = params;
           const result = await inOneGo(library, () => createScene(library, scene));
           const styled = await styleAfterCreate(library, {
-            ...(style && result.createdFiles.length > 0 ? { target: { project: params.film, series: params.slug }, style } : {}),
+            target: { project: params.film, series: params.slug }, style, there: result.createdFiles.length === 0,
             unit: result.ref,
           });
           return ok([`${result.createdFiles.length > 0 ? "✅ scene created" : "● scene already there"}: ${unitLabel(result.ref)}\nIts own unit: ${address(result.ref)}`, ...styled].join("\n"), { workspace: result });
@@ -569,8 +585,11 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const ref = unit(params);
         return await withFileMutationQueue(cutPath(library, ref), async () => {
           const { film: _film, scene: _scene, shot: _shot, ...options } = params;
-          const result = await assembleCut(library, ref, options as Parameters<typeof assembleCut>[2]);
-          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`)].join("\n"),
+          const { lines, historyNotKept } = hearHistory();
+          const askedBy = runBy().origin === "human" ? "person" : "agent";
+          const result = await assembleCut(library, ref, { ...(options as Parameters<typeof assembleCut>[2]), askedBy, historyNotKept });
+          await sayCutStep(library, ref, { change: "assemble", cut: result.cut });
+          return ok([`✅ ${unitLabel(ref)}: cut revision ${result.cut.revision}, ${formatRuntime(result.seconds)} (${result.frames} frames)`, ...result.notes.map((n) => `  ${n}`), ...lines].join("\n"),
             { cut: result.cut, notes: result.notes });
         });
       } catch (error) {
@@ -586,18 +605,24 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "Edit a unit's cut with a list of operations, applied together or not at all; the result must be a valid cut. Positions and lengths are frames, " +
       "positions in a source are seconds, gains are dB. Operations: " +
       "add-track { track: { id, kind: video|audio, name?, role?, gain?, duck?: { under: [trackIds], gain }, effects? }, index? } · remove-track { track } · " +
-      "set-track { track, set } · add-clip { track, clip: { id, source: { unit } | { path } | { project } | { color }, duration, at?, in?, speed?, fit?, opacity?, " +
-      "transitionIn?, transitionOut?, effects?, audio?: { mute?, gain?, fadeIn?, fadeOut?, effects? }, gain?, fadeIn?, fadeOut? }, after?: clipId, ripple? } · " +
+      "set-track { track, set } · move-track { track, index } (its place among the tracks, from 0; picture tracks stack in that order) · " +
+      "add-clip { track, clip: { id, source: { unit } | { path } | { project } | { color }, duration, at?, in?, speed?, fit?, opacity?, " +
+      "transitionIn?, transitionOut?, effects?, audio?: { mute?, gain?, fadeIn?, fadeOut?, effects? }, gain?, fadeIn?, fadeOut?, enabled?, link? }, after?: clipId, ripple? } · " +
       "set-clip { clip, set } · remove-clip { clip, ripple? } · move-clip { clip, at?, track?, after?, ripple? } · split-clip { clip, at, newId } · " +
       "set-master { set: { video?, audio?, loudness? } } · set-marker { marker: { id, at, label?, note? } } · remove-marker { marker }. In `set`, null removes a field. " +
+      "A clip with enabled: false keeps its place and is neither seen nor heard; link is a word clips that belong together share (a picture and its sound), which you keep when you split or copy one. " +
       "An effect is { type, params } from pva_cut_effects. A clip or track a person locked is theirs: an operation on it is refused. " +
       "Change a cut through this tool, not by writing artifacts/cut.json: a cut written directly is noticed, and when it changes what a person locked " +
       "the cut is not edited, assembled or rendered until a person keeps it (unless the operator's settings.yaml says agent.mode: free, where it is recorded and accepted). " +
       "Say which cut you are editing: expectedRevision, the `cut revision N` that pva_check_cut and every edit print (0 for a unit with no cut yet). " +
-      "The edit is refused if a person changed the cut since. Load the film-editing skill.",
+      "The edit is refused if a person changed the cut since. " +
+      "Instead of ops, `step: \"undo\"` takes back the last write of the cut when it was yours (an edit, or an assembly you asked for), and `step: \"redo\"` does again the step of yours last taken back: " +
+      "the cut before (or after) is written as a new revision, and any other write empties what can be done again. A person's step is a person's to take back: refused to you, as one that would change what a person locked is. " +
+      "Load the film-editing skill.",
     parameters: Type.Object({
       ...UNIT_PARAMS,
-      ops: Type.Array(Type.Any(), { minItems: 1, description: "The operations, in order" }),
+      ops: Type.Optional(Type.Array(Type.Any(), { minItems: 1, description: "The operations, in order. Required, unless step is given" })),
+      step: Type.Optional(StringEnum(["undo", "redo"], { description: "Take back your last write of the cut (undo), or do again the step of yours last taken back (redo), in place of ops" })),
       expectedRevision: Type.Optional(Type.Integer({ minimum: 0, description: "The revision you read: the edit is refused if the cut moved on since. Required, unless latest is true" })),
       latest: Type.Optional(Type.Boolean({ description: "Edit the cut as it now is, whatever its revision. Only for an edit that is right on any revision, such as adding a marker" })),
     }),
@@ -612,11 +637,31 @@ export function registerFilmTools(pi: ExtensionAPI): void {
             "revision-required",
           );
         }
+        const ops = params.ops as CutOp[] | undefined;
+        if ((ops === undefined) === (params.step === undefined)) {
+          throw new FilmError("pva_edit_cut takes ops, the operations of an edit, or step, \"undo\" or \"redo\": one of the two", "bad-input");
+        }
+        const guard = params.expectedRevision !== undefined ? { expectedRevision: params.expectedRevision } : {};
         return await withFileMutationQueue(cutPath(library, ref), async () => {
-          const result = editCut(library, ref, params.ops as CutOp[], {
-            editor: "agent", ...(params.expectedRevision !== undefined ? { expectedRevision: params.expectedRevision } : {}),
-          });
-          return ok([`✅ ${unitLabel(ref)}: ${params.ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems)].join("\n"), { cut: result.cut });
+          const { lines, historyNotKept } = hearHistory();
+          if (ops === undefined) {
+            const taken = (params.step === "undo" ? undoCut : redoCut)(library, ref, { by: "agent", ...guard, historyNotKept });
+            await sayCutStep(library, ref, { change: params.step as "undo" | "redo", cut: taken.cut, step: taken.step });
+            const { clips, tracks, markers } = taken.step.change;
+            const counted = [
+              ...(["added", "removed", "moved", "changed"] as const).flatMap((how) => (clips[how] ? [`${clips[how]} clip(s) ${how}`] : [])),
+              ...(["added", "removed", "moved", "changed"] as const).flatMap((how) => (tracks[how] ? [`${tracks[how]} track(s) ${how}`] : [])),
+              ...(["added", "removed", "changed"] as const).flatMap((how) => (markers[how] ? [`${markers[how]} marker(s) ${how}`] : [])),
+              ...(taken.step.change.other ? ["its master or format changed"] : []),
+            ];
+            return ok([
+              `✅ ${unitLabel(ref)}: ${params.step === "undo" ? "took back" : "did again"} the write that made revision ${taken.step.revision}, your own${counted.length > 0 ? ` (${counted.join(", ")})` : ""}`,
+              describeCut(taken.cut), ...describeProblems(taken.problems), ...lines,
+            ].join("\n"), { cut: taken.cut, step: taken.step });
+          }
+          const result = editCut(library, ref, ops, { editor: "agent", ...guard, historyNotKept });
+          await sayCutStep(library, ref, { change: "edit", cut: result.cut });
+          return ok([`✅ ${unitLabel(ref)}: ${ops.length} operation(s) applied`, describeCut(result.cut), ...describeProblems(result.problems), ...lines].join("\n"), { cut: result.cut });
         });
       } catch (error) {
         return fail(error);

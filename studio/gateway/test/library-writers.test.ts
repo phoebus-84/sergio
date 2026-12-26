@@ -40,37 +40,41 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/motion-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/paid-work.ts": ["a run's staging", "rm"],
   "agent/src/qwen-rented.ts": ["in a run's staging", "createWriteStream"],
-  "agent/src/rented-ledger.ts": ["the library's own .render", "renameSync rmSync×2 writeFileSync"],
+  "agent/src/rented-ledger.ts": ["the library's own .render", "rmSync×2"],
+  "agent/src/rented-records.ts": ["the library's own .render: the engine's records of rented machines", "renameSync writeFileSync"],
   "agent/src/release-tools.ts": ["a release's own hidden folder, until it is whole and is asked for (putMade)", "copyFileSync×2 rmSync×4 writeFileSync×3"],
   "agent/src/resolve-handoff.mjs": ["a file the person who runs it names", "link rm writeFile"],
   "agent/src/rig-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/vector-animation.ts": ["in a run's staging", "rm×3 writeFile"],
   "contracts/src/disk.mjs": ["the wrapper the history function asks the disk by: what is called by it is counted where it is", "fs[…]×2"],
-  "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 rename×10 rm×15 rmdir symlink×2 writeFile×2"],
+  "contracts/src/file-history.mjs": ["the history function", "copyFile×4 link×2 rename×9 renameSync×2 rm×15 rmdir symlink×2 writeFile×2"],
   "contracts/src/file-place.mjs": ["the probe of whether a disk folds case, removed as it is made", "….writeFile"],
   "contracts/src/file-revisions.mjs": ["the history function's store", "copyFile×2 rename×3 rm×5 writeFile×4"],
-  "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×5 rmSync×6 rmdirSync writeFileSync×3"],
+  "contracts/src/guarded-write.mjs": ["the helper", "copyFileSync×2 linkSync renameSync×7 rmSync×8 rmdirSync writeFileSync×3"],
   "contracts/src/journal.mjs": ["the journal's own appender", "appendFile"],
   "contracts/src/library-moves.mjs": ["the engine's count of the library's moves", "appendFile"],
   "contracts/src/lock-file.mjs": ["locks", "open unlink×4 writeFile×2"],
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
+  "contracts/src/older-spend.mjs": ["what was spent before the ledger, a line of the unit's own journal", "appendFileSync"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
   "contracts/src/step-record.mjs": ["the engine's record of a step", "copyFile rename rm×2 writeFile"],
   "contracts/src/turn-files.mjs": ["the engine's record of a turn", "appendFileSync rename×6 rm×5 rmdir×2 unlink writeFile×9"],
   "contracts/src/unit-outputs.mjs": ["a tool's staging, and the cache; what is put in place goes through the history function", "rename rm×5 rmdir writeFile"],
-  "contracts/src/unit-space.mjs": ["the engine's record of the space freed", "rename rm×5 writeFile"],
+  "contracts/src/unit-space.mjs": ["the engine's record of the space freed, and the previews, the proxies and the measures a person frees, each made again when asked for", "rename rm×7 rmdir writeFile"],
   "episode/src/archive-media.ts": ["a fetch's own hidden folder, and the empty ones it made again for a unit that was moved meanwhile", "rmSync×2 rmdirSync"],
   "episode/src/episode-render.ts": ["in a run's staging", "rmSync"],
   "episode/src/local-media.ts": ["in a temporary folder", "writeFileSync"],
   "episode/src/mapillary-produce.ts": ["in a making's own hidden folder", "writeFileSync"],
   "episode/src/media-derivatives.ts": ["in a temporary folder", "writeFileSync"],
   "episode/src/media-output.ts": ["a making's own hidden folder", "rmSync"],
+  "episode/src/speech-align.ts": ["a temporary folder of the system's", "open rm"],
   "episode/src/take-register.ts": ["in a run's staging", "writeFileSync×2"],
   "episode/src/template-code.ts": ["a fixture's own folder, until it is whole and is asked for (putMade)", "rmSync writeFileSync"],
   "episode/src/testing.ts": ["what tests make their libraries with", "appendFileSync cpSync×2 renameSync×2 writeFileSync×6"],
   "episode/src/version-compare.ts": ["a comparison's own hidden folders, until it is whole and is asked for; and the one before it, put back", "renameSync×2 rmSync×5 writeFileSync×2"],
+  "film/src/cut-history.ts": ["a cut kept that no step names any more, where nobody took a look: the door is asked and the others told (movingIn); else by takeAway", "rmSync"],
   "film/src/cut-lock.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
   "film/src/footage.ts": ["a link the person's own file is brought in by, asked for before (placeAsked), and what a stopped making leaves", "rmSync symlinkSync"],
   "film/src/render-lease.ts": ["a lock", "openSync unlinkSync×2 writeSync"],
@@ -82,7 +86,7 @@ const APART: Record<string, readonly [string, string]> = {
   "gateway/src/rpc/codex-manager.ts": ["a session's folder, outside the library", "rmSync×3"],
   "gateway/src/rpc/run-choice.ts": ["the gateway's own file, outside the library", "renameSync rmSync writeFileSync"],
   "gateway/src/server.ts": ["the gateway's address, outside the library", "renameSync rmSync unlinkSync writeFileSync"],
-  "gateway/src/workspace/media-measures.ts": ["the cache of measures", "rename×3 rm×4 writeFile×2"],
+  "gateway/src/workspace/media-measures.ts": ["in a measure's own folder until it is whole: that, and every name given or taken away in the store, is asked for by media-store.ts", "writeFile×2"],
   "gateway/src/workspace/create-units.ts": ["a unit's own hidden folder, until it is whole and is asked for (putMade), and those a gateway that was killed left", "rm rmSync rmdirSync writeFileSync"],
   "integrations/graphics/src/index.ts": ["in a run's staging", "writeFileSync"],
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
@@ -98,7 +102,7 @@ const APART: Record<string, readonly [string, string]> = {
 
 /** Those that move, take away or link something of a level by a call of their own, and tell the library's other processes. */
 const TELLING = [
-  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/footage.ts",
+  "contracts/src/file-history.mjs", "contracts/src/guarded-write.mjs", "episode/src/version-compare.ts", "film/src/cut-history.ts", "film/src/footage.ts",
   "runtime/src/channel-repo.ts", "runtime/src/media-remote.ts", "runtime/src/ports/filesystem.ts", "runtime/src/theme-release.ts",
 ];
 /** Those that do it where no level is read: outside the library, in a staging, a cache, a lock, or a store of the engine's own, as said above. */
@@ -114,6 +118,7 @@ const QUIET = [
   "agent/src/paid-work.ts",
   "agent/src/release-tools.ts",
   "agent/src/rented-ledger.ts",
+  "agent/src/rented-records.ts",
   "agent/src/resolve-handoff.mjs",
   "agent/src/rig-tools.ts",
   "agent/src/vector-animation.ts",
@@ -125,6 +130,7 @@ const QUIET = [
   "contracts/src/turn-files.mjs",
   "contracts/src/unit-outputs.mjs",
   "contracts/src/unit-space.mjs",
+  "episode/src/speech-align.ts",
   "episode/src/archive-media.ts",
   "episode/src/episode-render.ts",
   "episode/src/media-output.ts",
@@ -139,7 +145,6 @@ const QUIET = [
   "gateway/src/rpc/run-choice.ts",
   "gateway/src/server.ts",
   "gateway/src/workspace/create-units.ts",
-  "gateway/src/workspace/media-measures.ts",
   "runtime/src/execution/takes.ts",
   "runtime/src/ports/file-lock.ts",
   "runtime/src/sheet-review.ts",
@@ -171,7 +176,7 @@ const PROGRAMS: Record<string, string> = {
   "episode/src/archive-media.ts": "ffprobe, which reads",
   "episode/src/media-process.ts": "FFmpeg and ffprobe for their callers, into a temporary folder",
   "episode/src/render-concurrency.ts": "asks the machine its memory",
-  "episode/src/speech-align.ts": "FFmpeg and ffprobe, which read, and answer on their output",
+  "episode/src/speech-align.ts": "FFmpeg and ffprobe, which read, and write into a temporary folder of the system's",
   "episode/src/version-compare.ts": "FFmpeg, into a folder of the unit's cache",
   "gateway/src/rpc/adapter-bridge.ts": "asks FFmpeg what it can do",
   "gateway/src/rpc/agent-choice.ts": "asks an agent its version",
@@ -324,12 +329,25 @@ it("every source of studio/ and integrations/ that writes files, or runs a progr
     // With no look taken nothing says it, and the helper moves nothing.
     "contracts/src/doors.mjs: undefined",
     "episode/src/version-compare.ts: whereUnitIs(episodeDir).root",
+    "film/src/cut-history.ts: root",
     "runtime/src/channel-repo.ts: dirname(resolve(channelDir))",
     "runtime/src/media-remote.ts: dirname(resolve(channelDir))",
     "runtime/src/ports/filesystem.ts: this.library!", "runtime/src/ports/filesystem.ts: this.library!",
     "runtime/src/theme-release.ts: library", "runtime/src/theme-release.ts: whereUnitIs(seriesDir).root",
   ]);
   expect(programs.sort(), "say what the program does with files").toEqual(Object.keys(PROGRAMS).sort());
+});
+
+/** What the engine writes for itself, in nobody's name (contracts doors.mjs `enginesOwn`), and why: another needs its reason here. */
+const ENGINES_OWN: Record<string, string> = {
+  "gateway/src/workspace/media-store.ts": "a project's measures and proxies, made for a page that reads, by either credential: they are the engine's, whoever asked",
+};
+
+it("only the sources in a list write in the engine's own name, each with its reason", { timeout: 60_000 }, () => {
+  const naming = ["studio", "integrations"].flatMap((tree) => sources(path.join(REPO, tree)))
+    .filter((file) => /\benginesOwn\b/.test(readFileSync(file, "utf-8")))
+    .map((file) => path.relative(REPO, file).split(path.sep).join("/").replace(/^studio\//, ""));
+  expect(naming.filter((file) => file !== "contracts/src/doors.mjs").sort(), "write by atTheDoors, in the name of who asked").toEqual(Object.keys(ENGINES_OWN).sort());
 });
 
 it.each([

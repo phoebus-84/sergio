@@ -5,16 +5,17 @@
 // a matter of microseconds, so it is brought about here, at the create.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { askedThrough } from "@studio/contracts/src/doors.mjs";
 import { createChannelWorkspace, createEpisodeWorkspace, createSeriesWorkspace } from "../src/workspace-authoring.js";
 
 /** What comes before a create of a file: it may refuse it, as the system would. */
-const disk = vi.hoisted(() => ({ before: null as ((target: string) => void) | null }));
+const disk = vi.hoisted(() => ({ before: null as ((target: string) => void) | null, asked: null as (() => void) | null }));
 vi.mock("@studio/contracts/src/guarded-write.mjs", async (original) => {
   const real = await original<typeof import("@studio/contracts/src/guarded-write.mjs")>();
-  return { ...real, putFile: (target: string, ...rest: [string, object?]) => { disk.before?.(target); return real.putFile(target, ...rest); } };
+  return { ...real, placeAsked: (target: string, ...rest: [object?]) => { disk.asked?.(); return real.placeAsked(target, ...rest); }, putFile: (target: string, ...rest: [string, object?]) => { disk.asked?.(); disk.before?.(target); return real.putFile(target, ...rest); } };
 });
 const refusal = (code: string, target: string) => Object.assign(new Error(`${code}: open '${target}'`), { code, syscall: "open", path: target });
 
@@ -90,4 +91,69 @@ it("an episode's folder is never empty when its first file is made, so none take
   };
   await createEpisodeWorkspace({ ...text, channel: "harbour", series: "tides", slug: "one" }, root);
   expect(seen).toEqual(["episode.json"]);
+});
+
+describe.each([
+  ["a channel", KINDS.channel.dir, KINDS.channel.make],
+  ["a series", KINDS.series.dir, KINDS.series.make],
+  ["an episode", ["harbour", "series", "tides", "episodes", "one"], (at: string, title: string) => createEpisodeWorkspace({ ...text, title, channel: "harbour", series: "tides", slug: "one" }, at)],
+] as const)("%s a person makes while the agent's tool makes the same", (_kind, dir, make) => {
+  it("is found whole by the tool, which says that it was late, with a code of its own: whichever of its asks the person's came before", async () => {
+    let late = 0;
+    for (let step = 1; ; step += 1) {
+      const [apart, library] = [mkdtempSync(join(tmpdir(), "pva-late-")), mkdtempSync(join(tmpdir(), "pva-late-"))];
+      try {
+        await seed(apart);
+        await seed(library);
+        await make(apart, "The person's");
+        writeFileSync(join(apart, ...dir, "settings.yaml"), "agent:\n  mode: restricted\n");
+        let asked = 0;
+        let came = false;
+        disk.asked = () => {
+          asked += 1;
+          if (asked !== step) return;
+          // As the route does it: refused by the system once the tool has something there.
+          try { renameSync(join(apart, ...dir), join(library, ...dir)); came = true; } catch { /* the tool's */ }
+        };
+        const result = await askedThrough({ by: "agent", entry: "a test" }, () => make(library, "The tool's"));
+        disk.asked = null;
+        if (asked < step) break;
+        const mark = result.createdFiles.includes(join(...dir, dir.length === 1 ? "channel.json" : dir.length === 3 ? "series.json" : "episode.json"));
+        expect([step, result.createdFiles.length === 0, mark, result.late?.code]).toEqual([step, came, !came, came ? "made-meanwhile" : undefined]);
+        expect(readFileSync(join(library, ...dir, ".workspace/metadata.json"), "utf-8")).toContain(came ? "The person's" : "The tool's");
+        if (came) {
+          late += 1;
+          expect(readFileSync(join(library, ...dir, "settings.yaml"), "utf-8")).toBe("agent:\n  mode: restricted\n");
+        }
+      } finally {
+        disk.asked = null;
+        for (const each of [apart, library]) rmSync(each, { recursive: true, force: true });
+      }
+    }
+    expect(late).toBeGreaterThan(3);
+    // One that was there before the tool was asked is no more than that.
+    await make(root, "The person's");
+    expect((await make(root, "The tool's")).late).toBeUndefined();
+  });
+});
+
+it.each([
+  ["a channel", KINDS.channel.dir, KINDS.channel.make],
+  ["a series", KINDS.series.dir, KINDS.series.make],
+  ["an episode", ["harbour", "series", "tides", "episodes", "one"], (at: string, title: string) => createEpisodeWorkspace({ ...text, title, channel: "harbour", series: "tides", slug: "one" }, at)],
+] as const)("%s that lacks a file is given it, and nothing that is there is asked for, though each is a person's", async (_kind, dir, make) => {
+  const { createdFiles } = await make(root, "First");
+  const settings = join(root, ...dir, "settings.yaml");
+  const [lacking, ...there] = [...createdFiles].reverse().filter((file) => !file.endsWith("settings.yaml"));
+  for (const file of there) {
+    rmSync(join(root, lacking!), { force: true });
+    writeFileSync(settings, "agent:\n  mode: restricted\n");
+    mkdirSync(join(root, "port/series/kept"), { recursive: true });
+    symlinkSync(join(root, file), join(root, "port/series/kept/settings.yaml"));
+    const before = readFileSync(join(root, file), "utf-8");
+    const result = await askedThrough({ by: "agent", entry: "a test" }, () => make(root, "Second"));
+    expect([result.createdFiles, result.existingFiles.includes(file), result.late], file).toEqual([[lacking], true, undefined]);
+    expect([readFileSync(join(root, file), "utf-8"), readFileSync(settings, "utf-8")]).toEqual([before, "agent:\n  mode: restricted\n"]);
+    rmSync(join(root, "port"), { recursive: true });
+  }
 });

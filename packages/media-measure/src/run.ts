@@ -31,6 +31,7 @@ export interface Tools {
   signal?: AbortSignal;
 }
 
+/** The program to run: the one the caller names, else the environment's variable, else, that being unset or empty, the one on the PATH. */
 export const ffmpegOf = (tools: Tools = {}): string => tools.ffmpeg ?? (process.env.FFMPEG_PATH || "ffmpeg");
 export const ffprobeOf = (tools: Tools = {}): string => tools.ffprobe ?? (process.env.FFPROBE_PATH || "ffprobe");
 

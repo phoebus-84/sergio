@@ -113,7 +113,8 @@ The provider's own names: its CLI and its client read the same two.
 splat is 500 credits, a refined one 5,000, and a failed run is free. For the
 rest it says to read the account's rate card rather than embed prices in
 code, so `estimate(task, request, operator)` takes them from whoever holds
-the account and says `unknown` otherwise.
+the account and says `unknown` otherwise. A price given so raises a published
+one and never lowers it; 0 is a price not known.
 
 **An operation does not say what it was charged.** A run's cost is its price
 here, or the account's Usage page.

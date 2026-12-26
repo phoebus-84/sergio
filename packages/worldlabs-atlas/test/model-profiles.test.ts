@@ -10,7 +10,7 @@ describe("the tasks read as models", () => {
 
   it("have the published price, else the account's, else none, and never zero for one nobody said", () => {
     expect(of("posedImages2Splats.draft").price).toEqual({ basis: "rate", amount: creditsToUsd(PUBLISHED_CREDITS["posedImages2Splats.draft"]!), currency: "USD", per: "run", from: "published" });
-    expect(of("posedImages2Splats.draft", { "posedImages2Splats.draft": 400 }).price).toMatchObject({ amount: 0.4, from: "operator" });
+    expect(of("posedImages2Splats.draft", { "posedImages2Splats.draft": 600 }).price).toMatchObject({ amount: 0.6, from: "operator" });
     expect(of("atlasGenerate.perView", { "atlasGenerate.perView": 20 }).price).toMatchObject({ amount: 0.02, per: "view" });
     expect(of("splats2Mesh").price).toMatchObject({ basis: "not-known" });
   });

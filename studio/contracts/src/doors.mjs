@@ -19,12 +19,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as path from "node:path";
 import { CONTAINERS } from "./layout.mjs";
-import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
+import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
-import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
+import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
+import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
+import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
+import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
@@ -48,8 +50,30 @@ export class MovedMeanwhile extends FilesBusyError {
   }
 }
 
+const GONE = "The library is not where it was when this was asked: its folder is gone, or another has its name. Nothing more was changed, and it is not made again: put it back, or connect the disk it is on";
+
+/** The library was there as what is served looked at it, and is not there, or is another folder, as it would write: nothing makes it again. */
+export class LibraryGone extends FilesBusyError {
+  constructor() {
+    super(GONE);
+    this.name = "LibraryGone";
+    this.why = GONE;
+  }
+}
+
+/** Refuse where the library at `root` was the folder `was`, and is not now; `was` null, it was not there yet, and what is made first in it makes it. */
+export function refuseWhereGone(root, was) {
+  if (was !== null && was !== undefined && whichFolder(root) !== was) throw new LibraryGone();
+}
+
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). It is said as it is, whatever was being made. */
 export const isRefusal = (error) => error instanceof DoorRefused || error instanceof FilesBusyError;
+
+const NOTHING = /\s*[:.,;]\s*nothing (?:more )?was [^.]*(?:\.\s*|$)/i;
+const AGAIN = /[\s.,;]*(?:and )?(?:try again\b|ask again\b|the same can be asked again\b).*$/is;
+
+/** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
+export const reasonOf = (message) => message.replace(NOTHING, ". ").replace(AGAIN, "").trim().replace(/\.+$/, "");
 
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export function agentsProcess() {
@@ -58,7 +82,9 @@ export function agentsProcess() {
 
 /** Run `work` as asked by `by`, through `entry` (a route, a tool), of the places `touches`, when they are known, or those of what it is part of; what writes finds the look that `atTheDoors` took. */
 export function askedThrough({ by, entry, touches = shared.here.getStore()?.touches }, work) {
-  return shared.here.run({ by, entry, touches, look: null }, work);
+  // Nobody is held to nothing: only the engine's own work is nobody's, and it is held to its store (`enginesOwn`).
+  if (by !== "human" && by !== "agent") throw new Error(`who asked for ${entry} was not said, a person or the agent: nothing was done. It is a fault of the engine's, to be reported`);
+  return shared.here.run({ by, entry, touches, look: null, store: shared.here.getStore()?.store }, work);
 }
 
 /** The library that what is being served has looked at; undefined where it has not. */
@@ -73,11 +99,13 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const real = await realPathOf(path.resolve(root));
+  // Once it was there, it is that one for all that is served: a look taken again does not go by another in its place.
+  const folder = here?.look?.root === real && here.folder ? here.folder : await whichLibrary(real);
   const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real, path.resolve(root)) : "a person's"];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
-  if (here) Object.assign(here, { look, seen, moves });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, outer: here }, work);
+  if (here) Object.assign(here, { look, seen, moves, folder });
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, folder, store: here?.store, outer: here }, work);
 }
 
 /** How often the library is looked at for a work done in one go; a test may give its own. */
@@ -114,11 +142,95 @@ export async function inOneGo(root, work) {
   }
 }
 
+/**
+ * Ask, by a look taken for it, for what is to be written beside something that
+ * takes a while, and then do that: `ask` asks at once, with `placeAsked`, and
+ * where something was moved meanwhile it asks again by another look, as
+ * `inOneGo` does. What `work` writes after goes by the same look.
+ */
+export async function askedFirst(root, ask, work) {
+  for (let taken = 1; ; taken += 1) {
+    let asked = false;
+    try {
+      return await atTheDoors(root, () => {
+        const here = shared.here.getStore();
+        here.oneGo = { begun: false };
+        ask();
+        asked = true;
+        here.oneGo = { begun: true };
+        return work();
+      });
+    } catch (error) {
+      if (!(error instanceof MovedMeanwhile) || asked || taken >= looks.most) throw error;
+    }
+  }
+}
+
+/**
+ * Do `work` in one go, by a look taken for it, for the engine itself: what it
+ * keeps for itself, the record `own` in the folder `store`, and is nobody's
+ * wish, whatever request it is part of. `store` is said by where it is on the
+ * disk.
+ *
+ * No person's record is held from what nobody asked for, so this holds the
+ * work to its store: every place it asks for, whatever asks within, is judged
+ * by where it is on the disk. It is in that store, by the name it was asked by
+ * with no link at it nor on the way to it, or it is refused: what stands at a
+ * name is taken away or replaced, never written through. What is moved or
+ * copied there comes from there. The store is a folder of the engine's own
+ * record `own`: a project, a folder above it or a person's record is none, and
+ * nothing is begun.
+ *
+ * In a process that is the agent's (`agentsProcess`) it is the agent's all the
+ * same: a person's file is refused to it, by any of its names. Who calls it is
+ * a list (gateway test/library-writers.test.ts).
+ */
+export async function enginesOwn(root, { own, store }, work) {
+  const said = { own, root: path.resolve(root), at: path.resolve(store) };
+  return shared.here.run({ by: undefined, entry: `the engine's own ${own}`, touches: [store], look: null, store: said }, () => inOneGo(root, () => {
+    askWhichStore(shared.here.getStore().look, said);
+    return work();
+  }));
+}
+
+/** Where `file` is in the library as it is on the disk, by the names it is asked by: no link in it is followed. */
+const inLibrary = ({ disk, root }, said, file) => (disk.holds(said.root, file) ? path.join(root, path.relative(said.root, file)) : file);
+/** The engine's record a place is, by its own names. A project kept elsewhere, by a link in the library, has its store there. */
+const recordOf = (look, place) => (look.disk.holds(look.root, place) ? byName(look, place) : engineRecordAt(place.split(path.sep), true));
+
+/** Throw when what the engine does for itself (`enginesOwn`) names no store of the engine's: a folder of that record, and no person's. */
+function askWhichStore(look, said) {
+  const store = inLibrary(look, said, said.at);
+  if (isPersons(said.own) || recordOf(look, store) !== said.own) throw outOfStore(path.relative(look.root, store).split(path.sep).join("/"), said.own);
+}
+
+/** Throw when what the engine does for itself (`enginesOwn`) would write, or take from, `real`, asked as `asked`, and not in the store it said. */
+function askForStore(look, said, asked, real, named) {
+  const { disk } = look;
+  const [store, place] = [inLibrary(look, said, said.at), inLibrary(look, said, path.resolve(asked))];
+  if (disk.key(place) === disk.key(real) && disk.holds(store, real) && !disk.holds(real, store) && recordOf(look, real) === said.own) return;
+  throw outOfStore(named, said.own);
+}
+
+/**
+ * Throw when what is moved or copied from `file`, which is at `real`, may not be put where it is
+ * asked for: what the engine does for itself (`enginesOwn`) puts in its store
+ * only what is there already. Asks nothing of any other work.
+ */
+export function askWhereFrom(file, real) {
+  const { store, look } = shared.here.getStore() ?? {};
+  if (!store) return;
+  if (!look) throw outOfStore(path.basename(file), store.own);
+  askForStore(look, store, file, real, path.relative(look.root, path.resolve(file)).split(path.sep).join("/"));
+}
+const outOfStore = (named, own) => new DoorRefused("ENGINE_RECORD", `${named} is not in the store the engine keeps there (${own}), or is a link: that store is all it writes for itself, and through no link. Nothing was written`, { path: named, record: own });
+
 /** What a name is, to a person who reads a refusal. */
 const PERSONS = {
   settings: "where a person's settings are read",
   "cut-record": "the record a cut is held to",
   "reference-picture": "the record of a reference picture, which says whether it may be used",
+  prices: "where a person says what is paid",
 };
 
 const refusal = (record, named) => (isPersons(record)
@@ -141,6 +253,39 @@ export function askForPerson(look, asked, real, own) {
   for (const each of guardedAt(look, real)) if (each.record !== own && isPersons(each.record)) throw refusal(each.record, named);
   const why = refusedToMake(look, real);
   if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
+  carryFirst(look, real, named);
+}
+
+/** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
+function carryFirst(look, real, named, brings = true) {
+  try {
+    carryTouched(look, real, { brings });
+  } catch (error) {
+    throw new DoorRefused("operator", `${named} was not changed: ${error.message}`, { path: named });
+  }
+}
+
+/**
+ * Throw when the agent would move or take away the folder at `entry`, asked as
+ * `asked`, and a unit is in it: with it goes what was spent on it, and what holds
+ * it to a budget may change (ADR-0115). A route of files says when it may.
+ */
+export function askNoUnit(asked, entry) {
+  const here = shared.here.getStore();
+  if ((here?.by ?? shared.by) !== "agent" || !here?.look) return;
+  const { look } = here;
+  if (![...look.levels.values()].some((level) => hasLedger(level) && look.disk.holds(entry, level.real))) return;
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  throw new DoorRefused("operator", `${named} is a unit, or holds one, with what was spent on it (ADR-0115): no tool of the agent's moves or takes it away. Nothing was written`, { path: named });
+}
+
+/** Throw when the agent would have a settings.yaml of any folder of a project say another budget than it does (budget-said.mjs): `content`, what it would hold, null for gone, undefined when it is not known. */
+export function askForBudget(look, asked, real, content) {
+  const parts = path.relative(look.root, real).split(path.sep);
+  if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const why = budgetChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
+  if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
@@ -153,7 +298,10 @@ function byName(look, real) {
   const names = parts.map(guardedName);
   const film = look.levels.get(path.join(root, parts[0]))?.kind === "film";
   if (parts.length > 2 && names.at(-1).endsWith(REFERENCE_SUFFIX) && names.at(-2) === REFERENCES_DIR) return "reference-picture";
-  if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (!film && parts.length === 4 && parts[1] === CONTAINERS.channel[0]))) return "settings";
+  // A level's, or the library's own: also a unit's, whose budget is a person's (ADR-0115).
+  const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
+  if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
+  if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
   if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
   return null;
 }
@@ -165,12 +313,18 @@ function byName(look, real) {
  * nothing and nothing is there yet: a settings file made with its unit.
  * `gone`: the entry itself is taken away or replaced, so a link there counts,
  * and whatever is in it, or is reached through it. `only`: it is asked for, and
- * is not written next.
+ * is not written next. `alone`: it takes the place of something, or brings a
+ * link. `tells`: it is a file, or a folder, made or written at this place, and
+ * nothing else; with `only`, that whoever writes it asks here again. `brings`:
+ * whether it may say of older spend, where that is read (older-spend.mjs).
+ * `content`: what the file will hold, where it is known, null for one that goes.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone, content = gone ? null : undefined } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
+    // What the engine does for itself has a look: something in it said another asked, and took none.
+    if (here?.store) throw outOfStore(path.basename(asked), here.store.own);
     const entry = here?.entry ?? "what asked for it";
     if (by === "agent") {
       throw new DoorRefused("operator", `${path.basename(asked)} was not written: whether the agent may write it was not looked at, which ${entry} does before (atTheDoors). It is a fault of the engine's, to be reported`, { path: path.basename(asked) });
@@ -183,13 +337,15 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   const { look } = here;
   const { disk } = look;
+  refuseWhereGone(look.root, here.folder);
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  if (here.store) askForStore(look, here.store, asked, real, named);
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
   if (by === "agent") refuseWhileUnknown(look);
   if (by === "agent" && !here.oneGo?.begun) {
     if (!isCounted(here.moves)) throw new FilesBusyError(UNCOUNTED);
     if (madeSoFar(look.root).alone !== here.seen || movesOf(look.root) !== here.moves) throw new MovedMeanwhile();
   }
-  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   const held = (record) => record !== null && record !== own && !(quiet && record === "settings") && (by === "agent" || !isPersons(record));
   const name = byName(look, real);
   if (held(name)) throw refusal(name, named);
@@ -203,9 +359,13 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
+  if (by === "agent") {
+    askForBudget(look, asked, real, content);
+    carryFirst(look, real, named, brings);
+  }
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
-  madeAtOnce(look.root, { alone: gone });
+  if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
   const [was, now] = [here.seen, madeSoFar(look.root).alone];
   // So is what it is part of, which had seen as much.
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;

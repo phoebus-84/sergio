@@ -37,6 +37,27 @@
         }
       }
     },
+    "StyleNotApplied": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "What of its style a unit does not have, though it is made and is there. Never a refusal of the unit: asking for it again makes nothing, and what is to be done is in `message`.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "description": "`film-exists` for a film that was there already, to which nothing is applied; the code the style's routes would refuse with (`FILE_BUSY`, `operator`, `ENGINE_RECORD`, `style-exists`, …); `write-failed` for a write the system refused."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A sentence for a person: the unit, why, and what to do."
+        }
+      }
+    },
     "FilmCreated": {
       "type": "object",
       "additionalProperties": false,
@@ -82,6 +103,10 @@
             }
           ],
           "description": "The style applied, when one was asked for and the film was made by this call; null otherwise."
+        },
+        "styleNotApplied": {
+          "$ref": "#/$defs/StyleNotApplied",
+          "description": "There only when a style was asked for and the film does not have it: `style` is null; or has it, and its pin does not say so yet: `style` is what was applied."
         }
       }
     },
@@ -118,6 +143,10 @@
           "items": {
             "$ref": "#/$defs/LibraryFile"
           }
+        },
+        "styleNotApplied": {
+          "$ref": "#/$defs/StyleNotApplied",
+          "description": "There only when the unit reads a style and its pin does not say so yet; asked for again, it is noted."
         }
       }
     },
@@ -154,6 +183,10 @@
           "items": {
             "$ref": "#/$defs/LibraryFile"
           }
+        },
+        "styleNotApplied": {
+          "$ref": "#/$defs/StyleNotApplied",
+          "description": "There only when the unit reads a style and its pin does not say so yet; asked for again, it is noted."
         }
       }
     },

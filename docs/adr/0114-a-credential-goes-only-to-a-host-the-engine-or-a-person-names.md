@@ -59,8 +59,9 @@ say by itself that a person put it there.
    (ADR-0101). A lease's credential is one of RunPod's own variables.
 6. **A lease that names another address is kept, and its machine is not asked after.** The
    person is told that it may still run, to look for it in the provider's console, and then
-   to close the lease with `sergio machines gone <lease>`, which asks nobody and settles
-   what was reserved for it. So is one made in another account.
+   to close the lease with `sergio machines gone <lease>`, which asks nobody. It
+   settles what the person says was billed, else its price until now as its reservation
+   allows it (ADR-0115), and never more than was reserved. So is one made in another account.
 7. **AWS's credentials are the `aws` CLI's, and go where the CLI sends them.** What a file
    gives it (an id, the name of a key pair or of a profile, a region) is given as a value of
    its option, held to its own shape, whatever it spells. One that has not that shape is

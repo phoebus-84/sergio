@@ -21,17 +21,20 @@ export interface ForcedAlignmentResult {
 }
 
 export interface ForcedAlignmentOptions extends RequestOptions {
+  /** The file to send; or `audio`, what is sent in its place. */
   audioPath: string;
+  /** The bytes to send and the name to send them by, for a caller that made them itself and prices the call by their length. */
+  audio?: { bytes: Uint8Array<ArrayBuffer>; name: string };
   text: string;
 }
 
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 export async function forcedAlignment(options: ForcedAlignmentOptions): Promise<ForcedAlignmentResult> {
-  const audio = await readFile(options.audioPath);
+  const { bytes, name } = options.audio ?? { bytes: await readFile(options.audioPath), name: basename(options.audioPath) };
   const answer = await postForm("/v1/forced-alignment", () => {
     const form = new FormData();
-    form.append("file", new Blob([audio]), basename(options.audioPath));
+    form.append("file", new Blob([bytes]), name);
     form.append("text", options.text);
     return form;
   }, options) as { words?: unknown; loss?: unknown };

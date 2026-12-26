@@ -112,10 +112,13 @@ describe("prices", () => {
   });
 
   it("are the operator's when the operator gives them, per view for a render", () => {
-    const own = { splats2Mesh: 1500, "atlasGenerate.perView": 40, "posedImages2Splats.draft": 450 };
+    const own = { splats2Mesh: 1500, "atlasGenerate.perView": 40, "posedImages2Splats.draft": 550 };
     expect(estimate("splats2Mesh", {}, own)).toMatchObject({ credits: 1500, usd: 1.5, priced: true, basis: "operator" });
     expect(estimate("atlasGenerate", { views: 12 }, own)).toMatchObject({ key: "atlasGenerate.perView", units: 12, credits: 480, usd: 0.48 });
-    expect(estimate("posedImages2Splats", { refine: false }, own)).toMatchObject({ credits: 450, basis: "operator" });
+    expect(estimate("posedImages2Splats", { refine: false }, own)).toMatchObject({ credits: 550, basis: "operator" });
+    // Never less than the published price, and 0 is a price nobody knows.
+    expect(estimate("posedImages2Splats", { refine: false }, { "posedImages2Splats.draft": 450 })).toMatchObject({ credits: 500, basis: "published" });
+    expect(estimate("splats2Mesh", {}, { splats2Mesh: 0 })).toMatchObject({ priced: false, basis: "unknown" });
     expect(estimate("splats2Mesh", {}, { splats2Mesh: -1 })).toMatchObject({ priced: false });
     expect(describePrices(own)).toContain("splats2Mesh: 1500 credits ($1.5), the operator's");
     expect(describePrices()).toContain("images2PosedRGBD: not known");

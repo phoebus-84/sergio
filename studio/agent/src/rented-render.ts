@@ -32,7 +32,7 @@
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, findMachine, MachineError, planBatch, readLeases, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
+  buildImage, ensureImage, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -47,7 +47,7 @@ import { heldBySpec } from "./spec-hold.js";
 import { machineDeps } from "./machines.js";
 import { runActor, runBy, runStep } from "./run-context.js";
 import {
-  centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
+  centsUp, estimateLine, estimateRented, holdToEstimate, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, leaseOf, ledgerRelative, noteAsked, refuseWhileUnread, termsOf, suggestedCap, rentedCeiling, rentedClosing,
   leastCap, nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
@@ -164,7 +164,7 @@ export function remotionImageEstimate(machine: Machine, state: Extract<EnsureRes
   const seconds = state.estimate.seconds;
   return {
     machine: machine.name, job: REMOTION_IMAGE_JOB, units: 1, startSeconds: 0, overheadSeconds: 0, workSeconds: seconds, seconds, pricePerHour,
-    usd: (seconds * pricePerHour) / 3600, basis: "assumed",
+    usd: (seconds * pricePerHour) / 3600, terms: termsOf(machine), basis: "assumed",
   };
 }
 
@@ -203,7 +203,8 @@ export async function buildRemotionImage(
   options: { signal?: AbortSignal; onLog?: (line: string) => void } = {},
 ): Promise<BuiltImage> {
   rentedRemotionMachine(machines, name);
-  requireApproval([estimate], approvedUsd, "building the Remotion image");
+  refuseWhileUnread(libraryRoot);
+  requireApproval(libraryRoot, [estimate], approvedUsd, "building the Remotion image");
   options.signal?.throwIfAborted();
   return inFlight(name, (entry) => buildApproved(libraryRoot, machines, name, estimate, approvedUsd!, options, entry));
 }
@@ -213,6 +214,7 @@ async function buildApproved(
   options: { signal?: AbortSignal; onLog?: (line: string) => void }, entry: InFlightRun,
 ): Promise<BuiltImage> {
   const machine = rentedRemotionMachine(machines, name);
+  holdToEstimate(machine, estimate);
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
@@ -268,7 +270,7 @@ async function buildApproved(
         // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
         if (e instanceof MachineError && e.code === "lease-left") {
           spend.keepOpen();
-          const lease = readLeases(join(libraryRoot, LEASES_RELATIVE)).find((l) => leaseSpends(l).some((x) => x.reserveId === spend.reserveId));
+          const lease = leaseOf(libraryRoot, spend.reserveId);
           e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped ` +
             `(${stopCommand(lease?.id)}), which settles what it really cost`;
         }
@@ -523,9 +525,11 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   const plan = planRentedRender(request.libraryRoot, machines, request.machine, ready, request.maxMachines !== undefined ? { maxMachines: request.maxMachines } : {});
   if (ready.length === 0) return { plan, episodes: refusedOutcomes, machines: [], failed: [] };
   for (const line of planLines(plan)) log(line);
+  // The cap it says is of the machine as it is now: the render is held to it.
+  if (request.estimateOnly) noteAsked(request.libraryRoot, plan.groups.map((g) => g.estimate));
   if (request.estimateOnly) return { plan, episodes: refusedOutcomes, machines: [], failed: [], estimateOnly: true };
   // Nothing starts without the operator's cap for the whole batch.
-  requireApproval(plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
+  requireApproval(request.libraryRoot, plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
   const approved = request.approvedUsd!;
 
   const hosts = request.hosts?.length ? request.hosts : [request.machine];

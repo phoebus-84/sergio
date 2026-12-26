@@ -24,13 +24,13 @@
 // the delete under way is waited for, and a second Ctrl-C leaves at once.
 // ---------------------------------------------------------------------------
 
-import { MachineError, readLeases, type SignalSource } from "@av/machines";
+import { MachineError, type SignalSource } from "@av/machines";
 import { leasesDir } from "../src/machines.js";
 import {
   buildPreparedImage, closeGone, deleteRetired, duration, imageState, libraryRootOf, listRented, money, stopLease,
   type BuildOutcome, type ImageAnswer, type LeaseLine, type RentedList, type RetiredDeleted, type RetiredLine, type StopDone,
 } from "../src/rented-admin.js";
-import { RENTED_SETTLE_WAIT_MS, stopRentedOnExit } from "../src/rented.js";
+import { readLibraryLeases, RENTED_SETTLE_WAIT_MS, stopRentedOnExit } from "../src/rented.js";
 
 export const USAGE = `Usage:
   sergio machines [list]                      rented machines that may still run or bill: leases,
@@ -207,7 +207,7 @@ export function listText(list: RentedList): string {
 function stopText(done: StopDone, did = "Stopped"): { text: string; failed: boolean } {
   const b = done.budget;
   const settled = b.settled
-    ? `settled in ${b.ledger}${b.parts ? " by share" : ""}`
+    ? `settled in ${b.ledger}${b.parts ? " by share" : ""}${b.note ? ` (${b.note})` : ""}`
     : b.retry
       ? `NOT settled in ${b.ledger ?? "its ledger"}: ${b.reason}; kept to settle: run sergio machines stop ${done.stopped} again once it can be written`
       : `not settled: ${b.reason}`;
@@ -236,7 +236,7 @@ function imageAnswerText(i: ImageAnswer): string {
 function buildText(b: BuildOutcome): string {
   if (b.action === "use") return imageAnswerText(b).replace(/: starts boot from it\./, ": nothing to build.");
   if (b.action === "approve") {
-    const given = b.approvedUsd !== undefined ? `--approved-usd=${b.approvedUsd} is under the estimate and the builder's stop. ` : "";
+    const given = b.approval === "price-changed" ? `${b.machine} is not as it was when you were last asked about it. ` : b.approvedUsd !== undefined ? `--approved-usd=${b.approvedUsd} is under the estimate and the builder's stop. ` : "";
     return `Nothing was started: ${given}building ${b.machine}'s Remotion image takes about ${duration(b.estimate.seconds)} and ${money(b.estimate.usd)} (${b.estimate.basis}) at up to $${b.pricePerHour}/h, ` +
       `then ${money(b.monthly)} a month while it is kept.\nThe cap to give: ${money(b.cap.usd)} (the builder is stopped once it is spent, after ${duration(b.cap.seconds)} at most):\n  ${b.next}\n`;
   }
@@ -285,7 +285,8 @@ function guard(io: MachinesIo, first: (signal: NodeJS.Signals) => void, left: ()
 
 /** Leases still on disk, for a command that leaves early. */
 function leasesLeft(libraryRoot: string): string {
-  const leases = readLeases(leasesDir(libraryRoot));
+  const { found: leases, problems } = readLibraryLeases(libraryRoot);
+  if (problems.length > 0) return `A lease may be left that cannot be read: ${problems.join("; ")}: look for its machine in its provider's console.`;
   return leases.length > 0
     ? `Leases left: ${leases.map((l) => `${l.id} (${l.machine})`).join(", ")}: run sergio machines to see whether they still run.`
     : "No lease is left.";

@@ -1,6 +1,7 @@
 // A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
 // Kept alongside file-history.mjs so TypeScript consumers get the same contract.
 
+import type { PutInPlace } from "./guarded-write.mjs";
 import { type Guarded, type Looks } from "./guarded-names.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, UnitCreatedData, Origin, ResultChosenData, StepDroppedData, StepUndoneData, ToolRunData, ToolRunStartedData } from "../bindings/ts/journal-event.ts";
 import type { RevisionMeta } from "../bindings/ts/level-files.ts";
@@ -30,10 +31,23 @@ export interface FileHistory {
   signal?: AbortSignal | undefined;
   /** Told of each file changed, by its path in the level, once it is; and its revision, of one written. */
   placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
+  /**
+   * The record the engine keeps of a file, beside it, where it keeps one of
+   * the file asked as `target`, which really is at `real` (`folder`, of one that
+   * comes with a folder moved there): the two stand or fall together.
+   */
+  recordOf?: ((file: { target: string; real: string; folder?: boolean }) => FileRecord | null) | undefined;
   /** The lock's lease and clocks: a test's to give. */
   lockClock?: Pick<LibraryLockOptions, "ttlMs" | "now" | "monotonic">;
   /** Told of a line that could not be written: the change stands. */
   warn?: (message: string) => void;
+}
+
+export interface FileRecord {
+  /** Ask whether the record may be written, at once, before the file is changed; refused by a throw, as the doors refuse (doors.mjs). */
+  ask: () => void;
+  /** Put the file in place by `put.put()` and write the record of what it then holds, `bytes`, or neither (guarded-write.mjs `putWithRecord`), at once. `bytes` null: read what is there. Answers what puts the record back as it was. */
+  keep: (bytes: Buffer | null, put: PutInPlace) => () => void;
 }
 
 /** The state a change is made against: a revision, or several any of which will do; `"*"`, whatever is there but something; null, nothing there. None: no guard. */
@@ -289,3 +303,6 @@ export declare function journalChange(
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export declare function revisionOf(bytes: Buffer | string): string;
+
+/** A step that stopped, and could not be put back whole: its message says what stayed. */
+export declare class StepNotPutBack extends Error {}
