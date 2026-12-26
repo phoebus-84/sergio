@@ -60,3 +60,21 @@ loudness target — taken from the catalog in
 is still not a property of tracks or items; the post-render FFmpeg pass
 reads it from `profile.loudness`. A copy, not a reference, so a delivered
 episode re-renders as it was if the catalog changes.
+
+## Amendment — cached segments are joined in one time base (2026-12-26)
+
+The composer keeps a video as cached segments, drawn at different times and
+sometimes on different machines, and joins them by stream copy. How a segment
+was written decides its time base (alone, by Remotion: 1/90000; cut from a run,
+by FFmpeg: 1/15360), and FFmpeg's concat reads them all in the first one's, so
+a correction that drew one segment alone gave a video that did not decode
+cleanly (#416). **The join evens the time bases out**, on copies and without
+encoding; a cached segment may have any, and nothing that writes one has to
+agree on it. So a segment from another machine is no longer refused for its
+time base; it still is for another encoding (codec, size, colours, SPS/PPS) or
+another number of frames. Segments hold pictures only: the soundtrack is muxed
+after the join.
+
+The join lives in `cached-render`, whose code is in the key of every cached
+segment, so a change to it draws them again once. It is not in
+`drawingCodeHash`: approved layout sheets stay current.

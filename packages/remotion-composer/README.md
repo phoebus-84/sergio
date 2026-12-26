@@ -201,6 +201,10 @@ keys are what they always were. The studio reads it from
   renderer code, dependency versions, Chrome binary, FFmpeg version and encoding
   settings. Global changes invalidate conservatively. Revision numbers, source
   pointers and editorial metadata are not visual inputs.
+- Segments are joined by stream copy, in one time base. Remotion writes a segment
+  drawn alone at 1/90000 and FFmpeg's split those of a run at 1/15360, so a
+  correction mixes them: the join rewrites the pieces outside the commonest time
+  base, packets copied, whoever drew them. Nothing is encoded or drawn again.
 - Every declared source asset is still hash-verified **before cache lookup**.
   Cache entries are copied and digest-checked before reuse; incomplete or corrupt
   entries miss. Writes use unique temporary files and atomic renames. Only
