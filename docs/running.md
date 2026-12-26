@@ -536,11 +536,12 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   deletes a lease's machine and settles its real cost against the reservations
   the lease names (a lease that names another host than its provider's, or than
   the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
-  the machine in the provider's console, then to run
+  the machine in the provider's console, then to ask the operator to run
   `sergio machines gone <lease>`, which closes the lease and settles its price
   until now, or what `--cost-usd` says was billed where that is more; without
-  `--cost-usd` it refuses a price above what was reserved. It is a person's to run,
-  and refuses where `AVG_HEADLESS` is set. A machine the provider
+  `--cost-usd` it refuses a price above what was reserved. It is the
+  operator's alone, as `vpr budget <unit> release` is ("The operator key", below):
+  without their key, or where `AVG_HEADLESS` is set, nothing is read or recorded. A machine the provider
   billed less for is counted at its price until now all the same. Where a
   ledger cannot be written, or no reservation of that very machine holds what it
   cost, the lease stays and `gone` says why); a stop whose ledger could not be written is kept in

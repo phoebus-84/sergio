@@ -318,8 +318,8 @@ export async function stopAndSettle(libraryRoot: string, lease: Lease, stop: () 
   return { report, budget: await settleKeeping(libraryRoot, body, report) };
 }
 
-/** The operator's command for a lease whose machine they saw gone in its provider's console, when no stop can be asked. */
-export const goneCommand = (lease: Pick<Lease, "id">): string => `run \`sergio machines gone ${shellQuote(lease.id)}\`, which closes its lease and settles what it cost`;
+/** What to do, for a tool's message as for the operator's, about a lease whose machine they saw gone in its provider's console, when no stop can be asked. */
+export const goneCommand = (lease: Pick<Lease, "id">): string => `ask the operator to run \`sergio machines gone ${shellQuote(lease.id)}\`, which closes its lease and settles what it cost`;
 
 /** Tries again to settle a stopped machine's unsettled record (its machine already gone). */
 export async function settleUnsettled(libraryRoot: string, record: UnsettledStop): Promise<LeftoverSettlement> {

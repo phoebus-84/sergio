@@ -25,7 +25,7 @@
 // ---------------------------------------------------------------------------
 
 import { MachineError, shellQuote, type SignalSource } from "@av/machines";
-import { HEADLESS_ENV } from "@studio/contracts/src/operator-key.mjs";
+import { HEADLESS_ENV, OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { leasesDir } from "../src/machines.js";
 import {
   BILLED_AMOUNT, buildPreparedImage, closeGone, deleteRetired, duration, imageState, isBilledAmount, libraryRootOf, listRented, money, stopLease,
@@ -43,7 +43,7 @@ export const USAGE = `Usage:
                                               for a machine you saw gone in its provider's console, when
                                               stop cannot ask for it: close its lease and settle what it
                                               cost: its price until now, or what you say it was billed
-                                              where that is more (yours to run, not an agent's)
+                                              where that is more (the operator's alone)
   sergio machines image <machine>             whether its prepared Remotion image still matches, and
                                               what a build would take and cost, and the cap to give
   sergio machines build-image <machine> --approved-usd=<n>
@@ -350,11 +350,26 @@ async function buildGuarded(io: MachinesIo, libraryRoot: string, machine: string
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
- * Whether an agent runs this and no person (HEADLESS_ENV, read as
- * studio/runtime's principal.ts does: any value but empty and "0"). It stops
- * an accident, and not a shell, which can unset the variable.
+ * Throws unless the operator runs this: the check of `vpr budget release`
+ * (the runtime's resolveCliCredential), which stops an accident and not a
+ * shell that reads the key file or unsets the variable. Loaded here, so that
+ * the other subcommands need no built runtime.
  */
-const isHeadless = (env: NodeJS.ProcessEnv): boolean => !!env[HEADLESS_ENV] && env[HEADLESS_ENV] !== "0";
+async function operatorOnly(env: NodeJS.ProcessEnv, lease: string): Promise<void> {
+  const { defaultOperatorKeyPath, resolveCliCredential } = await import("@studio/runtime/principal");
+  let principal: string;
+  try {
+    principal = resolveCliCredential(env).principal;
+  } catch (e) {
+    throw new Error(`${message(e)}. Nothing was recorded.`);
+  }
+  if (principal === "operator") return;
+  const why = env[HEADLESS_ENV]
+    ? `${HEADLESS_ENV} is set here, as it is for an agent. Ask the operator to run sergio machines gone ${shellQuote(lease)} in their own terminal.`
+    : `There is no operator key at ${env[OPERATOR_KEY_ENV] || defaultOperatorKeyPath()}: the gateway makes one the first time it starts (docs/running.md, "The operator key"). ` +
+      `Start it once, or name the file its configuration names in ${OPERATOR_KEY_ENV}, and run this again.`;
+  throw new Error(`Only the operator can close a lease: it frees budget. Nothing was recorded. ${why}`);
+}
 
 /** Runs `sergio machines …` with these arguments; resolves to the exit code. */
 export async function machinesCommand(args: string[], io: MachinesIo = processIo()): Promise<number> {
@@ -388,10 +403,7 @@ export async function machinesCommand(args: string[], io: MachinesIo = processIo
         return said.failed ? 1 : 0;
       }
       case "gone": {
-        if (isHeadless(io.env)) {
-          throw new Error(`gone takes a person's word that a machine is gone, so it is the operator's to run, and ${HEADLESS_ENV} is set here: nothing was done. ` +
-            `Ask them to look in the provider's console, then to run sergio machines gone ${shellQuote(parsed.target!)}`);
-        }
+        await operatorOnly(io.env, parsed.target!);
         const done = await closeGone(libraryRoot, parsed.target!, parsed.costUsd);
         const said = stopText(done, "Closed the lease of");
         if (parsed.json) json(done);

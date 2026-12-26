@@ -85,6 +85,8 @@ beforeEach(() => {
   process.env.XDG_STATE_HOME = join(root, "state");
   mkdirSync(join(root, "state", "sergio"), { recursive: true });
   writeFileSync(join(root, "state", "sergio", "installation"), `${INSTALLATION}\n`);
+  // the operator's key is the test's, made up
+  writeFileSync(join(root, "state", "operator-key"), "a made-up key\n", { mode: 0o600 });
   mkdirSync(join(root, ".render"), { recursive: true });
   writeFileSync(join(root, ".render", "machines.json"), JSON.stringify(MACHINES));
   clock = Date.parse("2026-11-29T10:00:00Z");
@@ -108,7 +110,7 @@ afterEach(() => {
 });
 
 /** `sergio machines …` on the temporary library, as the operator would run it. */
-async function sergioMachines(args: string[], env: NodeJS.ProcessEnv = { AVG_LIBRARY_ROOT: root }, cwd = root) {
+async function sergioMachines(args: string[], env: NodeJS.ProcessEnv = { AVG_LIBRARY_ROOT: root, AVG_OPERATOR_KEY_FILE: join(root, "state", "operator-key") }, cwd = root) {
   const out: string[] = [];
   const err: string[] = [];
   const exits: number[] = [];
@@ -296,7 +298,7 @@ describe("a lease that names another host than the provider's", () => {
     const before = rp.requests.length;
     const out = await sergioMachines(["stop", pod]);
     expect(out.code).toBe(1);
-    for (const said of [file, "elsewhere.example", "RunPod's console", "RUNPOD_API_BASE_URL", `sergio machines gone ${pod}`]) expect(out.stderr).toContain(said);
+    for (const said of [file, "elsewhere.example", "RunPod's console", "RUNPOD_API_BASE_URL", `ask the operator to run \`sergio machines gone ${pod}\``]) expect(out.stderr).toContain(said);
     expect(rp.requests).toHaveLength(before);
     expect(leaseFiles()).toHaveLength(1);
     expect((await sergioMachines([])).stdout).toContain(pod);
@@ -416,17 +418,33 @@ describe("a lease that names another host than the provider's", () => {
     expect(leaseFiles()).toEqual([]);
   });
 
-  it("is closed by gone for the operator only: where AVG_HEADLESS is set it says so, and nothing is settled or removed", async () => {
+  it("is closed by gone for the operator only, as vpr budget release is: with an agent's environment, or no key that can be read, nothing is read or written, with or without an amount", async () => {
     const { pod, before } = await changed(100, {});
-    for (const [args, headless] of [[[], "1"], [["--cost-usd=0.05"], "yes"], [["--json"], "true"]] as const) {
-      const out = await sergioMachines(["gone", pod, ...args], { AVG_LIBRARY_ROOT: root, AVG_HEADLESS: headless });
-      expect(out).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("is the operator's to run") });
-      expect(out.stderr).toContain(`sergio machines gone ${pod}`);
-      expect(leaseFiles()).toHaveLength(1);
-      expect(await ledger()).toEqual(before);
+    const key = join(root, "state", "operator-key");
+    const open = join(root, "state", "open-key");
+    writeFileSync(open, "for everyone\n", { mode: 0o644 });
+    // a journal that cannot be read is not what it speaks of
+    const journal = join(episodePath(root, "chan", "ser", "ep1"), JOURNAL_RELATIVE_PATH);
+    const whole = readFileSync(journal, "utf-8");
+    writeFileSync(journal, `${whole}{ cut short\n`);
+    const kinds: [Record<string, string>, RegExp][] = [
+      [{ AVG_OPERATOR_KEY_FILE: key, AVG_HEADLESS: "1" }, /^sergio machines: Only the operator can close a lease: it frees budget\. Nothing was recorded\. .*AVG_HEADLESS is set here.*Ask the operator to run sergio machines gone/],
+      [{ AVG_OPERATOR_KEY_FILE: join(root, "no-key") }, /^sergio machines: Only the operator can close a lease: it frees budget\. Nothing was recorded\. There is no operator key at \S+no-key: the gateway makes one the first time it starts.*AVG_OPERATOR_KEY_FILE/],
+      ...(process.platform === "win32" ? [] : [[{ AVG_OPERATOR_KEY_FILE: open }, /readable by other users.*Nothing was recorded\./] as [Record<string, string>, RegExp]]),
+    ];
+    for (const [env, why] of kinds) {
+      for (const args of [[pod], [pod, "--cost-usd=0.01"], [pod, "--cost-usd=3", "--json"], ["nobody"]]) {
+        const out = await sergioMachines(["gone", ...args], { AVG_LIBRARY_ROOT: root, ...env });
+        expect(out).toMatchObject({ code: 1, stdout: "" });
+        expect(out.stderr).toMatch(why);
+        expect(leaseFiles()).toHaveLength(1);
+      }
     }
-    // as the rest of the studio reads it: empty and 0 are a person's
-    expect((await sergioMachines(["gone", pod], { AVG_LIBRARY_ROOT: root, AVG_HEADLESS: "0" })).code).toBe(0);
+    writeFileSync(journal, whole);
+    expect(await ledger()).toEqual(before);
+    // empty and 0 are a person's environment, as vpr reads it
+    expect((await sergioMachines(["gone", pod], { AVG_LIBRARY_ROOT: root, AVG_OPERATOR_KEY_FILE: key, AVG_HEADLESS: "0" })).code).toBe(0);
+    expect((await ledger()).counts.open).toBe(0);
   });
 
   /** Ends a lease's reservation as `how` says, by the ledger's own functions. */
@@ -543,7 +561,7 @@ describe("a lease that names another host than the provider's", () => {
     const out = await sergioMachines(["stop", pod]);
     expect(out.code).toBe(1);
     expect(out.stderr).toContain("was created with another key");
-    expect(out.stderr).toContain(`sergio machines gone ${pod}`);
+    expect(out.stderr).toContain(`ask the operator to run \`sergio machines gone ${pod}\``);
   });
 });
 
