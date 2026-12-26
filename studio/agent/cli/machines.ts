@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 
 import { MachineError, shellQuote, type SignalSource } from "@av/machines";
+import { holdStart } from "@av/start-environment";
 import { HEADLESS_ENV, OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { leasesDir } from "../src/machines.js";
 import {
@@ -359,6 +360,8 @@ async function operatorOnly(env: NodeJS.ProcessEnv, lease: string): Promise<void
   const { defaultOperatorKeyPath, isHeadless, resolveCliCredential } = await import("@studio/runtime/principal");
   let principal: string;
   try {
+    // first: a runtime that loads the folder's .env may have the key's file from there
+    holdStart();
     principal = resolveCliCredential(env).principal;
   } catch (e) {
     throw new Error(`${message(e)}. Nothing was recorded.`);
