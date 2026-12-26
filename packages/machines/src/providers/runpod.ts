@@ -220,10 +220,11 @@ const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
 const stateOf = (pod: Pod | null | undefined) => pod?.status ?? pod?.desiredStatus;
 /** Gone: deleted for good. An EXITED pod still exists (and bills its disk) until it is deleted. */
 const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(stateOf(pod) ?? ""));
-const podsOf = (json: unknown): Pod[] => {
+const listIn = (json: unknown): Pod[] | undefined => {
   const raw = json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
-  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
+  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data);
 };
+const podsOf = (json: unknown): Pod[] => listIn(json) ?? [];
 /** The cursor of the list's next page, if there is one (v2 paginates GET /pods). */
 const nextCursor = (json: unknown): string | undefined => {
   const next = (json as { pagination?: { nextCursor?: unknown } } | null)?.pagination?.nextCursor;
@@ -283,13 +284,14 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   /** The API base a block names, else the environment's, else RunPod's. */
   const baseOf = (spec: RunPodProvision) => heldBase(env, spec.api, `${deps.machinesFile ?? "the machines file"} (provision.api)`);
 
-  /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. */
-  const allPods = async (base: HeldBase, using?: string): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
+  /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. `isStrict`: a page that holds no list is one of those, and not an empty one. */
+  const allPods = async (base: HeldBase, using?: string, isStrict = false): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
     const pods: Pod[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const listed = await api(base, "GET", `/pods${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { using });
       if (listed.status !== 200) return { status: listed.status, detail: listed.detail };
+      if (isStrict && !Array.isArray(listIn(listed.json))) return { status: listed.status, detail: "its answer is not a list of pods" };
       pods.push(...podsOf(listed.json));
       cursor = nextCursor(listed.json);
       if (!cursor) return { pods };
@@ -302,8 +304,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
    * one pod means gone only when the list, read at the same address, agrees:
    * a wrong address answers 404 to everything.
    */
-  const stillListed = async (base: HeldBase, id: string, using?: string): Promise<boolean> => {
-    const listed = await allPods(base, using);
+  const stillListed = async (base: HeldBase, id: string, using?: string, isStrict = false): Promise<boolean> => {
+    const listed = await allPods(base, using, isStrict);
     if (!("pods" in listed)) {
       throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}${listed.detail ? `: ${listed.detail}` : ""}): check it in RunPod`);
     }
@@ -382,7 +384,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
     const { base, path, using } = await reach(instance, block);
     const pod = await api(base, "GET", path, { using });
-    if (pod.status === 404) return stillListed(base, instance.id, using);
+    if (pod.status === 404) return stillListed(base, instance.id, using, true);
     if (pod.status === 200) return !ended(pod.json as Pod | null);
     throw new MachineError("stop-unverified", `RunPod did not say whether pod ${instance.id} exists (${pod.status}${pod.detail ? `: ${pod.detail}` : ""})`);
   };

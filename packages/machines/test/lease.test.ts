@@ -512,3 +512,20 @@ test("a pod that answers 404 and that RunPod still lists exists", async () => {
     init.method === "GET" && url.endsWith(`/pods/${pod.lease.id}`) ? { status: 404, text: async () => "" } : t.rp.fetch(url, init);
   assert.equal(await rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch } }), true);
 });
+
+test("a list of pods that is no list does not say that a pod is gone: whether it exists is not told", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  t.rp.pods.get(pod.lease.id)!.deleted = true;
+  for (const body of ['{"message":"hello"}', "<html>sign in</html>", "", "null", '{"pods":null}', '"pods"']) {
+    const fetch: typeof t.rp.fetch = async (url, init) =>
+      new URL(url).pathname.endsWith("/pods") ? { status: 200, text: async () => body } : t.rp.fetch(url, init);
+    await assert.rejects(rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch } }), (e: Error & { code?: string }) => e.code === "stop-unverified", body);
+  }
+  // and nor does a later page that is none
+  let pages = 0;
+  const paged: typeof t.rp.fetch = async (url, init) => !new URL(url).pathname.endsWith("/pods") ? t.rp.fetch(url, init)
+    : { status: 200, text: async () => (pages++ === 0 ? '{"pods":[],"pagination":{"nextCursor":"2"}}' : "{}") };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch: paged } }));
+  assert.equal(await rentedExists(MACHINES, pod.lease, t.options), false);
+});
