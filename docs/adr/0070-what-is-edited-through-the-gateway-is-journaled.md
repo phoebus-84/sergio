@@ -168,6 +168,13 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
     journal is made again may hold lines of both.
   - A film's or a series' page asked with a cursor of a journal made again since is the events
     after it in their order, or none, and not a refusal: its cursor is a place in that order.
+  - A film's or a series' page filtered by step or type reads its units in turn: with several
+    units' journals replaced within one request it can show one unit's lines from before beside
+    another's from after. Each line was written, each unit's lines are whole, no sum is made from
+    them, and the next request is right.
+  - What a run spent holds its ledgers by the reading they came from: a reader bounded so small
+    that it drops one ledger's lines for another's, and reads them whole again, may answer no sum
+    rather than a sum. The server's defaults are far from that.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.

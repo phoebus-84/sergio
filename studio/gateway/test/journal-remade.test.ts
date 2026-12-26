@@ -5,7 +5,10 @@
 // an end of line where the old file ended: neither says that it only grew. And
 // one made again while a request reads it is begun again from, once. (That a
 // file which cannot be opened for another reason is not taken for one replaced
-// is not held here: it would cost a second try, and no answer.)
+// is not held here: it would cost a second try, and no answer. Nor that a
+// listing leaves its own unit out of the ledgers by its name, not as the first
+// of them: it is the first unless its folder is gone, and then the listing is
+// refused before a ledger is read.)
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -178,6 +181,24 @@ describe("what says that a journal only grew", () => {
       expect(reader.tableBytes).toBe(index.table!.bytes);
       appendFileSync(file, textOf([...Array(20)].map(() => started(REF))));
     }
+  });
+});
+
+describe("a journal whose lines are dropped for another's", () => {
+  it("is still the one it was read as", async () => {
+    const root = await scratch();
+    const [one, other] = [join(root, "one.jsonl"), join(root, "other.jsonl")];
+    for (const file of [one, other]) writeFileSync(file, textOf([started(REF), started(REF)]));
+    const probe = new JournalReader();
+    await probe.current(one);
+    let clock = 0;
+    const reader = new JournalReader({ maxBytes: probe.tableBytes, idleMs: 10, now: () => clock });
+    const { origin, indexed } = (await reader.current(one))!;
+    clock += 10;
+    await reader.current(other);
+    const now = (await reader.current(one))!;
+    expect([indexed, now.indexed]).toEqual([true, false]);
+    expect(now.origin).toBe(origin);
   });
 });
 
@@ -417,6 +438,26 @@ describe("whenever in a request a journal is made again, or removed", () => {
       const change = (root: string) => { remade(root, SHOT, runs(SHOT, [STEP], 2)); remade(root, FILM, runs(FILM, [STEP], 20)); };
       expect(wrong(await each(ask, [[SHOT, runs(SHOT, first, 1)], [FILM, runs(FILM, [STEP], 10)]], change, when), true)).toEqual([]);
     });
+  });
+
+  it.each([
+    ["on its own route", EPISODE + "/journal"], ["by step", `${EPISODE}/journal?correlationId=${STEP}`],
+    ["counted for another's step", `/api/channels/lessons/series/physics/episodes/moons/journal?correlationId=${STEP}`],
+  ])("a unit that is gone has no journal: %s", async (_name, url) => {
+    // With a journal in the folder the process works in.
+    const here = process.cwd();
+    const elsewhere = await scratch();
+    mkdirSync(join(elsewhere, "journal"));
+    writeFileSync(join(elsewhere, JOURNAL_RELATIVE_PATH), runs(REF, [STEP], 3));
+    process.chdir(elsewhere);
+    try {
+      for (const when of ["before", "after"] as const) {
+        const points = await each(get(url), [[REF, runs(REF, [STEP], 1)]], (root) => rmSync(join(fileOf(root, REF), "..", ".."), { recursive: true }), when);
+        expect(wrong(points, when === "after"), when).toEqual([]);
+      }
+    } finally {
+      process.chdir(here);
+    }
   });
 
   it("a listing whose journal is asked for again holds to where its lines were: the same ones moved are another journal's", async () => {
