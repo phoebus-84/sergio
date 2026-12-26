@@ -12,12 +12,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
-import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
@@ -340,8 +339,10 @@ describe("every rented run goes through one door: budget before, real cost after
       },
     })).rejects.toThrow(/may still be running/);
     // ep2's ledger cannot be written when the machine is stopped
-    const journal = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), JOURNAL_RELATIVE_PATH);
-    chmodSync(journal, 0o444);
+    // (a file where its locks' folder goes: a mode of the journal's holds nobody who runs as root)
+    const locks = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), ".locks");
+    rmSync(locks, { recursive: true, force: true });
+    writeFileSync(locks, "");
     rp.undying.delete(pod);
     clock += 50_000;
     const stop = await stopLease(root, pod);
@@ -354,7 +355,7 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(listed.leases).toEqual([]);
     expect(listed.unsettled).toEqual([expect.objectContaining({ lease: pod, machine: "cloud-gpu", seconds: 100, cost: 0.02, reservations: [expect.objectContaining({ ledger: "chan/ser/ep2", share: 0.25 })] })]);
 
-    chmodSync(journal, 0o644);
+    rmSync(locks);
     const again = await stopLease(root, pod);
     expect(again).toMatchObject({ stopped: pod, alreadyStopped: true, budget: { settled: true, ledger: "chan/ser/ep2" } });
     expect((await ledger(OTHER)).spentMicros).toBe(5_000);

@@ -32,12 +32,12 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readLeases, readRetiredImages, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readRetiredImages, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
-  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
+  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap, UNREAD_WAY_OUT,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
 import type { BuiltImage } from "./rented-render.js";
@@ -241,7 +241,9 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
   const options = rentOptions(libraryRoot);
   const now = (options.now ?? Date.now)();
   const found = await leftovers(machines, { ...options, images: join(libraryRoot, IMAGES_RELATIVE) });
-  const leases: LeaseLine[] = found.leases.map((lease) => {
+  const unsettled = readUnsettled(libraryRoot);
+  const unread = [...readLibraryLeases(libraryRoot).problems, ...unsettled.problems].map((problem) => `${problem}. ${UNREAD_WAY_OUT}`);
+  const leases: LeaseLine[] = found.leases.filter((lease) => lease.unreadable === undefined).map((lease) => {
     const instance = found.instances.find((i) => i.provider === lease.provider && i.id === lease.id);
     const started = Date.parse(lease.started);
     const ageSeconds = Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
@@ -274,9 +276,9 @@ export async function listRented(libraryRoot: string): Promise<RentedList> {
     }
   }
   return {
-    leases, instances, unsettled: readUnsettled(libraryRoot).map(unsettledLine), images,
+    leases, instances, unsettled: unsettled.found.map(unsettledLine), images,
     retired: found.images.map((r) => retiredLine(r, machines)),
-    problems: found.problems,
+    problems: [...unread, ...found.problems.filter((problem) => !problem.startsWith(options.stateDir))],
     costSoFar: round(leases.reduce((n, l) => n + (l.costSoFar ?? 0), 0)),
   };
 }
@@ -306,16 +308,22 @@ export interface StopDone {
  */
 export async function stopLease(libraryRoot: string, id: string): Promise<StopDone> {
   const options = rentOptions(libraryRoot);
-  const lease = readLeases(options.stateDir).find((l) => l.id === id);
+  const leases = readLibraryLeases(libraryRoot);
+  const lease = leases.found.find((l) => l.id === id);
   if (!lease) {
-    const record = readUnsettled(libraryRoot).find((u) => u.lease.id === id);
-    if (!record) throw new Error(`no lease ${id} in ${options.stateDir}: only a machine the studio started (with a lease) is stopped here`);
+    const unsettled = readUnsettled(libraryRoot);
+    const record = unsettled.found.find((u) => u.lease.id === id);
+    const unread = [...leases.problems, ...unsettled.problems];
+    if (!record) {
+      throw new Error(`no lease ${id} in ${options.stateDir}: only a machine the studio started (with a lease) is stopped here` +
+        (unread.length > 0 ? `. It may be in one that cannot be read: ${unread.join("; ")}. ${UNREAD_WAY_OUT}` : ""));
+    }
     const budget = await settleUnsettled(libraryRoot, record);
     return { stopped: id, machine: record.lease.machine, provider: record.lease.provider, alreadyStopped: true, budget };
   }
   const machines = studioMachines(libraryRoot);
   const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options));
-  return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: round(report.cost), leaseRemoved: true, budget };
+  return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds) || 0, cost: round(budget.cost ?? report.cost), leaseRemoved: true, budget };
 }
 
 // --- prepared images --------------------------------------------------------
@@ -356,7 +364,10 @@ function imageAnswer(render: RentedRender, machines: Machines, machine: string, 
 export async function imageState(libraryRoot: string, machine: string): Promise<ImageAnswer> {
   const machines = studioMachines(libraryRoot);
   const render = await import("./rented-render.js");
-  return imageAnswer(render, machines, machine, render.remotionImageState(libraryRoot, machines, machine));
+  const state = render.remotionImageState(libraryRoot, machines, machine);
+  // The cap it gives is of the machine as it is now: the build is held to it.
+  if (state.action === "build") noteAsked(libraryRoot, [render.remotionImageEstimate(machines.machines.find((m) => m.name === machine)!, state)]);
+  return imageAnswer(render, machines, machine, state);
 }
 
 /** A build that waits for the operator's cap: nothing was reserved or started (rentedApproval's answer, the monthly cost, the command to run). */
@@ -382,7 +393,7 @@ export async function buildPreparedImage(
   if (state.action === "use") return imageAnswer(render, machines, machine, state) as Extract<ImageAnswer, { action: "use" }>;
   if (state.action !== "build") throw new Error(`${machine}: ${state.unsupported ?? "its provider cannot build an image"}; the engine installs at start instead`);
   const estimate = remotionImageEstimate(machines.machines.find((m) => m.name === machine)!, state);
-  const asked = rentedApproval([estimate], approvedUsd, `building ${machine}'s Remotion image (then $${state.estimate.cost.monthly.toFixed(2)} a month while it is kept)`);
+  const asked = rentedApproval(libraryRoot, [estimate], approvedUsd, `building ${machine}'s Remotion image (then $${state.estimate.cost.monthly.toFixed(2)} a month while it is kept)`);
   if (asked) {
     return { action: "approve", monthly: state.estimate.cost.monthly, ...asked, next: `sergio machines build-image ${machine} --approved-usd=${asked.cap.usd.toFixed(2)}` };
   }
@@ -425,6 +436,8 @@ export interface RentedNotice {
   unsettled: string[];
   /** Retired prepared images that still bill each month. */
   retired: { image: string; provider: string; monthly?: number; machine?: string }[];
+  /** Records of rented machines that are there and cannot be read: no other machine starts meanwhile. */
+  unread: string[];
   /** One line for the agent to pass on: what is wrong and the command the operator runs. */
   say: string;
 }
@@ -437,7 +450,10 @@ export interface RentedNotice {
  * nothing to say.
  */
 export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotice | null {
-  const leases = readLeases(leasesDir(libraryRoot)).map((lease) => {
+  const kept = readLibraryLeases(libraryRoot);
+  const stops = readUnsettled(libraryRoot);
+  const unread = [...kept.problems, ...stops.problems];
+  const leases = kept.found.map((lease) => {
     const started = Date.parse(lease.started);
     const ageSeconds = Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
     return {
@@ -447,7 +463,7 @@ export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotic
     };
   // a lease a run holds, or that another live studio process may be using, is not the operator's yet
   }).filter((l) => l.holder.state !== "held" && !l.holder.live);
-  const unsettled = readUnsettled(libraryRoot).map((u) => u.lease.id);
+  const unsettled = stops.found.map((u) => u.lease.id);
   let machines: Machines | null = null;
   try {
     machines = studioMachines(libraryRoot);
@@ -466,7 +482,7 @@ export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotic
   } catch {
     // an images record that does not read is the operator's list's to say
   }
-  if (leases.length === 0 && unsettled.length === 0 && retired.length === 0) return null;
+  if (leases.length === 0 && unsettled.length === 0 && retired.length === 0 && unread.length === 0) return null;
   const parts: string[] = [];
   if (leases.length > 0) {
     const named = leases.map((l) => `${l.id} (${l.machine}${l.ageSeconds !== undefined ? `, up ${duration(l.ageSeconds)}, about ${money(l.costSoFar ?? 0)} so far` : ""})`).join(", ");
@@ -475,6 +491,7 @@ export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotic
   if (unsettled.length > 0) {
     parts.push(`${unsettled.length === 1 ? "a stopped machine's cost is" : `${unsettled.length} stopped machines' costs are`} not settled yet (lease ${unsettled.join(", ")})`);
   }
+  if (unread.length > 0) parts.push(`no rented machine starts, for ${unread.join("; ")} (${UNREAD_WAY_OUT[0]!.toLowerCase()}${UNREAD_WAY_OUT.slice(1)})`);
   // `sergio machines` lists them; each lease (a few named, else the form) is stopped and settled by its id
   const ids = [...leases.map((l) => l.id), ...unsettled];
   const commands = ["`sergio machines`", ...(ids.length <= 3 ? ids.map((id) => stopCommand(id)) : ids.length > 0 ? [stopCommand()] : [])];
@@ -486,7 +503,7 @@ export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotic
     commands.push(`\`sergio machines delete-retired ${machine ?? "<machine>"}\``);
   }
   const say = `${parts.join("; ")}. You cannot stop or delete these: tell the operator, and ask them to run ${commands[0]}, then ${commands.slice(1).join(", ") || "what it says"}.`;
-  return { leases, unsettled, retired, say: say[0]!.toUpperCase() + say.slice(1) };
+  return { leases, unsettled, retired, unread, say: say[0]!.toUpperCase() + say.slice(1) };
 }
 
 // --- how the command says it ------------------------------------------------

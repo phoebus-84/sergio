@@ -252,7 +252,7 @@ export function rentedBlenderEstimate(libraryRoot: string, machine: Machine, job
  */
 export function blenderApprovalAnswer(where: BlenderPlace, libraryRoot: string, jobs: { frames: number; engine: BlenderEngine }[], approvedUsd: number | undefined) {
   if (where.kind !== "rented") return null;
-  const asked = rentedApproval([rentedBlenderEstimate(libraryRoot, where.machine, jobs)], approvedUsd, `Blender (${jobs.reduce((n, j) => n + j.frames, 0)} frames)`);
+  const asked = rentedApproval(libraryRoot, [rentedBlenderEstimate(libraryRoot, where.machine, jobs)], approvedUsd, `Blender (${jobs.reduce((n, j) => n + j.frames, 0)} frames)`);
   return asked ? approvalAnswer(new RentedApprovalNeeded(asked)) : null;
 }
 

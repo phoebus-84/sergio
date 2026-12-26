@@ -1,0 +1,223 @@
+// ---------------------------------------------------------------------------
+// What a rented machine is settled at, and at what price it was approved (ADR-0115)
+// ---------------------------------------------------------------------------
+// The files a rented run leaves in the library's .render say what to stop and
+// for how long it lived; what may be settled is held to the reservation in
+// the journal. A price approved is the price the machines file had when it
+// was asked. A record that is there and cannot be read is never "none".
+// Against @av/machines' fake provider: no real cloud.
+// ---------------------------------------------------------------------------
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
+import { readBudget, reserveSpend, toMicros } from "@studio/contracts/src/budget.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { setMachineDeps, studioMachines } from "../src/machines.js";
+import { estimateRented, RentedApprovalNeeded, runRented } from "../src/rented.js";
+import { listRented, rentedNotice, stopLease } from "../src/rented-admin.js";
+
+const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
+const provision = { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1 };
+let root: string;
+let clock: number;
+let rp: ReturnType<typeof fakeRunPod>;
+const saved: Record<string, string | undefined> = {};
+
+const at = (...names: string[]) => join(root, ".render", ...names);
+const machinesFile = (change: object = {}, more: object = {}) =>
+  writeFileSync(at("machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: { ...provision, ...change }, roles: { "heavy-gpu": {} } }, ...more } }));
+const unitDir = () => episodePath(root, UNIT.channel, UNIT.series, UNIT.episode);
+const ledger = () => readBudget(unitDir());
+const estimate = (units = 1) => estimateRented(root, studioMachines(root).machines[0]!, "speech", units, { startSeconds: 120, secondsPerUnit: 60 });
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "pva-prices-"));
+  for (const name of ["AVG_MACHINES", "AVG_LIBRARY_ROOT"]) saved[name] = process.env[name];
+  delete process.env.AVG_MACHINES;
+  process.env.AVG_LIBRARY_ROOT = root;
+  mkdirSync(at(), { recursive: true });
+  machinesFile();
+  clock = Date.now();
+  rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.72, dc: "EU-RO-1" });
+  const exec: Exec = async () => ({ code: 0, stdout: "", stderr: "" });
+  setMachineDeps({
+    exec, pool: new TunnelPool(),
+    rent: {
+      deps: { fetch: rp.fetch, env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep }, publicKey: "ssh-ed25519 AAAA test", ssh: () => exec, sshIntervalMs: 0,
+      now: () => clock, signals: new EventEmitter() as EventEmitter & SignalSource,
+    },
+  });
+});
+
+afterEach(() => {
+  setMachineDeps();
+  for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** A run whose machine could not be shown deleted: its lease is left, its reservation of $0.39 open. Answers the lease's file and id. */
+async function leftRunning(): Promise<{ id: string; file: string }> {
+  let id = "";
+  await expect(runRented({
+    libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 0.39,
+    work: async (s) => {
+      id = s.lease.id;
+      rp.undying.add(id);
+      clock += 50_000;
+      throw new Error("the model did not load");
+    },
+  })).rejects.toThrow(/may still be running/);
+  rp.undying.delete(id);
+  clock += 50_000;
+  return { id, file: at("leases", readdirSync(at("leases")).find((name) => name.endsWith(".json"))!) };
+}
+const edit = (file: string, change: (body: any) => void) => {
+  const body = JSON.parse(readFileSync(file, "utf-8"));
+  change(body);
+  writeFileSync(file, JSON.stringify(body));
+};
+
+describe("what a machine left running is settled at", () => {
+  it("is its time at the price its lease has, where that is one the reservation allows", async () => {
+    const { id } = await leftRunning();
+    expect((await stopLease(root, id)).budget).toMatchObject({ settled: true });
+    expect((await ledger()).spentMicros).toBe(20_000);
+  });
+
+  it("is its time at the reservation's cap per hour, where the lease's price is none that the reservation allows", async () => {
+    for (const price of [0, -5, 1e9, null, "0.1"]) {
+      rmSync(unitDir(), { recursive: true, force: true });
+      const { id, file } = await leftRunning();
+      edit(file, (lease) => { lease.pricePerHour = price; });
+      const { budget } = await stopLease(root, id);
+      expect(budget, String(price)).toMatchObject({ settled: true, note: expect.stringMatching(/\$1\/h/) });
+      const { spentMicros, rentedMachines, counts } = await ledger();
+      expect(spentMicros, String(price)).toBe(toMicros(100 / 3600));
+      expect(rentedMachines[0], String(price)).toMatchObject({ basis: "estimate", detail: { pricePerHour: 1 } });
+      expect(counts.open).toBe(0);
+    }
+  });
+
+  it("is no longer than since the reservation was made, and starts no earlier than it", async () => {
+    const { id, file } = await leftRunning();
+    edit(file, (lease) => { lease.started = new Date(clock - 40 * 86_400_000).toISOString(); });
+    await stopLease(root, id);
+    const { spentMicros } = await ledger();
+    expect(spentMicros).toBeGreaterThanOrEqual(20_000);
+    expect(spentMicros).toBeLessThan(40_000);
+  });
+
+  it("closes only a reservation made for that machine", async () => {
+    const other = await reserveSpend(unitDir(), { episode: UNIT, capability: "video.generate", provider: "fal", estimate: { currency: "USD", micros: 5_000_000 } });
+    if (!other.ok) throw new Error(other.reason);
+    const { id, file } = await leftRunning();
+    edit(file, (lease) => { lease.meta.spend.reserveId = other.reserveId; });
+    const { budget } = await stopLease(root, id);
+    expect(budget).toMatchObject({ settled: false, reason: expect.stringMatching(/was not made for/) });
+    expect((await ledger()).counts).toMatchObject({ open: 2, settled: 0 });
+  });
+
+  it("is worked out again from an unsettled record, never read from it", async () => {
+    const { id, file } = await leftRunning();
+    const { file: _none, ...lease } = JSON.parse(readFileSync(file, "utf-8"));
+    rmSync(file);
+    mkdirSync(at("unsettled"));
+    for (const report of [{ seconds: 100, cost: 0 }, { seconds: 100, cost: 900 }]) {
+      writeFileSync(at("unsettled", `${id}.json`), JSON.stringify({ lease, report, at: new Date(clock).toISOString() }));
+      if ((await ledger()).counts.open === 1) await stopLease(root, id);
+      expect((await ledger()).spentMicros).toBe(20_000);
+    }
+  });
+});
+
+describe("a start that its provider's command refused", () => {
+  const aws = { provider: "aws", types: ["c8a.large"], region: "eu-west-1", user: "ubuntu", securityGroups: ["sg-1"], keyName: "k", image: "ami-0123456789", pricePerHour: 0.5, maxPerHour: 1 };
+  const start = async (answer: { code: number; stderr: string }, on = "run-instances") => {
+    machinesFile();
+    writeFileSync(at("machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: aws, roles: {} } } }));
+    const groups = JSON.stringify({ SecurityGroups: [{ GroupId: "sg-1", IpPermissions: [{ IpProtocol: "tcp", FromPort: 22, ToPort: 22, IpRanges: [{ CidrIp: "0.0.0.0/0" }] }] }] });
+    const run = async (_program: string, args: string[]) => {
+      if (args.includes(on)) return { stdout: "", ...answer };
+      return { code: 0, stderr: "", stdout: args.includes("describe-security-groups") ? groups : "{}" };
+    };
+    setMachineDeps({ rent: { deps: { run, sleep: noSleep, env: {} }, publicKey: "k", sshIntervalMs: 0, now: () => clock, signals: new EventEmitter() as EventEmitter & SignalSource } });
+    await expect(runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => 1 })).rejects.toThrow(answer.stderr);
+    return (await ledger()).counts;
+  };
+
+  it("made nothing: the reservation is released, not settled", async () => {
+    expect(await start({ code: 252, stderr: "Unknown options: --no-such" })).toMatchObject({ released: 1, settled: 0, open: 0 });
+  });
+
+  it("nor did one refused before a machine was asked for", async () => {
+    expect(await start({ code: 254, stderr: "An error occurred (RequestLimitExceeded)" }, "describe-security-groups")).toMatchObject({ released: 1, settled: 0, open: 0 });
+  });
+
+  it("whose answer was lost may have made one: it is settled at what was reserved", async () => {
+    expect(await start({ code: 255, stderr: "Connection was closed before we received a valid response" })).toMatchObject({ released: 0, settled: 1, open: 0 });
+  });
+});
+
+describe("the price a rented run was approved at", () => {
+  const run = (approvedUsd: number | undefined, est = estimate()) => runRented({
+    libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: est, ...(approvedUsd === undefined ? {} : { approvedUsd }), work: async () => void (clock += 10_000),
+  });
+
+  it("is named by what is asked, and holds the run: changed since, nothing starts and it is asked again", async () => {
+    const asked = await run(undefined).catch((e: unknown) => e) as RentedApprovalNeeded;
+    expect(asked).toBeInstanceOf(RentedApprovalNeeded);
+    expect(asked.answer.next).toMatch(/\$1\/h/);
+    machinesFile({ maxPerHour: 2 });
+    const again = await run(5).catch((e: unknown) => e) as RentedApprovalNeeded;
+    expect(again).toBeInstanceOf(RentedApprovalNeeded);
+    expect(again.answer).toMatchObject({ approval: "price-changed", pricePerHour: 2 });
+    expect(again.answer.next).toMatch(/\$1\/h.*\$2\/h/s);
+    expect(rp.pods.size).toBe(0);
+    expect((await ledger()).counts).toMatchObject({ open: 0, settled: 0, released: 0 });
+    // Asked again at the price of now, it is approved at it.
+    await run(5);
+    expect((await ledger()).counts.settled).toBe(1);
+  });
+
+  it("is of the machine the run is on: another machine's change, or a note, is no change of it", async () => {
+    await run(undefined).catch(() => undefined);
+    machinesFile({}, { other: { ssh: "other", note: "new", roles: {} } });
+    await run(5);
+    expect((await ledger()).counts.settled).toBe(1);
+  });
+
+  it("is the one the run was estimated at: a file changed between the two starts nothing", async () => {
+    const before = estimate();
+    machinesFile({ maxPerHour: 50 });
+    await expect(run(5, before)).rejects.toThrow(/changed since/);
+    expect(rp.pods.size).toBe(0);
+    expect((await ledger()).counts).toMatchObject({ open: 0, settled: 0, released: 0 });
+  });
+});
+
+describe("a record that is there and cannot be read", () => {
+  const starts = () => runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => void (clock += 10_000) });
+  const cases: [string, () => void, RegExp][] = [
+    ["the leases' folder", () => writeFileSync(at("leases"), "not a folder"), /leases/],
+    ["a lease", () => { mkdirSync(at("leases")); writeFileSync(at("leases", "cloud-gpu-pod-x.json"), "{"); }, /cloud-gpu-pod-x\.json/],
+    ["a lease that names no machine", () => { mkdirSync(at("leases")); writeFileSync(at("leases", "cloud-gpu-pod-y.json"), "{}"); }, /cloud-gpu-pod-y\.json/],
+    ["the unsettled stops' folder", () => writeFileSync(at("unsettled"), "not a folder"), /unsettled/],
+    ["an unsettled stop", () => { mkdirSync(at("unsettled")); writeFileSync(at("unsettled", "pod-z.json"), "{"); }, /pod-z\.json/],
+  ];
+  for (const [what, make, named] of cases) {
+    it(`${what}: is said, and no rented machine starts`, async () => {
+      make();
+      await expect(starts()).rejects.toThrow(named);
+      expect(rp.pods.size).toBe(0);
+      expect(existsSync(join(unitDir(), "journal", "events.jsonl"))).toBe(false);
+      expect(rentedNotice(root)?.say).toMatch(named);
+      expect((await listRented(root)).problems.join("\n")).toMatch(named);
+    });
+  }
+});

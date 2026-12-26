@@ -6,17 +6,22 @@
 // deleted is settled here when it is stopped later (stopAndSettle), each
 // payer at its share; a payer whose ledger cannot be written then is kept in
 // .render/unsettled until it is (settleUnsettled).
+//
+// What those files say is held to the reservation in the journal (ADR-0115):
+// it is one made for that machine, or it is not closed; the share is the
+// reservation's; the price is one the reservation allows, or the most it does;
+// the time is no longer than since it was made; and the cost is worked out
+// here from the two, never read.
 // ---------------------------------------------------------------------------
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { MachineError, type Lease, type StopReport } from "@av/machines";
-import { settleSpend, toMicros, type EpisodeRef } from "@studio/contracts/src/budget.mjs";
+import { readBudget, RENTED_MACHINE_CAPABILITY, settleSpend, toMicros, type EpisodeRef, type OpenReservation } from "@studio/contracts/src/budget.mjs";
+import { machineDeps } from "./machines.js";
+import { readRecords, recordAt, UNSETTLED_RELATIVE, writeRecord, type Records } from "./rented-records.js";
 import { runActor, runStep } from "./run-context.js";
-
-/** Machines stopped whose cost is not yet settled in every ledger their lease named (stopAndSettle). */
-export const UNSETTLED_RELATIVE = join(".render", "unsettled");
 
 /** Where a lease's run is paid: the ledger (relative to the library), the unit and the open reservation. */
 export interface LeaseSpend {
@@ -88,6 +93,37 @@ export interface LeftoverSettlement {
   retry?: boolean;
   /** A batch's payers, each settled at its share. */
   parts?: LeftoverSettlement[];
+  /** What of the lease the reservation did not allow, and what was taken instead. */
+  note?: string;
+  /** The whole machine's cost it was settled at, in dollars. */
+  cost?: number;
+}
+
+/** How long a clock may differ, or a start take to be written down: what a machine may have lived before its reservation. */
+const SLACK_SECONDS = 60;
+
+/** What a machine lived and cost, of what its lease and its stop say, by what the reservation that pays for it allows. */
+function heldTo(reservation: OpenReservation, lease: Lease, report: StopReport): { seconds: number; pricePerHour: number; cost: number; notes: string[] } | null {
+  const notes: string[] = [];
+  const most = Number(reservation.detail?.maxPerHour);
+  const said = lease.pricePerHour as unknown;
+  const isPrice = typeof said === "number" && Number.isFinite(said) && said > 0;
+  if (!(most > 0) && !isPrice) return null;
+  let pricePerHour = said as number;
+  if (most > 0 && !(isPrice && said <= most * (1 + 1e-9))) {
+    pricePerHour = most;
+    notes.push(`its lease says a price of ${JSON.stringify(said) ?? "none"} an hour, which its reservation does not allow: taken at the reservation's cap, $${most}/h`);
+  }
+  // By this machine's clock; one set back since the reservation says nothing of how long ago it was.
+  const since = ((machineDeps().rent?.now ?? Date.now)() - Date.parse(reservation.at)) / 1000;
+  const longest = since >= 0 ? since + SLACK_SECONDS : Infinity;
+  let seconds = report.seconds as unknown as number;
+  if (!(typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0 && seconds <= longest)) {
+    if (longest === Infinity) return null;
+    seconds = longest;
+    notes.push(`its lease does not say when it started, or says a time before its reservation: taken since the reservation, ${Math.round(longest)} s`);
+  }
+  return { seconds, pricePerHour, cost: (seconds * pricePerHour) / 3600, notes };
 }
 
 /** Ledger refusals that may pass on a later try; any other (already closed, invalid) never will. */
@@ -106,25 +142,42 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
     const ledgerDir = resolve(libraryRoot, spend.ledger);
     const inside = relative(resolve(libraryRoot), ledgerDir);
     if (inside.startsWith("..") || isAbsolute(inside)) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
-    const share = spend.share ?? 1;
+    let reservation: OpenReservation | undefined;
+    try {
+      reservation = (await readBudget(ledgerDir)).open.find((r) => r.reserveId === spend.reserveId);
+    } catch (e) {
+      return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `its ledger cannot be read (${e instanceof Error ? e.message : String(e)})`, retry: true };
+    }
+    if (reservation && !(reservation.capability === RENTED_MACHINE_CAPABILITY && reservation.provider === lease.provider && reservation.detail?.machine === lease.machine)) {
+      return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `reservation ${spend.reserveId} was not made for ${lease.machine} (${lease.provider}): it stays open, and what the machine cost is not recorded` };
+    }
+    // Not open: settleSpend says why, and records nothing.
+    const held = reservation ? heldTo(reservation, lease, report) : { seconds: 0, pricePerHour: 0, cost: 0, notes: [] };
+    if (!held) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: "neither its lease nor its reservation says what the machine cost: look it up in the provider's console, and release or settle the reservation by hand" };
+    const share = typeof reservation?.detail?.share === "number" ? reservation.detail.share : 1;
+    const isShared = reservation?.detail?.share !== undefined;
+    const note = held.notes.length > 0 ? held.notes.join("; ") : undefined;
     const result = await settleSpend(ledgerDir, {
       episode: spend.episode, actor: runActor(), correlationId: runStep(), reserveId: spend.reserveId,
-      cost: { currency: "USD", micros: toMicros(report.cost * share) }, basis: "provider", providerRequestId: lease.id,
+      cost: { currency: "USD", micros: toMicros(held.cost * share) }, basis: note ? "estimate" : "provider", providerRequestId: lease.id,
       detail: {
-        type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(report.seconds * 10) / 10,
-        pricePerHour: lease.pricePerHour, cost: report.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
-        ...(spend.share !== undefined ? { share: spend.share, batchCost: report.cost } : {}),
+        type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(held.seconds * 10) / 10,
+        pricePerHour: held.pricePerHour, cost: held.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
+        ...(isShared ? { share, batchCost: held.cost } : {}), ...(note ? { heldTo: note } : {}),
       },
     });
     return result.ok
-      ? { settled: true, ledger: spend.unit, reserveId: spend.reserveId }
+      ? { settled: true, ledger: spend.unit, reserveId: spend.reserveId, cost: held.cost, ...(note ? { note } : {}) }
       : { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: result.reason, ...(RETRYABLE.has(result.code) ? { retry: true } : {}) };
   };
   if (spends.length === 1) return one(spends[0]!);
   const parts: LeftoverSettlement[] = [];
   for (const spend of spends) parts.push(await one(spend));
   const failed = parts.filter((x) => !x.settled);
+  const notes = [...new Set(parts.flatMap((x) => x.note ?? []))];
+  const costs = parts.flatMap((x) => x.cost ?? []);
   return {
+    ...(notes.length > 0 ? { note: notes.join("; ") } : {}), ...(costs.length > 0 ? { cost: Math.max(...costs) } : {}),
     settled: failed.length === 0, ledger: parts.map((x) => x.ledger).join(", "),
     ...(failed.length > 0 ? { reason: failed.map((x) => `${x.ledger}: ${x.reason}`).join("; ") } : {}),
     ...(failed.some((x) => x.retry) ? { retry: true } : {}),
@@ -140,30 +193,14 @@ export interface UnsettledStop {
   at: string;
 }
 
-const unsettledFile = (libraryRoot: string, id: string) => join(libraryRoot, UNSETTLED_RELATIVE, `${id.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+const unsettledFile = (libraryRoot: string, id: string) => recordAt(libraryRoot, UNSETTLED_RELATIVE, id);
+const writeUnsettled = (libraryRoot: string, record: UnsettledStop): void => writeRecord(unsettledFile(libraryRoot, record.lease.id), record);
 
-function writeUnsettled(libraryRoot: string, record: UnsettledStop): void {
-  const file = unsettledFile(libraryRoot, record.lease.id);
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
-  renameSync(tmp, file);
-}
-
-/** Every stopped machine whose cost is still to settle (UNSETTLED_RELATIVE), oldest first. */
-export function readUnsettled(libraryRoot: string): UnsettledStop[] {
-  const dir = join(libraryRoot, UNSETTLED_RELATIVE);
-  if (!existsSync(dir)) return [];
-  const found: UnsettledStop[] = [];
-  for (const name of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
-    try {
-      const record = JSON.parse(readFileSync(join(dir, name), "utf-8")) as UnsettledStop;
-      if (record?.lease && typeof record.lease.id === "string") found.push(record);
-    } catch {
-      // a record cut short is not one: list and stop skip it
-    }
-  }
-  return found.sort((a, b) => a.at.localeCompare(b.at));
+/** Every stopped machine whose cost is still to settle (UNSETTLED_RELATIVE), oldest first; and what is there and cannot be read. */
+export function readUnsettled(libraryRoot: string): Records<UnsettledStop> {
+  const { found, problems } = readRecords<UnsettledStop>(libraryRoot, UNSETTLED_RELATIVE, (value) =>
+    typeof value?.lease?.id === "string" && typeof value.at === "string" && (value.report === undefined || typeof value.report?.seconds === "number"));
+  return { found: found.sort((a, b) => a.at.localeCompare(b.at)), problems };
 }
 
 /**
@@ -226,8 +263,9 @@ const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "u
  * Whether a rented start's error means nothing was made, so nothing billed
  * and its reservation is released: a start the provider refused, or a time
  * limit or a signal before any lease was written (both wait for a create in
- * flight, so with no lease nothing was made).
+ * flight, so with no lease nothing was made); or one its provider's own answer
+ * refused, or that failed before a machine was asked for (`madeNothing`).
  */
 export function nothingMade(e: unknown, made: boolean): boolean {
-  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")));
+  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.madeNothing === true || e.code === "time-limit" || e.code === "interrupted")));
 }

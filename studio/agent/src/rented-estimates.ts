@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ESTIMATES_FILE, MachineError, withFileLock, writeWhole, type Machine } from "@av/machines";
-import { rentedTimeLimit, suggestedCap } from "./rented-approval.js";
+import { RENTED_MAX_SECONDS, rentedTimeLimit, suggestedCap, termsOf } from "./rented-approval.js";
 
 export const RENTED_SPEEDS_RELATIVE = join(".render", "rented-speeds.json");
 
@@ -29,6 +29,8 @@ export interface RentedEstimate {
   pricePerHour: number;
   /** Dollars, at the cap. */
   usd: number;
+  /** The machine as the machines file had it when this was worked out (rented-approval.ts termsOf): a run is held to it. */
+  terms?: string;
   /** "measured": from this installation's earlier runs; "assumed": the tool's first guess. */
   basis: "measured" | "assumed";
 }
@@ -60,7 +62,10 @@ function percentile(values: number[], p = SPEED_PERCENTILE): number {
   return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)]!;
 }
 
-const samplesOf = (speed: Speed): SpeedSample[] => (speed.samples?.length ? speed.samples : [{ startSeconds: speed.startSeconds, secondsPerUnit: speed.secondsPerUnit }]);
+/** What was measured, as far as it is a time: from 0 up, and no longer than a machine may live. */
+const isTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= RENTED_MAX_SECONDS;
+const samplesOf = (speed: Speed): SpeedSample[] => (Array.isArray(speed?.samples) && speed.samples.length > 0 ? speed.samples : [{ startSeconds: speed?.startSeconds, secondsPerUnit: speed?.secondsPerUnit }])
+  .filter((sample) => isTime(sample?.startSeconds) && isTime(sample.secondsPerUnit));
 
 /** A record's speed for the next run: starts from the same image when it is known and was measured, else from all. */
 function speedOf(speed: Speed, image: string | undefined): { startSeconds: number; secondsPerUnit: number } {
@@ -103,8 +108,9 @@ export function estimateRented(
   const speeds = readSpeeds(join(libraryRoot, RENTED_SPEEDS_RELATIVE));
   // This machine's own runs first; else the slowest measured run of a type it may get (another
   // machine entry, same provider and type: a renamed or new entry starts from what was measured).
-  const byType = candidateTypes(machine).map((t) => speeds[typeKey(machine.provision!.provider, t)]?.[job]).filter((x): x is Speed => !!x).map((x) => speedOf(x, expected.image));
-  const own = speeds[machine.name]?.[job];
+  const byType = candidateTypes(machine).map((t) => speeds[typeKey(machine.provision!.provider, t)]?.[job]).filter((x): x is Speed => !!x && samplesOf(x).length > 0).map((x) => speedOf(x, expected.image));
+  const kept = speeds[machine.name]?.[job];
+  const own = kept && samplesOf(kept).length > 0 ? kept : undefined;
   const measured = own
     ? speedOf(own, expected.image)
     : (byType.length ? byType.reduce((a, b) => (a.startSeconds + a.secondsPerUnit * units >= b.startSeconds + b.secondsPerUnit * units ? a : b)) : undefined);
@@ -115,7 +121,7 @@ export function estimateRented(
   const pricePerHour = machine.provision.maxPerHour;
   return {
     machine: machine.name, job, units, startSeconds: speed.startSeconds, overheadSeconds, workSeconds, seconds, pricePerHour,
-    usd: (seconds * pricePerHour) / 3600, basis: measured ? "measured" : "assumed",
+    usd: (seconds * pricePerHour) / 3600, terms: termsOf(machine), basis: measured ? "measured" : "assumed",
   };
 }
 
