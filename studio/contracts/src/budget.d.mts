@@ -113,6 +113,11 @@ export declare function toMicros(amount: number): number;
 export declare function formatMoney(micros: number, currency: string | null): string;
 
 export declare function envelopeFromSettings(doc: unknown): BudgetEnvelope | null;
+/** A settings.yaml that may set a unit's budget is there and cannot be read. */
+export declare class BudgetUnreadable extends Error {
+  /** The level whose settings they are. */
+  level: BudgetLevel;
+}
 /** Take what was spent before the ledger into the journal of the unit at `episodeDir`, where that is not done; with `always`, that there was nothing too. At once. Throws when the file cannot be read. */
 export declare function carryOlder(episodeDir: string, episode: EpisodeRef, options?: { always?: boolean }): void;
 /** What the text of a settings.yaml (null: there is none) says of a budget, in one spelling: null for nothing, `unreadable` when it cannot be told. */

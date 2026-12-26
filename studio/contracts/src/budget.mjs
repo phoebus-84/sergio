@@ -144,6 +144,15 @@ function declaredIn(text, parse, file, whose) {
   return envelope;
 }
 
+/** A settings.yaml that may set a unit's budget is there and cannot be read: `level`, whose it is. */
+export class BudgetUnreadable extends Error {
+  constructor(message, level, options) {
+    super(message, options);
+    this.name = "BudgetUnreadable";
+    this.level = level;
+  }
+}
+
 /**
  * What the text of a settings.yaml (null: there is none) says of a budget, to
  * tell whether a change of the file changes it: null for nothing, else the
@@ -213,9 +222,14 @@ export async function resolveBudgetEnvelope(root, ref, parse) {
       text = await readFile(file, "utf-8");
     } catch (e) {
       if (e?.code === "ENOENT" || e?.code === "ENOTDIR") continue;
-      throw new Error(`The budget cannot be read from ${file}: ${e?.message ?? String(e)}`);
+      throw new BudgetUnreadable(`The budget cannot be read from ${file}: ${e?.message ?? String(e)}`, level);
     }
-    const envelope = declaredIn(text, parse, file, "The budget");
+    let envelope;
+    try {
+      envelope = declaredIn(text, parse, file, "The budget");
+    } catch (e) {
+      throw new BudgetUnreadable(e.message, level, { cause: e });
+    }
     if (envelope) return { envelope, from: level, ledgerDir: budgetLedgerDir(root, ref, level) };
   }
   return { envelope: null, from: null, ledgerDir: budgetLedgerDir(root, ref, null) };
