@@ -282,6 +282,23 @@ describe("the renders of an episode's cut", () => {
     expect((await renderUnitFrame(root, ref, 3, { preview: true })).path).toBe("lessons/series/physics/episodes/tides/.cache/previews/frame-000003-r2.jpg");
   }, 60_000);
 
+  it.skipIf(!hasFfmpeg)("read a section's file under output/sections/, by its path, as any file of the episode: checked, shown, rendered, and stale once it is made again", async () => {
+    const section = "output/sections/intro.mp4";
+    const make = (color: string) => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${color}:size=160x90:rate=24:duration=1`, "-pix_fmt", "yuv420p", join(dir(), section)]);
+    mkdirSync(join(dir(), "output/sections"), { recursive: true });
+    make("red");
+    editCut(root, ref, [clip("intro", { path: section })], { editor: "agent" });
+    expect(await checkUnitCut(root, ref)).toEqual([]);
+    expect(existsSync(join(root, (await renderUnitFrame(root, ref, 3, { preview: true })).path))).toBe(true);
+    const render = await renderUnit(root, ref);
+    expect(cutStatus(root, ref).state).toBe("current");
+    make("blue");
+    expect(cutStatus(root, ref).state).toBe("stale");
+    // A render of the cut's own is a file of output/ too, as a film's unit's is; the engine's folders are not the work's.
+    editCut(root, ref, [clip("again", { path: `output/cut/${render.renderId}.mp4` })]);
+    for (const path of [".cut/pieces/a.mp4", "output/.sections/a.mp4", ".cache/previews/a.jpg"]) expect(codeOf(() => editCut(root, ref, [clip("own", { path })]))).toBe("bad-edit");
+  }, 60_000);
+
   it.skipIf(!hasFfmpeg)("read a clip of the episode's own footage that a person had linked, as its log says", () => {
     const original = put(at("away/shot.mp4"), "12345");
     mkdirSync(join(dir(), "footage/media"), { recursive: true });

@@ -92,7 +92,8 @@ its render as the episode's deliverable.
    (film-cut.schema.json), with `level: "episode"`. A film's render is
    stopped at the film and seen in its tree; an episode has neither, so
    `DELETE …/cut/render` stops it and `GET …/cut/render` says the one in
-   progress. A cut has one address: a film's unit asked for here is refused
+   progress. A stop asked again while the render ends answers the same; once it
+   has ended there is none (404 `no-render`), as at a film. A cut has one address: a film's unit asked for here is refused
    (404 `not-an-episode`), as a channel's is by the film's routes
    (`not-a-film`).
 
@@ -129,6 +130,15 @@ its render as the episode's deliverable.
 - An `artifacts/cut.json` that a library already held in an episode, read by
   nothing until now, is that episode's cut. One that is no cut is said
   `invalid-cut`, and is left as it is.
+- **Limit.** The runs of tools a person asks for (`GET /api/tools`, `POST
+  …/tool-runs`) do not offer the cut's tools on an episode: the two that are
+  listed, the render and the frame, stay a film's there, so that a client that
+  knows them as such is offered nothing new on an episode. What a person can do
+  from the application is all that the agent can: each has a route here. They
+  are to be offered on an episode when the application asks for them there.
+- A file under the episode's `output/` may be a clip's source by `path`, as a
+  film's unit's may: a section rendered to `output/sections/` is one (ADR-0117).
+  What is refused is a name that begins with a dot.
 - An episode that another pins whole is changed, to that pin, by an edit of its
   cut, as by any file of it.
 - A reader of the contracts before 0.40.0 knows no `level: "episode"` in a

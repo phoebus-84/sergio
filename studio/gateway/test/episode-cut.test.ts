@@ -202,8 +202,22 @@ describe("an episode's cut, through the gateway", () => {
     await s.answer("person", "POST /render", { quality: "final" }, 202);
     expect(await s.answer("person", "GET /render")).toMatchObject({ rendering: { unit: "lessons/physics/tides", quality: "final" } });
     expect(await s.answer("person", "DELETE /render")).toEqual({ stopping: "lessons/physics/tides" });
+    // Asked again while it ends: the same, or that there is none any more.
+    const twice = await s.ask("person", "DELETE", `${CUT}/render`);
+    expect(twice.status === 200 ? twice.body : twice.body.error).toEqual(twice.status === 200 ? { stopping: "lessons/physics/tides" } : "no-render");
     await expect.poll(() => s.events.find(({ type }) => type === "render.failed")?.data.code, { timeout: 60_000, interval: 50 }).toBe("cancelled");
   }, 150_000);
+
+  it.skipIf(!hasFfmpeg)("plays a section's file it names from its light copy, measured and made as any file's", async () => {
+    const s = await studio();
+    mkdirSync(join(s.dir, "output/sections"), { recursive: true });
+    spawnSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=24:duration=1", "-pix_fmt", "yuv420p", join(s.dir, "output/sections/intro.mp4")]);
+    await s.answer("agent", "PUT", { expectedRevision: 0, ops: [clip("intro", { source: { path: "output/sections/intro.mp4" } })] });
+    expect(await s.answer("agent", "GET /check")).toEqual({ problems: [] });
+    const file = `${EPISODE}/media/output/sections/intro.mp4`;
+    expect((await s.ask("person", "GET", file)).body).toMatchObject({ kind: "film", width: 160, height: 90 });
+    await expect.poll(async () => (await s.ask("person", "GET", `${file}?part=proxy`)).body.state, { timeout: 60_000, interval: 50 }).toBe("ready");
+  }, 90_000);
 
   it("is said changed on the stream when another process writes it, and its space is the episode's", async () => {
     const s = await studio();
