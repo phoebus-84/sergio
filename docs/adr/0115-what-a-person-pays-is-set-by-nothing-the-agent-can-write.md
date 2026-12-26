@@ -44,8 +44,15 @@ is said, by its name, and nothing paid starts on it.
 - **A budget.** The agent's credential may change a `settings.yaml` as before, but
   for what sets `agent.mode` and, at every level, `budget`: neither made, changed,
   removed nor left unreadable. By the tools' own writers a unit's settings are a
-  person's, as a series' and a channel's are. Settings that cannot be read, or whose budget has no limit that is a
-  whole number, stop a paid call, and not a call that costs nothing.
+  person's, as a series' and a channel's are. Settings that cannot be read, or
+  whose budget has no limit that is a whole number, stop a paid call, and not a
+  call that costs nothing.
+- **What a unit may be called is said once** (`isLevelName`, `layout.mjs`), and what
+  guards a level's settings, its moves and its older spend, what reads its budget,
+  what makes its path and the tools' check of a slug ask it. A name that begins
+  with `.` or `_` is no unit's to any of them; nor is `_` itself but in a film,
+  where it is the film's or the scene's own level (ADR-0050). It is refused where a
+  unit is resolved (`400`, by a route), whatever is on the disk under it.
 - **Where a unit is, is what holds it to a budget**, so a move, a rename and a
   delete are changes of one. The agent's is refused, whole, where a level whose
   own settings set a budget would go, or a folder that holds one; where a unit
@@ -65,7 +72,9 @@ is said, by its name, and nothing paid starts on it.
   what was there, and never what the agent's change brings. A cost that is not a
   whole number of micros from 0 up is an attempt whose cost is not known. A figure
   so taken in stays: where it is wrong, a person sets the unit's limit higher, or
-  lower, by the difference.
+  lower, by the difference. It is written without the ledger's lock, before a
+  change that cannot wait, so two processes at once may each write the line. That
+  is harmless: the first in the journal counts, and no other is added to it.
 - **Sound paid by its length** (an alignment by ElevenLabs, a speaking picture).
   What a file says of its length and what is in it can differ, and two programs
   may read it differently, so measuring it is not enough. The engine decodes the
@@ -103,7 +112,9 @@ is said, by its name, and nothing paid starts on it.
 - **A start that made nothing** is released and not settled: one refused before a
   machine was asked for, or by the provider's own answer. One whose answer was
   lost may have made a machine, and is settled at what was reserved, whatever a
-  later try of it was answered.
+  later try of it was answered, and also where the run's time limit passes
+  meanwhile. After a lost answer from AWS nothing else is tried, no other type or
+  zone: there could be two machines, and one of them on no record.
 
 What a call itself asks for (a clip's seconds, its resolution, the characters of
 a line) decides its price as before: that is the request, not a record of it.
@@ -135,9 +146,16 @@ a line) decides its price as before: that is the request, not a record of it.
   and settled, as Atlas does not say what it charged.
 - The first approval of a machine after it is asked about holds for its later runs
   too, while the machine is as it was.
-- This is held by the engine's tools and routes. A shell is not: ADR-0073 says what
-  that means. The checks against the reservation hold whoever wrote the file, within
-  the reservation's cap and time.
+- **What a budget does not hold.** A budget holds what is under it. A channel or a
+  film that Sergio makes has none until a person sets one, so what is spent there
+  is held to none. And this is held by the engine's tools and routes, not by a
+  shell: ADR-0073 says what that means. The checks against the reservation hold
+  whoever wrote the file, within the reservation's cap and time.
+- **What is left on disk.** While a sound is decoded, its copy is in a folder
+  `pva-sound-` and six letters or digits, in the system's temporary folder, of
+  512 MB at most. It is removed when that is done, or fails. An engine that is
+  killed meanwhile leaves it there: a person can remove it, and nothing reads it
+  again.
 - The note of a paid job (a location's) still names the reservation it closes and its
   price: that is a step of its own.
 - A start on RunPod that fails before anything is asked, for want of an SSH key, is

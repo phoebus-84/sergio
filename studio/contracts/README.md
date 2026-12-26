@@ -359,7 +359,9 @@ refusal, that has them. What a client meets anew: `403 operator`, to the agent's
 `budget` a change would make, change, remove or leave unreadable, and for a move, a rename or a delete that takes a level with a
 `budget` of its own, or has a unit held to another than it is, or deletes one that spent under one; `500 BUDGET_UNREADABLE` from `GET …/budget`, and
 `503 BUDGET_UNAVAILABLE` from the release of a reservation, where a `settings.yaml` that may set the budget cannot be read,
-which was read as no budget. In `src/`: `budgetSaid`, `carryOlder` and `BudgetUnreadable`, which says the `level` (`budget.mjs`); `carryTouched`, `carryMoved` and
+which was read as no budget. In `src/`: `isLevelName` and `holdLevelName` (`layout.mjs`), what a level may be called, which
+`episodePath` and `seriesPath` now hold: they throw `UnitNameError`, `UNIT_NAME`, for a name that is no level's, and for `_` in a channel;
+`budgetSaid`, `carryOlder` and `BudgetUnreadable`, which says the `level` (`budget.mjs`); `carryTouched`, `carryMoved` and
 `hasLedger` (`older-spend.mjs`); `askNoUnit` (`doors.mjs`), which `takeFolder` and `moveFolder` ask, so that no tool of the agent's
 moves or takes away a unit; `disk` of a `GuardedLibrary`; `resolveBudgetEnvelope` and `readLegacySpend` throw for a file that is there
 and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `RENDER_DIR`, `RENTAL_FOLDERS`, `RENTAL_FILES` and
