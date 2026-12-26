@@ -230,6 +230,21 @@ describe("the price a rented run was approved at", () => {
   });
 });
 
+describe("a measured speed", () => {
+  it("that is no time, or longer than a machine may live, is none: the estimate is not made of it", () => {
+    const guess = estimate();
+    const measured = (sample: object) => {
+      writeFileSync(at("rented-speeds.json"), JSON.stringify({ machines: { "cloud-gpu": { speech: { startSeconds: 100, secondsPerUnit: 50, runs: 1, samples: [sample] } } } }));
+      return estimate();
+    };
+    expect(measured({ startSeconds: 100, secondsPerUnit: 50 })).toMatchObject({ basis: "measured", seconds: 150 });
+    expect(measured({ startSeconds: 86_400, secondsPerUnit: 0 })).toMatchObject({ basis: "measured", seconds: 86_400 });
+    for (const sample of [{ startSeconds: -100, secondsPerUnit: 50 }, { startSeconds: 100, secondsPerUnit: -50 }, { startSeconds: 86_401, secondsPerUnit: 50 }, { startSeconds: 100, secondsPerUnit: 1e12 }, { startSeconds: "1", secondsPerUnit: 1 }, { secondsPerUnit: 1 }]) {
+      expect(measured(sample), JSON.stringify(sample)).toEqual(guess);
+    }
+  });
+});
+
 describe("a record that is there and cannot be read", () => {
   const starts = () => runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => void (clock += 10_000) });
   const cases: [string, () => void, RegExp][] = [
