@@ -28,7 +28,7 @@ import { join, sep } from "node:path";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
-  EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, projectKind,
+  EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, isLevelName, projectKind,
 } from "@studio/contracts/src/layout.mjs";
 import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
 import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
@@ -51,11 +51,11 @@ function filmUnitAt(parts: string[]): UnitRef | null {
   return shotUnit(film, scene, shot);
 }
 
-/** The production unit a library-relative folder is: a film's, or a series' episode. */
+/** The production unit a library-relative folder is: a film's, or a series' episode; null where a name in it is no level's. */
 export function unitAt(root: string, folder: string): UnitRef | null {
   const parts = posix(folder).split("/").filter(Boolean);
   const [project, container, series, episodes, episode, ...rest] = parts;
-  if (!project) return null;
+  if (!project || !parts.every(isLevelName)) return null;
   if (projectKind(root, project) === "film") return filmUnitAt(parts);
   if (container !== SERIES_CONTAINER || !series || episodes !== EPISODES_CONTAINER || !episode || rest.length > 0) return null;
   return { channel: project, series, episode };

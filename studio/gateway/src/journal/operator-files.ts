@@ -43,7 +43,7 @@ import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
-import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, channelPath, isLevelName, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { REVISIONS_DIR, guardedName } from "@studio/contracts/src/engine-records.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { changedNames, guardedAt, guardedNames, type GuardedLibrary, type Looks } from "@studio/contracts/src/guarded-names.mjs";
@@ -177,7 +177,7 @@ const namesReference = (name: string): boolean => guardedName(name).endsWith(REF
  */
 function levelAt(root: string, place: string): string | null {
   const parts = partsOf(root, place);
-  if (!parts || (parts.length !== 3 && parts.length !== 5) || parts.some((part) => /^[._]/.test(part))) return null;
+  if (!parts || (parts.length !== 3 && parts.length !== 5) || !parts.every(isLevelName)) return null;
   const film = projectKind(root, parts[0]!) === "film";
   if (parts[1] !== (film ? SCENES_CONTAINER : SERIES_CONTAINER)) return null;
   if (parts.length === 3) return film ? "scene" : "series";

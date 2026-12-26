@@ -23,7 +23,7 @@
 
 import * as path from "node:path";
 import * as fs from "./disk.mjs";
-import { CONTAINERS, FILM_MANIFEST } from "./layout.mjs";
+import { CONTAINERS, FILM_MANIFEST, isLevelName } from "./layout.mjs";
 import { PAIRINGS_DIR, PRICE_FILES, RECORD_FILES, RECORD_FOLDERS, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, RENTAL_FILES, RENTAL_FOLDERS, guardedName } from "./engine-records.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { foldsCaseAt, realPathOf, rendersNamedIn } from "./file-place.mjs";
@@ -39,7 +39,6 @@ const KINDS = { l: "link", d: "folder", f: "file" };
 const letterOf = (entry) => (entry.isSymbolicLink() ? "l" : entry.isDirectory() ? "d" : "f");
 /** What a folder holds, a kind by each name, from what the thread says of it. */
 const namesOf = (said) => new Map(said ? said.split("/").map((one) => [one.slice(1), KINDS[one[0]]]) : []);
-const mayBeLevel = (name) => !/^[._]/.test(name);
 /** Whether a level is a unit that is in another: an episode, a scene, a shot. */
 const isUnit = ({ kind }) => kind === "episode" || kind === "scene" || kind === "shot";
 
@@ -393,7 +392,7 @@ async function walked(base, project, disk) {
       if (letGo.late()) await letGo();
       const golden = level.kind === "series" ? has(level.real, "templates") !== undefined : level.golden;
       for (const [name, is] of disk.listed.get(at.real)) {
-        if (!mayBeLevel(name) || is === "file") continue;
+        if (!isLevelName(name) || is === "file") continue;
         const own = is === "link" ? await disk.resolve(at.real, [name]) : { real: path.join(at.real, name), kind: is, linked: false, hops: [] };
         if (own.kind === null) lost.push(own.real);
         if (own.kind === "folder") next.push(levelOf(kind, path.join(place, name), { ...own, above: [...level.hops, ...at.hops] }, level.linked || at.linked, golden));
@@ -479,7 +478,7 @@ async function walked(base, project, disk) {
         }
       }
     }
-    projects.push(...there.filter((name) => mayBeLevel(name) && disk.said(base, name) !== "file").map((name) => ({ name, linked: disk.said(base, name) === "link" })));
+    projects.push(...there.filter((name) => isLevelName(name) && disk.said(base, name) !== "file").map((name) => ({ name, linked: disk.said(base, name) === "link" })));
     return { disk, levels, names, patterns, lost, marks, projects };
   }
   const at = await disk.resolve(base, [project]);
@@ -738,7 +737,7 @@ const INNER = {
  * engine's records are known by their own names wherever they are.
  */
 function ofNewLevel(kind, [level, ...parts]) {
-  if (level === undefined || !mayBeLevel(level)) return null;
+  if (level === undefined || !isLevelName(level)) return null;
   if (parts.length === 1 && parts[0] === SETTINGS) return "settings";
   if (INNER[kind] && parts.length > 2 && parts[0] === INNER[kind].container) return ofNewLevel(INNER[kind].kind, parts.slice(1));
   return (kind === "scene" || kind === "shot") && parts.length === 2 && parts[0] === CUT_RECORD[0] && parts[1] === CUT_RECORD[1] ? "cut-record" : null;

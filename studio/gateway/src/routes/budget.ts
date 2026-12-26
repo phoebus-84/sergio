@@ -24,6 +24,7 @@ import * as path from "node:path";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { readEpisodeBudget, ledgerDirOf, type BudgetReport as LedgerReport } from "@studio/runtime";
 import { BudgetUnreadable, budgetSettingsFiles, releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { refuse } from "../errors/index.js";
 
 type EpisodeParams = { channel: string; series: string; episode: string };
@@ -119,6 +120,7 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     try {
       return reply.send(await buildBudgetReport(root, p));
     } catch (e) {
+      if (e instanceof UnitNameError) throw e; // no unit is so named: the error handler's 400
       // A ledger that cannot be read is not a ledger that says $0. Why is
       // logged: the system's message names where the library is (#255).
       request.log.error({ err: e }, "budget unreadable");
@@ -148,6 +150,7 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     const note = (request.body as { note?: string } | undefined)?.note?.trim();
     // Which budget holds, where that cannot be told, is not known, nor whose ledger it is.
     const ledger = await ledgerDirOf(root, p).catch((e: unknown) => {
+      if (e instanceof UnitNameError) throw e;
       request.log.error({ err: e }, "budget unreadable");
       return { why: settingsAtFault(e, root, p) ?? "The unit's budget cannot be read: see the gateway's log." };
     });
