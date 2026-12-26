@@ -296,6 +296,8 @@ export interface StopDone {
   cost?: number;
   leaseRemoved?: true;
   alreadyStopped?: true;
+  /** For a lease closed without asking its provider: that the machine may still run, and where it is then stopped. */
+  notAsked?: string;
   /** How its cost was settled against the reservations its lease named. */
   budget: LeftoverSettlement;
 }
@@ -380,7 +382,10 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   }
   if (budget.before && costUsd !== undefined) budget = { ...budget, reason: `${budget.reason}; $${costUsd} was typed and is not added to it` };
   forgetLease(lease);
-  return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget };
+  return {
+    stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,
+    notAsked: `${lease.provider} was not asked whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
+  };
 }
 
 // --- prepared images --------------------------------------------------------

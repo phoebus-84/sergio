@@ -506,6 +506,24 @@ describe("a lease that names another host than the provider's", () => {
     expect(await ledger()).toEqual(before);
   });
 
+  it("is closed by gone with the word that nobody was asked: a machine that still runs still bills, and is stopped in its provider's console", async () => {
+    for (const args of [[], ["--cost-usd=0.05"]]) {
+      const { pod } = await changed(100, {});
+      const before = rp.requests.length;
+      const out = await sergioMachines(["gone", pod, ...args]);
+      expect(out.code, out.stderr).toBe(0);
+      expect(out.stdout).toContain(`runpod was not asked whether ${pod} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in runpod's own console, and stop it there.`);
+      expect(rp.requests).toHaveLength(before);
+    }
+    const { pod } = await changed(100, {});
+    expect(JSON.parse((await sergioMachines(["gone", pod, "--json"])).stdout).notAsked).toContain("it still bills");
+    // one stopped was asked: nothing of it
+    rp.undying.clear();
+    const stopped = await leftRun();
+    rp.undying.clear();
+    expect((await sergioMachines(["stop", stopped])).stdout).not.toContain("was not asked");
+  });
+
   it("is not closed by gone while a run holds it", async () => {
     const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
     await runRented({
