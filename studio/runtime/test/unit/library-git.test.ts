@@ -202,6 +202,46 @@ describe("the commit it makes", () => {
     git(channel(), "fsck", "--strict");
   });
 
+  it("is made in a repository whose ids are SHA-256, with a commit or none yet", () => {
+    git(channel(), "init", "-q", "--object-format=sha256");
+    const { commit } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git(channel(), "rev-parse", "HEAD").trim()).toMatch(/^[0-9a-f]{64}$/);
+    expect(git(channel(), "rev-parse", "--short", "HEAD").trim()).toBe(commit);
+    put(join(channel(), "assets", "sky.png"), "a sky"); // named in the lock
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).commit).not.toBeNull();
+    expect(git(channel(), "rev-list", "--count", "HEAD").trim()).toBe("2");
+    git(channel(), "fsck", "--strict");
+  });
+
+  it("leaves an index split in two, and what the person staged in it, as they were", () => {
+    repository();
+    config("core.splitIndex", "true");
+    git(channel(), "update-index", "--split-index");
+    put(join(channel(), "draft.md"), "a draft");
+    git(channel(), "add", "draft.md");
+    const shared = () => readdirSync(join(channel(), ".git")).filter((name) => name.startsWith("sharedindex."));
+    expect(shared().length).toBeGreaterThan(0);
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git(channel(), "status", "--porcelain").split("\n").filter(Boolean).sort()).toEqual([" M channel.json", "A  draft.md"]);
+    expect(shared().length).toBeGreaterThan(0);
+    git(channel(), "fsck", "--strict");
+  });
+
+  it.each([[false], [true]])("takes out nothing the person does not have here, in a sparse checkout (its index sparse too: %s)", (sparse) => {
+    for (const path of ["kits/one/a.txt", "series/sea/b.txt"]) put(join(channel(), path), path);
+    repository();
+    git(channel(), "checkout", "-q", "--", "channel.json");
+    git(channel(), "sparse-checkout", "set", "--cone", sparse ? "--sparse-index" : "--no-sparse-index", "series");
+    expect(existsSync(join(channel(), "kits"))).toBe(false);
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect(git(channel(), "status", "--porcelain")).toBe("");
+    expect(existsSync(join(channel(), "kits"))).toBe(false);
+    expect(git(channel(), "show", "--name-status", "--format=", "HEAD").trim().split("\n")).toEqual(["A\t.gitattributes", "A\t.gitignore", "A\tmedia.lock.jsonl"]);
+    expect(git(channel(), "ls-tree", "-r", "--name-only", "HEAD")).toContain("kits/one/a.txt");
+    git(channel(), "sparse-checkout", "disable");
+    expect(readFileSync(join(channel(), "kits", "one", "a.txt"), "utf-8")).toBe("kits/one/a.txt");
+  });
+
   it("hides no change of the person's, not one made in the moment git wrote its index", () => {
     git(channel(), "init", "-q");
     config("core.trustctime", "false");
