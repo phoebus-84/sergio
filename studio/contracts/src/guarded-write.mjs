@@ -15,6 +15,7 @@
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
+import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
@@ -29,8 +30,15 @@ const entryOf = (file) => path.join(realPathOfSync(path.dirname(path.resolve(fil
 /** The record a writer keeps, where `real` is that one by its own name; of what it writes beside it, nothing is its own. */
 const ownAt = (real, own) => (own === undefined || isPersons(own) || engineRecordAt(real.split(path.sep), true) === own ? own : undefined);
 
-/** Only blank lines and comments: a settings file made with its unit, which sets nothing. */
 const saysNothing = (content) => typeof content === "string" && content.split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line));
+
+/** Whether `file` is a settings file by its own name, of only blank lines and comments, as one is made with its unit: it sets nothing. Any other file that is only a heading is a text, whatever reads it. */
+const isQuiet = (file, content) => guardedName(path.basename(file)) === "settings.yaml" && saysNothing(content);
+/** The same, where nothing is at `real`: it takes the place of nothing. */
+const makesQuiet = (file, content, real) => isQuiet(file, content) && !statSync(real, { throwIfNoEntry: false });
+
+/** Whether to say where a file is written is to say all that it changes: not of settings that say something, which are read by what they say. */
+const tellsAll = (file, quiet) => quiet || guardedName(path.basename(file)) !== "settings.yaml";
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 function nameFresh(temporary, real) {
@@ -63,7 +71,8 @@ function putAt(real, make, { fresh = false } = {}) {
  */
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), quiet: saysNothing(content) && !statSync(real, { throwIfNoEntry: false }) });
+  const quiet = makesQuiet(file, content, real);
+  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet) });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -110,7 +119,7 @@ export function putFiles(files) {
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
-  askTheDoors(file, real, { own: ownAt(real, own) });
+  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 
@@ -123,9 +132,14 @@ function filesIn(folder, names = []) {
   });
 }
 
+/** Whether anything but an empty folder is at `entry`. */
+function holdsAnything(entry) {
+  const there = lstatSync(entry, { throwIfNoEntry: false });
+  return Boolean(there) && !(there.isDirectory() && readdirSync(entry).length === 0);
+}
+
 /** A settings file of a folder just made, that sets nothing, where none is yet. */
-const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && !statSync(put, { throwIfNoEntry: false })
-  && Boolean(lstatSync(made).isFile()) && saysNothing(readFileSync(made, "utf-8"));
+const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.yaml" && lstatSync(made).isFile() && makesQuiet(made, readFileSync(made, "utf-8"), put);
 
 /**
  * Give a file, or a folder, made beside its place, on the same disk, the name
@@ -136,10 +150,15 @@ const quietIn = (made, put) => guardedName(path.basename(made)) === "settings.ya
 export function putMade(temporary, file, { fresh = false, own } = {}) {
   const entry = entryOf(file);
   askWhereFrom(temporary, realPathOfSync(path.resolve(temporary)));
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh });
-  for (const each of filesIn(temporary)) {
+  const held = filesIn(temporary);
+  // Where nothing is, or an empty folder, it takes the place of nothing; and it brings no link.
+  const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  const alone = !fresh && (holdsAnything(entry) || [temporary, ...held.map((each) => path.join(temporary, each))].some(isLink));
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false) });
+  for (const each of held) {
     const put = path.join(entry, each);
-    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet: quietIn(path.join(temporary, each), put) });
+    const quiet = quietIn(path.join(temporary, each), put);
+    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet) });
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
@@ -154,15 +173,15 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
  */
 export function makeFolder(dir, { own } = {}) {
   const real = realPathOfSync(path.resolve(dir));
-  askTheDoors(dir, real, { own: ownAt(real, own) });
+  askTheDoors(dir, real, { own: ownAt(real, own), tells: true });
   mkdirSync(path.dirname(real), { recursive: true });
   mkdirSync(real);
 }
 
-/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known. */
-export function placeAsked(file, { own, content } = {}) {
+/** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known; `here`, that it is written by one of these functions, which says so as it does. */
+export function placeAsked(file, { own, content, here = content !== undefined } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: saysNothing(content) && !statSync(real, { throwIfNoEntry: false }) });
+  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real), tells: here });
   return real;
 }
 
@@ -174,7 +193,7 @@ export function placeAsked(file, { own, content } = {}) {
 export function takeAway(file, { own, quiet = false } = {}) {
   const entry = entryOf(file);
   const there = quiet ? lstatSync(entry, { throwIfNoEntry: false }) : undefined;
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && saysNothing(readFileSync(entry, "utf-8")) });
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: true, quiet: Boolean(there?.isFile()) && isQuiet(file, readFileSync(entry, "utf-8")) });
   if (lstatSync(entry, { throwIfNoEntry: false })) movedHere(file, () => reportWrite(entry, () => rmSync(entry, { force: true })));
 }
 
@@ -204,4 +223,63 @@ export function moveFolder(from, to, files) {
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));
+}
+
+/** A file was put in place, and the record the engine keeps of it could not be written. `isWritten`: nor could what was there be put back, and the file is as it was asked. */
+export class RecordNotKept extends Error {
+  constructor(named, isWritten, cause) {
+    super(isWritten
+      ? `${named} was written, and the engine's record of it was not: it reads as changed outside the studio's tools until a person keeps it`
+      : `${named} was not written: the engine's record of it could not be, and what was there is back`, { cause });
+    this.name = "RecordNotKept";
+    this.path = named;
+    this.isWritten = isWritten;
+  }
+}
+
+/** Put a file in place and write the record kept of it, or neither: `put`, then `record`, and `back` where that fails. All of it at once, with nothing awaited between. */
+export function putWithRecord({ named, put, back, record }) {
+  put();
+  try {
+    return record();
+  } catch (cause) {
+    try {
+      back();
+    } catch {
+      throw new RecordNotKept(named, true, cause);
+    }
+    throw new RecordNotKept(named, false, cause);
+  }
+}
+
+/**
+ * Give `temporary` the name `real` with the record that `keep` writes of its
+ * bytes, or do neither. `fresh`, only where nothing is (EEXIST). For the
+ * history, which has asked for both: nothing is asked for here.
+ */
+export function placeWithRecord(temporary, real, { named, fresh, keep }) {
+  const aside = temporaryFor(real);
+  try {
+    let bytes = null;
+    try {
+      bytes = readFileSync(temporary);
+    } catch { /* a link that leads to nothing there */ }
+    return keep(bytes, {
+      named,
+      put: () => {
+        if (fresh) {
+          try {
+            return nameFresh(temporary, real);
+          } catch (error) {
+            throw error.code === "EEXIST" ? new FilesBusyError() : error;
+          }
+        }
+        nameFresh(real, aside);
+        renameSync(temporary, real);
+      },
+      back: () => (fresh ? rmSync(real) : renameSync(aside, real)),
+    });
+  } finally {
+    rmSync(aside, { force: true });
+  }
 }

@@ -2,6 +2,7 @@
   {"name": "a film said to be a scene", "definition": "FilmCreated", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/level", "value": "scene"}]},
   {"name": "a film with no word on its style", "definition": "FilmCreated", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/style"}]},
   {"name": "a style with a scaffold its schema does not take", "definition": "FilmCreated", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/style/scaffold/palette", "value": "blue"}]},
+  {"name": "a style not applied with no word of why", "definition": "FilmCreated", "base": 3, "code": "required", "patch": [{"op": "remove", "path": "/styleNotApplied/message"}]},
   {"name": "a unit with no ref", "definition": "SceneCreated", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/ref"}]},
   {"name": "a ref with a field it does not have", "definition": "SceneCreated", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/ref/kind", "value": "film"}]},
   {"name": "a scene that carries a style", "definition": "SceneCreated", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/style", "value": null}]},

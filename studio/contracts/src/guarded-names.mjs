@@ -799,9 +799,14 @@ export function madeAt(library, real) {
 export const keptThroughLinks = (library, project) =>
   [...library.names.values()].filter((name) => name.linked && name.origin !== null && !isPersons(name.record) && name.level.startsWith(project + path.sep));
 
-/** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. */
-export const isUntouchedBy = (library, place) =>
-  guardedAt(library, place).length === 0 && madeAt(library, place) === null && !REFERENCE_NAMES.has(guardedName(path.basename(place))) && !isReferencePicture(place);
+/** Names of a file that counts wherever it is written; a film's manifest does by the project it is made in (`madeAt`). */
+const COUNTED_NAMES = new Set([SETTINGS, CUT_RECORD.at(-1)]);
+
+/** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it: no guarded name, no settings, and nothing that makes a level or a person's file of what is not one. `{ quiet: place }` is a settings file made with its unit, which sets nothing: it counts only where a link has it read. */
+export const isUntouchedBy = (library, place) => {
+  const at = place.quiet ?? place;
+  return guardedAt(library, at).length === 0 && madeAt(library, at) === null && (at !== place || !COUNTED_NAMES.has(guardedName(path.basename(at)))) && !isReferencePicture(at);
+};
 
 const isReferencePicture = (place) => guardedName(path.basename(place)).endsWith(REFERENCE_SUFFIX);
 

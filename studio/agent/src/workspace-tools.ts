@@ -16,6 +16,7 @@ import {
   createChannelWorkspace,
   createEpisodeWorkspace,
   createSeriesWorkspace,
+  type WorkspaceCreateResult,
 } from "../src/workspace-authoring.js";
 import { runBy } from "../src/run-context.js";
 import { styleAfterCreate } from "../src/style-tools.js";
@@ -51,6 +52,9 @@ function createGatewayClient(config: StudioConfig): GatewayClient {
   };
 }
 
+/** Said first of a unit that someone else made while the tool was making it. */
+const lateLine = ({ late }: WorkspaceCreateResult): string[] => (late ? [`● ${late.message} (${late.code}). Read what is there before working in it.`] : []);
+
 // ── Tools ────────────────────────────────────────────────────────────────────
 
 export function registerWorkspaceTools(pi: ExtensionAPI): void {
@@ -83,9 +87,9 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       return withFileMutationQueue(mutationPath, async () => {
         const { style, ...input } = params;
         const result = await createChannelWorkspace(input);
-        const styled = style && result.createdFiles.length > 0 ? await styleAfterCreate(config.libraryRoot, { target: { project: params.slug }, style }) : [];
+        const styled = await styleAfterCreate(config.libraryRoot, { target: { project: params.slug }, style, there: result.createdFiles.length === 0 });
         return {
-          content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],
+          content: [{ type: "text", text: [...lateLine(result), JSON.stringify(result, null, 2), ...styled].join("\n") }],
           details: { workspace: result },
         };
       });
@@ -114,11 +118,9 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
       return withFileMutationQueue(mutationPath, async () => {
         const { style, ...input } = params;
         const result = await createSeriesWorkspace(input);
-        const styled = style && result.createdFiles.length > 0
-          ? await styleAfterCreate(config.libraryRoot, { target: { project: params.channel, series: params.slug }, style })
-          : [];
+        const styled = await styleAfterCreate(config.libraryRoot, { target: { project: params.channel, series: params.slug }, style, there: result.createdFiles.length === 0 });
         return {
-          content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],
+          content: [{ type: "text", text: [...lateLine(result), JSON.stringify(result, null, 2), ...styled].join("\n") }],
           details: { workspace: result },
         };
       });
@@ -157,7 +159,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
         }
         const styled = await styleAfterCreate(config.libraryRoot, { unit: { channel: params.channel, series: params.series, episode: params.slug } });
         return {
-          content: [{ type: "text", text: [JSON.stringify(result, null, 2), ...styled].join("\n") }],
+          content: [{ type: "text", text: [...lateLine(result), JSON.stringify(result, null, 2), ...styled].join("\n") }],
           details: { workspace: result },
         };
       });

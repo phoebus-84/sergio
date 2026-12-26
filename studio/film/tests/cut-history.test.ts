@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { putFile } from "@studio/contracts/src/guarded-write.mjs";
 import {
-  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, assembleCut, countChange, createFilm, createScene, createShot, cutHistory, cutPath, editCut, noteCutWritten, readCut, readCutRecord, redoCut, sceneUnit, undoCut,
+  CUT_HISTORY_KEPT, FilmError, acceptOutsideCut, assembleCut, countChange, createFilm, createScene, createShot, cutHistory, cutPath, editCut, putCutWithRecord, readCut, readCutRecord, redoCut, sceneUnit, undoCut,
   unitDir, writeCut, type CutOp, type CutTimeline,
 } from "../src/index.js";
 
@@ -32,6 +32,11 @@ const refusal = (work: () => unknown): string => {
     throw error;
   }
   return "written";
+};
+/** What is in the cut's file now, put there as a file route puts it, by whose credential asked. */
+const byRoute = (by: "person" | "agent"): (() => void) => {
+  const text = readFileSync(cutPath(root, scene), "utf-8");
+  return putCutWithRecord(root, scene, by, text, { named: "artifacts/cut.json", put: () => writeFileSync(cutPath(root, scene), text), back: () => undefined });
 };
 const historyDir = () => join(unitDir(root, scene), ".cut", "history");
 
@@ -147,7 +152,7 @@ describe("a cut's history", () => {
 
     // A file route's write is whose credential asked.
     writeFileSync(cutPath(root, scene), JSON.stringify({ ...now(), markers: [] }));
-    noteCutWritten(root, scene, "person");
+    byRoute("person");
     expect(cutHistory(root, scene).undo[0]).toMatchObject({ by: "person", change: { markers: { removed: 1 } } });
 
     // Against a person's lock, in guarded mode: held, and no step is taken until a person keeps it.
@@ -261,6 +266,21 @@ describe("a cut's history", () => {
     expect(cutHistory(root, scene).undo).toHaveLength(2);
   });
 
+  it("a write of the file that is itself put back leaves the record and the history as they were, and what was undone can be done again", () => {
+    for (let n = 0; n < 3; n += 1) editCut(root, scene, [clip(`c${n}`)], { editor: "person" });
+    undoCut(root, scene, { by: "person" });
+    const all = () => Object.fromEntries(readdirSync(historyDir()).sort().map((name) => [name, readFileSync(join(historyDir(), name), "utf-8")]));
+    const [text, record, history, before] = [readFileSync(cutPath(root, scene), "utf-8"), readCutRecord(root, scene), cutHistory(root, scene), all()];
+    expect(history.redo).toHaveLength(1);
+    writeFileSync(cutPath(root, scene), JSON.stringify({ ...now(), markers: [{ id: "m", at: 1 }] }));
+    const back = byRoute("person");
+    expect(cutHistory(root, scene)).toMatchObject({ undo: [{ by: "person" }, {}], redo: [] });
+    back();
+    writeFileSync(cutPath(root, scene), text);
+    expect([readCutRecord(root, scene), cutHistory(root, scene), all()]).toEqual([record, history, before]);
+    expect(ids(redoCut(root, scene, { by: "person" }).cut)).toHaveLength(3);
+  });
+
   it("has no step of the agent's in a file it wrote whole: what was in it before is not known to be the agent's", () => {
     const byHand = (id: string): void => {
       const cut = now();
@@ -272,7 +292,7 @@ describe("a cut's history", () => {
     const written = now();
     written.tracks[0]!.clips[0]!.note = "darker";
     writeFileSync(cutPath(root, scene), JSON.stringify(written));
-    noteCutWritten(root, scene, "agent");
+    byRoute("agent");
     // The record says whose write it was; the history, that the step is nobody's own.
     expect(readCutRecord(root, scene)).toMatchObject({ by: "agent" });
     expect(cutHistory(root, scene).undo).toEqual([expect.objectContaining({ by: "outside", change: expect.objectContaining({ clips: { added: 1, removed: 0, moved: 0, changed: 1 } }) })]);

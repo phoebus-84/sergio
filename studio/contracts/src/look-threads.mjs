@@ -3,7 +3,11 @@
 // ---------------------------------------------------------------------------
 // A look (guarded-names.mjs) is taken in parts, a project of the library each,
 // since a project is what a person keeps on another disk. Each part's questions
-// go to a thread (look-thread.mjs), one question at a time. One question is
+// go to a thread (look-thread.mjs), which answers one question at a time, and is
+// handed many in one message where they are of projects that are no links: a
+// library has thousands, and a message costs more than most questions. Which one
+// is under way is known at any time, and those after it are taken back from it
+// where that one is slow or silent, as if each had been asked alone. One question is
 // many calls, however long all of them take; when a single call is not answered
 // for `silentMs`, the disk is silent (`Silent`):
 //
@@ -28,6 +32,7 @@
 import { Worker } from "node:worker_threads";
 import { gated } from "./disk.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { SHARED } from "./look-cells.mjs";
 
 /**
  * How a thread is begun; how long one call may take: a disk that slept answers
@@ -52,30 +57,37 @@ export class Silent extends FilesBusyError {
 /** What was kept of a part is gone, with the thread that kept it: it is asked anew. */
 export class Lost extends Error {}
 
-/** A thread, begun with `execArgv`: `ask(question, answered)`, `beats()`, how many calls it has begun, and `end()`. */
+/** A thread, begun with `execArgv`: `askAll(questions, each, done)`, `each` told of each answer in its turn and `done` once no more comes; `at()`, which question is under way; `leaveRest()`, that those after it are not answered; `beats()`, how many calls it has begun; and `end()`. */
 export function beginThread(execArgv = []) {
-  const looks = new SharedArrayBuffer(4);
-  const beats = new Int32Array(looks);
+  const looks = new SharedArrayBuffer(4 * Object.keys(SHARED).length);
+  const cells = new Int32Array(looks);
   const worker = new Worker(new URL("./look-thread.mjs", import.meta.url), { workerData: { looks }, execArgv });
   let waiting = null;
-  const answered = (error, value) => {
-    const done = waiting;
+  const ended = (error) => {
+    const { done } = waiting ?? {};
     waiting = null;
     // The process may end while nothing is asked, and not while something is.
     worker.unref();
-    done?.(error, value);
+    done?.(error);
   };
   worker.unref();
-  worker.on("message", ({ value, error }) => answered(error === undefined ? null : new Error(error), value));
-  worker.on("error", (error) => answered(new Lost(error.message)));
-  worker.on("exit", () => answered(new Lost("the thread that looks at the library ended")));
+  worker.on("message", ({ answers, isAll }) => {
+    for (const { value, error } of answers) waiting?.each(error === undefined ? null : new Error(error), value);
+    if (isAll) ended(null);
+  });
+  worker.on("error", (error) => ended(new Lost(error.message)));
+  worker.on("exit", () => ended(new Lost("the thread that looks at the library ended")));
   return {
-    ask(question, done) {
-      waiting = done;
+    askAll(questions, each, done) {
+      waiting = { each, done };
+      Atomics.store(cells, SHARED.at, 0);
+      Atomics.store(cells, SHARED.left, 0);
       worker.ref();
-      worker.postMessage(question);
+      worker.postMessage(questions);
     },
-    beats: () => Atomics.load(beats, 0),
+    at: () => Atomics.load(cells, SHARED.at),
+    leaveRest: () => Atomics.store(cells, SHARED.left, 1),
+    beats: () => Atomics.load(cells, SHARED.beats),
     leave: () => worker.unref(),
     end: () => void worker.terminate(),
   };
@@ -124,7 +136,7 @@ export class Line {
   }
 }
 
-/** The threads that answer: `{ thread, line, at }`, `at` the question under way. */
+/** The threads that answer: `{ thread, line, at, behind }`, `at` the question under way, and `behind` how many it was handed with it are not answered yet. */
 const pool = new Set();
 /** The parts that are silent, by their key: where their link led, and the thread that waits. */
 const silent = new Map();
@@ -138,14 +150,14 @@ export async function isSilent(key, leads) {
 }
 
 function begunFor(far) {
-  const host = { thread: threads.begin(), line: new Line(), at: null, far, slow: false };
+  const host = { thread: threads.begin(), line: new Line(), at: null, behind: 0, far, slow: false };
   pool.add(host);
   return host;
 }
 
 /** Whether a part waits behind the slow question of another. */
 const isHeldUp = (host, lane) => host.slow && host.at?.lane.key !== lane.key;
-const waitingOn = (host) => host.line.length + (host.at ? 1 : 0);
+const waitingOn = (host) => host.line.length + (host.at ? 1 + host.behind : 0);
 
 function hostFor(lane, keeps) {
   const far = lane.leads !== "";
@@ -183,7 +195,7 @@ async function askOnce(lane, question) {
   // What a thread keeps is asked of that one.
   const keeps = question.memory !== undefined && lane.host !== undefined;
   if (keeps && !pool.has(lane.host)) throw new Lost("the thread that kept it is gone");
-  if (keeps && isHeldUp(lane.host, lane) && canBegin(lane.host)) throw new Lost("the thread that kept it is held up");
+  if (keeps && isHeldUp(lane.host, lane) && canMove(lane.host)) throw new Lost("the thread that kept it is held up");
   const host = hostFor(lane, question.memory !== undefined);
   return new Promise((resolve, reject) => {
     host.line.push({ lane, question, resolve, reject });
@@ -191,53 +203,110 @@ async function askOnce(lane, question) {
   });
 }
 
-const canBegin = (host) => [...pool].filter(({ far }) => far === host.far).length < AT_ONCE;
+/** Whether what waits behind a question of `host` can be asked elsewhere: of a thread that can still be begun, or of one that has nothing to do. */
+const canMove = (host) => {
+  const kin = [...pool].filter(({ far }) => far === host.far);
+  return kin.length < AT_ONCE || kin.some((one) => one !== host && waitingOn(one) === 0);
+};
+
+/** How many questions one message has at most. */
+const MOST_ASKED = 1_000;
+
+/** Ask a thread that takes one question at a time, a test's own, as one that takes many is. */
+const askOne = (thread) => (questions, each, done) => thread.ask(questions[0], (error, value) => {
+  if (!(error instanceof Lost)) each(error, value);
+  done(error instanceof Lost ? error : null);
+});
 
 function next(host) {
-  const asked = host.line.shift();
-  host.at = asked ?? null;
+  const { thread } = host;
+  // Those of projects on other disks one by one: one that is silent, or slow, is to hold no other.
+  const most = host.far || !thread.askAll ? 1 : MOST_ASKED;
+  const all = [];
+  while (all.length < most && host.line.length > 0) all.push(host.line.shift());
+  host.at = all[0] ?? null;
+  host.behind = Math.max(0, all.length - 1);
   host.slow = false;
-  if (!asked) return;
-  // What waits behind it, of other parts, is asked of another thread.
-  const isLong = setTimeout(() => {
-    if (host.at !== asked) return;
-    host.slow = true;
-    if (!canBegin(host)) return;
-    for (const one of host.line.take(({ lane }) => lane.key !== asked.lane.key)) one.reject(new Lost("the thread that kept it is held up"));
-  }, threads.slowMs);
+  if (all.length === 0) return;
+  let told = 0;
+  let isOver = false;
+  /** Those handed to the thread that it is still to answer. */
+  const pending = new Set(all);
+  /** Take back what is not under way, all or what `is` says: what follows is not to be answered, and what was, and is not said yet, is not waited for. They are asked of another thread, and what this one may say of them still is not heard. */
+  const takeBack = (at, is = () => true) => {
+    const rest = [...pending].filter((one) => one !== all[at] && is(one));
+    if (rest.some((one) => all.indexOf(one) > at)) thread.leaveRest?.();
+    for (const one of rest) pending.delete(one);
+    host.behind = Math.max(0, pending.size - 1);
+    return rest;
+  };
+  const underWay = () => Math.min(Math.max(told, thread.at?.() ?? 0), all.length - 1);
+  // What waits behind a question that is slow, of other parts, is asked of another thread.
+  let clockOfSlow;
+  const isLong = (was) => {
+    clockOfSlow = setTimeout(() => {
+      if (isOver) return;
+      const at = underWay();
+      host.slow = at === was && pending.has(all[at]);
+      if (host.slow && canMove(host)) {
+        host.at = all[at];
+        const { key } = all[at].lane;
+        const others = ({ lane }) => lane.key !== key;
+        for (const one of [...takeBack(at, others), ...host.line.take(others)]) one.reject(new Lost("the thread that kept it is held up"));
+        // The thread leaves what follows: what of it is of the same project comes next.
+        for (const one of takeBack(at, (each) => all.indexOf(each) > at)) host.line.push(one);
+      }
+      isLong(at);
+    }, threads.slowMs);
+  };
+  isLong(0);
   let clock;
-  let beats = host.thread.beats();
+  let beats = thread.beats();
   // Looked at several times in the limit, and counted: a machine that slept in between is seen once.
   let still = 0;
   const watch = () => {
     clock = setTimeout(() => setImmediate(() => { // what has answered while this process was busy is heard first
-      if (host.at !== asked) return;
-      const now = host.thread.beats();
+      if (isOver) return;
+      const now = thread.beats();
       // A thread that has not begun yet says nothing of a disk.
       still = now === beats && now !== NOT_BEGUN ? still + 1 : 0;
       beats = now;
-      if (still < LOOKED_AT) watch();
-      else isGivenUp(host, asked);
+      if (still < LOOKED_AT) return watch();
+      isOver = true;
+      clearTimeout(clockOfSlow);
+      const at = underWay();
+      isGivenUp(host, all[at], takeBack(at));
     }), threads.silentMs / LOOKED_AT);
   };
   watch();
-  host.thread.ask(asked.question, (error, value) => {
+  const each = (error, value) => {
+    const one = all[told];
+    told += 1;
+    if (isOver || !pending.delete(one)) return;
+    host.slow = false;
+    // The last stays until the thread says it is done: nothing is asked of it before.
+    host.at = pending.size > 0 ? pending.values().next().value : one;
+    host.behind = Math.max(0, pending.size - 1);
+    if (error) one.reject(error);
+    else one.resolve(value);
+  };
+  const done = (error) => {
     clearTimeout(clock);
-    clearTimeout(isLong);
-    if (asked.given) return asked.given();
+    clearTimeout(clockOfSlow);
+    if (isOver) return all.find((one) => one.given)?.given();
+    isOver = true;
     if (error instanceof Lost) {
       pool.delete(host);
-      for (const one of [asked, ...host.line.take()]) one.reject(error);
+      for (const one of [...pending, ...host.line.take()]) one.reject(error);
       return;
     }
-    if (error) asked.reject(error);
-    else asked.resolve(value);
     next(host);
-  });
+  };
+  (thread.askAll ?? askOne(thread))(all.map(({ question }) => question), each, done);
 }
 
-/** A call is not answered: its thread is left to it, and what waited behind is asked of another. */
-function isGivenUp(host, asked) {
+/** A call is not answered: its thread is left to it, and what waited behind, `rest` of what it was handed with it too, is asked of another. */
+function isGivenUp(host, asked, rest) {
   pool.delete(host);
   held += 1;
   const { key, leads } = asked.lane;
@@ -250,6 +319,6 @@ function isGivenUp(host, asked) {
     host.thread.end();
   };
   asked.reject(new Silent());
-  for (const one of host.line.take()) one.reject(one.lane.key === key ? new Silent() : new Lost("another disk holds the thread that kept it"));
+  for (const one of [...rest, ...host.line.take()]) one.reject(one.lane.key === key ? new Silent() : new Lost("another disk holds the thread that kept it"));
 }
 

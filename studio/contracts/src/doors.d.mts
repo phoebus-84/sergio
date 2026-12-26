@@ -7,7 +7,8 @@ import type { Guarded, GuardedLibrary } from "./guarded-names.mjs";
 
 /** A write refused by one of the doors: `operator` for a person's file, `ENGINE_RECORD` for the engine's. Nothing was written. */
 export declare class DoorRefused extends Error {
-  readonly code: "operator" | "ENGINE_RECORD";
+  constructor(code: "operator" | "ENGINE_RECORD" | "FORBIDDEN", message: string, details: { path: string; record?: string });
+  readonly code: "operator" | "ENGINE_RECORD" | "FORBIDDEN";
   readonly details: { path: string; record?: string };
 }
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
@@ -36,6 +37,12 @@ export declare function askWhereFrom(file: string, real: string): void;
 export declare function enginesOwn<T>(root: string, store: { own: OwnStore; store: string }, work: () => T): Promise<T>;
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). */
 export declare function isRefusal(error: unknown): boolean;
+/** The library was there as what is served looked at it, and is not as it would write: nothing makes it again. */
+export declare class LibraryGone extends FilesBusyError {}
+/** Ask at once (`placeAsked`) for what is to be written beside something that takes a while, by a look taken for it, and then do that by the same look. */
+export declare function askedFirst<T>(root: string, ask: () => void, work: () => T | Promise<T>): Promise<T>;
+/** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
+export declare function reasonOf(message: string): string;
 /** Move, take away or link what was asked for, at `file`, by `work`, at once, telling the library's other processes. */
 export declare function movedHere<T>(file: string, work: () => T): T;
 /** The library that what is being served has looked at; undefined where it has not. */

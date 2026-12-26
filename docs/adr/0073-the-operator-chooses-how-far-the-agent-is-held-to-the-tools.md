@@ -143,6 +143,37 @@ Rules that follow:
     nothing; and while something is moved during that very look, by any process, the library is
     looked at again, twenty times at most, until nothing was. A folder that was moved
     itself is not made again where it was, and whoever asked is told to try again.
+  - What says nothing is a settings file by its own name, of blank lines and comments only. A README
+    or a visual bible that is only a heading is a text, also where a link has it read as settings.
+  - **A cut and its record stand or fall together**, by every route that puts a cut in its file (a
+    text written, made, uploaded, moved in or restored, a result chosen, a step undone or
+    finished) and by the cut's own. The record is asked for before the cut is written: refused, or
+    with the library not to be looked at, nothing is written (`403`, `409 FILE_BUSY`). Both are
+    then made at once, under the cut's lock: whoever edits the cut comes before both or after
+    both. Where the record cannot be written, what was there is back, and the answer is a `500`
+    that says so, or, where it could not be put back either, that the cut is written and its
+    record is not. The record says the bytes that were written, and only those are accepted as
+    whose write it was. The history asks it of whoever calls it (`recordOf`,
+    file-history.mjs). A series' episode has no cut the engine keeps a record of.
+  - Something that would be written in a library that was there as it was looked at, and is not there
+    now, or is another folder, is refused, `409 FILE_BUSY`, for whoever asks. That is asked just before
+    each write, and no further: a library taken away between that asking and the end of the change can
+    still be made again where it was, with what was being written, or its line of the journal, in it.
+    One that was not there yet is made by the first thing made in it.
+  - A folder that stands in the library is a channel, empty or not: a film asked for by its name is
+    refused, `name-taken`, for whoever asks. What is being written in it was judged as a channel's.
+  - A unit made is no reason to judge a move again: whoever writes says where (guarded-write.mjs), and
+    a move is judged again only where that counts for it: settings that say something, a cut's
+    record, a place a link leads to, a film made of a channel, or a thing moved, replaced or
+    linked. So a person's move is made though the agent makes one unit after another.
+  - A unit that is there whole is never answered as refused. A film, a channel or a series made
+    while its style could not be applied, and a scene, a shot or an episode whose pin could not
+    be written, is `201` with `styleNotApplied`, which says why and what to do; the agent's tools
+    say it in a line. A channel, a series or an episode is taken back only for a style that does not
+    hold, or a file of it that is not the asker's to write.
+  - A channel, a series or an episode that someone else made while the agent's tool was making it is
+    theirs: the tool puts nothing in it, and says that it was late (`made-meanwhile`). `operator` is
+    answered where a person's file is the reason, and nowhere else.
   - What was made is not lost by it. Where its note goes is asked for before a paid job is sent:
     refused there, nothing is spent. A job a provider took is waited for by the call that sent it,
     though its note could not be written, and that is said. One exception is left to a step of its own,
@@ -243,12 +274,17 @@ Rules that follow:
     report does, takes that much longer: some 25 ms in 2,000 episodes, 2 in 50.
   - Every writer of a level's files looks, whoever asks: a fetch into a unit does so too, where it took
     no look before. A look asks about every project of the library, three or four calls on the disk each,
-    since any of them may keep a file through a link: some 6 ms beside 10 projects, 0.1 s beside
-    1,000, 0.35 beside 5,000 and 1.4 beside 20,000, the first two to three times that. What lies beside
+    since any of them may keep a file through a link: some 2 ms beside 10 projects, 26 beside
+    1,000, 121 beside 5,000 and 533 beside 20,000 (62, 257 and 1,191 while each was asked of in a message of
+    its own), the first four to six times that. Beside 20,000 the process itself is held about 310 ms at a
+    time. The projects that are
+    no links are asked of the look's thread many in one message; which of them is slow, or on a disk that
+    does not answer, is known all the same, and the others are asked of another thread. What lies beside
     the library's root is asked nothing. A folder a channel is in is its library, whatever else it holds;
     no command of the engine writes for a unit whose library was not named. A library of thousands of
-    channels is not one the engine is made for. One message to the look's thread for many projects, and
-    one look where a tool that makes a unit takes two, would lower it further.
+    channels is not one the engine is made for. A tool that makes a unit, or applies a style, takes its
+    look as it writes, and none as it is called: an episode is made in some 15 ms beside 10 projects, 45
+    beside 1,000, 0.2 s beside 5,000 and 0.65 beside 20,000.
   - One judgement of the agent's waits for two looks at most of a slow project: the one under
     way, and its own. So a change of its is answered within six, whatever others do meanwhile.
     A person's change elsewhere costs what it did. Measured with a project of 100 episodes on

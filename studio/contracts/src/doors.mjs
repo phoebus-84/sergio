@@ -22,8 +22,8 @@ import { CONTAINERS } from "./layout.mjs";
 import { REFERENCES_DIR, REFERENCE_SUFFIX, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { UNCOUNTED, isCounted, movesRead } from "./library-moves.mjs";
-import { movedAt, movesOf, movingIn } from "./move-at-once.mjs";
+import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
+import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
@@ -48,8 +48,30 @@ export class MovedMeanwhile extends FilesBusyError {
   }
 }
 
+const GONE = "The library is not where it was when this was asked: its folder is gone, or another has its name. Nothing more was changed, and it is not made again: put it back, or connect the disk it is on";
+
+/** The library was there as what is served looked at it, and is not there, or is another folder, as it would write: nothing makes it again. */
+export class LibraryGone extends FilesBusyError {
+  constructor() {
+    super(GONE);
+    this.name = "LibraryGone";
+    this.why = GONE;
+  }
+}
+
+/** Refuse where the library at `root` was the folder `was`, and is not now; `was` null, it was not there yet, and what is made first in it makes it. */
+export function refuseWhereGone(root, was) {
+  if (was !== null && was !== undefined && whichFolder(root) !== was) throw new LibraryGone();
+}
+
 /** Whether an error is the doors' answer: a refusal, or what says to ask again (FILE_BUSY). It is said as it is, whatever was being made. */
 export const isRefusal = (error) => error instanceof DoorRefused || error instanceof FilesBusyError;
+
+const NOTHING = /\s*[:.,;]\s*nothing (?:more )?was [^.]*(?:\.\s*|$)/i;
+const AGAIN = /[\s.,;]*(?:and )?(?:try again\b|ask again\b|the same can be asked again\b).*$/is;
+
+/** Why, of a refusal said about something that was made all the same: its message without that nothing was changed, and without to try again. */
+export const reasonOf = (message) => message.replace(NOTHING, ". ").replace(AGAIN, "").trim().replace(/\.+$/, "");
 
 /** Say that this process is the agent's own: what writes in it with no context is the agent's. */
 export function agentsProcess() {
@@ -75,11 +97,13 @@ export async function atTheDoors(root, work) {
   const by = here?.by ?? shared.by;
   // Counted before: what is moved while it is taken is not in it for sure.
   const real = await realPathOf(path.resolve(root));
+  // Once it was there, it is that one for all that is served: a look taken again does not go by another in its place.
+  const folder = here?.look?.root === real && here.folder ? here.folder : await whichLibrary(real);
   const [seen, moves] = [madeSoFar(real).alone, by === "agent" ? await movesRead(real, path.resolve(root)) : "a person's"];
   const look = await guardedNames(root, null, null, { touches: by === "agent" ? undefined : here?.touches });
   // What is served goes on with it too.
-  if (here) Object.assign(here, { look, seen, moves });
-  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, store: here?.store, outer: here }, work);
+  if (here) Object.assign(here, { look, seen, moves, folder });
+  return shared.here.run({ by, entry: here?.entry, touches: here?.touches, look, seen, moves, folder, store: here?.store, outer: here }, work);
 }
 
 /** How often the library is looked at for a work done in one go; a test may give its own. */
@@ -112,6 +136,30 @@ export async function inOneGo(root, work) {
       });
     } catch (error) {
       if (!(error instanceof MovedMeanwhile) || wrote || taken >= looks.most) throw error;
+    }
+  }
+}
+
+/**
+ * Ask, by a look taken for it, for what is to be written beside something that
+ * takes a while, and then do that: `ask` asks at once, with `placeAsked`, and
+ * where something was moved meanwhile it asks again by another look, as
+ * `inOneGo` does. What `work` writes after goes by the same look.
+ */
+export async function askedFirst(root, ask, work) {
+  for (let taken = 1; ; taken += 1) {
+    let asked = false;
+    try {
+      return await atTheDoors(root, () => {
+        const here = shared.here.getStore();
+        here.oneGo = { begun: false };
+        ask();
+        asked = true;
+        here.oneGo = { begun: true };
+        return work();
+      });
+    } catch (error) {
+      if (!(error instanceof MovedMeanwhile) || asked || taken >= looks.most) throw error;
     }
   }
 }
@@ -226,9 +274,11 @@ function byName(look, real) {
  * nothing and nothing is there yet: a settings file made with its unit.
  * `gone`: the entry itself is taken away or replaced, so a link there counts,
  * and whatever is in it, or is reached through it. `only`: it is asked for, and
- * is not written next.
+ * is not written next. `alone`: it takes the place of something, or brings a
+ * link. `tells`: it is a file, or a folder, made or written at this place, and
+ * nothing else; with `only`, that whoever writes it asks here again.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -246,6 +296,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   const { look } = here;
   const { disk } = look;
+  refuseWhereGone(look.root, here.folder);
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
   if (here.store) askForStore(look, here.store, asked, real, named);
   // Moved since, by a request beside this one or another process: where paths lead is not what was looked at. Asked again, it is.
@@ -269,7 +320,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   }
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
-  madeAtOnce(look.root, { alone: gone });
+  if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });
   const [was, now] = [here.seen, madeSoFar(look.root).alone];
   // So is what it is part of, which had seen as much.
   for (let each = here; each !== undefined; each = each.outer) if (each.seen === was) each.seen = now;

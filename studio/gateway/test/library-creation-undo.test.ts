@@ -6,13 +6,14 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { validateLibraryAnswer } from "@studio/contracts/src/library-answers.mjs";
 
-const during = vi.hoisted(() => ({ apply: null as null | ((root: string, target: { project: string; series?: string }) => void) }));
+const during = vi.hoisted(() => ({ apply: null as null | ((root: string, target: { project: string; series?: string }) => void), fault: null as Error | null }));
 
 vi.mock("@studio/style", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@studio/style")>();
@@ -30,6 +31,7 @@ vi.mock("@studio/style", async (importOriginal) => {
       }
       writeFileSync(join(dir, "style.yaml"), "kind: StyleBinding\n");
       during.apply(root, target);
+      if (during.fault) throw during.fault;
       throw new actual.StyleError("the style's copy does not hold", "bad-style");
     },
   };
@@ -39,7 +41,7 @@ const { registerLibraryCreationRoutes } = await import("../src/routes/library-un
 
 const roots: string[] = [];
 afterEach(async () => {
-  during.apply = null;
+  Object.assign(during, { apply: null, fault: null });
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -80,6 +82,19 @@ describe("a style that cannot be applied to a unit just made (#299)", () => {
     expect(readdirSync(root).filter((name) => name !== ".locks")).toEqual([]);
     during.apply = null;
     expect((await post("/api/channels", { slug: "harbour", title: "Harbour" })).statusCode).toBe(201);
+  });
+
+  it("keeps the channel and the series, and says so, where it is no fault of the style's: the system's, or a library that is busy", async () => {
+    const { root, post } = await gateway();
+    during.apply = () => {};
+    for (const [n, [fault, code]] of ([[Object.assign(new Error("ENOSPC: no space left"), { code: "ENOSPC" }), "write-failed"], [new FilesBusyError(), "FILE_BUSY"]] as const).entries()) {
+      during.fault = fault;
+      for (const [url, slug, mark] of [["/api/channels", `harbour-${n}`, `harbour-${n}/channel.json`], [`/api/channels/harbour-${n}/series`, "tides", `harbour-${n}/series/tides/series.json`]]) {
+        const made = await post(url!, { slug, title: "New", style: "risograph" });
+        expect([made.statusCode, made.json().style, made.json().styleNotApplied?.code], made.body).toEqual([201, null, code]);
+        expect([existsSync(join(root, mark!)), existsSync(join(root, mark!, "../style"))]).toEqual([true, false]);
+      }
+    }
   });
 
   it("keeps a series another writer made in the channel while its style was applied, and says what stayed", async () => {

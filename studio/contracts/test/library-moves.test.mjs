@@ -10,10 +10,14 @@ import fs, { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DoorRefused, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks } from "../src/doors.mjs";
+import { DoorRefused, LibraryGone, MovedMeanwhile, askedThrough, atTheDoors, inOneGo, looks, reasonOf } from "../src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
-import { moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
-import { movedLater, movesRead } from "../src/library-moves.mjs";
+import { makeFolder, moveFolder, placeAsked, putFile, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { FilesBusyError } from "../src/file-locks.mjs";
+import { NotAnsweringYet } from "../src/guarded-names.mjs";
+import { UNCOUNTED, movedLater, movesRead } from "../src/library-moves.mjs";
+import { Silent } from "../src/look-threads.mjs";
+import { TurnBusy } from "../src/one-at-a-time.mjs";
 import { movedAt, movesOf, movingIn } from "../src/move-at-once.mjs";
 
 const TOOL = fileURLToPath(new URL("../scripts/lib/tool-beside.mjs", import.meta.url));
@@ -239,6 +243,58 @@ test("a library that is not there yet is made by the first thing the agent makes
   assert.equal(readFileSync(join(root, "c/README.md"), "utf-8"), "the first");
 });
 
+for (const counted of [true, false]) {
+  test(`a library that was there at the look and is not there at the write is not made again, ${counted ? "with" : "without"} a count of moves: by no way of writing, for no one`, async (t) => {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "library-gone-")));
+    t.after(() => rmSync(top, { recursive: true, force: true }));
+    const root = join(top, "library");
+    const begin = () => {
+      rmSync(root, { recursive: true, force: true });
+      mkdirSync(join(root, "c"), { recursive: true });
+      if (counted) movingIn(join(root, "c"), () => undefined, root);
+      assert.equal(existsSync(join(root, ".locks/moves")), counted);
+    };
+    const goes = [["it is gone", () => rmSync(root, { recursive: true }), () => existsSync(root)],
+      // As a disk taken out leaves the folder it was mounted on.
+      ["another folder has its name", () => { renameSync(root, join(top, "away")); mkdirSync(root); }, () => existsSync(join(root, "c"))]];
+    for (const [how, go, isMade] of goes) {
+      for (const by of ["agent", "human"]) {
+        const ways = {
+          "a look, then a write": () => as(by, root, () => { go(); putFile(join(root, "c/a.md"), "x"); }),
+          "in one go, begun again": () => as(by, root, () => inOneGo(root, () => { if (existsSync(join(root, "c"))) go(); placeAsked(join(root, "c/a.md")); putFile(join(root, "c/a.md"), "x"); })),
+          "a folder": () => as(by, root, () => { go(); makeFolder(join(root, "c/new")); }),
+        };
+        for (const [what, write] of Object.entries(ways)) {
+          begin();
+          await assert.rejects(write(), { code: "FILE_BUSY", message: /library is not where it was/ }, `${how}, ${by}, ${what}`);
+          assert.equal(isMade(), false, `${how}, ${by}, ${what}`);
+          rmSync(join(top, "away"), { recursive: true, force: true });
+        }
+      }
+    }
+    // By the history: once the change is judged, before the folder it goes in is made.
+    for (const [how, go, isMade] of goes) {
+      for (const origin of ["agent", "human"]) {
+        begin();
+        let gone = false;
+        const { outcome } = await writeFiles({ root, levelDir: join(root, "c"), unit: null, origin, writer: "gateway" }, [{ path: "new/deep/a.md", content: Buffer.from("x") }], {
+          allow: async () => { if (!gone) go(); gone = true; return null; },
+        });
+        assert.notEqual(outcome, "written", `${how}, ${origin}`);
+        assert.equal(isMade(), false, `${how}, ${origin}, by the history`);
+        rmSync(join(top, "away"), { recursive: true, force: true });
+      }
+    }
+    // And in a process of its own.
+    begin();
+    const beside = await tool(t, root);
+    assert.equal(await beside.write("history", "c/a.md"), "looked");
+    rmSync(root, { recursive: true });
+    assert.notEqual(await beside.go(), "written");
+    assert.equal(existsSync(join(root, "c")), false);
+  });
+}
+
 test("a library that is, or is under, a link that leads nowhere is made for a person, and never for the agent", async (t) => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), "library-link-")));
   t.after(() => rmSync(top, { recursive: true, force: true }));
@@ -256,6 +312,52 @@ test("a library that is, or is under, a link that leads nowhere is made for a pe
   assert.deepEqual([existsSync(join(top, "kept/c/a.md")), existsSync(join(top, "kept/library/c/a.md"))], [true, true]);
   await as("human", join(top, "link"), () => putFile(join(top, "link/c/a.md"), "a person's"));
   assert.equal(readFileSync(join(top, "gone/c/a.md"), "utf-8"), "a person's");
+});
+
+/** What .locks can be where the count cannot be told: by the error the disk answers, none of which needs a right that is missing. */
+const UNTOLD = [
+  ["a link that leads nowhere", (root) => symlinkSync(join(root, "nowhere"), join(root, ".locks"))],
+  ["a link that leads out of the library to nothing", (root) => symlinkSync(join(root, "..", "nowhere", "at", "all"), join(root, ".locks"))],
+  ["a link to itself", (root) => symlinkSync(".locks", join(root, ".locks"))],
+  ["a file (ENOTDIR)", (root) => writeFileSync(join(root, ".locks"), "")],
+  ["a link to a file (ENOTDIR)", (root) => { writeFileSync(join(root, "a-file"), ""); symlinkSync("a-file", join(root, ".locks")); }],
+  ["a folder whose count is a folder", (root) => mkdirSync(join(root, ".locks/moves"), { recursive: true })],
+  ["a folder whose count is a link", (root) => { mkdirSync(join(root, ".locks")); symlinkSync(join(root, "nowhere"), join(root, ".locks/moves")); }],
+];
+for (const [what, put] of UNTOLD) {
+  test(`.locks ${what}: the count cannot be told, which is not that there is none; the agent changes nothing, and a person does`, async (t) => {
+    const { root, history, text } = library(t);
+    // Looked at while there was none yet: a move that is not told, since, is not missed.
+    await assert.rejects(as("agent", root, async () => {
+      put(root);
+      renameSync(join(root, "c/aside/old"), join(root, "c/series/old"));
+      putFile(join(root, "c/notes/n.md"), "the agent's");
+    }), { code: "FILE_BUSY" });
+    assert.equal(text(), "a person's");
+    renameSync(join(root, "c/series/old"), join(root, "c/aside/old"));
+    for (const read of [movesRead, movesOf]) {
+      const [one, two] = [await read(root), await read(root)];
+      assert.match(one, /^unknown /, read.name);
+      assert.notEqual(one, two, read.name);
+    }
+    await assert.rejects(as("agent", root, () => putFile(join(root, "c/x.md"), "x")), { code: "FILE_BUSY", message: /cannot be told/ });
+    await as("human", root, () => { putFile(join(root, "c/x.md"), "x"); takeAway(join(root, "c/x.md")); });
+    // A person's move is told, or it is not made.
+    const moved = await moveFile(history, { from: "aside/old", to: "series/old" }).then(({ outcome }) => outcome, (error) => error.code ?? error.name);
+    if (moved === "moved") assert.match(await movesRead(root), /^unknown /);
+    else assert.equal(existsSync(join(root, "c/aside/old")), true, moved);
+    assert.deepEqual([existsSync(join(root, "nowhere")), existsSync(join(root, "../nowhere"))], [false, false]);
+  });
+}
+
+test("a library whose place is under a file, or cannot be asked for, has no count that can be told", async (t) => {
+  const { root } = library(t);
+  for (const at of [join(root, "c/notes/n.md"), join(root, "c/notes/n.md/library")]) {
+    assert.match(await movesRead(at), /^unknown /, at);
+    assert.match(movesOf(at), /^unknown /, at);
+  }
+  // One that is only not there yet has none.
+  assert.deepEqual([await movesRead(join(root, "new/library")), movesOf(join(root, "new/library")), await movesRead(root), movesOf(root)], Array(4).fill("none 0 0"));
 });
 
 test("a library whose .locks is no folder: the agent changes nothing, and a person does", async (t) => {
@@ -376,4 +478,14 @@ test("what moves something is told its library, and none is looked for: with non
     assert.deepEqual(everything().filter((name) => name.endsWith("moves")), [join("series/episodes/.locks/moves")]);
     rmSync(join(root, ".locks"), { recursive: true });
   }
+});
+
+test("why something was refused, said of what was made all the same, says neither that nothing was changed nor to ask again", () => {
+  const messages = [new MovedMeanwhile(), new LibraryGone(), new FilesBusyError(), new FilesBusyError(UNCOUNTED), new TurnBusy(), new Silent(), new NotAnsweringYet(["far"], []), new NotAnsweringYet(["far", "off"], [])].map(({ message }) => message);
+  for (const message of [...messages, "x/settings.yaml is where a person's settings are read (ADR-0073): it is a person's to change, not the agent's. Nothing was written"]) {
+    const why = reasonOf(message);
+    assert.doesNotMatch(why, /nothing (more )?was|again|  |[.,;:\s]$/i, why);
+    assert.ok(why.length > 20 && message.startsWith(why.slice(0, 20)), why);
+  }
+  assert.equal(reasonOf(UNCOUNTED), "What was moved in the library cannot be told: .locks/moves, where the engine counts it, is no file it can write. A person looks at what is there, takes it away or lets it be written");
 });

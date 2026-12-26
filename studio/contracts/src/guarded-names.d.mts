@@ -72,7 +72,7 @@ export declare function refuseWhileUnknown(look: GuardedLibrary): void;
 /** Whether a guarded name is a person's, held to the agent alone, and not the engine's. */
 export declare function isPersons(record: Guarded): boolean;
 /** Whether what is made at `place` is nothing to anything guarded in the library as `library` has it. */
-export declare function isUntouchedBy(library: GuardedLibrary, place: string): boolean;
+export declare function isUntouchedBy(library: GuardedLibrary, place: string | { quiet: string }): boolean;
 /** Whether a level's settings are read from the file at `real`, by whatever name. */
 export declare function isSettings(library: GuardedLibrary, real: string): boolean;
 /** The guarded names, kept through a link, that a file written at the real place `real` would be read by. */

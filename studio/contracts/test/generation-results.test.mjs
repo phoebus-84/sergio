@@ -6,14 +6,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import fsp, { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changeTogether, keepContents, revisionOf, writeFiles } from "../src/file-history.mjs";
-import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
+import { StepNotPutBack, changeTogether, keepContents, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { RecordNotKept, putWithRecord } from "../src/guarded-write.mjs";
+import { FilesBusyError, withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { runName } from "../src/generation-assets.mjs";
 import { chooseResult, dropStep, finishStep, readSteps, resultsOfRun, undoStep, whyNot } from "../src/generation-results.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
@@ -228,6 +229,59 @@ for (const [what, unit] of UNITS) {
     await undoStep(history, chosen.step);
     assert.deepEqual(await all(), now(1));
     assert.ok(first);
+  });
+
+  test(`a step stands or falls with the records the engine keeps of its files, made, undone and finished: ${what}`, async (t) => {
+    const { root, dir, history, run, all } = await unitOf(t, unit);
+    const kept = () => (existsSync(path.join(dir, "kept")) ? readFileSync(path.join(dir, "kept"), "utf-8") : null);
+    const fails = { asked: false, record: false, back: false };
+    const recordOf = ({ target }) => (target !== path.join(dir, PICTURE) ? null : {
+      ask: () => { if (fails.asked) throw new FilesBusyError(); },
+      keep: (bytes, how) => {
+        const was = kept();
+        putWithRecord({ ...how, back: () => { if (fails.back) throw new Error("EIO"); how.back(); }, record: () => { if (fails.record) throw new Error("ENOSPC"); writeFileSync(path.join(dir, "kept"), bytes); } });
+        return () => (was === null ? rmSync(path.join(dir, "kept")) : writeFileSync(path.join(dir, "kept"), was));
+      },
+    });
+    const by = { ...history, recordOf };
+    const first = await run(picture(1));
+    const second = await run(picture(2));
+    fails.asked = true;
+    assert.equal((await undoStep(by, second)).outcome, "busy");
+    assert.deepEqual([await all(), kept()], [now(2), null]);
+    Object.assign(fails, { asked: false, record: true });
+    await assert.rejects(undoStep(by, second), (error) => error instanceof RecordNotKept && !error.isWritten);
+    assert.deepEqual([await all(), kept(), await unfinishedSteps(root, dir)], [now(2), null, []]);
+    fails.record = false;
+    // Another file of the step that cannot be put in place, whichever it is, puts the record back with its file.
+    for (const each of [RECORD, PROMPT]) {
+      const back = failing(t, "rename", (from, to) => to === path.join(dir, each));
+      await assert.rejects(undoStep(by, second), { code: "ENOSPC" });
+      back();
+      assert.deepEqual([await all(), kept(), await unfinishedSteps(root, dir)], [now(2), null, []], each);
+    }
+    assert.equal((await undoStep(by, second)).outcome, "undone");
+    assert.deepEqual([await all(), kept()], [now(1), "picture 1"]);
+    assert.equal((await chooseResult(by, { asset: ASSET, run: second, expected: revisionOf("picture 1"), makes: none })).outcome, "chosen");
+    assert.equal(kept(), "picture 2");
+    // One stopped, before any of its files: finished, the record is that of what is there.
+    for (const [n, chosen] of [[1, first], [1, second], [2, first], [2, second]]) {
+      const killed = spawnSync(process.execPath, [KILLED, root, JSON.stringify(unit), JSON.stringify({ asset: ASSET, run: chosen }), String(n)], { encoding: "utf-8" });
+      assert.equal(killed.signal, "SIGKILL", killed.stderr);
+      const [left] = await unfinishedSteps(root, dir);
+      const [before, had] = [await all(), kept()];
+      fails.record = true;
+      await assert.rejects(finishStep(by, left.step), (error) => error instanceof RecordNotKept, String(n));
+      assert.deepEqual([await all(), kept(), (await unfinishedSteps(root, dir)).length], [before, had, 1], String(n));
+      fails.record = false;
+      assert.equal((await finishStep(by, left.step)).outcome, "finished");
+      assert.equal(kept(), (await all())[PICTURE], String(n));
+    }
+    // What could not be put back is said, and is there still to be finished.
+    Object.assign(fails, { record: true, back: true });
+    const last = await run(picture(3));
+    await assert.rejects(undoStep(by, last), (error) => error instanceof StepNotPutBack && error.message.includes(PICTURE));
+    assert.deepEqual([(await readdir(path.join(dir, "journal/steps"))).length, await all()], [1, { ...now(3), [PICTURE]: "picture 2" }]);
   });
 
   test(`a step a process was killed in, at any file, says what it owes, is finished, and is undone: ${what}`, async (t) => {

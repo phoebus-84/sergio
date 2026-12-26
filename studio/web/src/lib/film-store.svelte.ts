@@ -11,6 +11,7 @@
 
 import { filmApi, FilmApiError } from "./film-api";
 import { onGatewayEvent } from "./gateway.svelte.ts";
+import type { SceneCreated, ShotCreated } from "@studio/contracts/bindings/ts/film-units.ts";
 import { library } from "./library-store.svelte.ts";
 import { renderWork } from "./film-format";
 import {
@@ -195,16 +196,20 @@ class FilmStore {
   async createScene(input: Record<string, unknown>): Promise<boolean> {
     const film = this.film;
     if (!film) return false;
-    const made = await this.#request(() => filmApi(`/api/films/${encodeURIComponent(film)}/scenes`, { method: "POST", body: input }));
+    const made = await this.#request(() => filmApi<SceneCreated>(`/api/films/${encodeURIComponent(film)}/scenes`, { method: "POST", body: input }));
     await Promise.all([this.refresh(), library.reload()]);
+    // Made, without a part of its style: said as the gateway says it.
+    if (made?.styleNotApplied) this.notice = { tone: "info", text: made.styleNotApplied.message };
     return made !== null;
   }
 
   async createShot(scene: string, input: Record<string, unknown>): Promise<boolean> {
     const film = this.film;
     if (!film) return false;
-    const made = await this.#request(() => filmApi(`/api/films/${encodeURIComponent(film)}/scenes/${encodeURIComponent(scene)}/shots`, { method: "POST", body: input }));
+    const made = await this.#request(() => filmApi<ShotCreated>(`/api/films/${encodeURIComponent(film)}/scenes/${encodeURIComponent(scene)}/shots`, { method: "POST", body: input }));
     await Promise.all([this.refresh(), library.reload()]);
+    // Made, without a part of its style: said as the gateway says it.
+    if (made?.styleNotApplied) this.notice = { tone: "info", text: made.styleNotApplied.message };
     return made !== null;
   }
 

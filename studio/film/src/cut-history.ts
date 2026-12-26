@@ -302,9 +302,13 @@ class Changing {
   readonly index: Index;
   /** What of it was found damaged, in words for a person. */
   damaged: string | null;
+  /** The index as it was read, whatever it says, and the states kept since: what it takes to put them back. */
+  private readonly was: string | null;
+  private readonly kept: number[] = [];
 
   constructor(private readonly root: string, ref: UnitRef) {
     this.dir = historyFolder(root, ref);
+    this.was = statSync(join(this.dir, INDEX), { throwIfNoEntry: false })?.isFile() ? readFileSync(join(this.dir, INDEX), "utf-8") : null;
     ({ index: this.index, damaged: this.damaged } = readIndex(this.dir));
   }
 
@@ -326,6 +330,7 @@ class Changing {
     this.index.next += 1;
     const text = `${JSON.stringify(cut)}\n`;
     putState(this.dir, state, text);
+    this.kept.push(state);
     // As it would be written again: at a revision of its own.
     return { state, sha256: bytesHash(text), usable: !hasCutErrors(validateCutTimeline({ ...cut, revision: 1 })), content: hashOf(cut) };
   }
@@ -380,16 +385,25 @@ class Changing {
     this.index.head = { ...(way === "undo" ? step.before : step.after), content: hashOf(written) };
   }
 
-  /** Write the index, and remove the states no step goes to or from any more. */
-  save(): void {
+  /** Write the index, and remove the states no step goes to or from any more. Answers what puts the history back as it was read. */
+  save(): () => void {
+    const gone: [state: number, text: string][] = [];
     this.index.undo.splice(0, Math.max(0, this.index.undo.length - CUT_HISTORY_KEPT));
     putIndex(this.dir, this.index);
     const named = new Set([...this.index.undo, ...this.index.redo].flatMap((step) => [step.before.state, step.after.state]));
     if (this.index.head) named.add(this.index.head.state);
     for (const name of readdirSync(this.dir)) {
       const state = /^([0-9]+)\.json$/.exec(name)?.[1];
-      if (state !== undefined && !named.has(Number(state))) dropState(this.root, this.dir, name);
+      if (state === undefined || named.has(Number(state))) continue;
+      gone.push([Number(state), readFileSync(join(this.dir, name), "utf-8")]);
+      dropState(this.root, this.dir, name);
     }
+    return () => {
+      for (const [state, text] of gone) putState(this.dir, state, text);
+      if (this.was === null) dropState(this.root, this.dir, INDEX);
+      else writeAtomically(join(this.dir, INDEX), this.was, OWN);
+      for (const state of this.kept) dropState(this.root, this.dir, `${state}.json`);
+    };
   }
 }
 
@@ -404,17 +418,26 @@ function whyUnkept(error: unknown): string {
 
 /**
  * The history follows the cut: one that cannot be written loses a step back,
- * never the write it is about, and who wrote is told.
+ * never the write it is about, and who wrote is told. Answers what puts the
+ * history back, for a write that is itself put back: one that cannot be is told of too.
  */
-function follow(root: string, ref: UnitRef, options: HistoryOptions, work: (history: Changing) => void): void {
+function follow(root: string, ref: UnitRef, options: HistoryOptions, work: (history: Changing) => void): () => void {
   const say = options.historyNotKept ?? ((why: string) => console.warn(`[cut-history] ${unitLabel(ref)}: ${why}`));
   try {
     const history = new Changing(root, ref);
     work(history);
-    history.save();
+    const back = history.save();
     if (history.damaged) say(`the cut's history was damaged, and goes on from here: ${history.damaged}`);
+    return () => {
+      try {
+        back();
+      } catch (error) {
+        say(`the cut was put back as it was, but its history could not be: it says a step that was not made (${whyUnkept(error)})`);
+      }
+    };
   } catch (error) {
     say(`the cut stands as it was written, but its history could not be: this step cannot be taken back by itself (${whyUnkept(error)})`);
+    return () => undefined;
   }
 }
 
@@ -423,9 +446,9 @@ export function noteCutStored(root: string, ref: UnitRef, before: CutTimeline | 
   follow(root, ref, options, (history) => (way ? history.moved(way, after, made.by) : history.wrote(before, after, made)));
 }
 
-/** Take note of the cut as it is, written past the store by `by`. The caller holds the cut's lock. */
-export function noteCutSeen(root: string, ref: UnitRef, cut: CutTimeline, by: CutStepBy, options: HistoryOptions = {}): void {
-  follow(root, ref, options, (history) => history.see(cut, by));
+/** Take note of the cut as it is, written past the store by `by`; answers what takes that back, where the write is. The caller holds the cut's lock, for both. */
+export function noteCutSeen(root: string, ref: UnitRef, cut: CutTimeline, by: CutStepBy, options: HistoryOptions = {}): () => void {
+  return follow(root, ref, options, (history) => history.see(cut, by));
 }
 
 /** The step an undo or a redo would take, with the cut it leads to; or why there is none that can be taken, `damaged` when one was. */

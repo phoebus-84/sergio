@@ -23,6 +23,8 @@ export declare function makeFolder(dir: string, options?: Pick<PutOptions, "own"
 export declare function placeAsked(file: string, options?: Pick<PutOptions, "own"> & {
   /** What is to be written there, where it is known: a settings file that sets nothing is made with its unit. */
   content?: string | Uint8Array;
+  /** It is written by one of these functions, which says so as it does; so it is where `content` is given. */
+  here?: boolean;
 }): string;
 /** Take away the file or the link at `file`; nothing when none is there. */
 export declare function takeAway(file: string, options?: Pick<PutOptions, "own"> & {
@@ -33,3 +35,19 @@ export declare function takeAway(file: string, options?: Pick<PutOptions, "own">
 export declare function takeFolder(folder: string, options?: Pick<PutOptions, "own"> & { empty?: boolean }): void;
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
 export declare function moveFolder(from: string, to: string, files: readonly string[]): void;
+/** A file was put in place, and the record the engine keeps of it could not be written: what was there is back, or, with `isWritten`, could not be put back. */
+export declare class RecordNotKept extends Error {
+  constructor(named: string, isWritten: boolean, cause?: unknown);
+  readonly path: string;
+  readonly isWritten: boolean;
+}
+/** How a file is put in place, and what was there put back; `named` as a refusal names it. */
+export interface PutInPlace {
+  named: string;
+  put: () => void;
+  back: () => void;
+}
+/** Put a file in place and write the record kept of it, or neither (RecordNotKept). */
+export declare function putWithRecord<T>(put: PutInPlace & { record: () => T }): T;
+/** Give `temporary` the name `real` with the record `keep` writes of its bytes (null for what holds none), or do neither: the history's, which has asked for both. */
+export declare function placeWithRecord<T>(temporary: string, real: string, options: { named: string; fresh?: boolean; keep: (bytes: Buffer | null, put: PutInPlace) => T }): T;

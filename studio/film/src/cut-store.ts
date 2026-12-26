@@ -30,6 +30,7 @@ import {
 import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { placeAsked, putWithRecord, takeAway, type PutInPlace } from "@studio/contracts/src/guarded-write.mjs";
 import { PathRefused, writePlaceSync } from "@studio/contracts/src/write-place.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
@@ -64,17 +65,21 @@ export function readCut(root: string, ref: UnitRef): StoredCut {
   if (!existsSync(path)) return { cut: null, exists: false, hash: null, problems: [], outside: null };
   const text = readFileSync(path, "utf-8");
   const hash = sha256(text);
-  const drift = (cut: CutTimeline | null): CutDrift | null => driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref));
+  const { cut, problems } = cutIn(text);
+  return { cut, exists: true, hash, problems, outside: driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref)) };
+}
+
+/** The cut that a file's text says, with what is wrong with it. */
+function cutIn(text: string): Pick<StoredCut, "cut" | "problems"> {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch (error) {
-    return { cut: null, exists: true, hash, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }], outside: drift(null) };
+    return { cut: null, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }] };
   }
   const problems = validateCutTimeline(doc);
   const usable = doc !== null && typeof doc === "object" && !Array.isArray(doc) && Array.isArray((doc as CutTimeline).tracks);
-  const cut = usable ? (doc as CutTimeline) : null;
-  return { cut, exists: true, hash, problems, outside: drift(cut) };
+  return { cut: usable ? (doc as CutTimeline) : null, problems };
 }
 
 /**
@@ -236,10 +241,19 @@ function storeCut(
   }
   stillHeld();
   const text = serialize(next);
-  writeAtomically(cutPath(root, ref), text);
+  const path = cutPath(root, ref);
   const earlier = readCutRecord(root, ref)?.outside ?? [];
-  record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
-  // After the cut: the history follows it.
+  // Both asked for before either is written; and with no record, no cut.
+  placeAsked(path, { here: true });
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
+  const was = stored.exists ? readFileSync(path, "utf-8") : null;
+  putWithRecord({
+    named: `the cut of ${unitLabel(ref)}`,
+    put: () => writeAtomically(path, text),
+    back: () => (was === null ? takeAway(path) : writeAtomically(path, was)),
+    record: () => record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier),
+  });
+  // After the pair, and still under the lock: the history follows the cut. It may fail alone, and says so.
   noteCutStored(root, ref, stored.cut, next, { by, ...(options.askedBy ? { askedBy: options.askedBy } : {}) }, way, options);
   return next;
 }
@@ -276,41 +290,68 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
 }
 
 /**
- * Take note of a cut written to its file by a writer the caller knows, not
- * through the store: the gateway's file routes (a text written, created,
- * uploaded, moved in or restored, the journal's undo among them), with the
- * credential that asked. Without this the record would read their write as
- * a change made outside the tools, and hold a person's legitimate edit.
+ * Ask whether the record of a unit's cut may be written, before the cut is:
+ * refused as the doors refuse (contracts doors.mjs), or as a cut that a link
+ * leads out of its unit is.
+ */
+export function askCutRecord(root: string, ref: UnitRef): void {
+  cutToWrite(root, ref);
+  placeAsked(recordPath(root, ref), { own: "cut-record", here: true });
+}
+
+/**
+ * Put a cut in its file with its record, or neither, for a writer the caller
+ * knows that does not go through the store: the gateway's file routes (a text
+ * written, created, uploaded, moved in or restored, the journal's undo among
+ * them), with the credential that asked. Without the record their write reads as
+ * a change made outside the tools, and a person's legitimate edit is held.
+ *
+ * `text` is what is put there, and that alone is recorded as the asker's: what
+ * another writes in the file after it is a change like any other. Null, for a
+ * folder that brings its cut with it: what is there once it is put. Both are made
+ * under the cut's lock, so that whoever edits the cut finds it before or after.
  *
  * A person's write is kept, as a save in the editor is. The agent's is
  * recorded as the agent's unless it went against a person's lock in guarded
  * mode: then it is left held, as any change against a lock made outside the
- * cut's own tools is, and that change is returned. Returns what the write
- * changed against the record, or null.
+ * cut's own tools is. What is no cut has no record: its status says so.
  *
- * In the history the agent's write is a step `outside`: a file is replaced
- * whole, and nobody here knows that what it held was the cut last kept, so
- * the step is not known to be the agent's alone (ADR-0112, point 6).
+ * The history follows the pair, under the same lock, and may fail alone
+ * (`historyNotKept`). In it the agent's write is a step `outside`: a file is
+ * replaced whole, and nobody here knows that what it held was the cut last
+ * kept, so the step is not known to be the agent's alone (ADR-0112, point 6).
+ *
+ * Answers what puts the record, and the history, back as they were.
  */
-export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent", options: CutLockOptions & HistoryOptions = {}): CutDrift | null {
-  existingUnitDir(root, ref);
-  const before = readCut(root, ref);
-  if (!before.exists || !before.cut || before.hash === null) return null;
-  if (!before.outside && readCutRecord(root, ref)) return null;
-  return withCutLock(cutToWrite(root, ref), unitLabel(ref), (stillHeld) => {
-    const stored = readCut(root, ref);
-    if (!stored.cut || stored.hash === null) return null;
+export function putCutWithRecord(root: string, ref: UnitRef, by: "person" | "agent", text: string | null, { named, put, back }: PutInPlace, options: CutLockOptions & HistoryOptions = {}): () => void {
+  const path = cutToWrite(root, ref);
+  const file = recordPath(root, ref);
+  /** The record of `content`; answers what comes after it: the history, and then what puts both back. */
+  const write = (content: string): (() => () => void) => {
+    const none = () => () => undefined;
+    const { cut } = cutIn(content);
     const known = readCutRecord(root, ref);
-    if (known && !stored.outside) return null;
-    if (stored.outside?.held && by === "agent") return stored.outside;
-    stillHeld();
-    const text = readFileSync(cutPath(root, ref), "utf-8");
-    if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
+    const drift = driftOf(known, sha256(content), cut, () => modeOf(root, ref));
+    if (!cut || (known && !drift) || (drift?.held && by === "agent")) return none;
+    const was = existsSync(file) ? readFileSync(file, "utf-8") : null;
     const earlier = known?.outside ?? [];
-    record(root, ref, stored.cut, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
-    noteCutSeen(root, ref, stored.cut, by === "agent" ? "outside" : by, options);
-    return stored.outside;
-  }, options);
+    record(root, ref, cut, content, by, drift ? [...earlier, accepted(drift, by)] : earlier);
+    return () => {
+      const unnoted = noteCutSeen(root, ref, cut, by === "agent" ? "outside" : by, options);
+      return () => locked(() => {
+        if (was === null) takeAway(file, { own: "cut-record" });
+        else writeAtomically(file, was, "cut-record");
+        unnoted();
+      });
+    };
+  };
+  const locked = <T>(work: (stillHeld: () => void) => T): T => withCutLock(path, unitLabel(ref), work, options);
+  // Its lock is in the folder that comes, and is taken once it is there.
+  if (text === null) return putWithRecord({ named, put, back, record: () => locked(() => (existsSync(path) ? write(readFileSync(path, "utf-8"))() : () => undefined)) });
+  return locked((stillHeld) => {
+    stillHeld();
+    return putWithRecord({ named, put, back, record: () => write(text) })();
+  });
 }
 
 /**

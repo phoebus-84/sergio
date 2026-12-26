@@ -7,8 +7,10 @@
 // agent's pva_create_channel and pva_create_series ensure a unit instead.)
 //
 // A style asked for is found before anything is made and applied once the
-// unit is there (ADR-0054). When it cannot be applied, what this call wrote
-// is taken back, and only that: the style's copy of the template and its
+// unit is there (ADR-0054). When it cannot be applied, the unit stays, and the
+// answer says why (`styleNotApplied`); but for a style that does not hold, or
+// one of whose files would be a person's, what this call wrote is taken back,
+// and only that: the style's copy of the template and its
 // binding, then the unit's files, each folder only when empty; a folder something else wrote into stays, and the
 // refusal says which (`details.left`). A unit made is said on the event
 // stream, `workspace` `unit-created`. A channel and a series keep no journal
@@ -16,17 +18,13 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { existsSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
-import { MovedMeanwhile, atTheDoors, inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
-import { takeAway, takeFolder } from "@studio/contracts/src/guarded-write.mjs";
-import { join, relative } from "node:path";
-import { StyleError, applyStyle, findStyle, folderFiles, type StyleSummary, type StyleTarget } from "@studio/style";
-import { STYLE_BINDING, STYLE_DIR } from "@studio/contracts/src/style.mjs";
+import { DoorRefused } from "@studio/contracts/src/doors.mjs";
+import { StyleError, findStyle, type StyleSummary } from "@studio/style";
 import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
-import { refuse, refuseCarried } from "../errors/index.js";
+import { refuse, refuseCarried, withoutLibraryPlace } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { UnitCreationError, createChannel, createSeries, type MadeUnit, type UnitInput } from "../workspace/create-units.js";
+import { UnitCreationError, createChannel, createSeries, type UnitInput } from "../workspace/create-units.js";
+import { TakenBack, applyToMade } from "../workspace/made-style.js";
 
 interface LibraryCreationOptions {
   root: string;
@@ -48,6 +46,7 @@ function sendError(reply: FastifyReply, error: unknown, root: string, details: R
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, { ...error.details, ...details });
   }
   if (error instanceof StyleError) return refuseCarried(reply, STYLE_STATUS[error.code] ?? 422, root, error, details);
+  if (error instanceof DoorRefused) return refuse(reply, 403, error.code, withoutLibraryPlace(error.message, root), { ...error.details, ...details });
   throw error;
 }
 
@@ -62,84 +61,12 @@ function chosenStyle(root: string, style: unknown, project: string, level: "chan
   return found;
 }
 
-/**
- * Take back what the style's application wrote in the unit this call made,
- * and nothing else: applyStyle copies the template's files into the unit's
- * style/ and writes its binding there (STYLE_BINDING), and says no list of
- * them, so a file is taken back when it is at a template file's place with
- * the template file's bytes, or is the binding. Then the folders under
- * style/, deepest first, each only when empty. A file another writer put
- * there stays, and so does its folder.
- */
-async function undoStyle(root: string, dir: string, template: string): Promise<string[]> {
-  const styleDir = join(dir, STYLE_DIR);
-  if (!existsSync(styleDir)) return [];
-  const copies: string[] = [];
-  for (const file of [...folderFiles(template).filter((f) => f !== STYLE_BINDING), STYLE_BINDING]) {
-    const copy = join(styleDir, file);
-    if (!existsSync(copy)) continue;
-    if (file !== STYLE_BINDING && !(await readFile(copy)).equals(await readFile(join(template, file)))) continue;
-    copies.push(copy);
-  }
-  const folders: string[] = [];
-  const walk = async (at: string): Promise<void> => {
-    folders.push(at);
-    for (const entry of await readdir(at, { withFileTypes: true })) if (entry.isDirectory()) await walk(join(at, entry.name));
-  };
-  await walk(styleDir);
-  const stayed: string[] = [];
-  await inOneGo(root, () => {
-    for (const copy of copies) {
-      try {
-        takeAway(copy);
-      } catch (error) {
-        if (error instanceof MovedMeanwhile || !isRefusal(error)) throw error; // refused, it stays, and so does its folder
-      }
-    }
-    for (const folder of [...folders].reverse()) {
-      try {
-        takeFolder(folder, { empty: true });
-      } catch (error) {
-        if (error instanceof MovedMeanwhile) throw error;
-        stayed.push(relative(root, folder));
-      }
-    }
-  });
-  return stayed;
-}
-
-/** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
-class TakenBack extends Error {
-  /** `whole`: the unit, as this refusal names it, when nothing of it could be taken back. */
-  constructor(readonly refusal: unknown, readonly left: string[], readonly whole: string | null = null) {
-    super("taken back");
-  }
-}
-
-/** Apply the style to the unit just made; when it cannot be, take back what this call wrote and refuse with the style's error. */
-async function styled(root: string, made: MadeUnit, target: StyleTarget, chosen: StyleSummary | null) {
-  if (!chosen) return null;
-  try {
-    const applied = await atTheDoors(root, () => applyStyle(root, target, { style: chosen.id }));
-    return { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold };
-  } catch (error) {
-    // Looked at again: the unit and its style were made since.
-    const styleLeft = await undoStyle(root, made.dir, chosen.path).catch((refused: unknown) => {
-      if (!isRefusal(refused)) throw refused;
-      return [relative(root, join(made.dir, STYLE_DIR))];
-    });
-    const left = [...styleLeft, ...(await made.undo())].sort();
-    const isWhole = left.length > 0 && made.createdFiles.every((file) => existsSync(join(root, file)));
-    throw new TakenBack(error, left, isWhole ? made.slug : null);
-  }
-}
-
 function refuseMaking(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (!(error instanceof TakenBack)) return sendError(reply, error, root);
   if (error.left.length === 0) return sendError(reply, error.refusal, root);
   const refusal = error.refusal as { message?: unknown };
   if (refusal && typeof refusal.message === "string") {
-    refusal.message = error.whole !== null ? `${refusal.message}. ${error.whole} is made, without its style: apply one to it` : `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
+    refusal.message = `${refusal.message}. What this call wrote was taken back, but ${error.left.join(", ")} stayed: something else wrote into it`;
   }
   return sendError(reply, error.refusal, root, { left: error.left });
 }
@@ -162,8 +89,8 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const made = await createChannel(root, body, () => {
         chosen = chosenStyle(root, body.style, body.slug as string, "channel");
       });
-      const style = await styled(root, made, { project: made.slug }, chosen);
-      const answer: ChannelCreated = { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, style };
+      const worn = await applyToMade(root, { project: made.slug }, { dir: made.dir, unit: made.slug, made }, chosen, request.log);
+      const answer: ChannelCreated = { kind: "channel", slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
       said("channel", made.slug, null);
       return reply.status(201).send(answer);
     } catch (error) {
@@ -184,8 +111,8 @@ export function registerLibraryCreationRoutes(app: FastifyInstance, options: Lib
       const made = await createSeries(root, channel, body, () => {
         chosen = chosenStyle(root, body.style, channel, "series");
       });
-      const style = await styled(root, made, { project: channel, series: made.slug }, chosen);
-      const answer: SeriesCreated = { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, style };
+      const worn = await applyToMade(root, { project: channel, series: made.slug }, { dir: made.dir, unit: `${channel}/${made.slug}`, made }, chosen, request.log);
+      const answer: SeriesCreated = { kind: "series", channel, slug: made.slug, title: made.title, createdFiles: made.createdFiles, ...worn };
       said("series", channel, made.slug);
       return reply.status(201).send(answer);
     } catch (error) {

@@ -232,7 +232,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { style, ...film } = params;
           const format = film.format ?? styleFilmFormat(library, style, params.slug);
           const result = await inOneGo(library, () => createFilm(library, { ...film, format }));
-          const styled = result.createdFiles.length > 0 ? await styleAfterCreate(library, { target: { project: params.slug }, style }) : [];
+          const styled = await styleAfterCreate(library, { target: { project: params.slug }, style, there: result.createdFiles.length === 0 });
           return ok(
             `${result.createdFiles.length > 0 ? "✅ film created" : "● film already there, nothing changed"}: ${params.slug}\n` +
             `Its own unit, for the pipeline, budget and approval tools: ${address(result.ref)}\n` +
@@ -281,7 +281,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           const { style, ...scene } = params;
           const result = await inOneGo(library, () => createScene(library, scene));
           const styled = await styleAfterCreate(library, {
-            ...(style && result.createdFiles.length > 0 ? { target: { project: params.film, series: params.slug }, style } : {}),
+            target: { project: params.film, series: params.slug }, style, there: result.createdFiles.length === 0,
             unit: result.ref,
           });
           return ok([`${result.createdFiles.length > 0 ? "✅ scene created" : "● scene already there"}: ${unitLabel(result.ref)}\nIts own unit: ${address(result.ref)}`, ...styled].join("\n"), { workspace: result });
