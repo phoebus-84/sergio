@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { load as parseYaml } from "js-yaml";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -308,6 +308,61 @@ describe("a name that is no unit's in a channel", () => {
       expect(res.statusCode, res.body).toBe(400);
     }
     expect(await reserve({ channel: "harbour", series: "boats", episode: "one" }, 50_000_000)).toMatchObject({ code: "BUDGET_EXCEEDED" });
+  });
+
+  it("has settings that go with it to no level: the agent's move, or rename, of what holds them is refused", async () => {
+    const theirs = FIVE.replace("5000000", "5000000000");
+    mkdirSync(at("harbour/series/boats/episodes"), { recursive: true });
+    // Each: where the agent wrote them, what it moves, and where to. A folder set aside, one that is none, and one that holds it.
+    const brought: [route: string, settings: string, from: string, to: string][] = [
+      [HARBOUR, "series/_/settings.yaml", "series/_", "series/new"],
+      [HARBOUR, "series/_x/settings.yaml", "series/_x", "series/new"],
+      [HARBOUR, "draft/settings.yaml", "draft", "series/new"],
+      [HARBOUR, "series/_/episodes/one/settings.yaml", "series/_", "series/new"],
+      [HARBOUR, "series/_/episodes/one/settings.yaml", "series/_/episodes/one", "series/boats/episodes/new"],
+      [HARBOUR, "series/_/episodes/one/settings.yaml", "series/_/episodes", "series/ships/episodes"],
+      [HARBOUR, "series/boats/episodes/_/settings.yaml", "series/boats/episodes/_", "series/boats/episodes/new"],
+      [HARBOUR, "series/_/settings.yaml", "series/_/settings.yaml", "series/ships/settings.yaml"],
+      [`${HARBOUR}/series/boats`, "episodes/_x/settings.yaml", "episodes/_x", "episodes/new"],
+      [TIDE, "scenes/_/settings.yaml", "scenes/_", "scenes/new"],
+      [TIDE, "scenes/shore/shots/_/settings.yaml", "scenes/shore/shots/_", "scenes/shore/shots/new"],
+      [TIDE, "scenes/_x/shots/one/settings.yaml", "scenes/_x", "scenes/new"],
+      [TIDE, "draft/settings.yaml", "draft", "scenes/shore/shots/new"],
+    ];
+    put("harbour/series/ships/series.md", "# Ships\n");
+    for (const [route, settings, from, to] of brought) {
+      const base = route === TIDE ? "tide" : route === HARBOUR ? "harbour" : "harbour/series/boats";
+      const written = await ask("agent", "PUT", `${route}/files`, { path: settings, content: theirs });
+      expect(written.statusCode, `${settings}: ${written.body}`).toBeLessThan(300);
+      await refusedWhole(() => move("agent", route, from, to), "(ADR-0");
+      expect(existsSync(at(base, to)), to).toBe(false);
+      const [top] = settings.split("/").flatMap((name, i, all) => (/^[_d]/.test(name) && name !== "episodes" ? [all.slice(0, i + 1).join("/")] : []));
+      rmSync(at(base, top!), { recursive: true });
+    }
+    // And where no folder of series is there yet, one brought whole.
+    put("harbour/later/boats/settings.yaml", theirs);
+    renameSync(at("harbour/series"), at("harbour/was"));
+    await refusedWhole(() => move("agent", HARBOUR, "later", "series"), "(ADR-0");
+  });
+
+  it("loses nothing of a folder a library already holds: its files are the channel's, and a person's rename makes a unit of it, with what was spent", async () => {
+    const [was, now] = ["series/boats/episodes/_", "series/boats/episodes/found"];
+    put(`harbour/${was}/episode.json`, "{}");
+    put(`harbour/${was}/settings.yaml`, FIVE);
+    put(`harbour/${was}/notes.md`, "ours\n");
+    const ref = { channel: "harbour", series: "boats", episode: "found" };
+    expect(await reserveSpend(at("harbour", was), { episode: ref, capability: "image.generate", provider: "fal", estimate: usd(4_000_000), envelope: null })).toMatchObject({ ok: true });
+    for (const who of ["agent", "operator"] as const) {
+      expect((await ask(who, "GET", `${HARBOUR}/series/boats/episodes/_/files`)).statusCode, who).toBe(400);
+      const res = await ask(who, "PUT", `${HARBOUR}/files`, { path: `${was}/notes.md`, content: `${who}\n` });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+    }
+    await refusedWhole(() => move("agent", HARBOUR, was, now), "(ADR-0");
+    const res = await move("operator", HARBOUR, was, now);
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    expect(read(`harbour/${now}/notes.md`)).toBe("operator\n");
+    expect(await reserve(ref, 2_000_000)).toMatchObject({ code: "BUDGET_EXCEEDED" });
+    expect(await reserve(ref, 1_000_000)).toMatchObject({ ok: true });
   });
 
   it("is a film's own level by its name, and not a folder so called", async () => {
