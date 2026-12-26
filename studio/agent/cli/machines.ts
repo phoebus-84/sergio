@@ -356,7 +356,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * the other subcommands need no built runtime.
  */
 async function operatorOnly(env: NodeJS.ProcessEnv, lease: string): Promise<void> {
-  const { defaultOperatorKeyPath, resolveCliCredential } = await import("@studio/runtime/principal");
+  const { defaultOperatorKeyPath, isHeadless, resolveCliCredential } = await import("@studio/runtime/principal");
   let principal: string;
   try {
     principal = resolveCliCredential(env).principal;
@@ -364,7 +364,7 @@ async function operatorOnly(env: NodeJS.ProcessEnv, lease: string): Promise<void
     throw new Error(`${message(e)}. Nothing was recorded.`);
   }
   if (principal === "operator") return;
-  const why = env[HEADLESS_ENV]
+  const why = isHeadless(env)
     ? `${HEADLESS_ENV} is set here, as it is for an agent. Ask the operator to run sergio machines gone ${shellQuote(lease)} in their own terminal.`
     : `There is no operator key at ${env[OPERATOR_KEY_ENV] || defaultOperatorKeyPath()}: the gateway makes one the first time it starts (docs/running.md, "The operator key"). ` +
       `Start it once, or name the file its configuration names in ${OPERATOR_KEY_ENV}, and run this again.`;

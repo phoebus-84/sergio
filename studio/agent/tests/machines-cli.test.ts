@@ -437,6 +437,8 @@ describe("a lease that names another host than the provider's", () => {
     const kinds: [Record<string, string>, RegExp][] = [
       [{ AVG_OPERATOR_KEY_FILE: key, AVG_HEADLESS: "1" }, /^sergio machines: Only the operator can close a lease: it frees budget\. Nothing was recorded\. .*AVG_HEADLESS is set here.*Ask the operator to run sergio machines gone/],
       [{ AVG_OPERATOR_KEY_FILE: join(root, "no-key") }, /^sergio machines: Only the operator can close a lease: it frees budget\. Nothing was recorded\. There is no operator key at \S+no-key: the gateway makes one the first time it starts.*AVG_OPERATOR_KEY_FILE/],
+      // 0 is a person's environment: the key is what is missing
+      [{ AVG_OPERATOR_KEY_FILE: join(root, "no-key"), AVG_HEADLESS: "0" }, /^sergio machines: Only the operator can close a lease: it frees budget\. Nothing was recorded\. There is no operator key at \S+no-key/],
       ...(process.platform === "win32" ? [] : [[{ AVG_OPERATOR_KEY_FILE: open }, /readable by other users.*Nothing was recorded\./] as [Record<string, string>, RegExp]]),
     ];
     for (const [env, why] of kinds) {
