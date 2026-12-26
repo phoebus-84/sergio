@@ -21,9 +21,10 @@
 // yet, the last line that is none), by the digest of its first HEAD_BYTES,
 // which hold its id, and the end of line it was read up to. The inode does not
 // say it: a journal removed and made again may be given the old one's, with
-// lines as long (#391). A file that is another one, shrank, or changed at the same size is read again. A line served from a
-// table is checked against the file: it is parsed and its id compared with the
-// one in the table, and a difference reads the journal again.
+// lines as long (#391). A file that is another one, shrank, or changed at the
+// same size is read again. A line served from a table is checked against the
+// file: it is parsed and its id compared with the one in the table, and a
+// difference reads the journal again.
 //
 // The bound is in bytes. A line of a table costs ENTRY_BYTES, 35 bytes (its id
 // packed in 17, where it starts in 8, its length in 4, its
@@ -260,6 +261,8 @@ export interface JournalBlock {
 /** One journal: its summary, and its lines while the bound allows. */
 export class JournalIndex {
   key: FileKey;
+  /** The same for as long as the journal is taken for the one first read, however much it grew: another once it is read whole again. */
+  origin: object = {};
   /** How many bytes were read: up to the end of the last whole line. */
   end = 0;
   /** The last event read, or with none yet the last line that is none: where it starts, how much of its start is held to, and its digest. */
@@ -630,7 +633,7 @@ export class JournalReader {
   private drop(index: JournalIndex): JournalIndex {
     const summary = new JournalIndex(index.file, index.key);
     Object.assign(summary, {
-      end: index.end, last: index.last, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
+      origin: index.origin, end: index.end, last: index.last, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
       malformed: index.malformed, cost: index.cost, used: index.used, marks: index.marks, nextMark: index.nextMark,
     });
     if (index.table) this.bytes -= index.table.bytes;

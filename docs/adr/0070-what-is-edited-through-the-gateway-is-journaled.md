@@ -143,16 +143,20 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   event loop held for up to some 200 ms at a time and the process growing by some
   hundreds of MB (278 to 750 MB at 4.5 million lines); each read after takes tens to a
   couple of hundred ms. Keeping what was read across starts is left open.
-- **A journal has only grown when the last event read from it is still at its place** (#391): the
-  gateway's reader holds to the start of that line, its id within it, and to the end of line it
-  read up to, before it keeps the lines it had; with no event yet, to the last line that is none. The inode, the size and an end of line do not say
-  it: a journal removed and made again may have all three. The check reads at most 513 bytes,
-  whatever the journal's length. A page whose lines are gone, though the journal was read again
-  whole, is of another journal: whoever reads a page through the reader begins it again from
-  there, once (`begunAgain`), and refuses it in words the second time. So is one whose journal
-  was removed meanwhile: begun again, it is answered as a unit with no journal is. Whoever
-  asks for a journal twice in one page checks that the second is the first
-  (`JournalReplaced`). Limits:
+- **A journal has only grown when the last event read from it is still at its place** (#391):
+  the gateway's reader holds to the start of that line, its id within it, and to the end of line
+  it read up to, before it keeps the lines it had; with no event yet, to the last line that is
+  none. The inode, the size and an end of line do not say it: a journal removed and made again
+  may have all three. The check reads at most 513 bytes, whatever the journal's length. A page
+  whose lines are gone, though the journal was read again whole, is of another journal: whoever
+  reads a page through the reader begins it again from there, once (`begunAgain`), and refuses
+  it in words the second time. So is one whose journal was removed meanwhile: begun again, it is
+  answered as a unit with no journal is. Whoever asks for a journal twice in one page checks
+  that the second is the first (`JournalReplaced`), and what a run spent is summed from ledgers
+  that were all there at once. Limits:
+  - The engine's writer only appends: a journal is absent for a moment only when something outside
+    the engine unlinks it and creates it anew. A request in that gap answers an empty page, once,
+    where it answered an error.
   - A journal made again with the same last event at the same place and other lines before it is
     still taken for grown, and so is one whose last lines are the same in their first 512 bytes
     with their ids past them. Asking for one of the old lines then reads the journal whole, and

@@ -3,12 +3,14 @@
 // ---------------------------------------------------------------------------
 // A disk may give the new file the inode of the old one, and lines as long put
 // an end of line where the old file ended: neither says that it only grew. And
-// one made again while a request reads it is begun again from, once.
+// one made again while a request reads it is begun again from, once. (That a
+// file which cannot be opened for another reason is not taken for one replaced
+// is not held here: it would cost a second try, and no answer.)
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -293,14 +295,21 @@ describe("a journal made again while a request reads it", () => {
   });
 });
 
-/** A reader that says each time it is asked for a journal or for lines of one, before it reads. */
+/** A reader that says each time it is asked for a journal or for lines of one: before it reads, and once it has. */
 class Watched extends JournalReader {
   asked = 0;
-  meanwhile: (asked: number) => void = () => {};
-  private ask(): void { this.meanwhile(this.asked += 1); }
-  override current(file: string) { this.ask(); return super.current(file); }
-  override events(index: JournalIndex, places: number[]) { this.ask(); return super.events(index, places); }
-  override eventsNear(index: JournalIndex, places: readonly number[]) { this.ask(); return super.eventsNear(index, places); }
+  meanwhile: (asked: number, what: "a journal" | "lines") => void = () => {};
+  since: (asked: number) => void = () => {};
+  private async told<T>(what: "a journal" | "lines", read: () => Promise<T>): Promise<T> {
+    const nth = this.asked += 1;
+    this.meanwhile(nth, what);
+    const found = await read();
+    this.since(nth);
+    return found;
+  }
+  override current(file: string) { return this.told("a journal", () => super.current(file)); }
+  override events(index: JournalIndex, places: number[]) { return this.told("lines", () => super.events(index, places)); }
+  override eventsNear(index: JournalIndex, places: readonly number[]) { return this.told("lines", () => super.eventsNear(index, places)); }
 }
 
 describe("whenever in a request a journal is made again, or removed", () => {
@@ -340,6 +349,9 @@ describe("whenever in a request a journal is made again, or removed", () => {
     ["a series' journal", REF, get("/api/channels/lessons/series/physics/journal")],
     ["a step looked for in another unit", REF, get(`/api/channels/lessons/series/physics/episodes/moons/journal?correlationId=${STEP}`)],
     ["what a run spent", REF, (root, reader) => moneyOfRun(reader, root, REF, STEP)],
+    ["a shot's own generations", SHOT, get("/api/channels/tide/series/010-shore/episodes/010-sky/generations")],
+    ["a film's journal, a shot's made again", SHOT, get("/api/films/tide/journal")],
+    ["what a shot's run spent", SHOT, (root, reader) => moneyOfRun(reader, root, SHOT, STEP)],
   ];
 
   async function library() {
@@ -353,44 +365,98 @@ describe("whenever in a request a journal is made again, or removed", () => {
     writeFileSync(fileOf(root, SHOT), runs(SHOT, [STEP], 1));
     return root;
   }
-  /** What was there is kept, and each request is made anew over it, with the journal replaced at one more of its readings each time. */
-  async function each(ref: Ref, ask: Ask, old: string, replace: (file: string) => void): Promise<{ point: number; answer: unknown; before: unknown; after: unknown }[]> {
+  type Point = { point: number; answer: unknown; before: unknown; after: unknown };
+  /** The request made once for each reading of it, with the journals as they were at first, and `change` made at that reading: before it, or once it is done. */
+  async function each(ask: Ask, old: readonly [Ref, string][], change: (root: string) => void, when: "before" | "after"): Promise<Point[]> {
     const root = await library();
-    const file = fileOf(root, ref);
     const answers = [];
     for (let point = 1; ; point += 1) {
       expect(point, "readings of one request").toBeLessThan(200);
-      mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, old);
+      for (const [ref, text] of old) {
+        mkdirSync(join(fileOf(root, ref), ".."), { recursive: true });
+        writeFileSync(fileOf(root, ref), text);
+      }
       const reader = new Watched();
       const before = await ask(root, reader);
       const asked = reader.asked;
-      reader.meanwhile = (now) => { if (now === asked + point) replace(file); };
+      reader[when === "before" ? "meanwhile" : "since"] = (now: number) => { if (now === asked + point) change(root); };
       const answer = await ask(root, reader);
       if (reader.asked < asked + point) return answers;
       answers.push({ point, answer, before, after: await ask(root, new JournalReader()) });
     }
   }
-  /** A request over several journals may have read this one whole before: its answer is then the one before. */
-  const held = (ref: Ref, { answer, before, after }: { answer: unknown; before: unknown; after: unknown }) =>
-    JSON.stringify(answer) === JSON.stringify(after) || (ref === FILM && JSON.stringify(answer) === JSON.stringify(before));
+  /**
+   * The points at which the answer is none a request alone would have had. It
+   * is that of a request made after; or, when all it says of the journal may
+   * have been read before the change (`or before`), that of one made before.
+   */
+  const wrong = (points: Point[], orBefore: boolean) => {
+    expect(points.length).toBeGreaterThan(0);
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    return points.filter(({ answer, before, after }) => !same(answer, after) && !(orBefore && same(answer, before))).map(({ point, answer }) => [point, answer]);
+  };
+  const remade = (root: string, ref: Ref, text: string) => { rmSync(fileOf(root, ref)); writeFileSync(fileOf(root, ref), text); };
 
-  for (const [name, ref, ask] of ASKED) {
-    it.each([["other runs", false], ["the same runs", true]])(`${name}: with %s in it, the answer is the new journal's, whole`, async (_what, same) => {
-      const first = [STEP, ...names(4)];
-      const old = runs(ref, first, 1);
-      const made = runs(ref, same ? first : [...names(5), STEP], 2) + runs(ref, names(1), 2);
-      const answers = await each(ref, ask, old, (file) => { rmSync(file); writeFileSync(file, made); });
-      expect(answers.length).toBeGreaterThan(0);
-      expect(answers.filter((one) => !held(ref, one)).map(({ point }) => point), `of ${answers.length} points`).toEqual([]);
-    });
+  describe.each(["before", "after"] as const)("%s a reading", (when) => {
+    for (const [name, ref, ask] of ASKED) {
+      it.each([["other runs", false], ["the same runs", true]])(`${name}: with %s in it, the answer is of one journal, whole`, async (_what, same) => {
+        const first = [STEP, ...names(2)];
+        const made = runs(ref, same ? first : [...names(3), STEP], 2) + runs(ref, names(1), 2);
+        expect(wrong(await each(ask, [[ref, runs(ref, first, 1)]], (root) => remade(root, ref, made), when), when === "after" || ref !== REF)).toEqual([]);
+      });
 
-    it.each([["its journal", false], ["its folder", true]])(`${name}: with %s gone, the answer is that of a request made after`, async (_what, folder) => {
-      const answers = await each(ref, ask, runs(ref, [STEP, ...names(2)], 1), (file) => rmSync(folder && ref === REF ? join(file, "..", "..") : file, { recursive: true }));
-      expect(answers.length).toBeGreaterThan(0);
-      expect(answers.filter((one) => !held(ref, one)).map(({ point }) => point), `of ${answers.length} points`).toEqual([]);
+      it.each([["its journal", false], ["its folder", true]])(`${name}: with %s gone, the answer is that of a request made alone`, async (_what, folder) => {
+        const gone = (root: string) => rmSync(folder && ref !== FILM ? join(fileOf(root, ref), "..", "..") : fileOf(root, ref), { recursive: true });
+        expect(wrong(await each(ask, [[ref, runs(ref, [STEP, names(1)[0]!], 1)]], gone, when), when === "after" || ref !== REF)).toEqual([]);
+      });
+    }
+
+    it.each(ASKED.filter(([name, ref]) => ref === SHOT && !name.startsWith("a film's journal")).flatMap(([name, , ask]) => [
+      [name, "the run in both", [STEP], ask] as const, [name, "the run in the film's alone at first", names(1), ask] as const,
+    ]))("%s, with the shot's journal and its film's made again at once, %s: never from the old one and the new", async (_name, _what, first, ask) => {
+      const change = (root: string) => { remade(root, SHOT, runs(SHOT, [STEP], 2)); remade(root, FILM, runs(FILM, [STEP], 20)); };
+      expect(wrong(await each(ask, [[SHOT, runs(SHOT, first, 1)], [FILM, runs(FILM, [STEP], 10)]], change, when), true)).toEqual([]);
     });
-  }
+  });
+
+  it("a listing whose journal is asked for again holds to where its lines were: the same ones moved are another journal's", async () => {
+    const root = await library();
+    const old = runs(REF, [STEP, ...names(2)], 1);
+    const moved = runs(REF, names(1), 1) + old;
+    const ask = get(`${EPISODE}/generations?limit=2`);
+    writeFileSync(fileOf(root, REF), moved);
+    const after = await ask(root, new JournalReader());
+    for (let point = 1; ; point += 1) {
+      writeFileSync(fileOf(root, REF), old);
+      const reader = new Watched();
+      let journals = 0;
+      reader.meanwhile = (_asked, what) => { if (what === "a journal" && (journals += 1) === point) writeFileSync(fileOf(root, REF), moved); };
+      const answer = await ask(root, reader);
+      if (journals < point) {
+        expect(point).toBeGreaterThan(2);
+        return;
+      }
+      expect(answer, `journal ${point}`).toEqual(after);
+    }
+  });
+
+  it("a journal made again, and gone by the time it is read whole for that, is one that is gone", async () => {
+    const root = await library();
+    const file = fileOf(root, REF);
+    writeFileSync(file, runs(REF, [STEP], 1));
+    const reader = new Watched();
+    reader.meanwhile = (asked) => { if (asked === 2) remade(root, REF, runs(REF, names(1), 2)); };
+    // Between the lines found to be others and the reading of the whole.
+    const inside = reader as unknown as { readPlaces(...of: unknown[]): Promise<unknown> };
+    const readPlaces = inside.readPlaces;
+    inside.readPlaces = async (...of) => {
+      const read = await readPlaces.apply(reader, of);
+      if (read === null) rmSync(file);
+      return read;
+    };
+    expect(await get(`${EPISODE}/journal`)(root, reader)).toMatchObject({ status: 200, body: { events: [] } });
+    expect(existsSync(file)).toBe(false);
+  });
 
   it.each(ASKED)("%s: a journal gone as it was opened is asked for again, and is not said to be unread", async (_name, ref, ask) => {
     const root = await library();

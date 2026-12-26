@@ -428,7 +428,7 @@ async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, li
   const { root, reader } = options;
   const dir = unitFolder(root, ref);
   if (dir === null) throw new NoSuchUnit();
-  const above = ledgersOf(root, ref).slice(1).map((unit) => ({ unit, file: join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH) }));
+  const above = ledgersOf(root, ref).filter(({ unit }) => unitKeyOf(unit) !== unitKeyOf(ref));
   const files = new UnitFiles(root, dir, (file) => options.hashOf(file), (await stepsLock(dir)) !== null);
   const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: await unfinishedOf(root, ref) };
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
