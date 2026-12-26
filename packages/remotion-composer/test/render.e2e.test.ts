@@ -117,7 +117,7 @@ describe('renderTimeline end to end', {skip: !enabled && 'set REMOTION_E2E=1 to 
     const {libraryEntry} = await import('../dist/library-kits.js');
     const {mixSounds, placeSounds} = await import('../dist/sound-mix.js');
     const {bundle} = await import('@remotion/bundler');
-    const {renderMedia, selectComposition} = await import('@remotion/renderer');
+    const {renderMedia, selectComposition} = await import('../src/browser.js');
     const root = await mkdtemp(path.join(tmpdir(), 'composer-e2e-mix-'));
     await mkdir(path.join(root, 'assets'), {recursive: true});
     ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-ar', '44100', '-ac', '1', path.join(root, 'assets/voice.wav')]);

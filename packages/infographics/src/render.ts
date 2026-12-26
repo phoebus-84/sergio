@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bundle} from '@remotion/bundler';
-import {renderMedia, selectComposition} from '@remotion/renderer';
+import {renderMedia, selectComposition} from '@av/remotion-composer/browser';
 import {parseInfographicSpec, type InfographicSpec} from './schema.js';
 
 export interface RenderInfographicOptions {

@@ -1,9 +1,16 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { findChrome } from "../src/index.js";
 
+const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+/** What findChrome says, asked by a process started in a folder of the test's. */
+const ASKS = `const { findChrome } = await import(${JSON.stringify(new URL("../src/chrome.ts", import.meta.url).href)});
+  let said; try { said = { found: findChrome() }; } catch (error) { said = { none: error.message }; } console.log(JSON.stringify(said));`;
 const NAMES = ["STRUDEL_CHROME_PATH", "CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH"];
 const saved = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
 
@@ -47,4 +54,30 @@ describe("findChrome", () => {
     fakeBrowser(join(dir, ".remotion", "chrome-for-testing"), "chrome");
     expect(findChrome({ searchDirs: [join(dir, ".remotion")] })).toBe(shell);
   });
+
+  // A browser of the folder the process starts in, or of one above it, is none of the engine's.
+  const shell = ["chrome-headless-shell", "linux64", "chrome-headless-shell-linux64"];
+  const places: [string, string[], Record<string, string>][] = [
+    ["Remotion's place", ["node_modules", ".remotion", ...shell], {}],
+    ["Remotion's place without a package.json", [".remotion", ...shell], {}],
+    ["a relative folder of PATH", ["bin"], { PATH: "bin" }],
+    ["the current folder of PATH", [], { PATH: "." }],
+    ["a relative folder of Playwright's", ["0", "chromium-9", "chrome-linux"], { PLAYWRIGHT_BROWSERS_PATH: "0" }],
+  ];
+  for (const [what, place, environment] of places) {
+    for (const [where, below] of [["the folder it starts in", ""], ["a folder above", "library/channel"]] as const) {
+      it(`takes no browser from ${where}: ${what}`, () => {
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), "strudel-chrome-")));
+        const start = join(dir, below);
+        mkdirSync(start, { recursive: true });
+        fakeBrowser(join(dir, ...place), place.at(-1) === "chrome-linux" ? "chrome" : "chrome-headless-shell");
+        // The engine's own, where it has one, or none; in no case one of the folder's.
+        const said = JSON.parse(execFileSync(process.execPath, ["--import", TSX, "--input-type=module", "-e", ASKS], {
+          cwd: start, encoding: "utf-8", env: { PATH: "", HOME: join(dir, "home"), TMPDIR: tmpdir(), ...environment },
+        })) as { found?: string; none?: string };
+        if (said.found === undefined) expect(said.none).toMatch(/no Chrome to render music with/);
+        else expect({ found: said.found, ours: isAbsolute(said.found) && !said.found.startsWith(dir) }).toEqual({ found: said.found, ours: true });
+      });
+    }
+  }
 });

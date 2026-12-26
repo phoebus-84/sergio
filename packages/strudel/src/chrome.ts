@@ -5,7 +5,7 @@
 
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StrudelError } from "./errors.js";
 
@@ -43,13 +43,12 @@ function binaryUnder(dir: string): string | null {
   return found.find((path) => /headless/.test(path.slice(dir.length))) ?? found[0] ?? null;
 }
 
-function ancestors(from: string): string[] {
-  const out: string[] = [];
-  for (let dir = resolve(from); ; dir = dirname(dir)) {
-    out.push(dir);
-    if (dirname(dir) === dir) return out;
-  }
-}
+/**
+ * Where Remotion's browser is in this engine: this package and the engine's own
+ * folder, named from this file. Never a place named from the folder the process
+ * starts in: what is in a library is no program of the engine's.
+ */
+const OWN = ["..", "../../.."].map((up) => join(fileURLToPath(new URL(".", import.meta.url)), up, "node_modules", ".remotion"));
 
 /** Playwright's browsers: the newest headless shell, else the newest Chromium. */
 function playwrightBrowser(): string | null {
@@ -59,7 +58,7 @@ function playwrightBrowser(): string | null {
     join(home, ".cache", "ms-playwright"),
     join(home, "Library", "Caches", "ms-playwright"),
     process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "ms-playwright") : undefined,
-  ].filter((root): root is string => Boolean(root) && existsSync(root!));
+  ].filter((root): root is string => Boolean(root) && isAbsolute(root!) && existsSync(root!));
   for (const root of roots) {
     const revision = (name: string) => Number(name.split("-").pop()) || 0;
     const dirs = readdirSync(root).sort((a, b) => revision(b) - revision(a));
@@ -78,7 +77,7 @@ function systemBrowser(): string | null {
     ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
     : platform() === "win32"
       ? [process.env.PROGRAMFILES, process.env["PROGRAMFILES(X86)"], process.env.LOCALAPPDATA]
-          .filter((dir): dir is string => Boolean(dir))
+          .filter((dir): dir is string => Boolean(dir) && isAbsolute(dir!))
           .map((dir) => join(dir, "Google", "Chrome", "Application", "chrome.exe"))
       : [];
   for (const path of fixed) if (isFile(path)) return path;
@@ -86,7 +85,7 @@ function systemBrowser(): string | null {
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     for (const name of ON_PATH) {
       for (const extension of extensions) {
-        if (dir && isFile(join(dir, name + extension))) return join(dir, name + extension);
+        if (isAbsolute(dir) && isFile(join(dir, name + extension))) return join(dir, name + extension);
       }
     }
   }
@@ -103,9 +102,10 @@ export interface ChromeSearch {
 /**
  * The browser to render with, in this order:
  * 1. `chromePath`, then `STRUDEL_CHROME_PATH`, `CHROME_PATH`, `PUPPETEER_EXECUTABLE_PATH`;
- * 2. the headless shell Remotion downloaded (`node_modules/.remotion`), from the working directory or this package up;
+ * 2. the headless shell Remotion downloaded (`node_modules/.remotion`): `searchDirs`, then this package's and the engine's;
  * 3. Playwright's browsers;
  * 4. a Chrome or Chromium installed on the machine.
+ * The folder the process starts in, and those above it, are not looked in.
  */
 export function findChrome(search: ChromeSearch = {}): string {
   if (search.chromePath) {
@@ -118,12 +118,7 @@ export function findChrome(search: ChromeSearch = {}): string {
     if (!isFile(path)) throw new StrudelError("no-browser", `${name} is ${path}, and there is no browser there`);
     return path;
   }
-  const here = dirname(fileURLToPath(import.meta.url));
-  const downloaded = [
-    ...(search.searchDirs ?? []),
-    ...[...ancestors(process.cwd()), ...ancestors(here)].map((dir) => join(dir, "node_modules", ".remotion")),
-  ];
-  for (const dir of downloaded) {
+  for (const dir of [...(search.searchDirs ?? []), ...OWN]) {
     const binary = existsSync(dir) ? binaryUnder(dir) : null;
     if (binary) return binary;
   }
@@ -132,6 +127,6 @@ export function findChrome(search: ChromeSearch = {}): string {
   throw new StrudelError(
     "no-browser",
     "no Chrome to render music with: set STRUDEL_CHROME_PATH to a Chrome, Chromium or chrome-headless-shell binary, " +
-      "or get one with `npx remotion browser ensure` or `npx playwright install chromium-headless-shell`",
+      "or fetch the engine's own: `npm run browser --workspace @av/remotion-composer`, in the engine's folder",
   );
 }

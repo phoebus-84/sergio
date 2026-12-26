@@ -7,7 +7,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {bundle} from '@remotion/bundler';
-import {renderMedia, selectComposition} from '@remotion/renderer';
+import {renderMedia, selectComposition} from '../src/browser.js';
 import {sha256} from '../src/assets.js';
 import {cacheTimeline} from './cache-fixture.js';
 import {buildLibraryKit} from './library-kit-fixture.js';

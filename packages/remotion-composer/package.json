@@ -14,6 +14,7 @@
   },
   "exports": {
     ".": "./dist/index.js",
+    "./browser": "./dist/browser.js",
     "./kits/lib/*": {
       "types": "./dist/kits/lib/*.d.ts",
       "default": "./dist/kits/lib/*.js"
@@ -24,11 +25,13 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm test",
+    "browser": "node browser/ensure.mjs",
     "kits:lock": "node --import tsx scripts/kits.ts lock",
     "kits:previews": "node --import tsx scripts/kits.ts previews"
   },
   "dependencies": {
     "@av/media-input": "workspace:*",
+    "@av/start-environment": "workspace:*",
     "@fontsource/anton": "5.3.0",
     "@fontsource/fraunces": "5.3.0",
     "@fontsource/inter": "5.3.0",

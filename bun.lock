@@ -162,6 +162,7 @@
         "render-infographic": "./dist/cli.js",
       },
       "dependencies": {
+        "@av/remotion-composer": "workspace:*",
         "@remotion/bundler": "4.0.505",
         "@remotion/renderer": "4.0.505",
         "@remotion/transitions": "4.0.505",
@@ -280,6 +281,7 @@
       },
       "dependencies": {
         "@av/media-input": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@fontsource/anton": "5.3.0",
         "@fontsource/fraunces": "5.3.0",
         "@fontsource/inter": "5.3.0",
@@ -329,6 +331,7 @@
       },
       "devDependencies": {
         "@types/node": "^20.11.0",
+        "tsx": "^4.21.0",
         "typescript": "^5.3.3",
         "vitest": "^1.2.0",
       },

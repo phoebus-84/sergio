@@ -7,7 +7,7 @@ import {copyFile, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {renderStill, selectComposition} from '@remotion/renderer';
+import {renderStill, selectComposition} from '../src/browser.js';
 import {KIT_VERSIONS, drawnFor, previewCompositionId, previewPath} from '../src/kits/index.js';
 import {bundlePreviews} from '../src/preview-bundle.js';
 import {outputProfiles} from '../test/helpers.js';

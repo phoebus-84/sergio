@@ -46,15 +46,12 @@ function probe(bin, args = ["--version"]) {
 
 /**
  * Remotion's headless Chrome, which the Remotion composer renders with. It is
- * not a system binary: Remotion downloads it into node_modules/.remotion of
- * the package that first renders, so its absence only means no render ran yet.
+ * not a system binary: it is downloaded into that package's node_modules, so
+ * its absence only means no render ran yet.
  */
 function headlessChrome() {
-  for (const dir of ["node_modules", "packages/remotion-composer/node_modules", "studio/agent/node_modules"]) {
-    const version = join(ROOT, dir, ".remotion", "chrome-headless-shell", "VERSION");
-    if (existsSync(version)) return `chrome-headless-shell ${readFileSync(version, "utf-8").trim()}`;
-  }
-  return null;
+  const version = join(ROOT, "packages/remotion-composer/node_modules/.remotion/chrome-headless-shell/VERSION");
+  return existsSync(version) ? `chrome-headless-shell ${readFileSync(version, "utf-8").trim()}` : null;
 }
 
 /**
@@ -91,13 +88,13 @@ const checks = [
     name: "chrome",
     detail: headlessChrome(),
     required: false,
-    missing: "not downloaded yet: Remotion fetches it on the first render (video.compose)",
+    missing: "not downloaded yet: the first render (video.compose) fetches it, or npm run browser --workspace @av/remotion-composer now",
   },
   {
     name: "music",
     detail: await musicChrome(),
     required: false,
-    missing: "no Chrome to render music with: a first video render downloads one, or set STRUDEL_CHROME_PATH to any Chrome or Chromium",
+    missing: "no Chrome to render music with: a first video render downloads one, as npm run browser --workspace @av/remotion-composer does, or set STRUDEL_CHROME_PATH to any Chrome or Chromium",
   },
   {
     name: "meaning",

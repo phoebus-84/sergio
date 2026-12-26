@@ -118,8 +118,8 @@ a person working on Sergio needs.
 | Node ≥ 22 | everything | |
 | Bun | dependency installation | the workspace lockfile is a `bun.lock` |
 | FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg` |
-| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: Remotion downloads `chrome-headless-shell` into `node_modules/.remotion` on the first render; `bun run doctor` says whether it is there |
-| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
+| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: the first render downloads `chrome-headless-shell` into the engine (`packages/remotion-composer/node_modules/.remotion`), and `npm run browser --workspace @av/remotion-composer` does so beforehand; a browser in a studio or library folder is not used. `bun run doctor` says whether it is there |
+| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered, or the engine's Chrome downloaded as above: that one is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
 | ImageMagick | vector animation in the agent | `brew install imagemagick` |
 | Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
 | A picture and text model | finding media by what they show (ADR-0087) | `sergio meaning install`, about 800 MB with ONNX Runtime, never fetched otherwise; without it media are found by their words. `bun run doctor` shows it under `meaning` |
