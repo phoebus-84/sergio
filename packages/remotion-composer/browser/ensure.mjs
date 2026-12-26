@@ -9,8 +9,6 @@
 //
 // Standard output is the path alone; what is said on the way goes to standard error.
 
-import {existsSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
 import {BROWSER_DIR_ENV, browserPlaces, whereBrowserIs, whyNotInto} from './places.mjs';
 
 const stop = (words) => {
@@ -18,6 +16,9 @@ const stop = (words) => {
   process.exit(1);
 };
 
+// What is made and fetched here is the person's to write, and nobody else's,
+// whatever their account's own setting: else the next to ask would not take it.
+process.umask(0o022 | process.umask());
 const [mode = 'headless-shell', home] = process.argv.slice(2);
 let places, place;
 try {
@@ -29,7 +30,7 @@ try {
 }
 const cannot = [];
 for (const folder of place ? [] : places) {
-  const why = whyNotInto(folder);
+  const why = whyNotInto(folder, mode);
   if (why === null) {
     place = folder;
     break;
@@ -37,10 +38,6 @@ for (const folder of place ? [] : places) {
   cannot.push(`${folder} (${why})`);
 }
 if (!place) stop(`There is no headless Chrome to draw with yet, and none can be kept in ${cannot.join(' or ')}. Set ${BROWSER_DIR_ENV}, in the environment Sergio is started with, to a folder that can be written, by its whole path`);
-// What is fetched is the person's to write, and nobody else's.
-process.umask(0o022 | process.umask());
-// Remotion looks from here up for a package.json, and keeps the browser beside it.
-if (!existsSync(join(place, 'package.json'))) writeFileSync(join(place, 'package.json'), '{"private":true}\n');
 process.chdir(place);
 const print = console.log;
 console.log = console.error;

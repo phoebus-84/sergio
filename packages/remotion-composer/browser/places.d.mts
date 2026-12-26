@@ -8,5 +8,5 @@ export function keptIn(folder: string): string;
 export function whyNotTheirs(folder: string): string | null;
 /** The folder of a browser of that kind that was fetched whole and may be run, the first of the places; null when there is none. */
 export function whereBrowserIs(mode?: 'headless-shell' | 'chrome-for-testing', home?: string, env?: Record<string, string | undefined>): string | null;
-/** Why nothing can be fetched into `folder`; null when it can. */
-export function whyNotInto(folder: string): string | null;
+/** Makes `folder` ready to have a browser fetched into it; null when it is, else why not. */
+export function whyNotInto(folder: string, mode?: 'headless-shell' | 'chrome-for-testing'): string | null;

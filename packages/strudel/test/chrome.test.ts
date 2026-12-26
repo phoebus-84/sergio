@@ -86,6 +86,7 @@ describe("findChrome", () => {
     const kept = (folder: string) => {
       const path = fakeBrowser(join(folder, "node_modules", ".remotion", ...shell), "chrome-headless-shell");
       writeFileSync(join(folder, "node_modules", ".remotion", "chrome-headless-shell", "VERSION"), "1");
+      writeFileSync(join(folder, "package.json"), "{}");
       return path;
     };
     const ask = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, ["--import", TSX, "--input-type=module", "-e", `${ASKS}
