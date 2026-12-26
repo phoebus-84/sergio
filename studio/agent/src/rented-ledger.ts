@@ -199,7 +199,7 @@ const writeUnsettled = (libraryRoot: string, record: UnsettledStop): void => wri
 /** Every stopped machine whose cost is still to settle (UNSETTLED_RELATIVE), oldest first; and what is there and cannot be read. */
 export function readUnsettled(libraryRoot: string): Records<UnsettledStop> {
   const { found, problems } = readRecords<UnsettledStop>(libraryRoot, UNSETTLED_RELATIVE, (value) =>
-    typeof value?.lease?.id === "string" && typeof value.at === "string" && (value.report === undefined || typeof value.report?.seconds === "number"));
+    typeof value?.lease?.id === "string" && typeof value.at === "string" && (value.report === undefined || (value.report !== null && typeof value.report === "object")));
   return { found: found.sort((a, b) => a.at.localeCompare(b.at)), problems };
 }
 

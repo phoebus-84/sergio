@@ -346,10 +346,10 @@ describe("who runs a tool", () => {
       const dir = join(library, "kitchen", "series", "basics", "episodes", context ? "left-by-a-person" : "left-by-the-agent");
       mkdirSync(dir, { recursive: true });
       const episode = { channel: "kitchen", series: "basics", episode: context ? "left-by-a-person" : "left-by-the-agent" };
-      const reserved = await reserveSpend(dir, { episode, capability: "machine.rent", provider: "fake", profile: "m", purpose: "p", estimate: { currency: "USD", micros: 5_000 }, priced: true, envelope: null });
+      const reserved = await reserveSpend(dir, { episode, capability: "machine.rent", provider: "fake", profile: "m", purpose: "p", estimate: { currency: "USD", micros: 5_000 }, priced: true, envelope: null, detail: { machine: "m", maxPerHour: 1 } });
       if (!reserved.ok) throw new Error("not reserved");
       const spend = { ledger: relative(library, dir), episode, reserveId: reserved.reserveId, unit: "u" };
-      const lease = { id: "l1", type: "t", pricePerHour: 1, meta: { spend } } as unknown as Parameters<typeof settleLeftover>[1];
+      const lease = { id: "l1", machine: "m", provider: "fake", type: "t", pricePerHour: 1, meta: { spend } } as unknown as Parameters<typeof settleLeftover>[1];
       const work = () => settleLeftover(library, lease, { cost: 0.004, seconds: 10 } as Parameters<typeof settleLeftover>[2]);
       expect(await (context ? withRunContext(context, work) : work())).toMatchObject({ settled: true });
       return parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")).find((line) => line.type === "spend-settled")!.actor;

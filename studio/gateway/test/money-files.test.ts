@@ -93,6 +93,10 @@ describe("a budget in a settings.yaml", () => {
       const kept = await write("agent", more);
       expect(kept.statusCode, kept.body).toBeLessThan(300);
       expect(read(file)).toBe(more);
+      // The same budget otherwise written: its keys in another order, on one line.
+      const same = await write("agent", "budget: { limitMicros: 5000000, currency: USD } # five\nnotes: seen\n");
+      expect(same.statusCode, same.body).toBeLessThan(300);
+      await refused(write("agent", "x: &a\n  budget: { limitMicros: 9 }\n<<: *a\n"), "budget: { limitMicros: 5000000, currency: USD } # five\nnotes: seen\n");
     });
   }
 
@@ -140,10 +144,12 @@ describe("what the library's .render keeps, reached from a channel through a lin
   it("the records of rented machines are nobody's", async () => {
     put("harbour/kept/leases/a.json", "{}");
     put("harbour/kept/speeds.json", "{}");
+    put("harbour/kept/approvals/cloud-gpu.json", "{}");
     mkdirSync(at(".render"), { recursive: true });
     symlinkSync(at("harbour/kept/leases"), at(".render/leases"));
+    symlinkSync(at("harbour/kept/approvals"), at(".render/approvals"));
     symlinkSync(at("harbour/kept/speeds.json"), at(".render/rented-speeds.json"));
-    for (const path of ["kept/leases/a.json", "kept/speeds.json"]) for (const who of ["agent", "operator"] as const) {
+    for (const path of ["kept/leases/a.json", "kept/speeds.json", "kept/approvals/cloud-gpu.json"]) for (const who of ["agent", "operator"] as const) {
       const res = await ask(who, "PUT", route, { path, content: "{ }" });
       expect(res.statusCode, `${path}: ${res.body}`).toBe(403);
       expect(res.json()).toMatchObject({ error: "ENGINE_RECORD", details: { record: "rentals" } });
