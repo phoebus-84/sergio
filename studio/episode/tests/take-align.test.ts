@@ -317,6 +317,42 @@ describe("alignTake with ElevenLabs", () => {
       expect(notes).toEqual([expect.stringMatching(/cut to what it declares.*says 1\.0 s/)]);
     });
 
+    describe.skipIf(process.platform === "win32")("as FFmpeg is asked", () => {
+      /** FFmpeg and ffprobe, each after `before`; FFmpeg then says how large what it wrote is. */
+      const between = (before: string) => {
+        const bin = mkdtempSync(join(root, "bin-"));
+        for (const program of ["ffmpeg", "ffprobe"]) {
+          const real = execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf-8" }).trim();
+          writeFileSync(join(bin, program), `#!/bin/sh\n${before}\n"${real}" "$@"\ncode=$?\nfor last; do :; done\n[ ${program} = ffmpeg ] && wc -c < "$last" >> "${bin}/wrote"\nexit $code\n`, { mode: 0o755 });
+        }
+        vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+        return () => Number(readFileSync(join(bin, "wrote"), "utf-8"));
+      };
+      const silence = (name: string, seconds: number, layout = "stereo") => {
+        const file = join(root, name);
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `anullsrc=r=48000:cl=${layout}:d=${seconds}`, "-c:a", "libmp3lame", "-b:a", "32k", file]);
+        return file;
+      };
+
+      it("no more is written on the disk than is taken of one sound", async () => {
+        const file = silence("long.mp3", 60);
+        const wrote = between(":");
+        const mostBytes = 1024 * 1024;
+        await expect(ownSound(file, { mostSeconds: 3600, mostBytes })).rejects.toMatchObject({ code: "too-long" });
+        expect(wrote()).toBeGreaterThan(mostBytes);
+        expect(wrote()).toBeLessThan(mostBytes * 1.5);
+      });
+
+      it("what is measured and decoded is what was read of the file, whatever is put there meanwhile", async () => {
+        const [file, other] = [silence("two.mp3", 2), silence("nine.mp3", 9, "mono")];
+        between(`cp "${other}" "${file}"`);
+        const { seconds, wav } = await ownSound(file, { mostSeconds: 60 });
+        expect(seconds).toBeLessThan(3);
+        expect(wav.readUInt16LE(22)).toBe(2);
+        expect(readFileSync(file).equals(readFileSync(other))).toBe(true);
+      });
+    });
+
     it("is not said to be cut where nothing was: a chunk after the sound, or a length a recorder did not know", async () => {
       const file = join(root, "tagged.wav");
       execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=1", "-c:a", "pcm_s16le", file]);

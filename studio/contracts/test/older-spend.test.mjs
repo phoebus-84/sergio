@@ -4,10 +4,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readBudget, reserveSpend, resolveBudgetEnvelope } from "../src/budget.mjs";
+import { carryOlder, readBudget, reserveSpend, resolveBudgetEnvelope } from "../src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH } from "../src/journal.mjs";
 
 const REF = { channel: "chan", series: "ser", episode: "ep1" };
@@ -105,4 +107,50 @@ test("settings that are there and cannot be read stop what is paid, and name the
   rmSync(join(at, "settings.yaml"));
   mkdirSync(join(at, "settings.yaml"));
   await assert.rejects(asked(), /settings\.yaml/);
+});
+
+test("a reservation under way goes by what was taken in meanwhile, and not by what the file says after", async (t) => {
+  const u = unit(t, [{ cost: usd(900_000) }]);
+  const readFile = fsp.readFile;
+  t.after(() => { fsp.readFile = readFile; syncBuiltinESMExports(); });
+  let isFirst = true;
+  // Between its first look at the journal and its look at the file, another takes the spend in and the file is changed.
+  fsp.readFile = async (file, ...how) => {
+    const mine = isFirst && String(file).endsWith("events.jsonl");
+    const answer = await readFile(file, ...how).then((text) => () => text, (error) => () => { throw error; });
+    if (mine) {
+      isFirst = false;
+      carryOlder(u.dir, REF, { always: true });
+      u.says("{}");
+    }
+    return answer();
+  };
+  syncBuiltinESMExports();
+  const answer = await u.reserve(500_000);
+  assert.equal(isFirst, false);
+  assert.equal(answer.code, "BUDGET_EXCEEDED");
+  assert.deepEqual(u.lines().map(({ type }) => type), ["spend-carried"]);
+});
+
+test("taken in twice, by two at once, the first line counts and no other", async (t) => {
+  const u = unit(t, [{ cost: usd(400_000) }]);
+  carryOlder(u.dir, REF);
+  const [line] = u.lines();
+  for (const byCurrency of [{ USD: 400_000 }, { USD: 0 }, { USD: 900_000 }]) appendFileSync(join(u.dir, JOURNAL_RELATIVE_PATH), `${JSON.stringify({ ...line, data: { ...line.data, byCurrency } })}\n`);
+  assert.deepEqual((await u.budget()).legacy, { micros: 400_000, costed: 1, uncosted: 0 });
+  assert.equal((await u.reserve(700_000)).code, "BUDGET_EXCEEDED");
+  assert.equal((await u.reserve(600_000)).ok, true);
+  carryOlder(u.dir, REF, { always: true });
+  assert.equal(u.lines().filter(({ type }) => type === "spend-carried").length, 4);
+});
+
+test("a file that is a link is not read: nothing is reserved, nor taken in", { skip: process.platform === "win32" }, async (t) => {
+  const u = unit(t);
+  writeFileSync(join(u.dir, "elsewhere.json"), "{}");
+  symlinkSync(join(u.dir, "elsewhere.json"), join(u.dir, "assets", "manifest.json"));
+  const refused = await u.reserve(100_000);
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /manifest\.json.*it is a link/);
+  assert.throws(() => carryOlder(u.dir, REF), /it is a link/);
+  assert.deepEqual(u.lines(), []);
 });
