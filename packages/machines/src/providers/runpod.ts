@@ -99,6 +99,9 @@ const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/
 /** A request RunPod did not answer in time: a create's pod may exist all the same. */
 class RequestTimedOut extends MachineError {}
 
+/** What RunPod says where it has none of a type to give: its one refusal that comes as a server's error (5xx). */
+const NO_STOCK = /\binstances?\b.*\bavailable\b/i;
+
 /** The variable a pod's create carries, so a create whose answer was lost can be found again. */
 const CREATE_MARK = "AV_CREATE";
 
@@ -367,8 +370,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             isLate = e instanceof RequestTimedOut;
             return { status: 0, json: null as unknown, detail: message(e) };
           });
-        // no answer, one that names no pod though it says it made one, or a proxy's page for one that never came: not a refusal
-        if (made.status === 0 || (made.json === null && made.status >= 500) || ([200, 201].includes(made.status) && !(made.json as Pod | null)?.id)) {
+        // no answer, one that names no pod though it says it made one, or a server's error that is not of stock (a proxy's, for one that never came): not a refusal
+        if (made.status === 0 || (made.status >= 500 && !(made.json !== null && NO_STOCK.test(made.detail))) || ([200, 201].includes(made.status) && !(made.json as Pod | null)?.id)) {
           log(`runpod: ${type}: the answer to its create was lost (${made.status || made.detail}); looking for the pod it may have made`);
           const found = await madeAnyway(base, options.machine, mark);
           if (!found) {

@@ -260,6 +260,8 @@ describe("a RunPod start", () => {
     ["could not be read", async () => text(201, "{")],
     ["said no pod", async () => text(200, "{}")],
     ["was a proxy's, for one that never came", async () => text(504, "<html>Gateway Timeout</html>")],
+    ["was a server's error that says nothing of stock", async () => text(502, JSON.stringify({ error: "bad gateway" }))],
+    ["was a page that speaks of instances", async () => text(503, "no instances available")],
   ];
   for (const [what, answer] of LOST) for (const isLate of [false, true]) {
     it(`whose answer ${what} may have made a machine: settled at what was reserved${isLate ? ", though its time limit passes meanwhile" : ", and no other type is tried"}`, async () => {
