@@ -256,9 +256,9 @@ export function askForPerson(look, asked, real, own) {
 }
 
 /** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
-function carryFirst(look, real, named, gone = false) {
+function carryFirst(look, real, named, brings = true) {
   try {
-    carryTouched(look, real, { gone });
+    carryTouched(look, real, { brings });
   } catch (error) {
     throw new DoorRefused("operator", `${named} was not changed: ${error.message}`, { path: named });
   }
@@ -305,9 +305,10 @@ function byName(look, real) {
  * and whatever is in it, or is reached through it. `only`: it is asked for, and
  * is not written next. `alone`: it takes the place of something, or brings a
  * link. `tells`: it is a file, or a folder, made or written at this place, and
- * nothing else; with `only`, that whoever writes it asks here again.
+ * nothing else; with `only`, that whoever writes it asks here again. `brings`:
+ * whether it may say of older spend, where that is read (older-spend.mjs).
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -347,7 +348,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
-  if (by === "agent") carryFirst(look, real, named, gone);
+  if (by === "agent") carryFirst(look, real, named, brings);
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });

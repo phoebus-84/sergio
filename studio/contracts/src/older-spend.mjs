@@ -58,6 +58,11 @@ export function legacyNow(episodeDir) {
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
     throw new Error(`What was spent before the ledger cannot be told: ${MANIFEST} cannot be read (${e?.message ?? String(e)}); a person mends it, or takes it away if nothing was`);
   }
+  return spendOf(manifest);
+}
+
+/** What a manifest says was spent; null when it says nothing of any. */
+function spendOf(manifest) {
   const byCurrency = {};
   let costed = 0;
   let uncosted = 0;
@@ -75,6 +80,15 @@ export function legacyNow(episodeDir) {
     }
   }
   return costed + uncosted === 0 ? null : { byCurrency, costed, uncosted };
+}
+
+/** Whether what is about to be written as such a file says that something was spent, or cannot be told to say nothing. */
+export function saysSpend(content) {
+  try {
+    return spendOf(JSON.parse(String(content))) !== null;
+  } catch {
+    return true;
+  }
 }
 
 /** What a journal says was spent before it: null for nothing, undefined while nothing was reserved since it says so (`readLegacySpend` answers then). */
@@ -138,17 +152,20 @@ function refOf(look, { place }) {
 
 /**
  * Take in the older spend that a change at the real place `real` would touch,
- * before it is made: what is there, or that there is nothing; of what goes
- * (`gone`), which brings nothing, only what is there. Throws, and the
+ * before it is made: what is there, or that there is nothing. Of a change that
+ * brings no spend (`brings` false: what goes, an empty folder, a file that says
+ * nothing was spent), only what is there: nothing it leaves could be taken for
+ * older spend, and a unit that is being made, which a look may see half made, is
+ * given no journal by what its making writes. Throws, and the
  * change is not to be made, when what is there cannot be read.
  */
-export function carryTouched(look, real, { gone = false } = {}) {
+export function carryTouched(look, real, { brings = true } = {}) {
   const { byReal, linked } = unitsOf(look);
   const name = guardedName(path.basename(real));
   const folder = path.dirname(real);
   const unit = name === "assets" ? folder : name === "manifest.json" && guardedName(path.basename(folder)) === "assets" ? path.dirname(folder) : null;
   const touched = unit === null ? undefined : byReal.get(look.disk.key(unit));
-  for (const each of touched ? [...linked, touched] : linked) carryOlder(each.real, refOf(look, each), { always: !gone });
+  for (const each of touched ? [...linked, touched] : linked) carryOlder(each.real, refOf(look, each), { always: brings });
 }
 
 /** Take in the older spend of every unit the folder at the real place `real` is, or holds, before it is moved: at its new place a unit may be none for a while, and its file any other. Throws as `carryTouched` does. */

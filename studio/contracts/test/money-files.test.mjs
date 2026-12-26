@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reserveSpend } from "../src/budget.mjs";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
-import { moveFolder, putFile, takeAway, takeFolder } from "../src/guarded-write.mjs";
+import { makeFolder, moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 let root;
 const at = (...names) => join(root, ...names);
@@ -111,4 +111,33 @@ test("what was spent before the ledger is taken in before a tool of the agent's 
   mkdirSync(at(EPISODE, "assets"));
   await as("agent", () => takeFolder(at(EPISODE, "assets"), { empty: true }));
   assert.equal(existsSync(at(EPISODE, "journal")), false);
+});
+
+test("a unit that is being made is given no journal by what its making writes, whoever makes it and however", async () => {
+  const empty = JSON.stringify({ apiVersion: "v1alpha1", kind: "AssetManifest", assets: [] });
+  const file = `${EPISODE}/assets/manifest.json`;
+  const beside = at("chan", "beside");
+  // What another made of it so far, and a look sees: its folder, and it may be its assets' folder.
+  for (const isThere of [[], ["assets"]]) for (const [what, make] of [
+    ["asked for", () => placeAsked(at(file), { content: empty })],
+    ["written", () => putFile(at(file), empty, { fresh: true })],
+    ["written with others", () => putFiles([{ file: at(file), content: empty }])],
+    ["copied", () => putCopy(join(beside, "assets", "manifest.json"), at(file))],
+    ...(isThere.length > 0 ? [] : [
+      ["its folder made", () => makeFolder(at(EPISODE, "assets"))],
+      ["given its name whole", () => putMade(beside, at(EPISODE))],
+    ]),
+  ]) {
+    rmSync(at(EPISODE), { recursive: true, force: true });
+    mkdirSync(at(EPISODE, ...isThere), { recursive: true });
+    mkdirSync(join(beside, "assets"), { recursive: true });
+    writeFileSync(join(beside, "assets", "manifest.json"), empty);
+    await as("agent", make);
+    assert.equal(existsSync(at(EPISODE, "journal")), false, `${what}, with ${isThere} there`);
+  }
+  // One that brings a cost is no making of a unit: that there was none before is noted first.
+  rmSync(at(EPISODE), { recursive: true });
+  mkdirSync(at(EPISODE), { recursive: true });
+  await as("agent", () => putFile(at(file), spent(9_000_000)));
+  assert.match(readFileSync(at(EPISODE, "journal", "events.jsonl"), "utf-8"), /"spend-carried".*"costed":0/);
 });

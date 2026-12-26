@@ -52,7 +52,7 @@ import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
-import { carryMoved, carryTouched } from "@studio/contracts/src/older-spend.mjs";
+import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
@@ -306,7 +306,7 @@ export async function refusedToAgent(
     if (message) return { path: named, message };
   }
   for (const change of changes) {
-    const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change));
+    const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change), { brings: !change.folder && change.after !== null && saysSpend(textOf(change)!) });
     if (kept) return kept;
   }
   return null;
@@ -360,7 +360,7 @@ export async function refusedMove(
   }
   const held = await refusedByBudget(before, after, to === null);
   if (held !== null) return { path: named(from), message: `${named(from)} ${held}` };
-  return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), to === null ? undefined : entryAt(from));
+  return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), { brings: to !== null, ...(to === null ? {} : { moved: entryAt(from) }) });
 }
 
 // ── What a unit may spend, wherever it goes (ADR-0115) ──────────────────────
@@ -414,9 +414,9 @@ const hasSpent = (dir: string): Promise<boolean> =>
   readBudget(dir).then(({ committedMicros, otherCurrencies, counts }) => committedMicros > 0 || otherCurrencies !== undefined || counts.unpriced > 0, () => true);
 
 /** What was spent before the ledger, taken in before a change of the file it is in, or a move (`moved`) of its unit; refused where it cannot be read. */
-function carried(names: GuardedLibrary, places: readonly string[], named: string, moved?: string): OperatorRefusal | null {
+function carried(names: GuardedLibrary, places: readonly string[], named: string, { brings, moved }: { brings: boolean; moved?: string }): OperatorRefusal | null {
   try {
-    for (const place of places) carryTouched(names, place);
+    for (const place of places) carryTouched(names, place, { brings });
     if (moved !== undefined) carryMoved(names, moved);
     return null;
   } catch (error) {
