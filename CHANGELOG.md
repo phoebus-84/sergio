@@ -5,6 +5,28 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.11.0](https://github.com/phoebus-84/sergio/compare/v0.10.0...v0.11.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **budget:** a person sets and changes budgets, and moves, renames or deletes what has a budget of its own or would change one: Sergio asks for it. A settings.yaml that cannot be read, or whose budget has no whole limitMicros, stops paid calls until it is mended. A price in worldlabs-atlas.json below the published one is not counted, and a 0 there is a price not known. A folder set aside, with a name that begins with `_` or `.`, is worked on from the command line once it has another name.
+* **gateway:** what is made is said to be made, and a cut and its record are written together ([#405](https://github.com/phoebus-84/sergio/issues/405))
+* **film:** a cut's draft plays from proxies, its edits can be taken back, and a clip can be turned off ([#400](https://github.com/phoebus-84/sergio/issues/400))
+
+### Added
+
+* **budget:** a person alone sets a budget, and what cannot be read stops what is paid ([#409](https://github.com/phoebus-84/sergio/issues/409)) ([315c072](https://github.com/phoebus-84/sergio/commit/315c0720f26b8b2e7eb149749f0e9a025d785ef8))
+* **film:** a cut's draft plays from proxies, its edits can be taken back, and a clip can be turned off ([#400](https://github.com/phoebus-84/sergio/issues/400)) ([c636200](https://github.com/phoebus-84/sergio/commit/c636200968e03c3bc0bde036cbfd967e4343c1f3))
+* **gateway:** what is made is said to be made, and a cut and its record are written together ([#405](https://github.com/phoebus-84/sergio/issues/405)) ([2f856e7](https://github.com/phoebus-84/sergio/commit/2f856e78ff157966851de097e901dd2dc1e2cf02))
+
+
+### Fixed
+
+* **agent:** a stop no longer cuts a tool that is still putting its files in place ([#402](https://github.com/phoebus-84/sergio/issues/402)) ([289d0c3](https://github.com/phoebus-84/sergio/commit/289d0c3cac42a1262678d776c4d637fb7194bcf3))
+* **contracts:** every writer of the engine asks whose a file is, and hears of a move made by another process ([#396](https://github.com/phoebus-84/sergio/issues/396)) ([b4a8da7](https://github.com/phoebus-84/sergio/commit/b4a8da700123a0fe1096ec2203ff28f6a708133f))
+* **gateway:** a person's files and the engine's records are known by where they really are, by any name or link ([#387](https://github.com/phoebus-84/sergio/issues/387)) ([20475f4](https://github.com/phoebus-84/sergio/commit/20475f4ad3162c481776f8125b1d8f5d05597ef4))
+
 ## [0.10.0](https://github.com/phoebus-84/sergio/compare/v0.9.0...v0.10.0) (2026-12-24)
 
 
