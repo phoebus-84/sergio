@@ -17,7 +17,10 @@
 // (studio/runtime/src/execution/takes.ts) keys a file's digest: its device and
 // inode, its size, its mtime and its ctime. A file that only grew (a journal
 // is appended to) is read from where the summary stopped, after checking that
-// the byte before is still the end of a line; a file that is another one,
+// what was last read is still there: the last event's line, by the digest of
+// its first HEAD_BYTES, which hold its id, and the end of line it was read up
+// to. The inode does not say it: a journal removed and made again may be given
+// the old one's, with lines as long (#391). A file that is another one,
 // shrank, or changed at the same size is read again. A line served from a
 // table is checked against the file: it is parsed and its id compared with the
 // one in the table, and a difference reads the journal again.
@@ -49,7 +52,8 @@
 // grows, and counted once.
 // ---------------------------------------------------------------------------
 
-import { open, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
 import type { JournalEvent } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -73,6 +77,9 @@ export const DEFAULT_MAX_JOURNALS = 100_000;
 const CHUNK_BYTES = 1 << 20;
 /** How much of a file is read at a time while it is read backwards for a page. */
 const SCAN_BYTES = 64 * 1024;
+
+/** How much of the last event's line says it is still that line: its id is within it, as the journal's writer writes it. */
+const HEAD_BYTES = 512;
 
 const ID_PREFIX = "evt_";
 const NEWLINE = 0x0a;
@@ -120,6 +127,8 @@ interface FileKey {
 }
 
 const keyOf = (s: Stats): FileKey => ({ dev: s.dev, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs });
+
+const digestOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("base64");
 
 /** The kinds met, each a small number: a table keeps two bytes a line for its kind. */
 const KINDS: string[] = [];
@@ -253,6 +262,8 @@ export class JournalIndex {
   key: FileKey;
   /** How many bytes were read: up to the end of the last whole line. */
   end = 0;
+  /** The last event read: where its line starts, how much of the line's start is held to, and its digest. */
+  last: { start: number; length: number; digest: string } | null = null;
   /** Whether a last line with no end of line was read as an event: read again, whole, once the file grows. */
   tail = false;
   /** Lines counted in `malformed` from a last line with no end of line, read again when the file grows. */
@@ -536,11 +547,10 @@ export class JournalReader {
       return index!;
     }
     try {
-      if (index && same && !promote && !index.tail && key.size > index.key.size && (await this.endsALine(file, index.end))) {
-        // Appended to: read what came after.
-        if (index.table) this.bytes -= index.table.bytes;
-        await this.read(index, key);
-        if (index.table) this.bytes += index.table.bytes;
+      const held = index?.table?.bytes ?? 0;
+      if (index && same && !promote && !index.tail && key.size > index.key.size && (await this.read(index, key))) {
+        // Appended to: what came after was read.
+        this.bytes += (index.table?.bytes ?? 0) - held;
       } else {
         const keep = !index || index.table !== null || promote || this.room(0, null);
         this.forget(file);
@@ -592,7 +602,7 @@ export class JournalReader {
   private drop(index: JournalIndex): JournalIndex {
     const summary = new JournalIndex(index.file, index.key);
     Object.assign(summary, {
-      end: index.end, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
+      end: index.end, last: index.last, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
       malformed: index.malformed, cost: index.cost, used: index.used, marks: index.marks, nextMark: index.nextMark,
     });
     if (index.table) this.bytes -= index.table.bytes;
@@ -616,63 +626,77 @@ export class JournalReader {
     }
   }
 
-  /** Whether the byte before `end` is an end of line: what was read is still there. */
-  private async endsALine(file: string, end: number): Promise<boolean> {
+  /** Whether what was last read is still there: the last event's line, and the end of line before `end`. */
+  private async stillThere(handle: FileHandle, { end, last }: JournalIndex): Promise<boolean> {
     if (end === 0) return true;
-    const handle = await open(file, "r");
+    // No event in all that was read: nothing in it says it is the same.
+    if (!last) return false;
+    const bytes = Buffer.alloc(last.length + 1);
+    const head = await handle.read(bytes, 0, last.length, last.start);
+    const ending = await handle.read(bytes, last.length, 1, end - 1);
+    this.bytesRead += head.bytesRead + ending.bytesRead;
+    return head.bytesRead === last.length && ending.bytesRead === 1
+      && bytes[last.length] === NEWLINE && digestOf(bytes.subarray(0, last.length)) === last.digest;
+  }
+
+  /**
+   * Read the file from where the index stopped to `key.size`; false, with the
+   * index as it was, when what it read before is no longer there.
+   */
+  private async read(index: JournalIndex, key: FileKey): Promise<boolean> {
+    const handle = await open(index.file, "r");
     try {
-      const byte = Buffer.alloc(1);
-      const { bytesRead } = await handle.read(byte, 0, 1, end - 1);
-      this.bytesRead += bytesRead;
-      return bytesRead === 1 && byte[0] === NEWLINE;
+      // By the handle the rest is read by: a file put in its place meanwhile is not read as its end.
+      if (!(await this.stillThere(handle, index))) return false;
+      await this.readOn(index, key, handle);
+      return true;
     } finally {
       await handle.close();
     }
   }
 
-  /** Read the file from where the index stopped to `key.size`. */
-  private async read(index: JournalIndex, key: FileKey): Promise<void> {
+  private async readOn(index: JournalIndex, key: FileKey, handle: FileHandle): Promise<void> {
     const fresh = index.end === 0;
     // The unended last line read before is read again, whole: not counted twice.
     index.malformed -= index.tailMalformed;
     index.tailMalformed = 0;
-    const handle = await open(index.file, "r");
-    try {
-      let position = index.end;
-      let carry: Buffer = Buffer.alloc(0);
-      let carryStart = position;
-      const buffer = Buffer.alloc(CHUNK_BYTES);
-      while (position < key.size) {
-        const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, key.size - position), position);
-        if (bytesRead === 0) break;
-        this.bytesRead += bytesRead;
-        const chunk = carry.length > 0 ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
-        const chunkStart = carry.length > 0 ? carryStart : position;
-        position += bytesRead;
-        let lineStart = 0;
-        for (let at = chunk.indexOf(NEWLINE); at !== -1; at = chunk.indexOf(NEWLINE, lineStart)) {
-          this.line(index, chunk, lineStart, at, chunkStart + lineStart);
-          lineStart = at + 1;
-        }
-        index.end = chunkStart + lineStart;
-        carry = Buffer.from(chunk.subarray(lineStart));
-        carryStart = chunkStart + lineStart;
+    let position = index.end;
+    let carry: Buffer = Buffer.alloc(0);
+    let carryStart = position;
+    let last: { start: number; head: Buffer } | null = null;
+    const buffer = Buffer.alloc(CHUNK_BYTES);
+    while (position < key.size) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, key.size - position), position);
+      if (bytesRead === 0) break;
+      this.bytesRead += bytesRead;
+      const chunk = carry.length > 0 ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
+      const chunkStart = carry.length > 0 ? carryStart : position;
+      position += bytesRead;
+      let lineStart = 0;
+      let event: { from: number; to: number } | null = null;
+      for (let at = chunk.indexOf(NEWLINE); at !== -1; at = chunk.indexOf(NEWLINE, lineStart)) {
+        if (this.line(index, chunk, lineStart, at, chunkStart + lineStart)) event = { from: lineStart, to: at };
+        lineStart = at + 1;
       }
-      // A last line with no end of line: read when it parses, and again, whole, when the file grows.
-      index.tail = false;
-      if (carry.length > 0) {
-        const before = index.malformed;
-        if (this.line(index, carry, 0, carry.length, carryStart, true)) index.tail = true;
-        index.tailMalformed = index.malformed - before;
-      }
-      index.key = key;
-      if (index.table) {
-        index.table.settle();
-        index.table.trim(fresh);
-        index.cost = index.table.bytes;
-      }
-    } finally {
-      await handle.close();
+      // Copied: the buffer is read into again.
+      if (event) last = { start: chunkStart + event.from, head: Buffer.from(chunk.subarray(event.from, Math.min(event.to, event.from + HEAD_BYTES))) };
+      index.end = chunkStart + lineStart;
+      carry = Buffer.from(chunk.subarray(lineStart));
+      carryStart = chunkStart + lineStart;
+    }
+    if (last) index.last = { start: last.start, length: last.head.length, digest: digestOf(last.head) };
+    // A last line with no end of line: read when it parses, and again, whole, when the file grows.
+    index.tail = false;
+    if (carry.length > 0) {
+      const before = index.malformed;
+      if (this.line(index, carry, 0, carry.length, carryStart, true)) index.tail = true;
+      index.tailMalformed = index.malformed - before;
+    }
+    index.key = key;
+    if (index.table) {
+      index.table.settle();
+      index.table.trim(fresh);
+      index.cost = index.table.bytes;
     }
   }
 

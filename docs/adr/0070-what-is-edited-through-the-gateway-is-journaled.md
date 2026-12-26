@@ -143,6 +143,11 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   event loop held for up to some 200 ms at a time and the process growing by some
   hundreds of MB (278 to 750 MB at 4.5 million lines); each read after takes tens to a
   couple of hundred ms. Keeping what was read across starts is left open.
+- **A journal has only grown when the last event read from it is still at its place** (#391): the
+  gateway's reader holds to the start of that line, its id within it, and to the end of line it
+  read up to, before it keeps the lines it had. The inode, the size and an end of line do not say
+  it: a journal removed and made again may have all three. The check reads at most 513 bytes,
+  whatever the journal's length.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.
