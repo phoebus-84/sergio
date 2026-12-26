@@ -42,8 +42,8 @@ export const USAGE = `Usage:
   sergio machines gone <lease> [--cost-usd=<n>]
                                               for a machine you saw gone in its provider's console, when
                                               stop cannot ask for it: close its lease and settle what it
-                                              cost: its price until now, or what you say it was billed
-                                              where that is more (the operator's alone)
+                                              cost: what you say it was billed, else its price until now
+                                              (the operator's alone)
   sergio machines image <machine>             whether its prepared Remotion image still matches, and
                                               what a build would take and cost, and the cap to give
   sergio machines build-image <machine> --approved-usd=<n>

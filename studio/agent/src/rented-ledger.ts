@@ -133,11 +133,16 @@ function heldTo(reservation: OpenReservation, lease: Lease, report: StopReport):
 /**
  * What one payer of a lease is settled at, or why it is not: what the lease
  * says, held to its reservation (heldTo), or what the operator says was
- * `billed` where that is no less. `typed` is what they said where it is less.
+ * billed; `worked` is then what the first comes to, where it can be worked out.
  */
 type Due =
   | { reason: string; retry?: true; before?: true; cost?: number; unpriced?: true }
-  | { ledgerDir: string; reservation: OpenReservation | undefined; seconds: number; pricePerHour: number; cost: number; share: number; note?: string; typed?: number };
+  | { ledgerDir: string; reservation: OpenReservation | undefined; seconds: number; pricePerHour: number; cost: number; share: number; note?: string; worked?: number };
+
+/** The operator's own word on a machine they saw gone (`sergio machines gone`, theirs alone): what they say was `billed`, in dollars, if they say it. */
+export interface OperatorWord {
+  billed?: number;
+}
 
 /**
  * How a reservation that is not open ended, as a lease that names it reads it:
@@ -157,7 +162,7 @@ function closedFor(budget: BudgetState, spend: LeaseSpend, lease: Lease): Due | 
   return { reason: typeof run.detail.lease === "string" ? `${named} was settled for ${run.detail.lease}, not for this machine` : `${named} was settled without naming a machine` };
 }
 
-async function dueOf(libraryRoot: string, spend: LeaseSpend, lease: Lease, report: StopReport, billed?: number): Promise<Due> {
+async function dueOf(libraryRoot: string, spend: LeaseSpend, lease: Lease, report: StopReport, word?: OperatorWord): Promise<Due> {
   const ledgerDir = resolve(libraryRoot, spend.ledger);
   const inside = relative(resolve(libraryRoot), ledgerDir);
   if (inside.startsWith("..") || isAbsolute(inside)) return { reason: `the lease's ledger ${spend.ledger} is outside the library` };
@@ -177,14 +182,14 @@ async function dueOf(libraryRoot: string, spend: LeaseSpend, lease: Lease, repor
   if (!reservation) return { ledgerDir, reservation, seconds: 0, pricePerHour: 0, cost: 0, share: 1 };
   const held = heldTo(reservation, lease, report);
   const share = typeof reservation.detail?.share === "number" ? reservation.detail.share : 1;
-  if (billed !== undefined) {
-    // with no price and no time to work with, the rule's figure is what was reserved for the whole machine
-    const least = held?.cost ?? reservation.estimate.micros / 1e6 / share;
-    if (toMicros(billed) < toMicros(least)) {
-      const said = `$${billed} was typed, less than the $${toMicros(least) / 1e6} ${held ? "its price until now comes to" : "reserved for it"}: counted as the rule works it out; a lower amount is not taken from a command`;
-      return { ledgerDir, reservation, seconds: held?.seconds ?? 0, pricePerHour: held?.pricePerHour ?? 0, cost: least, share, typed: billed, note: [...(held?.notes ?? []), said].join("; ") };
-    }
-    return { ledgerDir, reservation, seconds: held?.seconds ?? 0, pricePerHour: held?.pricePerHour ?? 0, cost: billed, share };
+  if (word?.billed !== undefined) {
+    const worked = held ? toMicros(held.cost) / 1e6 : undefined;
+    const said = `counted at $${word.billed}, the operator's word of what was billed; ` +
+      (worked !== undefined ? `its price until now comes to $${worked}` : "neither its lease nor its reservation says what it comes to");
+    return {
+      ledgerDir, reservation, seconds: held?.seconds ?? 0, pricePerHour: held?.pricePerHour ?? 0, cost: word.billed, share,
+      note: [...(held?.notes ?? []), said].join("; "), ...(worked !== undefined ? { worked } : {}),
+    };
   }
   if (!held) return { reason: "neither its lease nor its reservation says what the machine cost: look it up in the provider's console, and release or settle the reservation by hand", unpriced: true };
   return { ledgerDir, reservation, seconds: held.seconds, pricePerHour: held.pricePerHour, cost: held.cost, share, ...(held.notes.length > 0 ? { note: held.notes.join("; ") } : {}) };
@@ -212,27 +217,25 @@ const RETRYABLE = new Set(["BUDGET_UNAVAILABLE", "BUDGET_UNRECORDED"]);
  * Settles the real cost of a leased machine stopped after its run (a machine
  * the run could not show deleted, or a run whose process died) against the
  * reservations its lease names, each payer at its share. A lease without one,
- * or a reservation already closed, settles nothing and says why. `billed`, in
- * dollars, is what the operator says on the command line that the provider
- * billed, and no file says it. It is counted as typed where it is no less than
- * what the rule works out, and else the rule's figure is: an amount from a
- * command never lowers what is counted.
+ * or a reservation already closed, settles nothing and says why. `word` is
+ * the operator's, and no file says it: what they say was billed is counted as
+ * they say it, and the line says so beside what the lease's price comes to.
  */
-export async function settleLeftover(libraryRoot: string, lease: Lease, report: StopReport, billed?: number): Promise<LeftoverSettlement> {
+export async function settleLeftover(libraryRoot: string, lease: Lease, report: StopReport, word?: OperatorWord): Promise<LeftoverSettlement> {
   const spends = leaseSpends(lease);
   if (spends.length === 0) return { settled: false, reason: "the lease names no reservation (started by an older studio, or not by a tool)" };
   const one = async (spend: LeaseSpend): Promise<LeftoverSettlement> => {
-    const due = await dueOf(libraryRoot, spend, lease, report, billed);
+    const due = await dueOf(libraryRoot, spend, lease, report, word);
     if ("reason" in due) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, ...due };
-    const { reservation, share, note, typed } = due;
+    const { reservation, share, note, worked } = due;
     const isShared = reservation?.detail?.share !== undefined;
     const result = await settleSpend(due.ledgerDir, {
-      episode: spend.episode, actor: runActor(), correlationId: runStep(), reserveId: spend.reserveId,
+      episode: spend.episode, actor: word ? "human" : runActor(), correlationId: runStep(), reserveId: spend.reserveId,
       cost: { currency: "USD", micros: toMicros(due.cost * share) }, basis: note ? "estimate" : "provider", providerRequestId: lease.id,
       detail: {
         type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(due.seconds * 10) / 10,
         pricePerHour: due.pricePerHour, cost: due.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
-        ...(isShared ? { share, batchCost: due.cost } : {}), ...(note ? { heldTo: note } : {}), ...(typed !== undefined ? { typed } : billed !== undefined ? { billed: "as the operator says" } : {}),
+        ...(isShared ? { share, batchCost: due.cost } : {}), ...(note ? { heldTo: note } : {}), ...(word?.billed !== undefined ? { billed: "as the operator says" } : {}), ...(worked !== undefined ? { worked } : {}),
       },
     });
     return result.ok

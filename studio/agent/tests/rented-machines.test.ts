@@ -343,10 +343,27 @@ describe("every rented run goes through one door: budget before, real cost after
     clock = started + 2_100_000;
     await expect(closeGone(root, pod)).rejects.toThrow(/would be settled at \$0\.315 for chan\/ser\/ep1, .*\$0\.29\d* is reserved for it: nothing was settled.*--cost-usd=/);
     expect([(await ledger()).counts.open, (await ledger(OTHER)).counts.open]).toEqual([1, 1]);
-    // $0.20 is more than one payer's reservation, and no payer's share of it is; $0.04 typed is less than it, for each
+    // $0.20 is more than one payer's reservation, and no payer's share of it is
     clock = started + 1_000_000;
-    expect((await closeGone(root, pod, 0.04)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
+    expect((await closeGone(root, pod)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([150_000, 50_000]);
+  });
+
+  it("a batch's machine seen gone is settled at each payer's share of what the operator says was billed", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 1_000_000;
+    expect((await closeGone(root, pod, 0.04)).budget).toMatchObject({ settled: true, cost: 0.04 });
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([30_000, 10_000]);
   });
 
   it("a batch's machine seen gone keeps its lease until each payer is settled, and none is settled twice", async () => {
