@@ -36,7 +36,7 @@ import {
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
-import { leasesDir, machineDeps, studioMachines } from "./machines.js";
+import { leasesDir, rentDeps, studioMachines } from "./machines.js";
 import {
   aboveReserved, forgetUnsettled, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleLeftover, settleUnsettled, stopAndSettle, stopCommand,
   suggestedCap, UNREAD_WAY_OUT,
@@ -228,9 +228,9 @@ function unsettledLine(u: UnsettledStop): UnsettledLine {
 }
 
 /** The rent options the tools use (tests put fake providers in machineDeps). */
-function rentOptions(libraryRoot: string) {
-  const rent = machineDeps().rent;
-  return { stateDir: leasesDir(libraryRoot), closeIt: goneCommand, ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}) };
+async function rentOptions(libraryRoot: string) {
+  const rent = await rentDeps();
+  return { stateDir: leasesDir(libraryRoot), closeIt: goneCommand, deps: rent.deps, ...(rent.now ? { now: rent.now } : {}) };
 }
 
 /**
@@ -240,7 +240,7 @@ function rentOptions(libraryRoot: string) {
  */
 export async function listRented(libraryRoot: string): Promise<RentedList> {
   const machines = studioMachines(libraryRoot);
-  const options = rentOptions(libraryRoot);
+  const options = await rentOptions(libraryRoot);
   const now = (options.now ?? Date.now)();
   const found = await leftovers(machines, { ...options, images: join(libraryRoot, IMAGES_RELATIVE) });
   const unsettled = readUnsettled(libraryRoot);
@@ -315,7 +315,7 @@ export interface StopDone {
  * stopped here.
  */
 export async function stopLease(libraryRoot: string, id: string): Promise<StopDone> {
-  const options = rentOptions(libraryRoot);
+  const options = await rentOptions(libraryRoot);
   const leases = readLibraryLeases(libraryRoot);
   const lease = leases.found.find((l) => l.id === id);
   if (!lease) {
@@ -352,7 +352,7 @@ const NOT_ASKED = new Set(["host-refused", "refused-argument", "unknown-provider
  */
 async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "not-asked" | "not-said"> {
   try {
-    return await rentedExists(studioMachines(libraryRoot), lease, rentOptions(libraryRoot));
+    return await rentedExists(studioMachines(libraryRoot), lease, await rentOptions(libraryRoot));
   } catch (e) {
     return e instanceof MachineError && NOT_ASKED.has(e.code) ? "not-asked" : "not-said";
   }
@@ -377,7 +377,7 @@ async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | 
  * run's own settlement comes second, and a reservation is closed once.
  */
 export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
-  const options = rentOptions(libraryRoot);
+  const options = await rentOptions(libraryRoot);
   const now = options.now ?? Date.now;
   if (costUsd !== undefined && !isBilledAmount(costUsd)) throw new Error(`the amount is ${BILLED_AMOUNT}, not ${costUsd}`);
   const leases = readLibraryLeases(libraryRoot);
@@ -512,10 +512,10 @@ export interface RetiredDeleted {
  */
 export async function deleteRetired(libraryRoot: string, machine: string, options: { includeKept?: boolean } = {}): Promise<RetiredDeleted> {
   const machines = studioMachines(libraryRoot);
-  const rent = machineDeps().rent;
+  const rent = await rentDeps();
   const done = await deleteRetiredImages({
     machines, machine, record: join(libraryRoot, IMAGES_RELATIVE),
-    ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}), ...(options.includeKept ? { includeKept: true } : {}),
+    deps: rent.deps, ...(rent.now ? { now: rent.now } : {}), ...(options.includeKept ? { includeKept: true } : {}),
   });
   const provider = machines.machines.find((m) => m.name === machine)!.provision!.provider;
   return { machine, provider, deleted: done.deleted, kept: done.kept.map((r) => retiredLine(r, machines)) };

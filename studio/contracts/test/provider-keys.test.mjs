@@ -38,7 +38,14 @@ test("the list cannot be changed by a reader", () => {
 
 test("a .env is read as the agent reads it: export, quotes, the last line, only the names asked", async () => {
   const { parseEnvFile, ENV_FILE_KEY_NAMES } = await import("../src/provider-keys.mjs");
-  const values = parseEnvFile('# a comment\nexport FAL_KEY="a b"\nPEXELS_API_KEY=\'p\'\nPEXELS_API_KEY=q\nELEVENLABS_API_KEY=e\n  WLT_API_KEY = w  \n', ENV_FILE_KEY_NAMES);
-  assert.deepEqual([...values], [["FAL_KEY", "a b"], ["PEXELS_API_KEY", "q"], ["WLT_API_KEY", "w"]]);
+  const values = parseEnvFile('# a comment\nexport FAL_KEY="a b"\nPEXELS_API_KEY=\'p\'\nPEXELS_API_KEY=q\nELEVENLABS_API_KEY=e\nOPENAI_API_KEY=o\nRunpod_Api_Key=r\n  WLT_API_KEY = w  \n', ENV_FILE_KEY_NAMES);
+  assert.deepEqual([...values], [["FAL_KEY", "a b"], ["PEXELS_API_KEY", "q"], ["ELEVENLABS_API_KEY", "e"], ["Runpod_Api_Key", "r"], ["WLT_API_KEY", "w"]]);
   for (const name of ENV_FILE_KEY_NAMES) assert.ok(PROVIDER_KEY_NAMES.includes(name), name);
+});
+
+test("what a .env gives is taken beside the environment: not a key it has, set to nothing too, nor that key under its other name", async () => {
+  const { besideEnvironment } = await import("../src/provider-keys.mjs");
+  const file = new Map([["FAL_API_KEY", "f"], ["Runpod_Api_Key", "f"], ["RUNPOD_API_KEY", "f"], ["PEXELS_API_KEY", "f"], ["PIXABAY_API_KEY", "f"]]);
+  assert.deepEqual([...besideEnvironment({}, file)], [...file]);
+  assert.deepEqual([...besideEnvironment({ FAL_KEY: "e", RUNPOD_API_KEY: "e", PEXELS_API_KEY: "" }, file)], [["PIXABAY_API_KEY", "f"]]);
 });

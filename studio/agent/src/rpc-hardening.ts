@@ -12,6 +12,7 @@ import { WebSocket } from "ws";
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { studioEnvironment } from "./config.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -160,8 +161,9 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
    * what produced an endless connect/disconnect loop. Failing to resolve a
    * token is now reported instead of disguised.
    */
-  function resolveToken(): string | null {
-    if (process.env.AVG_GATEWAY_TOKEN) return process.env.AVG_GATEWAY_TOKEN;
+  async function resolveToken(): Promise<string | null> {
+    const own = (await studioEnvironment()).AVG_GATEWAY_TOKEN;
+    if (own) return own;
 
     // src/ → studio/agent/ → studio/ → <repo root>
     const repoRoot = resolvePath(fileURLToPath(import.meta.url), "..", "..", "..", "..");
@@ -191,7 +193,8 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
   } catch (e) {
     gatewayRefused = e instanceof Error ? e.message : String(e);
   }
-  const gatewayToken = resolveToken();
+  /** Resolved as a session starts. */
+  let gatewayToken: string | null = null;
 
   /**
    * Act on a gateway update. Nothing goes to stderr: Pi draws its TUI on the
@@ -386,12 +389,13 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     }
   }
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     monitor.markConnected();
     ui = ctx.ui;
     setLinkStatus("gateway: connecting");
     // ── Connect to gateway WebSocket ─────────────────────────────────
-    connectWs();
+    gatewayToken = await resolveToken();
+    if (ui) connectWs(); // the session may have ended meanwhile
   });
 
   pi.on("session_shutdown", (_event, ctx) => {

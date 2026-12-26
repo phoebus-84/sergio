@@ -65,13 +65,30 @@ export const PROVIDER_KEY_NAMES = Object.freeze(PROVIDER_KEYS.map((entry) => ent
 /** The providers whose key the gateway can check without the provider doing any work: fal alone. */
 export const CHECKABLE_PROVIDERS = Object.freeze(["fal"]);
 
+/** Keys no code of Sergio's reads: the harness has them, from its own environment. */
+const HARNESS_KEY_NAMES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+
 /**
  * The keys the agent also reads from the .env file SERGIO_ENV_FILE names
  * (else the .env of the folder it runs in), when its environment has none:
- * config.ts's readEnv. Every other key reaches the agent only through its
- * environment.
+ * config.ts's studioEnvironment. They are every key Sergio's own code reads.
  */
-export const ENV_FILE_KEY_NAMES = Object.freeze([FAL_KEY_NAME, ...ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME]);
+export const ENV_FILE_KEY_NAMES = Object.freeze(PROVIDER_KEY_NAMES.filter((name) => !HARNESS_KEY_NAMES.includes(name)));
+
+/** One key under two names. */
+const SAME_KEY = [["FAL_KEY", "FAL_API_KEY"], ["Runpod_Api_Key", "RUNPOD_API_KEY"], ["FREESOUND_API_KEY", "FREESOUND_API_TOKEN"]];
+
+/**
+ * What of a .env's values (`parseEnvFile`) is taken beside the environment
+ * `env`: a name `env` does not set, even to nothing, under either of a key's
+ * names. The environment is the person's, and comes first.
+ * @param {Record<string, string | undefined>} env
+ * @param {Map<string, string>} file
+ * @returns {Map<string, string>}
+ */
+export function besideEnvironment(env, file) {
+  return new Map([...file].filter(([name]) => (SAME_KEY.find((names) => names.includes(name)) ?? [name]).every((one) => env[one] === undefined)));
+}
 
 /**
  * The values a .env text gives the names in `names`, as the agent reads
@@ -86,7 +103,7 @@ export function parseEnvFile(text, names) {
   const wanted = new Set(names);
   const values = new Map();
   for (const line of text.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
     if (!match || !wanted.has(match[1])) continue;
     let value = match[2] ?? "";
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {

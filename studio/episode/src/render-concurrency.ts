@@ -89,6 +89,6 @@ export function availableBytes(): number {
 }
 
 /** The concurrency for this machine, now. */
-export function defaultRenderConcurrency(): number {
-  return renderConcurrency({freeBytes: availableBytes(), cpus: cpus().length, env: process.env});
+export function defaultRenderConcurrency(env: Record<string, string | undefined> = process.env): number {
+  return renderConcurrency({freeBytes: availableBytes(), cpus: cpus().length, env});
 }

@@ -6,7 +6,8 @@
 // subscription token that @av/codex-image generates images with.
 //
 // Outside Pi the same question gets answered from, in order:
-//   1. AVG_CODEX_TOKEN, when set (openai-codex only);
+//   1. AVG_CODEX_TOKEN, when set (openai-codex only), in the environment or in
+//      the .env the studio reads its keys from;
 //   2. Pi's credential store, through Pi's own ModelRuntime, when Pi is
 //      installed — the same login, refreshed the same way;
 //   3. the Codex CLI's login (`codex login`), in $CODEX_HOME/auth.json or
@@ -16,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { studioEnvironment } from "../src/config.js";
 import type { ModelRegistryLike } from "./host.js";
 
 export const CODEX_PROVIDER = "openai-codex";
@@ -76,13 +78,13 @@ export interface CredentialSources {
 }
 
 export function createModelRegistry(sources: CredentialSources = {}): ModelRegistryLike {
-  const env = sources.env ?? process.env;
   const piRegistry = sources.piRegistry ?? loadPiRegistry;
   const codexCli = sources.codexCli ?? ((e: Env) => codexCliToken(e));
   let pi: Promise<ModelRegistryLike | null> | null = null;
 
   return {
     async getApiKeyForProvider(provider: string) {
+      const env = sources.env ?? (await studioEnvironment());
       if (provider === CODEX_PROVIDER && env.AVG_CODEX_TOKEN) return env.AVG_CODEX_TOKEN;
 
       pi ??= piRegistry();

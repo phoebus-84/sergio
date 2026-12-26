@@ -24,15 +24,19 @@ export const RUNTIME_SETTINGS = "bunfig.toml";
  * What a .env of the start folder may name: a provider's key, and the engine's
  * own settings that name no address, change nothing of how a request travels,
  * and choose no program and no folder. One table: the package's README is held
- * to it. Any other name there, whatever it is, is not taken.
+ * to it. Any other name there, whatever it is, is not taken. What is listed is
+ * what the studio reads there by its own reading, on every runtime (config.ts's
+ * studioEnvironment); the harness's keys (HARNESS_NAMES) may be there, since a
+ * person keeps their keys in one file, and are given to nothing of the engine's.
+ * How long a claim holds is not here: it is a person's to say to the gateway.
  * @type {readonly (readonly [name: string, what: string])[]}
  */
 export const FILE_NAMES = Object.freeze([
   ["FAL_KEY", "fal.ai's key"],
   ["FAL_API_KEY", "fal.ai's key under its other name"],
   ["ELEVENLABS_API_KEY", "ElevenLabs' key"],
-  ["OPENAI_API_KEY", "OpenAI's key"],
-  ["ANTHROPIC_API_KEY", "Anthropic's key, for the harness"],
+  ["OPENAI_API_KEY", "OpenAI's key, for the harness: no program of the engine's reads it from there"],
+  ["ANTHROPIC_API_KEY", "Anthropic's key, for the harness: no program of the engine's reads it from there"],
   ["AVG_CODEX_TOKEN", "the ChatGPT subscription's token"],
   ["WLT_API_KEY", "World Labs Atlas' key"],
   ["RUNPOD_API_KEY", "RunPod's key"],
@@ -47,16 +51,15 @@ export const FILE_NAMES = Object.freeze([
   ["JAMENDO_CLIENT_ID", "Jamendo's key"],
   ["MAPILLARY_TOKEN", "Mapillary's token"],
   ["AVG_GATEWAY_TOKEN", "the gateway's token for the agent"],
-  ["AVG_CLAIM_TTL_MS", "how long a claim holds"],
-  ["AVG_AGENT_CLAIM_MAX_TTL_MS", "the longest claim taken for the agent"],
   ["AVG_RENDER_CONCURRENCY", "a render's tabs at once"],
   ["AVG_RENDER_BROWSERS", "a render's browsers"],
   ["AVG_RENDER_SEGMENT_SECONDS", "a render's segment, in seconds"],
   ["AVG_RENDER_SEGMENT_FRAMES", "a render's segment, in frames"],
   ["AVG_CLAUDE_CHANNEL", "whether review activity is pushed as channel events"],
-  ["FAL_DEFAULT_TIMEOUT_MS", "how long a fal job is waited for"],
-  ["FAL_MAX_RETRIES", "how often a fal request is asked again"],
 ]);
+
+/** Of FILE_NAMES, the harness's: a .env may hold them, and the engine's own reading leaves them there. */
+export const HARNESS_NAMES = Object.freeze(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]);
 
 /** Addresses nothing secret is sent to: the engine reads them by itself. */
 export const OPEN_ADDRESSES = Object.freeze(["AVG_TTS_WORKER_URL", "AVG_COMFYUI_URL", "QTW_URL"]);

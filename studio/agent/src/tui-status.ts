@@ -4,6 +4,7 @@
 
 import { ownAddress } from "@av/start-environment";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { studioEnvironment } from "./config.js";
 
 interface EpisodeStatus {
   slug: string;
@@ -86,7 +87,7 @@ class ProductionWidget {
 async function fetchDashboard(): Promise<ProductionDashboard> {
   try {
     const gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? "http://127.0.0.1:5198";
-    const token = process.env.AVG_GATEWAY_TOKEN ?? "";
+    const token = (await studioEnvironment()).AVG_GATEWAY_TOKEN ?? "";
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
     const res = await fetch(`${gatewayUrl}/api/channels`, {

@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
-import { FILE_NAMES, isAddress, mayBeInAFile, OPEN_ADDRESSES } from "../../packages/start-environment/src/index.mjs";
+import { FILE_NAMES, HARNESS_NAMES, isAddress, mayBeInAFile, OPEN_ADDRESSES } from "../../packages/start-environment/src/index.mjs";
 import { ENV_FILE_KEY_NAMES, PROVIDER_KEY_NAMES } from "../../studio/contracts/src/provider-keys.mjs";
 import { listWorkspaces } from "../workspaces.mjs";
 
@@ -96,7 +96,8 @@ test("it sees a name however it is read, and lets an address nothing secret is s
 });
 
 test("a .env may name every key the engine reads, and no address; the README's table is the package's own", () => {
-  for (const name of [...PROVIDER_KEY_NAMES, ...ENV_FILE_KEY_NAMES]) assert.ok(mayBeInAFile(name), name);
+  for (const name of PROVIDER_KEY_NAMES) assert.ok(mayBeInAFile(name), name);
+  assert.deepEqual(PROVIDER_KEY_NAMES.filter((name) => !ENV_FILE_KEY_NAMES.includes(name)), [...HARNESS_NAMES], "every key but the harness's is read from there");
   for (const [name] of FILE_NAMES) {
     assert.ok(!isAddress(name) && !OPEN_ADDRESSES.includes(name), `${name} is an address`);
     assert.ok(!/(PATH|HOME|DIR|ROOT|BIN|COMMAND|SHELL|SSH|FILE|OPTIONS|PRELOAD|PROXY|CERT|_CA_?)/.test(name), `${name} chooses a program, a folder or a way`);
@@ -122,6 +123,8 @@ const ENVIRONMENT_ALONE = {
     "AVG_JOB_SHELL", "AVG_PI_COMMAND", "AVG_RENDER_SSH", "AVG_TAILSCALE", "BLENDER_BIN", "CLAUDECODE", "FFMPEG_BIN", "FFMPEG_PATH", "FFPROBE_BIN", "FFPROBE_PATH", "QA_FFMPEG", "QA_FFPROBE",
     "STRUDEL_CHROME_PATH", "PATH", "PROGRAMFILES", "PROGRAMW6432", "SYSTEMROOT",
   ],
+  "how long an agent may hold a stage, which a person says to the gateway and to vpr": ["AVG_CLAIM_TTL_MS", "AVG_AGENT_CLAIM_MAX_TTL_MS"],
+  "read by no tool: @av/fal-media's own configuration": ["FAL_DEFAULT_TIMEOUT_MS", "FAL_MAX_RETRIES"],
   "not a setting: a variable of a pod's, a test's own, a word of a sentence, a name left out": ["AV_CREATE", "SLOW_FOLDER", "SLOW_MS", "X", "_OPERATORKEYFILE"],
 };
 /** Constants of another module that hold a name. */

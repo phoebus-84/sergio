@@ -38,4 +38,6 @@ export declare const CHECKABLE_PROVIDERS: readonly string[];
 export declare const ENV_FILE_KEY_NAMES: readonly string[];
 
 /** The values a .env text gives the names in `names`, as the agent reads them. Never log what this answers. */
+/** What of a .env's values is taken beside `env`: a name `env` does not set, under either of a key's names. */
+export declare function besideEnvironment(env: Record<string, string | undefined>, file: Map<string, string>): Map<string, string>;
 export declare function parseEnvFile(text: string, names: Iterable<string>): Map<string, string>;

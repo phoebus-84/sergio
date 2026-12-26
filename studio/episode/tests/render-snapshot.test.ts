@@ -12,12 +12,14 @@ import { sha256, specEpisode } from "../src/testing.js";
  */
 
 let failRender = false;
+let asked: { concurrency?: number; browsers?: number; segmentFrames?: number } = {};
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
   return {
     ...actual,
     renderTimeline: async (options: { timeline: any; outputPath: string }) => {
+      asked = options;
       if (failRender) throw new actual.ComposerError("render-failed", "Remotion could not render the timeline: out of memory");
       mkdirSync(dirname(options.outputPath), { recursive: true });
       writeFileSync(options.outputPath, "fake mp4");
@@ -49,6 +51,11 @@ beforeEach(() => {
   failRender = false;
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+it("draws with the settings of the environment it is handed, over the process's", async () => {
+  await renderEpisode(dir(), { episodeRef: REF, env: { AVG_RENDER_CONCURRENCY: "3", AVG_RENDER_BROWSERS: "2", AVG_RENDER_SEGMENT_FRAMES: "7" } });
+  expect(asked).toMatchObject({ concurrency: 3, browsers: 2, segmentFrames: 7 });
+});
 
 describe("renderEpisode keeps the timeline it rendered", () => {
   it("writes output/<render-id>.timeline.json, the exact text the report's hash names", async () => {

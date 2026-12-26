@@ -4,6 +4,8 @@ export const ENV_FILES: readonly string[];
 export const RUNTIME_SETTINGS: string;
 /** What a .env of the start folder may name, each with what it is. */
 export const FILE_NAMES: readonly (readonly [name: string, what: string])[];
+/** Of FILE_NAMES, the harness's: a .env may hold them, and the engine's own reading leaves them there. */
+export const HARNESS_NAMES: readonly string[];
 /** Addresses nothing secret is sent to: the engine reads them by itself. */
 export const OPEN_ADDRESSES: readonly string[];
 /** Names that decide what a program loads or whom it believes, and mean nothing when empty. */

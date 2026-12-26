@@ -226,8 +226,9 @@ Whether fal takes the key is asked by that route, behind the token.
 the agent the gateway starts has it (`set`) and where (`source`), and
 whether it is `checkable`. The agent has a key when the gateway's
 environment, which it inherits, holds it (set there even empty, the agent
-uses that); or, for a key it also reads from a file (FAL_KEY, the archives'
-and Atlas' keys: `ENV_FILE_KEY_NAMES`), when the `.env` it reads holds it:
+uses that); or, for a key it also reads from a file (`ENV_FILE_KEY_NAMES`: every
+one but the harness's own), when the `.env` it reads holds it and the
+environment has it under neither of its names:
 the file `SERGIO_ENV_FILE` names, else the checkout's `.env`, else the
 library's, read by the agent's own rule (`parseEnvFile`). The check route
 checks the key the agent will use, from wherever it finds it. It never answers a value, a part of

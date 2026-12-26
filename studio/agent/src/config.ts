@@ -7,8 +7,8 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { holdStart, isHeld, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
-import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, ENV_FILE_KEY_NAMES, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
+import { FILE_NAMES, HARNESS_NAMES, holdStart, isHeld, ownAddress, shownAddress, StartFolderError } from "@av/start-environment";
+import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, besideEnvironment, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
 
@@ -45,7 +45,9 @@ export interface ConfigDiagnostic {
 export interface EnvOverrides {
   AVG_LIBRARY_ROOT?: string;
   AVG_GATEWAY_TOKEN?: string;
+  /** fal.ai's key, under either of its names. */
   FAL_KEY?: string;
+  ELEVENLABS_API_KEY?: string;
   AVG_TTS_WORKER_URL?: string;
   /** Freesound's API key for archive media (avg-fe8.7). */
   FREESOUND_API_KEY?: string;
@@ -141,22 +143,42 @@ export async function readEnvFile(names: Iterable<string>, envFile = process.env
  * it starts in the library), or `envFile`.
  */
 export async function readEnv(envFile = process.env.SERGIO_ENV_FILE): Promise<EnvOverrides> {
-  return overridesOf(await readEnvFile(TAKEN_FROM_FILE, envFile));
+  return overridesOf(await studioEnvironment(envFile));
 }
 
-/** What is taken from that file: the contracts' ENV_FILE_KEY_NAMES, which the gateway's GET /api/keys reads the same file for, in the same way (#238), and the gateway's token. */
-const TAKEN_FROM_FILE = ["AVG_GATEWAY_TOKEN", ...ENV_FILE_KEY_NAMES];
+/**
+ * What is taken from that file: all that it may hold (@av/start-environment's
+ * FILE_NAMES) but the harness's keys. The gateway's GET /api/keys reads the
+ * same file for the keys among them, in the same way (#238).
+ */
+const TAKEN_FROM_FILE: readonly string[] = FILE_NAMES.map(([name]) => name).filter((name) => !HARNESS_NAMES.includes(name));
 
-function overridesOf(file: Map<string, string>): EnvOverrides {
-  const fromFile: EnvOverrides = Object.fromEntries(TAKEN_FROM_FILE.flatMap((name) => (file.has(name) ? [[name, file.get(name)]] : [])));
+/**
+ * The environment the studio's own code reads its keys and settings from: the
+ * process's, and beside it what that .env gives of the names taken there. The
+ * process's own is left as it is, so nothing the studio starts is given more.
+ * Whatever reads one of those names reads it here, at each use.
+ */
+export async function studioEnvironment(envFile = process.env.SERGIO_ENV_FILE): Promise<NodeJS.ProcessEnv> {
+  return beside(await readEnvFile(TAKEN_FROM_FILE, envFile));
+}
+
+function beside(file: Map<string, string>): NodeJS.ProcessEnv {
+  // By name too: Windows takes a variable in any case from the environment itself, and not from a copy of it.
+  const own = Object.fromEntries(TAKEN_FROM_FILE.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+  return { ...process.env, ...own, ...Object.fromEntries([...besideEnvironment(process.env, file)].filter(([name]) => TAKEN_FROM_FILE.includes(name))) };
+}
+
+function overridesOf(env: NodeJS.ProcessEnv): EnvOverrides {
   return {
-    AVG_LIBRARY_ROOT: process.env.AVG_LIBRARY_ROOT,
-    AVG_GATEWAY_TOKEN: process.env.AVG_GATEWAY_TOKEN ?? fromFile.AVG_GATEWAY_TOKEN,
-    FAL_KEY: process.env.FAL_KEY ?? fromFile.FAL_KEY,
-    AVG_TTS_WORKER_URL: process.env.AVG_TTS_WORKER_URL,
-    ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
-    [ATLAS_KEY_NAME]: process.env[ATLAS_KEY_NAME] ?? fromFile[ATLAS_KEY_NAME],
-    FREESOUND_API_KEY: process.env.FREESOUND_API_KEY ?? fromFile.FREESOUND_API_KEY ?? process.env.FREESOUND_API_TOKEN ?? fromFile.FREESOUND_API_TOKEN,
+    AVG_LIBRARY_ROOT: env.AVG_LIBRARY_ROOT,
+    AVG_GATEWAY_TOKEN: env.AVG_GATEWAY_TOKEN,
+    FAL_KEY: env.FAL_KEY ?? env.FAL_API_KEY,
+    AVG_TTS_WORKER_URL: env.AVG_TTS_WORKER_URL,
+    ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, env[key]])),
+    [ATLAS_KEY_NAME]: env[ATLAS_KEY_NAME],
+    ELEVENLABS_API_KEY: env.ELEVENLABS_API_KEY,
+    FREESOUND_API_KEY: env.FREESOUND_API_KEY ?? env.FREESOUND_API_TOKEN,
   };
 }
 
@@ -191,7 +213,7 @@ export async function resolveConfig(): Promise<StudioConfig> {
   // one read of the file, for the keys and for what it names that is not taken
   const NOT_TAKEN = ["AVG_LIBRARY_ROOT", "AVG_TTS_WORKER_URL"];
   const inFile = await readEnvFile([...TAKEN_FROM_FILE, ...NOT_TAKEN, "AVG_GATEWAY_URL"]);
-  const env = overridesOf(inFile);
+  const env = overridesOf(beside(inFile));
   const diagnostics: ConfigDiagnostic[] = [];
 
   // Library root

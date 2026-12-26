@@ -33,6 +33,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { agentsProcess } from "@studio/contracts/src/doors.mjs";
+import { studioEnvironment } from "../src/config.js";
 import { createModelRegistry } from "./credentials.js";
 import {
   createToolHost,
@@ -87,7 +88,7 @@ const DEFAULT_EXTENSION = new URL("../extensions/index.ts", import.meta.url).hre
 
 export async function createPvaServer(options: PvaServerOptions = {}): Promise<PvaServer> {
   const cwd = options.cwd ?? process.cwd();
-  const env = options.env ?? process.env;
+  const env = options.env ?? (await studioEnvironment());
   const log = options.log ?? ((line: string) => process.stderr.write(line + "\n"));
   const channel = env.AVG_CLAUDE_CHANNEL === "1";
   const state = new SessionState(stateDir(cwd, env));
@@ -120,7 +121,7 @@ export async function createPvaServer(options: PvaServerOptions = {}): Promise<P
   const host = createToolHost({
     mode: "mcp",
     cwd,
-    modelRegistry: options.modelRegistry ?? createModelRegistry({ env }),
+    modelRegistry: options.modelRegistry ?? createModelRegistry(options.env ? { env: options.env } : {}),
     notify: (message: string, level: NoticeLevel) => {
       capture.getStore()?.notices.push(message);
       log(`[pva ${level}] ${message}`);

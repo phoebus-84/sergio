@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { folderProblem } from "@av/start-environment";
 import { ownRuntime } from "@av/start-environment/runtime";
 import type { Apart } from "../src/apart.js";
-import { readEnv } from "../src/config.js";
+import { readEnv, studioEnvironment } from "../src/config.js";
 import { leftInUnit } from "../src/run-context.js";
 import type { FromRun, ToRun } from "./apart-run.js";
 import type { NoticeLevel } from "./host.js";
@@ -66,16 +66,17 @@ const EVERY_PROGRAM = [
 const NEVER = new Set(["AVG_GATEWAY_TOKEN", "AVG_OPERATOR_KEY_FILE", "SERGIO_ENV_FILE"]);
 
 /** The environment of a run: `from`'s, for the names every program needs and those the tool declared; its keys as the studio reads them. */
-export async function environmentFor(apart: Apart, from: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
+export async function environmentFor(apart: Apart, from?: NodeJS.ProcessEnv): Promise<Record<string, string>> {
+  const env = from ?? (await studioEnvironment());
   const keys = apart.keys ?? [];
   const asked = [...(apart.env ?? []), ...keys].find((name) => NEVER.has(name));
   if (asked) throw new Error(`a tool run apart is never given ${asked}`);
   const values: Record<string, string> = {};
   const give = (name: string, value: string | undefined) => { if (value !== undefined) values[name] = value; };
-  for (const name of [...EVERY_PROGRAM, ...(apart.env ?? [])]) give(name, from[name]);
+  for (const name of [...EVERY_PROGRAM, ...(apart.env ?? [])]) give(name, env[name]);
   if (keys.length > 0) {
     const read = (await readEnv()) as Record<string, string | undefined>;
-    for (const name of keys) give(name, from[name] ?? read[name]);
+    for (const name of keys) give(name, env[name] ?? read[name]);
   }
   // The studio's file of keys is looked for in the working folder when nothing names it: this names an empty one.
   return { ...values, SERGIO_ENV_FILE: devNull };
