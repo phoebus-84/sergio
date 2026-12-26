@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { findChrome } from "../src/index.js";
 
@@ -80,4 +80,29 @@ describe("findChrome", () => {
       });
     }
   }
+
+  it("takes the browser a render is drawn in, wherever the engine keeps it, and none a render would not", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "strudel-chrome-")));
+    const kept = (folder: string) => {
+      const path = fakeBrowser(join(folder, "node_modules", ".remotion", ...shell), "chrome-headless-shell");
+      writeFileSync(join(folder, "node_modules", ".remotion", "chrome-headless-shell", "VERSION"), "1");
+      return path;
+    };
+    const ask = (env: Record<string, string>) => JSON.parse(execFileSync(process.execPath, ["--import", TSX, "--input-type=module", "-e", `${ASKS}
+      const { whereBrowserIs } = await import("@av/remotion-composer/browser-places");
+      let where = null; try { where = whereBrowserIs(); } catch (error) { where = error.message; } console.log(JSON.stringify(where));`], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf-8", env: { PATH: "", HOME: join(dir, "home"), TMPDIR: tmpdir(), ...env },
+    }).trim().split("\n").reverse().reduce((all, line, i) => (i === 0 ? `[${line}` : `${all},${line}`), "") + "]") as [string | null, { found?: string; none?: string }];
+    const named = join(dir, "named");
+    const path = kept(named);
+    expect(ask({ SERGIO_BROWSER_DIR: named })).toEqual([named, { found: path }]);
+    expect(ask({ SERGIO_BROWSER_DIR: "named" })).toEqual([expect.stringMatching(/whole path/), { none: expect.stringMatching(/whole path/) }]);
+    // one others can write in the person's cache is no one's: whatever is found is the render's own, or none
+    const cache = join(dir, "home", ".cache", "sergio", "browser");
+    kept(cache);
+    chmodSync(cache, 0o777);
+    const [where, said] = ask({});
+    expect(where).not.toBe(cache);
+    expect(said.found ?? "none").not.toContain(cache);
+  });
 });

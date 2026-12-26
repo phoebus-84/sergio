@@ -5,13 +5,14 @@
 import {after, describe, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {cacheTimeline} from './cache-fixture.js';
+import {browserPlaces, whyNotInto} from '../browser/places.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -67,6 +68,85 @@ describe('the Chrome everything is drawn in', {skip: process.platform === 'win32
   it('is found where the engine keeps it, asked from any folder', async () => {
     const {stdout} = await promisify(execFile)(process.execPath, [path.join(here, '..', 'browser', 'ensure.mjs'), 'headless-shell', home], {cwd: root});
     assert.equal(stdout, `${own}\n`);
+  });
+
+  /** What ensure.mjs says for an engine in `home`, of a person whose home is `person`. Nothing is fetched: there is a browser, or no place for one. */
+  const asked = (engine: string, person: string, env: Record<string, string> = {}) =>
+    promisify(execFile)(process.execPath, [path.join(here, '..', 'browser', 'ensure.mjs'), 'headless-shell', engine], {cwd: root, env: {PATH: process.env.PATH, HOME: person, ...env}})
+      .then(({stdout}) => ({found: stdout.trim()}), (error: {stderr: string}) => ({said: error.stderr.trim()}));
+  /** An engine that cannot be written, for whoever runs the test: a file is where the folder would be. */
+  const closed = path.join(root, 'closed');
+  mkdirSync(closed);
+  writeFileSync(path.join(closed, 'node_modules'), '');
+  const cached = (person: string) => path.join(person, '.cache', 'sergio', 'browser');
+
+  it('for an engine whose folder cannot be written, is the one in the person\'s cache', async () => {
+    const person = path.join(root, 'person');
+    const theirs = browser(path.join(cached(person), 'node_modules', '.remotion'), path.join(root, 'theirs'));
+    chmodSync(cached(person), 0o700);
+    assert.deepEqual(await asked(closed, person), {found: theirs});
+    // the engine's own is first where it has one
+    assert.deepEqual(await asked(home, person), {found: own});
+  });
+
+  it('in the person\'s cache is used only where it is theirs alone: folder and files', async () => {
+    const changes: [string, (folder: string, file: string) => void, RegExp][] = [
+      ['others look in the folder', (folder) => chmodSync(folder, 0o755), /it is not the person's alone/],
+      ['others write the file', (_, file) => chmodSync(file, 0o775), /headless\S* can be written by others/],
+      ['others write a folder in it', (folder) => chmodSync(path.join(folder, 'node_modules'), 0o777), /node_modules can be written by others/],
+      ['the file is a link out of it', (_, file) => { rmSync(file); symlinkSync(own, file); }, /headless\S* is a link out of it/],
+      ['the folder is a link', (folder) => { renameSync(folder, `${folder}-moved`); symlinkSync(`${folder}-moved`, folder); }, /it is not the person's alone/],
+    ];
+    if (process.getuid!() === 0) changes.push(['the file is another\'s', (_, file) => chownSync(file, 65534, 65534), /is another's/]);
+    for (const [index, [what, change, why]] of changes.entries()) {
+      const person = path.join(root, `person-${index}`);
+      const file = browser(path.join(cached(person), 'node_modules', '.remotion'), path.join(root, 'theirs'));
+      chmodSync(cached(person), 0o700);
+      assert.deepEqual(await asked(closed, person), {found: file}, `before: ${what}`);
+      change(cached(person), file);
+      const {said} = await asked(closed, person) as {said?: string};
+      assert.match(said ?? 'it was used', why, what);
+    }
+  });
+
+  it('is kept in a folder made for the person alone', () => {
+    const before = process.env.HOME;
+    process.env.HOME = path.join(root, 'new-person');
+    try {
+      const folder = browserPlaces(closed, {})[1]!;
+      assert.equal(whyNotInto(folder), null);
+      assert.equal(statSync(folder).mode & 0o777, 0o700);
+    } finally {
+      process.env.HOME = before;
+    }
+  });
+
+  it('is where SERGIO_BROWSER_DIR says, and there alone', async () => {
+    const person = path.join(root, 'person');
+    const named = path.join(root, 'named');
+    const there = browser(path.join(named, 'node_modules', '.remotion'), path.join(root, 'there'));
+    assert.deepEqual(await asked(home, person, {SERGIO_BROWSER_DIR: named}), {found: there});
+    assert.match((await asked(home, person, {SERGIO_BROWSER_DIR: closed}) as {said: string}).said, /none can be kept in \S+closed \(\w+\)\. Set SERGIO_BROWSER_DIR/);
+    assert.match((await asked(home, person, {SERGIO_BROWSER_DIR: 'named'}) as {said: string}).said, /^SERGIO_BROWSER_DIR is named: it names a folder by its whole path/);
+    assert.throws(() => browserPlaces(home, {SERGIO_BROWSER_DIR: './named'}), /whole path/);
+  });
+
+  it('that cannot be fetched, says from where the machine was asked and into which folder, in one sentence', async () => {
+    const empty = path.join(root, 'empty-engine');
+    mkdirSync(empty);
+    // a machine without a network: no name is found
+    const offline = `import dns from "node:dns"; dns.lookup = (name, options, done) => (done ?? options)(Object.assign(new Error("getaddrinfo ENOTFOUND " + name), {code: "ENOTFOUND"}));`;
+    const {said} = await asked(empty, root, {NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(offline)}`}) as {said: string};
+    assert.match(said, /^Fetching the headless Chrome .*empty-engine\nThe headless Chrome videos are drawn with could not be fetched into \S+empty-engine: getaddrinfo ENOTFOUND \S+$/);
+  });
+
+  it('that can be kept nowhere, says where it was tried and what to set, in one sentence for a person', async () => {
+    const person = path.join(root, 'closed-person');
+    mkdirSync(person);
+    writeFileSync(path.join(person, '.cache'), '');
+    const {said} = await asked(closed, person) as {said: string};
+    assert.match(said, /^There is no headless Chrome to draw with yet, and none can be kept in \S+closed \(\w+\) or \S+browser \(\w+\)\. Set SERGIO_BROWSER_DIR, .* by its whole path$/);
+    assert.deepEqual(readdirSync(person), ['.cache']);
   });
 });
 
