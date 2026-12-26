@@ -416,6 +416,19 @@ describe("a lease that names another host than the provider's", () => {
     expect(leaseFiles()).toEqual([]);
   });
 
+  it("is closed by gone for the operator only: where AVG_HEADLESS is set it says so, and nothing is settled or removed", async () => {
+    const { pod, before } = await changed(100, {});
+    for (const [args, headless] of [[[], "1"], [["--cost-usd=0.05"], "yes"], [["--json"], "true"]] as const) {
+      const out = await sergioMachines(["gone", pod, ...args], { AVG_LIBRARY_ROOT: root, AVG_HEADLESS: headless });
+      expect(out).toMatchObject({ code: 1, stdout: "", stderr: expect.stringContaining("is the operator's to run") });
+      expect(out.stderr).toContain(`sergio machines gone ${pod}`);
+      expect(leaseFiles()).toHaveLength(1);
+      expect(await ledger()).toEqual(before);
+    }
+    // as the rest of the studio reads it: empty and 0 are a person's
+    expect((await sergioMachines(["gone", pod], { AVG_LIBRARY_ROOT: root, AVG_HEADLESS: "0" })).code).toBe(0);
+  });
+
   it("is not closed by gone while a run holds it", async () => {
     const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
     await runRented({
