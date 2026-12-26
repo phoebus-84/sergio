@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { alignTake } from "../src/take-align.js";
 import { AlignError } from "../src/speech-align.js";
@@ -197,6 +198,54 @@ describe("alignTake with ElevenLabs", () => {
     await expect(alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: refuse } }))
       .rejects.toMatchObject({ code: "budget" });
     expect(apiCalls).toBe(0);
+  });
+
+  describe("what it is priced by", () => {
+    /** A take of `seconds` of sound, whose list says `said`, and whose file's own header says it holds `held` seconds. */
+    const lyingTake = (seconds: number, said: number, held: number) => {
+      const file = at("artifacts/narration/long.wav");
+      mkdirSync(dirname(file), { recursive: true });
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `sine=440:duration=${seconds}`, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", file]);
+      const bytes = readFileSync(file);
+      bytes.writeUInt32LE(held * 32_000, bytes.indexOf("data") + 4);
+      writeFileSync(file, bytes);
+      const doc = takes();
+      const take = doc.takes.find((t: { id: string }) => t.id === "light");
+      take.audio = { ...take.audio, path: "artifacts/narration/long.wav", hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, durationSeconds: said };
+      writeFileSync(at("artifacts/narration/takes.json"), JSON.stringify(doc));
+    };
+    const priced = async () => {
+      let minutes = 0;
+      const real = globalThis.fetch;
+      let sent = 0;
+      globalThis.fetch = (async (url: string, init?: RequestInit) => {
+        if (init?.body instanceof FormData) {
+          const wav = Buffer.from(await (init.body.get("file") as Blob).arrayBuffer());
+          sent = (wav.length - 44) / wav.readUInt32LE(28) / 60;
+        }
+        return real(url, init);
+      }) as typeof fetch;
+      try {
+        await alignTake(dir(), { take: "light", language: "en", provider: "elevenlabs", elevenlabs: { apiKey: "sk_test", baseUrl, pay: async (given, call) => { minutes = given; return call(); } } }).catch(() => undefined);
+      } finally {
+        globalThis.fetch = real;
+      }
+      return { minutes, sent };
+    };
+
+    it("is the sound the engine sends, whatever the take's record says it lasts", async () => {
+      lyingTake(6, 0.5, 6);
+      const { minutes, sent } = await priced();
+      expect(minutes).toBeCloseTo(0.1, 6);
+      expect(sent).toBeCloseTo(minutes, 9);
+    });
+
+    it("is never less than what is sent, where the file says it holds less than it does", async () => {
+      lyingTake(6, 6, 1);
+      const { minutes, sent } = await priced();
+      expect(minutes).toBeGreaterThan(0);
+      expect(sent).toBeCloseTo(minutes, 9);
+    });
   });
 });
 

@@ -208,7 +208,8 @@ describe("pva_generate_avatar_speech", () => {
     const updates: unknown[] = [];
     const result = await generate({ seed: 11 }, (u) => updates.push(u));
     expect(uploads.map((u) => [u.name, u.type])).toEqual([["image.png", "image/png"], ["audio.wav", "audio/wav"]]);
-    expect(uploads[1]!.bytes).toBe(readFileSync(join(fixtures, "line.wav")).length);
+    // The engine's own copy of the sound, 16 bits, two channels at 48 kHz: as long as what is priced.
+    expect((uploads[1]!.bytes - 44) / 192_000).toBeCloseTo(OK_SECONDS, 2);
     expect(submitted).toEqual({
       image_url: "https://files.example/image.png",
       audio_url: "https://files.example/audio.wav",
@@ -305,6 +306,20 @@ describe("pva_generate_avatar_speech", () => {
     // ffprobe's length is within a few ms of what ffmpeg was asked for.
     expect(Math.abs(reserved - expected)).toBeLessThan(expected * 0.01);
     expect(submitted).toMatchObject({ resolution });
+  });
+
+  it("prices and sends the same sound, whatever the file says of its own length", async () => {
+    budget(100_000_000);
+    const file = join(dir, "artifacts", "narration", "line.wav");
+    const bytes = readFileSync(file);
+    // It says that it goes on for longer than it does.
+    bytes.writeUInt32LE(0x7fffff00, bytes.indexOf("data") + 4);
+    writeFileSync(file, bytes);
+    await generate();
+    const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
+    const sent = (uploads[1]!.bytes - 44) / 192_000;
+    expect(sent).toBeCloseTo(OK_SECONDS, 1);
+    expect(reserved).toBe(toMicros(h3MaxLipSyncPriceUsd(defaultResolution, sent)));
   });
 
   it("reserves the long-video price for audio past the profile's threshold", async () => {

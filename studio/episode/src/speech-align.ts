@@ -247,6 +247,48 @@ export async function measureSilences(audioPath: string): Promise<{ silences: [n
   return { silences, speech, durationSeconds };
 }
 
+export interface OwnSound {
+  /** The sound as 16-bit PCM in a WAV this engine wrote: its header says what is in it. */
+  wav: Buffer<ArrayBuffer>;
+  /** Its length, counted in the samples that are in it. */
+  seconds: number;
+}
+
+/**
+ * A file's sound, decoded into a copy of the engine's own, for a call that is
+ * paid by the second (ADR-0115). What a file says of its own length may not be
+ * what is in it, and two programs may read it differently; so the copy is what
+ * is measured, what is priced and what is sent, and they are one length. No
+ * more than `mostSeconds` and a second is decoded: a longer sound comes back
+ * longer than that, for its caller to refuse.
+ */
+export async function ownSound(audioPath: string, { rate, channels, mostSeconds, signal }: { rate: number; channels: number; mostSeconds: number; signal?: AbortSignal }): Promise<OwnSound> {
+  const perSecond = rate * channels * 2;
+  let pcm: Buffer;
+  try {
+    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate), "-f", "s16le", "-"],
+      { encoding: "buffer", maxBuffer: Math.ceil((mostSeconds + 2) * perSecond), ...(signal ? { signal } : {}) }));
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason;
+    throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
+  }
+  if (pcm.length === 0) throw new AlignError("bad-audio", `${audioPath} has no sound in it`);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "latin1");
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVEfmt ", 8, "latin1");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(perSecond, 28);
+  header.writeUInt16LE(channels * 2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36, "latin1");
+  header.writeUInt32LE(pcm.length, 40);
+  return { wav: Buffer.concat([header, pcm]), seconds: pcm.length / perSecond };
+}
+
 /** Samples per second of a take's energy envelope. */
 export const ENERGY_RATE = 30;
 /** Decoded at this sample rate to measure it. */
