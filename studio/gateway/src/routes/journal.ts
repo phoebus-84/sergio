@@ -39,7 +39,7 @@ import type {
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { CUT_HISTORY_KEPT, FilmError, cutHistory, isAgentsToTake, existingUnitDir, filmUnit, listScenes, listShots, readCut, revisionOf, sceneUnit, shotUnit, unitOf, type CutHistory } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
+import { JournalReader, JournalReplaced, JournalUnreadable, begunAgain, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 import { refuse as refuseInOneShape } from "../errors/index.js";
 import { originOf } from "../journal/edits.js";
 import type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
@@ -451,12 +451,23 @@ export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" |
 /**
  * A page of the units' journals as one list, newest first by event id, each
  * event with its unit and what puts it back: the events after `before`, those
- * of the step and of the kind asked only.
+ * of the step and of the kind asked only. Begun again once when a journal was
+ * replaced meanwhile; one replaced again is in `unread`, as any not read.
  */
-export async function mergedJournal(
-  reader: JournalReader, root: string, units: readonly UnitRef[],
-  { limit, asker, before, step, type }: { limit: number; asker: Origin; before?: string | undefined; step?: string | undefined; type?: string | undefined },
+export function mergedJournal(reader: JournalReader, root: string, units: readonly UnitRef[], query: MergedQuery): Promise<MergedJournal> {
+  return begunAgain((last) => mergeOnce(reader, root, units, query, last));
+}
+
+interface MergedQuery { limit: number; asker: Origin; before?: string | undefined; step?: string | undefined; type?: string | undefined }
+
+async function mergeOnce(
+  reader: JournalReader, root: string, units: readonly UnitRef[], { limit, asker, before, step, type }: MergedQuery, last: boolean,
 ): Promise<MergedJournal> {
+  /** A journal that cannot be read is said, and the others are read; one replaced is, the last time only. */
+  const unread = (ref: UnitRef, error: unknown) => {
+    if (!(error instanceof JournalUnreadable) || (error instanceof JournalReplaced && !last)) throw error;
+    answer.unread.push({ unit: unitKeyOf(ref), reason: error.reason });
+  };
   const cursor = cursorOf(before);
   const answer: MergedJournal = { entries: [], earlier: null, unread: [], malformed: [], unfinished: await unfinishedAmong(root, units) };
   // Each unit's events below `before`: by rank from its table, or, when the
@@ -475,8 +486,7 @@ export async function mergedJournal(
       else if (index.indexed) read.push({ ref, key, index, below: belowCursor(index, key, cursor), taken: 0 });
       else read.push({ ref, key, index, ...(await topFromFile(reader, index, key, limit, cursor, { step, type })), taken: 0 });
     } catch (error) {
-      if (!(error instanceof JournalUnreadable)) throw error;
-      answer.unread.push({ unit: unitKeyOf(ref), reason: error.reason });
+      unread(ref, error);
     }
   }
   // The page: the highest ids below `before` across the units, merged one
@@ -528,8 +538,7 @@ export async function mergedJournal(
       const got = await reader.events(source.index, mine.map(({ at }) => source.index.byRank(source.below! - 1 - at)));
       got.forEach((event, i) => events.set(`${unit}:${mine[i]!.at}`, event));
     } catch (error) {
-      if (!(error instanceof JournalUnreadable)) throw error;
-      answer.unread.push({ unit: unitKeyOf(source.ref), reason: error.reason });
+      unread(source.ref, error);
     }
   }
   const cuts: CutsNow = new Map();
@@ -540,8 +549,8 @@ export async function mergedJournal(
     const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, ...(await undoNow(root, ref, event, asker, cuts)) };
     answer.entries.push(entry);
   }
-  const last = page.at(-1);
-  answer.earlier = remaining && last && answer.entries.length > 0 ? `${last.id}@${last.key}#${last.offset}` : null;
+  const oldest = page.at(-1);
+  answer.earlier = remaining && oldest && answer.entries.length > 0 ? `${oldest.id}@${oldest.key}#${oldest.offset}` : null;
   return answer;
 }
 
@@ -572,8 +581,10 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     for (const unit of await unitsBeside(root, ref)) {
       let events: number | null;
       try {
-        const index = await reader.current(journalOf(unit));
-        events = index ? await countOfStep(reader, index, step) : 0;
+        events = await begunAgain(async () => {
+          const index = await reader.current(journalOf(unit));
+          return index ? countOfStep(reader, index, step) : 0;
+        });
       } catch (error) {
         if (!(error instanceof JournalUnreadable)) throw error;
         events = null;
@@ -606,52 +617,40 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       return refuse(reply, 400, "BAD_REQUEST", `${before} names an event of ${cursor.unit}, not of ${unitKeyOf(ref)}.`);
     }
 
-    let index: JournalIndex | null;
-    try {
-      index = await reader.current(journalOf(ref));
-    } catch (error) {
-      if (!(error instanceof JournalUnreadable)) throw error;
-      return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
-    }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
-    if (!index) {
-      if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
-      return answer;
-    }
-    if (!index.indexed) {
-      // Its lines are not kept (the reader's bound): the page is read from the file's end.
-      try {
-        const page = await unitPageFromFile(reader, index, limit, cursor, type, step);
-        if (!page.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
-        answer.events = page.events.map(({ event }) => event);
-        Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
-        const oldest = page.events[0];
-        answer.earlier = page.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
+    const page = async () => {
+      const index = await reader.current(journalOf(ref));
+      const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
+      if (!index) {
+        if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
         return answer;
-      } catch (error) {
-        if (!(error instanceof JournalUnreadable)) throw error;
-        return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
       }
-    }
-    let end = index.count;
-    if (cursor) {
-      end = index.placeOf(cursor.id, cursor.offset);
-      if (end < 0) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
-    }
-    const held = index;
-    const wanted = function* () {
-      for (let at = end - 1; at >= 0; at -= 1) if (!type || held.kindAt(at) === type) yield at;
-    };
-    // One more than the page, to know whether there is an older one.
-    const places: number[] = [];
-    let older = false;
-    try {
+      if (!index.indexed) {
+        // Its lines are not kept (the reader's bound): the page is read from the file's end.
+        const read = await unitPageFromFile(reader, index, limit, cursor, type, step);
+        if (!read.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
+        answer.events = read.events.map(({ event }) => event);
+        Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
+        const oldest = read.events[0];
+        answer.earlier = read.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
+        return answer;
+      }
+      let end = index.count;
+      if (cursor) {
+        end = index.placeOf(cursor.id, cursor.offset);
+        if (end < 0) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
+      }
+      const wanted = function* () {
+        for (let at = end - 1; at >= 0; at -= 1) if (!type || index.kindAt(at) === type) yield at;
+      };
+      // One more than the page, to know whether there is an older one.
+      const places: number[] = [];
+      let older = false;
       if (step !== undefined) {
-        const found = await reader.ofStep(index, wanted(), step, limit + 1);
-        older = found.length > limit;
-        const page = found.slice(0, limit).reverse();
-        places.push(...page.map(({ place }) => place));
-        answer.events = page.map(({ event }) => event);
+        const of = await reader.ofStep(index, wanted(), step, limit + 1);
+        older = of.length > limit;
+        const kept = of.slice(0, limit).reverse();
+        places.push(...kept.map(({ place }) => place));
+        answer.events = kept.map(({ event }) => event);
       } else {
         for (const at of wanted()) {
           if (places.length === limit) {
@@ -663,12 +662,15 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         answer.events = await reader.events(index, places.reverse());
       }
       Object.assign(answer, await undosOf(ref, answer.events, originOf(request)));
+      answer.earlier = older && places.length > 0 ? `${index.idAt(places[0]!)}#${index.offsetAt(places[0]!)}` : null;
+      return answer;
+    };
+    try {
+      return await begunAgain(page);
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    answer.earlier = older && places.length > 0 ? `${index.idAt(places[0]!)}#${index.offsetAt(places[0]!)}` : null;
-    return answer;
   });
 
   // ── A film's journal ────────────────────────────────────────────────────

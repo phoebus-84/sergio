@@ -39,7 +39,7 @@ import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { stepsLock } from "@studio/contracts/src/step-record.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalUnreadable, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
+import { JournalUnreadable, begunAgain, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 import { planTexts, type PlanText } from "./plan-texts.js";
 import { isSpend, ledgersOf, linesOfSteps, type Line } from "./spends.js";
 import { unfinishedOf } from "./unfinished.js";
@@ -411,8 +411,16 @@ class Run {
 
 const CURSOR = /^(evt_[0-9A-HJKMNP-TV-Z]{26})#([0-9]+)\+([0-9]+)$/;
 
-/** A page of a unit's generations. Throws JournalUnreadable when the unit's journal cannot be read, NoSuchPlace when it does not hold `before`. */
-export async function listGenerations(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery): Promise<Generations> {
+/**
+ * A page of a unit's generations, begun again once when a journal it is read
+ * from was replaced meanwhile. Throws JournalUnreadable when the unit's
+ * journal cannot be read, NoSuchPlace when it does not hold `before`.
+ */
+export function listGenerations(options: ListingOptions, ref: UnitRef, query: ListingQuery): Promise<Generations> {
+  return begunAgain(() => listOnce(options, ref, query));
+}
+
+async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery): Promise<Generations> {
   const { root, reader } = options;
   const dir = unitFolder(root, ref)!;
   const files = new UnitFiles(root, dir, (file) => options.hashOf(file), (await stepsLock(dir)) !== null);

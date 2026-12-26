@@ -378,6 +378,23 @@ export class JournalUnreadable extends Error {
   }
 }
 
+/** A journal in which the lines asked for are no more, though it was read again whole: it is another one. */
+export class JournalReplaced extends JournalUnreadable {}
+
+/**
+ * What `work` reads from journals, begun again once, from the start, when one
+ * of them was replaced by another meanwhile. The second time is the last: a
+ * journal replaced again then is refused as any that cannot be read.
+ */
+export async function begunAgain<T>(work: (last: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await work(false);
+  } catch (error) {
+    if (!(error instanceof JournalReplaced)) throw error;
+    return work(true);
+  }
+}
+
 /** Why a file cannot be read, without its path: the system's code, or the error's name. */
 function reasonOf(error: unknown): string {
   const code = (error as { code?: unknown })?.code;
@@ -736,7 +753,8 @@ export class JournalReader {
   /**
    * The events at these places of a journal whose lines are kept, read from
    * the file and checked against the table: a line that is no longer the one
-   * kept reads the journal again, once, and is read from that.
+   * kept reads the journal again, once, and is read from that. Throws
+   * JournalReplaced when it is not there either.
    */
   async events(index: JournalIndex, places: number[]): Promise<JournalEvent[]> {
     const read = await this.readPlaces(index, places);
@@ -747,9 +765,9 @@ export class JournalReader {
       return this.refresh(index.file);
     });
     if (!again) throw new JournalUnreadable("it was removed while it was read");
-    if (!again.table) throw new JournalUnreadable("it changed while it was read");
+    if (!again.table) throw new JournalReplaced("it changed while it was read");
     const retried = await this.readPlaces(again, wanted.map(({ id }) => again.placeOf(id)));
-    if (!retried) throw new JournalUnreadable("it changed while it was read");
+    if (!retried) throw new JournalReplaced("it changed while it was read");
     return retried;
   }
 

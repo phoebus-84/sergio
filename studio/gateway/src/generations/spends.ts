@@ -13,7 +13,7 @@ import { moneyOfSpends } from "@studio/contracts/src/generation-assets.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { SELF, projectKind } from "@studio/contracts/src/layout.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalUnreadable, stepMark, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
+import { JournalUnreadable, begunAgain, stepMark, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 
 /** The units whose journal may hold what a run on `ref` spent: itself, and in a film the levels above it. */
 export function ledgersOf(root: string, ref: UnitRef): UnitRef[] {
@@ -58,8 +58,11 @@ export async function moneyOfRun(reader: JournalReader, root: string, ref: UnitR
   const spends: JournalEvent[] = [];
   for (const unit of ledgersOf(root, ref)) {
     try {
-      const index = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
-      if (index) spends.push(...(await linesOfSteps(reader, index, [run])).get(run)!.map(({ event }) => event).filter(isSpend));
+      const lines = await begunAgain(async () => {
+        const index = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
+        return index ? (await linesOfSteps(reader, index, [run])).get(run)! : [];
+      });
+      spends.push(...lines.map(({ event }) => event).filter(isSpend));
     } catch (error) {
       if (!(error instanceof JournalUnreadable)) throw error;
       return { reserved: null, settled: null };
