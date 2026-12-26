@@ -17,11 +17,11 @@
 // (studio/runtime/src/execution/takes.ts) keys a file's digest: its device and
 // inode, its size, its mtime and its ctime. A file that only grew (a journal
 // is appended to) is read from where the summary stopped, after checking that
-// what was last read is still there: the last event's line, by the digest of
-// its first HEAD_BYTES, which hold its id, and the end of line it was read up
-// to. The inode does not say it: a journal removed and made again may be given
-// the old one's, with lines as long (#391). A file that is another one,
-// shrank, or changed at the same size is read again. A line served from a
+// what was last read is still there: the last event's line (with no event
+// yet, the last line that is none), by the digest of its first HEAD_BYTES,
+// which hold its id, and the end of line it was read up to. The inode does not
+// say it: a journal removed and made again may be given the old one's, with
+// lines as long (#391). A file that is another one, shrank, or changed at the same size is read again. A line served from a
 // table is checked against the file: it is parsed and its id compared with the
 // one in the table, and a difference reads the journal again.
 //
@@ -78,7 +78,7 @@ const CHUNK_BYTES = 1 << 20;
 /** How much of a file is read at a time while it is read backwards for a page. */
 const SCAN_BYTES = 64 * 1024;
 
-/** How much of the last event's line says it is still that line: its id is within it, as the journal's writer writes it. */
+/** How much of the last line held to says it is still that line: its id is within it, as the journal's writer writes it. */
 const HEAD_BYTES = 512;
 
 const ID_PREFIX = "evt_";
@@ -262,7 +262,7 @@ export class JournalIndex {
   key: FileKey;
   /** How many bytes were read: up to the end of the last whole line. */
   end = 0;
-  /** The last event read: where its line starts, how much of the line's start is held to, and its digest. */
+  /** The last event read, or with none yet the last line that is none: where it starts, how much of its start is held to, and its digest. */
   last: { start: number; length: number; digest: string } | null = null;
   /** Whether a last line with no end of line was read as an event: read again, whole, once the file grows. */
   tail = false;
@@ -378,7 +378,7 @@ export class JournalUnreadable extends Error {
   }
 }
 
-/** A journal in which the lines asked for are no more, though it was read again whole: it is another one. */
+/** A journal that is no longer the one a reading began with: the lines asked for are no more in it, though it was read again whole, or it was removed. */
 export class JournalReplaced extends JournalUnreadable {}
 
 /**
@@ -394,6 +394,17 @@ export async function begunAgain<T>(work: (last: boolean) => Promise<T>): Promis
     return work(true);
   }
 }
+
+/** Open a journal found a moment ago: one that is no longer there was removed since. */
+async function openFound(file: string): Promise<FileHandle> {
+  try {
+    return await open(file, "r");
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") throw new JournalReplaced(REMOVED);
+    throw new JournalUnreadable(reasonOf(error));
+  }
+}
+const REMOVED = "it was removed while it was read";
 
 /** Why a file cannot be read, without its path: the system's code, or the error's name. */
 function reasonOf(error: unknown): string {
@@ -643,10 +654,10 @@ export class JournalReader {
     }
   }
 
-  /** Whether what was last read is still there: the last event's line, and the end of line before `end`. */
+  /** Whether what was last read is still there: the line held to, and the end of line before `end`. */
   private async stillThere(handle: FileHandle, { end, last }: JournalIndex): Promise<boolean> {
     if (end === 0) return true;
-    // No event in all that was read: nothing in it says it is the same.
+    // Nothing but empty lines in all that was read: nothing in it says it is the same.
     if (!last) return false;
     const bytes = Buffer.alloc(last.length + 1);
     const head = await handle.read(bytes, 0, last.length, last.start);
@@ -661,7 +672,7 @@ export class JournalReader {
    * index as it was, when what it read before is no longer there.
    */
   private async read(index: JournalIndex, key: FileKey): Promise<boolean> {
-    const handle = await open(index.file, "r");
+    const handle = await openFound(index.file);
     try {
       // By the handle the rest is read by: a file put in its place meanwhile is not read as its end.
       if (!(await this.stillThere(handle, index))) return false;
@@ -690,13 +701,15 @@ export class JournalReader {
       const chunkStart = carry.length > 0 ? carryStart : position;
       position += bytesRead;
       let lineStart = 0;
-      let event: { from: number; to: number } | null = null;
+      let held: { from: number; to: number } | null = null;
       for (let at = chunk.indexOf(NEWLINE); at !== -1; at = chunk.indexOf(NEWLINE, lineStart)) {
-        if (this.line(index, chunk, lineStart, at, chunkStart + lineStart)) event = { from: lineStart, to: at };
+        const { malformed } = index;
+        const event = this.line(index, chunk, lineStart, at, chunkStart + lineStart);
+        if (event || (index.count === 0 && index.malformed > malformed)) held = { from: lineStart, to: at };
         lineStart = at + 1;
       }
       // Copied: the buffer is read into again.
-      if (event) last = { start: chunkStart + event.from, head: Buffer.from(chunk.subarray(event.from, Math.min(event.to, event.from + HEAD_BYTES))) };
+      if (held) last = { start: chunkStart + held.from, head: Buffer.from(chunk.subarray(held.from, Math.min(held.to, held.from + HEAD_BYTES))) };
       index.end = chunkStart + lineStart;
       carry = Buffer.from(chunk.subarray(lineStart));
       carryStart = chunkStart + lineStart;
@@ -764,7 +777,7 @@ export class JournalReader {
       this.forget(index.file);
       return this.refresh(index.file);
     });
-    if (!again) throw new JournalUnreadable("it was removed while it was read");
+    if (!again) throw new JournalReplaced(REMOVED);
     if (!again.table) throw new JournalReplaced("it changed while it was read");
     const retried = await this.readPlaces(again, wanted.map(({ id }) => again.placeOf(id)));
     if (!retried) throw new JournalReplaced("it changed while it was read");
@@ -805,12 +818,7 @@ export class JournalReader {
     if (!table) throw new JournalUnreadable("it changed while it was read");
     const order = places.map((place, i) => ({ place, i })).sort((a, b) => a.place - b.place);
     const out = new Array<JournalEvent>(places.length);
-    let handle;
-    try {
-      handle = await open(index.file, "r");
-    } catch (error) {
-      throw new JournalUnreadable(reasonOf(error));
-    }
+    const handle = await openFound(index.file);
     let moved = false;
     try {
       for (let at = 0; at < order.length && !moved;) {
@@ -842,12 +850,7 @@ export class JournalReader {
     if (places.length === 0) return [];
     if (places.some((place) => place < 0) || !index.table) return null;
     const table = index.table;
-    let handle;
-    try {
-      handle = await open(index.file, "r");
-    } catch (error) {
-      throw new JournalUnreadable(reasonOf(error));
-    }
+    const handle = await openFound(index.file);
     try {
       const out: JournalEvent[] = [];
       for (const place of places) {
@@ -875,12 +878,7 @@ export class JournalReader {
   async *block(index: JournalIndex, block: JournalBlock): AsyncGenerator<ScannedLine> {
     const length = Math.min(block.end, index.key.size) - block.start;
     if (length <= 0) return;
-    let handle;
-    try {
-      handle = await open(index.file, "r");
-    } catch (error) {
-      throw new JournalUnreadable(reasonOf(error));
-    }
+    const handle = await openFound(index.file);
     let chunk: Buffer;
     try {
       const buffer = Buffer.alloc(length);
@@ -909,12 +907,7 @@ export class JournalReader {
    */
   async lineAt(index: JournalIndex, offset: number): Promise<ScannedLine | null> {
     if (offset < 0 || offset >= index.key.size) return null;
-    let handle;
-    try {
-      handle = await open(index.file, "r");
-    } catch (error) {
-      throw new JournalUnreadable(reasonOf(error));
-    }
+    const handle = await openFound(index.file);
     try {
       const from = Math.max(0, offset - 1);
       const parts: Buffer[] = [];
@@ -951,12 +944,7 @@ export class JournalReader {
    * read it.
    */
   async *backwards(index: JournalIndex, from = index.key.size): AsyncGenerator<ScannedLine> {
-    let handle;
-    try {
-      handle = await open(index.file, "r");
-    } catch (error) {
-      throw new JournalUnreadable(reasonOf(error));
-    }
+    const handle = await openFound(index.file);
     try {
       let position = Math.min(from, index.key.size);
       // The start of a line that began before `position`, read already.

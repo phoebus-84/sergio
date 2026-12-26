@@ -17,8 +17,7 @@ import { JournalUnreadable, begunAgain, stepMark, stepOfEvent, type JournalEvent
 
 /** The units whose journal may hold what a run on `ref` spent: itself, and in a film the levels above it. */
 export function ledgersOf(root: string, ref: UnitRef): UnitRef[] {
-  if (projectKind(root, ref.channel) !== "film") return [ref];
-  const units = [ref, { ...ref, episode: SELF }, { ...ref, series: SELF, episode: SELF }];
+  const units = projectKind(root, ref.channel) !== "film" ? [ref] : [ref, { ...ref, episode: SELF }, { ...ref, series: SELF, episode: SELF }];
   return [...new Map(units.map((unit) => [unitKeyOf(unit), unit])).values()].filter((unit) => unitFolder(root, unit) !== null);
 }
 
@@ -56,10 +55,10 @@ export const isSpend = (event: JournalEvent): boolean => event.type.startsWith("
 /** What a run put aside and what it cost, once it ended; both null when no ledger can be read. */
 export async function moneyOfRun(reader: JournalReader, root: string, ref: UnitRef, run: string): Promise<{ reserved: Money; settled: Money }> {
   const spends: JournalEvent[] = [];
-  for (const unit of ledgersOf(root, ref)) {
+  for (const file of ledgersOf(root, ref).map((unit) => join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH))) {
     try {
       const lines = await begunAgain(async () => {
-        const index = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
+        const index = await reader.current(file);
         return index ? (await linesOfSteps(reader, index, [run])).get(run)! : [];
       });
       spends.push(...lines.map(({ event }) => event).filter(isSpend));

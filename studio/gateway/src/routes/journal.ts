@@ -607,7 +607,8 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     if (![ref.channel, ref.series, ref.episode].every(isName)) {
       return refuse(reply, 400, "BAD_REQUEST", "A unit is named by three folder names: channel, series, episode.");
     }
-    if (!unitFolder(root, ref)) return refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
+    const noUnit = () => refuse(reply, 404, "UNIT_NOT_FOUND", `There is no unit ${unitKeyOf(ref)} in the library.`);
+    if (!unitFolder(root, ref)) return noUnit();
     const query = queryOf(request.query ?? {});
     const found = validateJournalAnswer("JournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
@@ -619,6 +620,8 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
 
     const page = async () => {
       const index = await reader.current(journalOf(ref));
+      // Its folder may have gone with it, since it was looked for.
+      if (!index && !unitFolder(root, ref)) return noUnit();
       const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
       if (!index) {
         if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);

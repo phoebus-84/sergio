@@ -39,7 +39,7 @@ import { resultsOfRun } from "@studio/contracts/src/generation-results.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { stepsLock } from "@studio/contracts/src/step-record.mjs";
 import { unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalUnreadable, begunAgain, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
+import { JournalReplaced, JournalUnreadable, begunAgain, stepOfEvent, type JournalEvent, type JournalIndex, type JournalReader } from "../journal/reader.js";
 import { planTexts, type PlanText } from "./plan-texts.js";
 import { isSpend, ledgersOf, linesOfSteps, type Line } from "./spends.js";
 import { unfinishedOf } from "./unfinished.js";
@@ -63,6 +63,9 @@ export interface ListingQuery {
 
 /** `before` names a place the journal does not hold. */
 export class NoSuchPlace extends Error {}
+
+/** The unit's folder is gone. */
+export class NoSuchUnit extends Error {}
 
 const STARTED = "tool-run-started";
 /** The kinds of line a run is met by. */
@@ -414,26 +417,30 @@ const CURSOR = /^(evt_[0-9A-HJKMNP-TV-Z]{26})#([0-9]+)\+([0-9]+)$/;
 /**
  * A page of a unit's generations, begun again once when a journal it is read
  * from was replaced meanwhile. Throws JournalUnreadable when the unit's
- * journal cannot be read, NoSuchPlace when it does not hold `before`.
+ * journal cannot be read, NoSuchPlace when it does not hold `before`,
+ * NoSuchUnit when the unit is no longer there.
  */
 export function listGenerations(options: ListingOptions, ref: UnitRef, query: ListingQuery): Promise<Generations> {
-  return begunAgain(() => listOnce(options, ref, query));
+  return begunAgain((last) => listOnce(options, ref, query, last));
 }
 
-async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery): Promise<Generations> {
+async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, limit, before }: ListingQuery, last: boolean): Promise<Generations> {
   const { root, reader } = options;
-  const dir = unitFolder(root, ref)!;
+  const dir = unitFolder(root, ref);
+  if (dir === null) throw new NoSuchUnit();
+  const above = ledgersOf(root, ref).slice(1).map((unit) => ({ unit, file: join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH) }));
   const files = new UnitFiles(root, dir, (file) => options.hashOf(file), (await stepsLock(dir)) !== null);
   const answer: Generations = { unit: unitKeyOf(ref), generations: [], assets: [], earlier: null, malformed: 0, unread: [], unfinished: await unfinishedOf(root, ref) };
   const index = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
+  if (!index && unitFolder(root, ref) === null) throw new NoSuchUnit();
   answer.malformed = index?.malformed ?? 0;
   const ledgers: JournalIndex[] = [];
-  for (const unit of ledgersOf(root, ref).slice(1)) {
+  for (const { unit, file } of above) {
     try {
-      const ledger = await reader.current(join(unitFolder(root, unit)!, JOURNAL_RELATIVE_PATH));
+      const ledger = await reader.current(file);
       if (ledger) ledgers.push(ledger);
     } catch (error) {
-      if (!(error instanceof JournalUnreadable)) throw error;
+      if (!(error instanceof JournalUnreadable) || (error instanceof JournalReplaced && !last)) throw error;
       answer.unread.push(unitKeyOf(unit));
     }
   }

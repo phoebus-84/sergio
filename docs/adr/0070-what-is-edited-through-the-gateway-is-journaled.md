@@ -145,11 +145,25 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   couple of hundred ms. Keeping what was read across starts is left open.
 - **A journal has only grown when the last event read from it is still at its place** (#391): the
   gateway's reader holds to the start of that line, its id within it, and to the end of line it
-  read up to, before it keeps the lines it had. The inode, the size and an end of line do not say
+  read up to, before it keeps the lines it had; with no event yet, to the last line that is none. The inode, the size and an end of line do not say
   it: a journal removed and made again may have all three. The check reads at most 513 bytes,
   whatever the journal's length. A page whose lines are gone, though the journal was read again
   whole, is of another journal: whoever reads a page through the reader begins it again from
-  there, once (`begunAgain`), and refuses it in words the second time.
+  there, once (`begunAgain`), and refuses it in words the second time. So is one whose journal
+  was removed meanwhile: begun again, it is answered as a unit with no journal is. Whoever
+  asks for a journal twice in one page checks that the second is the first
+  (`JournalReplaced`). Limits:
+  - A journal made again with the same last event at the same place and other lines before it is
+    still taken for grown, and so is one whose last lines are the same in their first 512 bytes
+    with their ids past them. Asking for one of the old lines then reads the journal whole, and
+    the page begins again. With no event in it yet, one made again with the same last line at
+    the same place keeps the count of the lines before it, and an event among them is not seen
+    until the journal is read whole.
+  - A journal of empty lines alone is read whole each time it grows.
+  - Over the reader's bound in memory no line kept is there to check by: a page read while its
+    journal is made again may hold lines of both.
+  - A film's or a series' page asked with a cursor of a journal made again since is the events
+    after it in their order, or none, and not a refusal: its cursor is a place in that order.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.

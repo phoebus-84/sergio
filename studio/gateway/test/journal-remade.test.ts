@@ -16,7 +16,7 @@ import { createFilm } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent, ulid } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { moneyOfRun } from "../src/generations/spends.js";
-import { JournalReader, type JournalIndex } from "../src/journal/reader.js";
+import { JournalReader, JournalReplaced, JournalUnreadable, begunAgain, type JournalIndex } from "../src/journal/reader.js";
 import { registerGenerationRoutes } from "../src/routes/generations.js";
 import { registerJournalRoutes } from "../src/routes/journal.js";
 
@@ -94,6 +94,100 @@ describe("a journal removed and made again between two readings", () => {
     }
     // The start of the last line, and the byte that ends it.
     for (const bytes of read) expect(bytes).toBeLessThanOrEqual(513);
+  });
+});
+
+describe("what says that a journal only grew", () => {
+  const written = async (text: string) => {
+    const file = join(await scratch(), "events.jsonl");
+    writeFileSync(file, text);
+    return file;
+  };
+  /** Written over: its inode is the one it had, on any disk. */
+  const over = async (reader: JournalReader, old: string, made: string) => {
+    const file = await written(old);
+    await reader.current(file);
+    writeFileSync(file, made);
+    return (await reader.current(file))!;
+  };
+  /** What a refresh reads once `more` is appended, besides `more`. */
+  const besides = async (reader: JournalReader, file: string, more: string) => {
+    await reader.current(file);
+    const before = reader.bytesRead;
+    appendFileSync(file, more);
+    await reader.current(file);
+    return reader.bytesRead - before - Buffer.byteLength(more);
+  };
+
+  it.each([["no event", (length: number) => `${"x".repeat(length - 1)}\n`], ["empty lines", (length: number) => "\n".repeat(length)]])("is not an end of line after %s: the events in its place are read", async (_what, held) => {
+    const made = [started(REF), started(REF)];
+    const index = await over(new JournalReader(), held(made[0]!.line.length), textOf(made));
+    expect([index.count, index.malformed]).toEqual([2, 0]);
+  });
+
+  it("and a journal with no event in it yet costs no more for its length", async () => {
+    const file = await written(`{"not":"an event"}\n`.repeat(20_000));
+    const reader = new JournalReader();
+    for (const more of [`{"nor":"this"}\n`, `{"nor":"that"}\n`]) expect(await besides(reader, file, more)).toBeLessThanOrEqual(513);
+    expect((await reader.current(file))!.malformed).toBe(20_002);
+  });
+
+  it.each([["kept", undefined], ["not kept, for the bound", 1]])("is the last line of the last reading, not of the first: its lines %s", async (_what, maxBytes) => {
+    // More of them than the check reads, so that reading them again is told.
+    const first = [...Array(20)].map(() => started(REF));
+    const [second, other, third] = [started(REF), started(REF), started(REF)];
+    const reader = new JournalReader(maxBytes === undefined ? {} : { maxBytes });
+    const file = await written(textOf(first));
+    expect(await besides(reader, file, second!.line)).toBeLessThanOrEqual(513);
+    // What the first reading ended with is the same, and the last read is not.
+    const made = [...first, other!, third!];
+    writeFileSync(file, textOf(made));
+    const index = (await reader.current(file))!;
+    expect(index.count).toBe(made.length);
+    const found: string[] = [];
+    for await (const { id } of reader.backwards(index)) found.unshift(id);
+    expect(found).toEqual(made.map(({ id }) => id));
+    if (index.indexed) expect(found.map((_id, place) => index.idAt(place))).toEqual(found);
+  });
+
+  it("is the last event, whatever lines that are none came after it", async () => {
+    const [old, made, next] = [started(REF), started(REF), started(REF)];
+    const index = await over(new JournalReader(), `${old!.line}{half\n`, `${made!.line}{half\n${next!.line}`);
+    expect([index.idAt(0), index.idAt(1), index.count, index.malformed]).toEqual([made!.id, next!.id, 2, 1]);
+  });
+
+  it("is its end of line too: a line after the last event that is longer now is read whole", async () => {
+    const [event, next] = [started(REF), started(REF)];
+    const index = await over(new JournalReader(), `${event!.line}{"a":1}\n`, `${event!.line}{"a":1,"b":2}\n${next!.line}`);
+    expect([index.count, index.malformed]).toEqual([2, 1]);
+  });
+
+  it("is held though more than a reading at a time came after it", async () => {
+    const file = await written(`${started(REF).line}${"x".repeat(3 << 20)}\n`);
+    expect(await besides(new JournalReader(), file, started(REF).line)).toBeLessThanOrEqual(513);
+  });
+
+  it("and what its lines cost is counted once, however often it grew", async () => {
+    const file = await written(started(REF).line);
+    const reader = new JournalReader();
+    for (let i = 0; i < 5; i += 1) {
+      const index = (await reader.current(file))!;
+      expect(reader.tableBytes).toBe(index.table!.bytes);
+      appendFileSync(file, textOf([...Array(20)].map(() => started(REF))));
+    }
+  });
+});
+
+describe("a reading is begun again", () => {
+  const times = async (error: Error) => {
+    let asked = 0;
+    await expect(begunAgain(async () => { asked += 1; throw error; })).rejects.toBe(error);
+    return asked;
+  };
+  it("once for a journal replaced, and never for one that cannot be read, nor for a fault", async () => {
+    expect(await times(new JournalReplaced("it changed while it was read"))).toBe(2);
+    expect(await times(new JournalUnreadable("it may not be read (EACCES)"))).toBe(1);
+    expect(await times(new TypeError("a fault"))).toBe(1);
   });
 });
 
