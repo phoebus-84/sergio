@@ -221,7 +221,7 @@ describe("a location's set", () => {
       registerLocationTools({ registerTool: (tool: Tool) => registered.push(tool) } as never); // the client the environment gives
       tools = Object.fromEntries(registered.map((tool) => [tool.name, tool]));
       account();
-      for (const call of [pose(), run(LOCATION_SETS_TOOL)]) await expect(call).rejects.toThrow(join(root, "keys.env"));
+      for (const call of [() => pose(), () => run(LOCATION_SETS_TOOL)]) await expect(call()).rejects.toThrow(join(root, "keys.env"));
       expect(asked).not.toHaveBeenCalled();
       expect(ledger()).toEqual([]);
     } finally {
