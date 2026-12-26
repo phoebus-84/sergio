@@ -102,7 +102,11 @@ say by itself that a person put it there.
 
 ## What is held, and what is not
 
-Held is what the engine's own code sends, and what the gateway starts. A harness a person
+Held is what the engine's own code sends, and what the gateway starts in the library or in a
+unit's folder: an agent, the server of Sergio's tools, and a tool a person runs that has a
+process of its own (ADR-0093). That tool is not started while the library holds a file of
+point 9, looked for each time, and its run says so. What the gateway starts in the folder it
+was itself started in is as that folder is: the person chose it. A harness a person
 starts by hand is theirs: Pi, Claude Code and Codex each have settings of a project folder
 that the person is asked to trust, and what those say of the harness, of its login and of
 the servers it starts is between the person and it. The engine does not read them. It is

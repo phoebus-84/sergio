@@ -8,6 +8,9 @@
 // extension, and calls the same `execute`; what the tool says, changes and
 // answers comes back as it does from a tool run in the gateway.
 //
+// It is started in the library, and not while a file there decides what a
+// program started in that folder runs: looked for each time (ADR-0114).
+//
 // The process is given an environment made for it and not the gateway's: what
 // any program needs to work, the library, and what the tool declared. It leads
 // a group, so that it is ended with all it started: when the run is over, when
@@ -20,7 +23,9 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { devNull } from "node:os";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { folderProblem } from "@av/start-environment";
 import type { Apart } from "../src/apart.js";
 import { readEnv } from "../src/config.js";
 import { leftInUnit } from "../src/run-context.js";
@@ -89,6 +94,17 @@ export interface ApartRunner {
   close(): Promise<void>;
 }
 
+/**
+ * Why `name` is not started in `folder`, or null: a file there decides what a
+ * program started in it runs (ADR-0114). The gateway says it so of an agent
+ * (studio/gateway/src/rpc/start-folder.ts).
+ */
+function heldBy(name: string, folder: string): string | null {
+  const problem = folderProblem(folder);
+  return problem && `${name} was not started: ${basename(folder)}/${problem.file} is in the folder it starts in, and ${problem.why}. ` +
+    (problem.remedy ? `${problem.remedy}, then run it again. ${problem.elsewhere!("the gateway")}, and start it again` : "Move that file out of the library, then run it again");
+}
+
 /** How a process ended before it answered, in words. */
 function deathOf(name: string, { code, signal, said, memoryMb }: { code: number | null; signal: NodeJS.Signals | null; said: string; memoryMb: number | undefined }): string {
   if (/JavaScript heap out of memory/.test(said)) return `${name} ran out of memory${memoryMb ? `, of the ${memoryMb} MiB it may take` : ""}, and was ended`;
@@ -133,6 +149,9 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
   const perform = async (apart: Apart, name: string, params: Record<string, unknown>, { signal, context, onUpdate }: OperatorRunOptions): Promise<OperatorResult> => {
     const env = await environmentFor(apart);
     if (closed || signal.aborted) return answer(`${name} was stopped before it began: nothing was made`, true);
+    // Last before the process is started, with nothing awaited between.
+    const held = heldBy(name, cwd);
+    if (held) return answer(held, false);
     const child = spawn(process.execPath, [...(apart.memoryMb ? [`--max-old-space-size=${apart.memoryMb}`] : []), CHILD, String(process.pid)], {
       cwd, env, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true,
       // The leader of a group, which is ended whole. (On Windows it would open a console, and a tree is ended by its root.)
