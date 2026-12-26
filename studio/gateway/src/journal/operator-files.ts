@@ -51,7 +51,7 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
-import { budgetChange } from "@studio/contracts/src/budget-said.mjs";
+import { budgetChange, textHeld } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { unitAt } from "../events/production-watch.js";
@@ -242,7 +242,7 @@ const refusals = {
 };
 
 const textOf = (change: FileChange): string | null =>
-  (change.after === null ? null : typeof change.after === "function" ? change.after() : change.after.toString());
+  (change.after === null ? null : typeof change.after === "function" ? change.after() : textHeld(change.after));
 
 /** Refused by the names of the changes' own paths. */
 function refusedByName(root: string, change: FileChange, named: string): string | null {

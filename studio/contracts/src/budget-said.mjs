@@ -33,25 +33,32 @@ export function budgetSaid(text, parse) {
 /** One for the process, however many copies of this module are loaded in it. */
 const shared = (globalThis[Symbol.for("@studio/contracts/settings")] ??= { parse: undefined });
 
-/** The reader of YAML that the process has: contracts carries none. @studio/runtime says it, which every tool and the gateway load. */
+/**
+ * Say the reader of YAML that the process has: contracts carries none. Who
+ * writes for the agent says it where it is loaded: run-context.ts of
+ * @studio/agent, which every tool is registered through, and @studio/runtime,
+ * which the gateway's routes read budgets by. With none said, no settings.yaml
+ * that says anything is the agent's to write.
+ */
 export const readsSettingsBy = (parse) => void (shared.parse = parse);
 
-/** With none said: a text in which no budget can be spelled sets none, and of any other it cannot be told. */
-const withNone = (text) => {
-  if (/budget|\\/i.test(text)) throw new Error("no reader of YAML was given");
-  return null;
-};
+/** The text of what is to be written, as it will be read: of bytes, whatever holds them. */
+export const textHeld = (content) => (ArrayBuffer.isView(content) ? Buffer.from(content.buffer, content.byteOffset, content.byteLength).toString("utf-8") : String(content));
 
 /**
  * Why the agent may not have the settings.yaml called `named` say `now` where
  * it says `was` (null: there is none; `now` undefined: not known, a program
- * writes it): the budget it sets would be another. Null when it is the same.
+ * writes it): the budget it sets would be another, or could not be told, which
+ * is never the same as before. Null when it is the same.
  */
-export function budgetChange(named, was, now, parse = shared.parse ?? withNone) {
-  const would = now === undefined ? undefined : budgetSaid(now, parse);
-  if (budgetSaid(was, parse) === would) return null;
+export function budgetChange(named, was, now, parse = shared.parse) {
+  const read = parse ?? (() => { throw new Error("no reader of YAML was given"); });
+  const would = now === undefined ? undefined : budgetSaid(now, read);
+  if (would !== undefined && would !== "unreadable" && budgetSaid(was, read) === would) return null;
   const why = would === undefined ? "would be written by a program, so what budget it sets cannot be told before"
-    : would === "unreadable" ? "would not be readable as settings, so what budget it sets could not be told" : "would change the budget it sets, or that it sets none";
+    : would !== "unreadable" ? "would change the budget it sets, or that it sets none"
+      : parse ? "would not be readable as settings, so what budget it sets could not be told"
+        : "was not read, as the engine was given nothing here to read it by (a fault of the engine's, to be reported), so what budget it sets cannot be told";
   return `${named} ${why} (ADR-0115): what may be spent is a person's to say, not the agent's. Nothing was changed`;
 }
 

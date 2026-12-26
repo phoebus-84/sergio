@@ -46,8 +46,13 @@ is said, by its name, and nothing paid starts on it.
   removed nor left unreadable. That is so of every file of the name in a channel or
   a film, also in a folder that is no level: one set aside is a level again when a
   person renames it, and is then held to no budget the agent wrote. One rule says it
-  (`budgetChange`) to the routes and to every tool, a job's results among them;
-  a settings file that a program would write itself is refused before it runs, as
+  (`budgetChange`) to the routes and to every tool, a job's results among them. It
+  asks a reader of YAML, which each process that writes for the agent says as it
+  loads: the tools where each is registered (`run-context.ts`), whichever of Pi, the
+  MCP server or the gateway hosts them, and the gateway's routes with the runtime.
+  What cannot be read is refused, also in the place of what could not be read, and
+  with no reader said, all that says anything is.
+  A settings file that a program would write itself is refused before it runs, as
   what it would say cannot be told. By the tools' own writers a unit's settings are a
   person's, as a series' and a channel's are. Settings that cannot be read, or
   whose budget has no limit that is a whole number, stop a paid call, and not a

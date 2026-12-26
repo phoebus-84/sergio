@@ -14,11 +14,17 @@
 // ---------------------------------------------------------------------------
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { load as loadYaml } from "js-yaml";
 import type { RunAsset } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { JournalActor } from "@studio/contracts/src/journal.mjs";
+import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import { askedThrough, atTheDoors } from "@studio/contracts/src/doors.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
+
+// What a tool writes is judged by what it says of a budget (ADR-0115), read as the ledger reads it (./spend.ts): in
+// every process that has a tool, as each is registered through here.
+readsSettingsBy((text) => loadYaml(text));
 
 export interface RunContext {
   /** Whose request it is: a person's, or the agent's. */

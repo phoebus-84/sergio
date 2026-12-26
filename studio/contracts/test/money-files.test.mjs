@@ -8,9 +8,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reserveSpend } from "../src/budget.mjs";
+import { parse } from "yaml";
+import { readsSettingsBy } from "../src/budget-said.mjs";
 import { writeFiles } from "../src/file-history.mjs";
+import { saysSpend } from "../src/older-spend.mjs";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
 import { makeFolder, moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
+
+// As every process that writes for the agent does.
+readsSettingsBy((text) => parse(text));
 
 let root;
 const at = (...names) => join(root, ...names);
@@ -173,4 +179,24 @@ test("a settings.yaml that sets a budget is put by no writer of the engine's for
     await assert.rejects(as("agent", () => takeAway(file)), { code: "operator" });
     assert.equal(readFileSync(file, "utf-8"), BUDGET);
   }
+});
+
+test("what is said in bytes is read as what is written of them, whatever holds them", async () => {
+  const file = at("chan", "notes", "foo", "settings.yaml");
+  const manifest = JSON.stringify({ assets: [{ attempts: [{ cost: { currency: "USD", micros: 5 } }] }] });
+  const bytes = (text) => {
+    const wide = Buffer.from(`xx${text}`);
+    return [Buffer.from(text), new Uint8Array(Buffer.from(text)), new Uint8Array(wide.buffer, wide.byteOffset + 2, wide.length - 2), new DataView(new Uint8Array(Buffer.from(text)).buffer)];
+  };
+  for (const content of bytes("budget: { limitMicros: 9 }\n")) {
+    await assert.rejects(as("agent", () => putFile(file, content)), { code: "operator" });
+    await assert.rejects(as("agent", () => putFiles([{ file, content }])), { code: "operator" });
+    assert.equal(existsSync(file), false);
+  }
+  for (const content of bytes("notes: mine\n")) {
+    await as("agent", () => putFile(file, content));
+    assert.equal(readFileSync(file, "utf-8"), "notes: mine\n");
+  }
+  for (const content of bytes(manifest)) assert.equal(saysSpend(content), true);
+  for (const content of bytes('{"assets":[]}')) assert.equal(saysSpend(content), false);
 });

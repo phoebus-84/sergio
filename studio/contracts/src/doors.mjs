@@ -22,7 +22,7 @@ import { CONTAINERS } from "./layout.mjs";
 import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
-import { budgetChange, settingsNow } from "./budget-said.mjs";
+import { budgetChange, settingsNow, textHeld } from "./budget-said.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
@@ -284,7 +284,7 @@ export function askForBudget(look, asked, real, content) {
   const parts = path.relative(look.root, real).split(path.sep);
   if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
   const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
-  const why = budgetChange(named, settingsNow(real), content === undefined || content === null ? content : String(content));
+  const why = budgetChange(named, settingsNow(real), content === undefined || content === null ? content : textHeld(content));
   if (why !== null) throw new DoorRefused("operator", why, { path: named });
 }
 

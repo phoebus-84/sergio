@@ -16,6 +16,7 @@
 
 import { appendFileSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
+import { textHeld } from "./budget-said.mjs";
 import { guardedName } from "./engine-records.mjs";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent, parseJournal } from "./journal.mjs";
 import { SELF } from "./layout.mjs";
@@ -85,7 +86,7 @@ function spendOf(manifest) {
 /** Whether what is about to be written as such a file says that something was spent, or cannot be told to say nothing. */
 export function saysSpend(content) {
   try {
-    return spendOf(JSON.parse(String(content))) !== null;
+    return spendOf(JSON.parse(textHeld(content))) !== null;
   } catch {
     return true;
   }

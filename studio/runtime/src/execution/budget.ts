@@ -36,7 +36,7 @@ export interface BudgetReport extends BudgetState {
 
 /** The YAML reader contracts asks for: it carries no parser of its own. */
 const parseYaml = (text: string): unknown => loadYaml(text);
-// And for what it asks of a settings.yaml that a tool writes for the agent.
+// And for what it asks of a settings.yaml that a route of the gateway writes for the agent; the tools say theirs (studio/agent/src/run-context.ts).
 readsSettingsBy(parseYaml);
 
 /** What a settings.yaml's text says of a budget, read as the ledger reads it: for who asks whether a change of the file changes it (ADR-0115). */
