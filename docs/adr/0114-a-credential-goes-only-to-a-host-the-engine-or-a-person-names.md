@@ -43,15 +43,19 @@ say by itself that a person put it there.
    and any other tool is held. What is asked at the start of a session, and not by a tool, is
    held where the gateway's address and its token are taken. It is a list of what may be there
    and not of what may not, since the second has no end. The list is one table in the
-   package; its README, and the keys the engine reads, are held to it by a test.
+   package; its README, and the keys the engine reads, are held to it by a test. What it
+   lists, Sergio's tools read from that file by their own reading, the same on every runtime,
+   and the environment comes first, under either name of a key that has two. The harness's
+   two keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) may be there, since a person keeps their
+   keys in one place, and are left to it. How long a claim holds is not listed: it says how
+   long an agent may hold a stage, which a person says to the gateway and to `vpr`.
 3. **An address a credential may be sent to is read in that one place.** A test reads the
    engine's source and fails on one read elsewhere. Those nothing secret is sent to (the
    voice worker's, ComfyUI's) are listed there.
 4. **The four addresses of the engine's own (`RUNPOD_API_BASE_URL`, `WLT_API_BASE_URL`,
    `FAL_BASE_URL`, `AVG_GATEWAY_URL`) are the environment's alone**, on any runtime: the
    engine reads none from a `.env`. So are `AVG_LIBRARY_ROOT` and `AVG_TTS_WORKER_URL`, a
-   folder and an address, and so is any setting not in point 2's table. Keys are read from
-   the file as before.
+   folder and an address, and so is any setting not in point 2's table.
 5. **RunPod's key goes to `https://api.runpod.io/v2`, or to the address
    `RUNPOD_API_BASE_URL` names**, whole: its host, its port and its path. That variable is
    also the API asked when the machines file names none. Another, in the `api` of a machine
@@ -83,11 +87,17 @@ say by itself that a person put it there.
    the library, at the library too. For the engine's own programs the look is what tells the
    person, before anything is started; what holds is how each is started, for as long as a
    session lives and however often an agent starts the server again: **a program of the
-   engine's reads no configuration of the folder it starts in, not the runtime's and not
-   TypeScript's.** On bun its command says so (`@av/start-environment/runtime`: the settings
-   and the environment's files are an empty file of the engine's); on any runtime its loader of
-   TypeScript is told to read no `tsconfig.json`. A key in the library's `.env` is read by the
-   engine's own code, by point 2. The agent is
+   engine's takes no configuration and no program from the folder it starts in, nor from one
+   above it.** Not the runtime's configuration: on bun its command says so
+   (`@av/start-environment/runtime`: the settings and the environment's files are an empty file
+   of the engine's, and where that file is not there nothing starts, and `/health` says what
+   puts it back). Not TypeScript's: on Node its loader is told to read no `tsconfig.json`, and
+   on bun, which reads TypeScript by itself, there is none. Not a package: each is found from
+   the module that asks for it. And not a browser: what is drawn with Remotion is drawn in the
+   one Chrome kept in the engine, fetched there by a program that starts there, and given at
+   every call; the music check and render take that one, one of Playwright's or the machine's,
+   each from a place named whole. A key in the library's `.env` is read by the engine's own
+   code, by point 2. The agent is
    handed the gateway's own word on the addresses of point 4, on what Pi and any program load
    or whom they believe, also that there is none: what is in an agent's environment no file
    replaces. Its proxies are the gateway's own, and this machine is asked without one. Pi is started with
@@ -103,7 +113,7 @@ say by itself that a person put it there.
    | Codex | `.codex/config.toml`, in a folder the person trusts in Codex | Codex, whose documentation says it takes no address and no provider from there; the gateway reads back what it says of Sergio's server (ADR-0076) |
    | | `AGENTS.md` | text for the model |
    | Sergio's server, which Claude Code and Codex start in the library, and a tool run apart, on bun | none of `bunfig.toml` and the `.env` files | its command; and nothing is started where they are |
-   | The same, on any runtime | no `tsconfig.json` | the engine's loader of TypeScript |
+   | The same, on any runtime | no `tsconfig.json`, no package of a `node_modules`, no browser | how the engine loads its code; the one place its browser is in |
 
 10. **No sentence says the user or the password an address carries.**
 
@@ -153,6 +163,15 @@ the studio folder. They warn, and hold nothing.
 - A comment in a studio's `.env` that holds one of the three signs, such as "it costs $5",
   stops those tools as well, until the sign is taken out: the refusal says the line. A key
   that has one goes in the environment.
+- Whoever has `AVG_CLAIM_TTL_MS`, `AVG_AGENT_CLAIM_MAX_TTL_MS`, `FAL_DEFAULT_TIMEOUT_MS` or
+  `FAL_MAX_RETRIES` in a studio's `.env` takes it out. The first two go in the environment of
+  the gateway and of `vpr`; no tool reads the other two.
+- A browser in a studio or library folder is not used by a render nor by the music check. The
+  engine's is downloaded by the first render, or beforehand with
+  `npm run browser --workspace @av/remotion-composer` in the engine's folder; for music any
+  Chrome of the machine does, or the one `STRUDEL_CHROME_PATH` names.
+- On bun, neither the `bunfig.toml` of a studio folder nor the person's own in their home is
+  read by a program of the engine's.
 - Whoever keeps a studio's `.env` as a link to a file elsewhere (a folder of dotfiles, a
   secrets tool) makes it a plain file, or sets the keys in the environment.
 - An engine setting added later is in the table, or in the test's list of those that are the

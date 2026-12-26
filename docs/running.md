@@ -1017,9 +1017,11 @@ Two things to know:
   (`samples({ rain: 'assets/sounds/rain.wav' })`), and a render records which
   it used. `network: true` on a tool lets a piece fetch a pack; what it took
   is recorded, and its licence is yours to check.
-- **Rendering needs a Chrome.** Remotion's is used once a video has been
-  rendered; otherwise any Chrome or Chromium on the machine, or the one
-  `STRUDEL_CHROME_PATH` names. `bun run doctor` shows which, under `music`.
+- **Rendering needs a Chrome.** The engine's own is used once a video has been
+  rendered, or once `npm run browser --workspace @av/remotion-composer`, in the
+  engine's folder, has downloaded it; otherwise any Chrome or Chromium on the
+  machine, or the one `STRUDEL_CHROME_PATH` names. One in the studio or library
+  folder is not used. `bun run doctor` shows which, under `music`.
 
 In the web studio, a `.strudel` file opens with a player around its text:
 `Ctrl+Enter` plays the text as it stands (and replaces what is playing),
@@ -2336,7 +2338,7 @@ the same absolute path for every process that needs to be the operator.
 | `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
-| `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
+| `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
 | `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; the gateway writes nothing there, Codex keeps their threads there |
@@ -2350,7 +2352,10 @@ the same absolute path for every process that needs to be the operator.
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
 untracked `.env`, never in a committed file. A `.env` in the folder you start in
 may name [keys and a few settings](packages/start-environment.md) and nothing
-else; an address, a folder or a program goes in the environment. It is plain text:
+else; an address, a folder or a program goes in the environment. The tools read
+each of them from there, whichever runtime runs them, and the environment comes
+first. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+Sergio's takes them: the harness reads its key from the environment. It is plain text:
 no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
 counts), since programs do not read them alike. And it is a plain file of at most
 64 KB, never a link: if yours is a link to a file kept elsewhere (dotfiles, a
@@ -2363,6 +2368,10 @@ that holds a `bunfig.toml` or such a `.env`, nor Codex while the library does; a
 you run from the studio that has a process of its own is not started while the library
 does. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.
+The engine's own programs take no settings, no package and no browser from the
+folder they start in: on bun, neither its `bunfig.toml` nor the one in your home.
+A Codex block that an earlier `sergio init`, run by bun, wrote keeps its command until you
+run `sergio init` again.
 `sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
 a folder, `doctor` looks at `$SERGIO_STUDIO_DIR`, else `~/sergio-studio`). A
 program compiled by bun 1.2.0 also looks for packages in the `node_modules` of
