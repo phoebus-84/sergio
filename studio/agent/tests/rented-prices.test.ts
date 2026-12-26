@@ -261,7 +261,10 @@ describe("a RunPod start", () => {
     ["said no pod", async () => text(200, "{}")],
     ["was a proxy's, for one that never came", async () => text(504, "<html>Gateway Timeout</html>")],
     ["was a server's error that says nothing of stock", async () => text(502, JSON.stringify({ error: "bad gateway" }))],
-    ["was a page that speaks of instances", async () => text(503, "no instances available")],
+    ["was a page that has the sentence of stock, and no answer of its API", async () => text(503, "There are no instances currently available")],
+    ["spoke of an instance that was made", async () => text(500, JSON.stringify({ error: "instance created but status not available" }))],
+    ["was that the request took too long", async () => text(408, JSON.stringify({ error: "request timeout" }))],
+    ["was of a status not known to refuse", async () => text(409, JSON.stringify({ error: "conflict" }))],
   ];
   for (const [what, answer] of LOST) for (const isLate of [false, true]) {
     it(`whose answer ${what} may have made a machine: settled at what was reserved${isLate ? ", though its time limit passes meanwhile" : ", and no other type is tried"}`, async () => {
@@ -287,6 +290,16 @@ describe("a RunPod start", () => {
   it.each([false, true])("that RunPod refused, each type, made nothing: released (its time limit passes meanwhile: %s)", async (isLate) => {
     const { counts } = await start(async (body) => text(500, JSON.stringify({ detail: `There are no instances currently available for ${body.gpu.id}` })), { isLate, fails: /no stock/ });
     expect(counts).toMatchObject({ released: 1, settled: 0, open: 0 });
+  });
+
+  it.each([
+    [500, "create pod: There are no instances currently available"],
+    [500, "There are no longer any instances available with the requested specifications. Please refresh and try again."],
+    [400, "gpu.id: unknown"], [429, "too many requests"],
+  ])("that was refused with %i, \"%s\", made nothing: released, with every type asked for", async (status, error) => {
+    const { counts, types } = await start(async () => text(status, JSON.stringify({ error })), { fails: /no stock/ });
+    expect(counts).toMatchObject({ released: 1, settled: 0, open: 0 });
+    expect(types).toEqual(["GPU-A", "GPU-B"]);
   });
 
   it("whose key was refused made nothing: released", async () => {

@@ -99,8 +99,15 @@ const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/
 /** A request RunPod did not answer in time: a create's pod may exist all the same. */
 class RequestTimedOut extends MachineError {}
 
-/** What RunPod says where it has none of a type to give: its one refusal that comes as a server's error (5xx). */
-const NO_STOCK = /\binstances?\b.*\bavailable\b/i;
+/**
+ * What RunPod says where it has none of a type to give, word for word, as it
+ * comes with a server's error (500): the first by its REST API, as the fake
+ * has it and as a user's report of a create quotes it; the second as its
+ * GraphQL API's clients quote it.
+ */
+const NO_STOCK = /\bThere are no instances currently available\b|\bThere are no longer any instances available\b/;
+/** The statuses that refuse a create before anything is made: a request that is wrong, and too many of them. A refused key (401, 403) is thrown by `client`. */
+const REFUSED = new Set([400, 429]);
 
 /** The variable a pod's create carries, so a create whose answer was lost can be found again. */
 const CREATE_MARK = "AV_CREATE";
@@ -370,8 +377,9 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             isLate = e instanceof RequestTimedOut;
             return { status: 0, json: null as unknown, detail: message(e) };
           });
-        // no answer, one that names no pod though it says it made one, or a server's error that is not of stock (a proxy's, for one that never came): not a refusal
-        if (made.status === 0 || (made.status >= 500 && !(made.json !== null && NO_STOCK.test(made.detail))) || ([200, 201].includes(made.status) && !(made.json as Pod | null)?.id)) {
+        // released only by what is known to refuse; no answer, one that names no pod, and any other says nothing of what was made
+        const isRefused = REFUSED.has(made.status) || (made.json !== null && NO_STOCK.test(made.detail));
+        if (!isRefused && !([200, 201].includes(made.status) && (made.json as Pod | null)?.id)) {
           log(`runpod: ${type}: the answer to its create was lost (${made.status || made.detail}); looking for the pod it may have made`);
           const found = await madeAnyway(base, options.machine, mark);
           if (!found) {
