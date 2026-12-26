@@ -219,7 +219,7 @@ describe("a move or a delete that would change what holds a unit to a budget", (
     await refusedWhole(act);
     // Its settings are a person's file, which the link's going would leave behind: that is said first (ADR-0073).
     await refusedWhole(() => ask("agent", "DELETE", `${HARBOUR}/files?path=series/boats/episodes/two`), "a person's file");
-    await refusedWhole(() => move("agent", HARBOUR, "kept/two", "kept/three"), "a person's file");
+    await refusedWhole(() => move("agent", HARBOUR, "kept/two", "kept/three"));
     rmSync(at("harbour/kept/two/settings.yaml"));
     put("harbour/series/boats/settings.yaml", FIVE);
     // Held to one by its series alone: its folder, moved from where the link leads, would be held to none.
@@ -298,16 +298,38 @@ describe("a name that is no unit's in a channel", () => {
     put("harbour/settings.yaml", FIVE);
     const theirs = FIVE.replace("5000000", "5000000000");
     put("harbour/draft/settings.yaml", theirs);
-    // A folder set aside is the agent's to write in, as it is no unit's to anyone.
-    expect((await ask("agent", "PUT", `${HARBOUR}/files`, { path: "series/_/settings.yaml", content: theirs })).statusCode).toBeLessThan(300);
-    await ask("agent", "POST", `${HARBOUR}/files`, { path: "series/boats/episodes/_/settings.yaml", content: theirs });
-    await move("agent", HARBOUR, "draft", "series/_x/episodes/_");
+    // However it came there: the agent writes none (below).
+    put("harbour/series/_/settings.yaml", theirs);
+    put("harbour/series/boats/episodes/_/settings.yaml", theirs);
+    put("harbour/series/_x/episodes/_/settings.yaml", theirs);
     for (const [series, episode] of [["_", "_"], ["_", "one"], ["boats", "_"], ["_x", "_"], ["_x", "one"], ["boats", "_x"], ["boats", ".x"]] as const) {
       await expect(reserve({ channel: "harbour", series, episode }, 50_000_000), `${series}/${episode}`).rejects.toMatchObject({ code: "UNIT_NAME" });
       const res = await ask("agent", "GET", `${HARBOUR}/series/${series}/episodes/${episode}/budget`);
       expect(res.statusCode, res.body).toBe(400);
     }
     expect(await reserve({ channel: "harbour", series: "boats", episode: "one" }, 50_000_000)).toMatchObject({ code: "BUDGET_EXCEEDED" });
+  });
+
+  it("is given no budget by the agent, nor is any other folder of a project: so a person who renames one is not held to it", async () => {
+    const theirs = FIVE.replace("5000000", "5000000000");
+    for (const [route, base] of [[HARBOUR, "harbour"], [TIDE, "tide"]] as const) {
+      for (const folder of ["series/_", "series/_x/episodes/one", "scenes/_", "draft", "notes/deep/er", "sources/one", "episodes"]) {
+        const path = `${folder}/settings.yaml`;
+        await refusedWhole(() => ask("agent", "PUT", `${route}/files`, { path, content: theirs }));
+        await refusedWhole(() => ask("agent", "PUT", `${route}/file/${path}`, { content: theirs }));
+        const free = await ask("agent", "PUT", `${route}/files`, { path: `${folder}/mine.yaml`, content: theirs });
+        expect(free.statusCode, free.body).toBeLessThan(300);
+        await refusedWhole(() => move("agent", route, `${folder}/mine.yaml`, path));
+        // A person's, there already: neither changed nor taken away; the rest of it is the agent's.
+        put(`${base}/${path}`, FIVE);
+        await refusedWhole(() => ask("agent", "PUT", `${route}/files`, { path, content: theirs }));
+        await refusedWhole(() => ask("agent", "DELETE", `${route}/files?path=${path}`));
+        const same = await ask("agent", "PUT", `${route}/files`, { path, content: `# ours\n${FIVE}` });
+        expect(same.statusCode, same.body).toBeLessThan(300);
+        const person = await ask("operator", "PUT", `${route}/files`, { path, content: theirs });
+        expect(person.statusCode, person.body).toBeLessThan(300);
+      }
+    }
   });
 
   it("has settings that go with it to no level: the agent's move, or rename, of what holds them is refused", async () => {
@@ -332,8 +354,10 @@ describe("a name that is no unit's in a channel", () => {
     put("harbour/series/ships/series.md", "# Ships\n");
     for (const [route, settings, from, to] of brought) {
       const base = route === TIDE ? "tide" : route === HARBOUR ? "harbour" : "harbour/series/boats";
-      const written = await ask("agent", "PUT", `${route}/files`, { path: settings, content: theirs });
+      // Without a budget it is the agent's to write; with one, a person's or a shell's.
+      const written = await ask("agent", "PUT", `${route}/files`, { path: settings, content: "notes: mine\n" });
       expect(written.statusCode, `${settings}: ${written.body}`).toBeLessThan(300);
+      put(`${base}/${settings}`, theirs);
       await refusedWhole(() => move("agent", route, from, to), "(ADR-0");
       expect(existsSync(at(base, to)), to).toBe(false);
       const [top] = settings.split("/").flatMap((name, i, all) => (/^[_d]/.test(name) && name !== "episodes" ? [all.slice(0, i + 1).join("/")] : []));

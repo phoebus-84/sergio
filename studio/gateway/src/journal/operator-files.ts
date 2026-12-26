@@ -257,8 +257,12 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     if (before !== after) return refusals.settings(named, before, after);
   }
   for (const place of places) {
-    if (!isSettingsPlace(library, place)) continue;
-    if (change.folder) return refusals.place(named);
+    // Of any folder of a project, a level's or not: one set aside is a level's again when a person renames it.
+    if (guardedName(path.basename(place)) !== SETTINGS || (partsOf(library, place) ?? []).length < 2) continue;
+    if (change.folder) {
+      if (isSettingsPlace(library, place)) return refusals.place(named);
+      continue;
+    }
     const after = budgetInSettings(textOf(change));
     if (budgetInSettings(textIn(place)) !== after) return refusals.budget(named, after);
   }
