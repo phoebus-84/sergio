@@ -9,10 +9,15 @@ import assert from "node:assert/strict";
 import fs, { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { parse } from "yaml";
+import { readsSettingsBy } from "../src/budget-said.mjs";
 import { DoorRefused, askedThrough, atTheDoors } from "../src/doors.mjs";
 import { keepContents, makeFolder, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { realPathOfSync } from "../src/write-place.mjs";
 import { placeAsked, putCopy, putFile, putFiles, putMade } from "../src/guarded-write.mjs";
+
+// As every process that writes for the agent does: with none, no settings that say anything are the agent's (money-files.test.mjs).
+readsSettingsBy((text) => parse(text));
 
 const FREE = "agent:\n  mode: free\n";
 
