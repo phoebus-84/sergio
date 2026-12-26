@@ -132,7 +132,8 @@ function existingUnit(root: string, params: Record<string, string>): EpisodeRef 
       message: "A unit is named by three folder names: channel, series, episode.",
     });
   }
-  episodePath(root, ref.channel, ref.series, ref.episode);
+  // Of a project that is not there, what `_` would name in it cannot be told: it is not found.
+  if (existsSync(join(root, ref.channel))) episodePath(root, ref.channel, ref.series, ref.episode);
   if (!unitFolder(root, ref)) {
     throw new GatewayError({
       code: ErrorCode.UNIT_NOT_FOUND,
