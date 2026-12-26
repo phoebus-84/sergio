@@ -14,6 +14,7 @@ import { reserveSpend, resolveBudgetEnvelope } from "@studio/contracts/src/budge
 import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
+import { unitAt } from "../src/events/production-watch.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
@@ -307,6 +308,13 @@ describe("a name that is no unit's in a channel", () => {
       expect(res.statusCode, res.body).toBe(400);
     }
     expect(await reserve({ channel: "harbour", series: "boats", episode: "one" }, 50_000_000)).toMatchObject({ code: "BUDGET_EXCEEDED" });
+  });
+
+  it("is a film's own level by its name, and not a folder so called", async () => {
+    mkdirSync(at("tide/scenes/_/shots/_"), { recursive: true });
+    mkdirSync(at("harbour/series/_/episodes/_"), { recursive: true });
+    for (const folder of ["tide/scenes/_", "tide/scenes/shore/shots/_", "tide/scenes/_/shots/close", "harbour/series/_/episodes/_", "harbour/series/boats/episodes/_x"]) expect(unitAt(root, folder), folder).toBeNull();
+    expect(unitAt(root, "tide/scenes/shore")).toEqual({ channel: "tide", series: "shore", episode: "_" });
   });
 
   it("is a film's own level in a film, as before", async () => {

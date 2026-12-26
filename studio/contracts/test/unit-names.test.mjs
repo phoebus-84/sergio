@@ -18,7 +18,7 @@ import { guardUnitNames } from "../src/unit-address.mjs";
 
 /** Each name, and whether a level may have it. */
 const NAMES = [
-  ["one", true], ["X", true], ["x.", true], ["x ", true], ["Vol. 2", true], ["a..b", true], ["x_", true], ["-", true], ["n".repeat(200), true],
+  ["one", true], ["A", true], ["one.", true], ["one ", true], ["a--b", true], ["Vol. 2", true], ["a..b", true], ["x_", true], ["-", true], ["n".repeat(200), true],
   // Looks like one that is no level's, and is another name.
   ["\uff3f", true], ["\uff3fx", true], ["\u2024x", true], ["\u203f", true],
   ["_", false], ["__", false], ["_x", false], ["_ ", false], [".x", false], ["._", false], ["...", false], [". ", false],
@@ -37,16 +37,22 @@ const PLACES = {
   "an episode of a series so named": { at: (name) => ["chan", "series", name, "episodes", "one"], ref: (name) => ({ channel: "chan", series: name, episode: "one" }) },
   "a scene": { at: (name) => ["film", "scenes", name], ref: (name) => ({ channel: "film", series: name, episode: "one" }), film: true },
   "a shot": { at: (name) => ["film", "scenes", "shore", "shots", name], ref: (name) => ({ channel: "film", series: "shore", episode: name }), film: true },
+  "a shot of a scene so named": { at: (name) => ["film", "scenes", name, "shots", "one"], ref: (name) => ({ channel: "film", series: name, episode: "one" }), film: true },
+  "a film": { at: (name) => [name], ref: (name) => ({ channel: name, series: "shore", episode: "one" }), marked: true },
   "a channel": { at: (name) => [name], ref: (name) => ({ channel: name, series: "boats", episode: "one" }) },
 };
 
 test("a name is a unit's for the guard, the layout, the budget and the tools' names alike, or for none of them", async (t) => {
   for (const [where, { at, ref, film }] of Object.entries(PLACES)) {
+    const { marked } = PLACES[where];
     const root = realpathSync(mkdtempSync(join(tmpdir(), "unit-names-")));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, "film"));
     writeFileSync(join(root, "film", "film.yaml"), "slug: film\n");
-    for (const [name] of NAMES) mkdirSync(join(root, ...at(name)), { recursive: true });
+    for (const [name] of NAMES) {
+      mkdirSync(join(root, ...at(name)), { recursive: true });
+      if (marked) writeFileSync(join(root, name, "film.yaml"), "slug: x\n");
+    }
     const look = await guardedNames(root);
     for (const [name, is] of NAMES) {
       const what = `${where} called ${JSON.stringify(name.slice(0, 20))}`;
@@ -54,10 +60,15 @@ test("a name is a unit's for the guard, the layout, the budget and the tools' na
       assert.equal(look.levels.has(join(root, ...at(name))), is, `${what}, to the guard`);
       const { channel, series, episode } = ref(name);
       // `_` is a film's own level, and that is the film's or the scene's folder: held as that, and no folder of its own.
-      if (film && name === "_") {
+      if (film && name === "_" && where !== "a shot of a scene so named") {
         const own = where === "a scene" ? ["film"] : ["film", "scenes", "shore"];
         assert.equal(episodePath(root, channel, series, "_"), join(root, ...own));
         assert.ok(look.levels.has(join(root, ...own)));
+        continue;
+      }
+      // A film has no shot outside a scene: refused, in its own words.
+      if (film && name === "_") {
+        assert.throws(() => episodePath(root, channel, series, episode), { code: "SHOT_OUTSIDE_SCENE" });
         continue;
       }
       assert.equal(says(() => episodePath(root, channel, series, episode)), is, `${what}, to the layout`);
