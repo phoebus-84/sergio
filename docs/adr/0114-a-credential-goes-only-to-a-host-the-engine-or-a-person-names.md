@@ -117,6 +117,17 @@ say by itself that a person put it there.
    | The same, on any runtime | no `tsconfig.json`, no package of a `node_modules`, no browser | how the engine loads its code; where its browser is kept |
 
 10. **No sentence says the user or the password an address carries.**
+11. **The engine's git, in a channel's repository, runs nothing that repository's settings
+    name.** `vpr channel init` is the one that runs git in a library, through one place
+    (`studio/runtime/src/library-git.ts`, which a test holds every source to). For each call the
+    monitor and the hooks are off, nothing is fetched, and a new repository is made from no
+    template. The commit is built of the files' own bytes, in an index of its own, by none of
+    git's commands that filter or sign, so that no filter runs, whenever it is named; and what
+    the person has staged stays staged, and is not in it. Of git's own variables it is handed
+    whose the commit is and where the person's settings are, and no other. A channel whose
+    `.git` is a file or a link, or that holds another repository in a folder of its own, is
+    refused before anything is written, with what to do. One that is in a folder of another
+    repository gets its own, and that other is not read. It needs git 2.31.
 
 ## What is held, and what is not
 
@@ -130,7 +141,7 @@ that the person is asked to trust, and what those say of the harness, of its log
 the servers it starts is between the person and it. The engine does not read them. It is
 also no sandbox: what the agent's own process holds, it holds (ADR-0073).
 
-Two limits:
+Four limits:
 
 - **What the agent is handed, and what it is not.** The gateway looks at the folder, then
   starts the agent. What it hands the agent explicitly, as it has it or as unset, no file of
@@ -143,6 +154,11 @@ Two limits:
 - **What a program compiled by bun 1.2.0 finds in `node_modules`.** It looks for a package it
   does not hold in the `node_modules` of the folder it starts in and of those above. bun 1.4.5
   does not. The gateway does not look for that folder, which a channel may well have.
+
+- **What a person's own git does in a channel.** There git follows the settings of that
+  repository, as it does in any other: point 11 is of the git the engine runs.
+- **Hooks named in the settings, which a newer git has.** The engine turns them off by event
+  and by name. It was not run on a git that has them (2.54 does): a test does, where there is one.
 
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
@@ -167,6 +183,8 @@ the studio folder. They warn, and hold nothing.
 - Whoever has `AVG_CLAIM_TTL_MS`, `AVG_AGENT_CLAIM_MAX_TTL_MS`, `FAL_DEFAULT_TIMEOUT_MS` or
   `FAL_MAX_RETRIES` in a studio's `.env` takes it out. The first two go in the environment of
   the gateway and of `vpr`; no tool reads the other two.
+- A person's own git filters (git-lfs among them) and their signing do not run in the commit
+  `vpr channel init --commit` makes.
 - A browser in a studio or library folder is not used by a render nor by the music check. The
   engine's is downloaded by the first render, or beforehand with
   `npm run browser --workspace @av/remotion-composer` in the engine's folder; for music any

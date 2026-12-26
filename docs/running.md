@@ -1913,6 +1913,13 @@ this machine lacks it: `--prune` forgets the files deleted on purpose. An
 optional [media remote](#channel-media-backup-and-restore) backs up and restores
 the named bytes with `channel media push` and `channel media pull`.
 
+`vpr channel init` runs git (2.31 or later) with your name and settings, but
+runs nothing the channel's own repository names: no hook, no filter, no signing.
+Your own filters (git-lfs, line endings) and your signing do not run in its one
+commit either: each file is in it as it is on the disk, and what you have staged
+stays staged. Sign or amend it yourself if you want them. A channel whose `.git` is a file or a
+link, or that holds another repository inside it, is refused, with what to do.
+
 ```bash
 node studio/runtime/dist/src/cli.js channel init my-channel --commit --library "$PWD/library"
 node studio/runtime/dist/src/cli.js channel media my-channel --check --library "$PWD/library"

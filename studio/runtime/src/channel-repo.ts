@@ -15,10 +15,10 @@
 // shows twice until the next `vpr channel media` settles it from the bytes.
 // ---------------------------------------------------------------------------
 
-import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname, extname, join, relative, sep } from "node:path";
+import { libraryGit } from "./library-git.js";
 import { movingIn } from "@studio/contracts/src/move-at-once.mjs";
 
 export const MEDIA_LOCK = "media.lock.jsonl";
@@ -248,19 +248,21 @@ export interface ChannelRepo {
  * Make `channelDir` a git repository: .gitignore and .gitattributes as above
  * (a repository or a file already there is kept as it is), the lock written,
  * and with `commit` a commit — of everything in a repository it just made, of
- * only its own files in one it found — or none when nothing changed.
+ * only its own files in one it found — or none when nothing changed. git runs
+ * as library-git.ts says: nothing the repository's settings name, nor the
+ * person's own filters and signing.
  */
 export function initChannelRepo(
   channelDir: string,
   options: { commit?: boolean; author?: { name: string; email: string } } = {},
 ): ChannelRepo {
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
-  const git = (...args: string[]) => execFileSync("git", ["-C", channelDir, ...args], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
+  const git = libraryGit(channelDir);
   const created: string[] = [];
   const kept: string[] = [];
   const found = existsSync(join(channelDir, ".git"));
   if (found) kept.push(".git");
-  else git("init", "-q");
+  else git.init();
   for (const [name, content] of [[".gitignore", GITIGNORE], [".gitattributes", GITATTRIBUTES]] as const) {
     if (existsSync(join(channelDir, name))) kept.push(name);
     else {
@@ -273,26 +275,19 @@ export function initChannelRepo(
 
   const files = [...mediaFiles(channelDir).keys()];
   const ignored = new Set(
-    (spawnSync("git", ["-C", channelDir, "check-ignore", "-z", "--stdin"], { input: files.join("\0"), encoding: "utf-8" }).stdout ?? "")
+    git.ask(["check-ignore", "-z", "--stdin"], { input: files.join("\0"), well: [0, 1] })
       .split("\0").filter(Boolean).map((p) => p.normalize("NFC")),
   );
   const notIgnored = files.filter((f) => !ignored.has(f));
   const warnings: string[] = [];
-  const merge = (path: string) => git("check-attr", "merge", "--", path).trim().endsWith(": union");
+  const merge = (path: string) => git.ask(["check-attr", "merge", "--", path]).trim().endsWith(": union");
   if (!merge(MEDIA_LOCK)) warnings.push(`.gitattributes does not merge ${MEDIA_LOCK} by union: add "${MEDIA_LOCK} merge=union"`);
   if (!merge("series/x/episodes/y/journal/events.jsonl")) warnings.push('.gitattributes does not merge stage journals by union: add "**/journal/*.jsonl merge=union"');
 
   let commit: string | null = null;
   if (options.commit) {
-    if (found) git("add", "--", ...created);
-    else git("add", "-A");
-    const staged = spawnSync("git", ["-C", channelDir, "diff", "--cached", "--quiet"]).status !== 0;
-    if (staged) {
-      const name = channelDir.split(sep).filter(Boolean).pop();
-      const identity = options.author ? ["-c", `user.name=${options.author.name}`, "-c", `user.email=${options.author.email}`] : [];
-      execFileSync("git", ["-C", channelDir, ...identity, "commit", "-q", "-m", `The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`], { stdio: ["ignore", "pipe", "pipe"] });
-      commit = git("rev-parse", "--short", "HEAD").trim();
-    }
+    const name = channelDir.split(sep).filter(Boolean).pop();
+    commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, found ? created : "all", options.author);
   }
   return { created, kept, media, notIgnored, warnings, commit };
 }

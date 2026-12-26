@@ -92,6 +92,7 @@ const APART: Record<string, readonly [string, string]> = {
   "runtime/src/channel-repo.ts": ["the command line's: a channel's repository", "renameSync×2 writeFileSync×3"],
   "runtime/src/cli.ts": ["the command line's: the pairings Sergio ships", "writeFileSync"],
   "runtime/src/execution/takes.ts": ["the engine's store of takes, and a copy beside its place before it is asked for (putMade)", "copyFile×2 rename rm×3"],
+  "runtime/src/library-git.ts": ["the command line's: git's own folder of a channel, where a commit has an index and an empty folder of its own", "rmSync rmdirSync"],
   "runtime/src/media-remote.ts": ["the command line's: a channel's media", "createWriteStream linkSync rmSync×2 symlinkSync"],
   "runtime/src/ports/file-lock.ts": ["a lock", "unlink×2 writeFile×3"],
   "runtime/src/ports/filesystem.ts": ["the port a new workspace is made by, from the command line, in a folder the route that asks for it has asked for", "rmSync×2 writeFileSync"],
@@ -148,6 +149,7 @@ const QUIET = [
   "runtime/src/execution/takes.ts",
   "runtime/src/ports/file-lock.ts",
   "runtime/src/sheet-review.ts",
+  "runtime/src/library-git.ts",
 ];
 
 /** Those that run a program, and what it does with files. */
@@ -183,7 +185,7 @@ const PROGRAMS: Record<string, string> = {
   "gateway/src/rpc/client.ts": "the agent itself, which has its own hands (ADR-0073)",
   "gateway/src/rpc/codex-client.ts": "the agent itself, which has its own hands (ADR-0073)",
   "gateway/src/runtime/client.ts": "the runtime's command line: a snapshot, and a new episode, each of whose files the route asks for before",
-  "runtime/src/channel-repo.ts": "git, from the command line: a channel's repository",
+  "runtime/src/library-git.ts": "git, from the command line: a channel's repository",
   "integrations/graphics/src/index.ts": "FFmpeg, into a run's staging",
 };
 
