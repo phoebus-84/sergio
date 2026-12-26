@@ -60,7 +60,7 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
 | `POST {unit}/reviews`, `POST {unit}/reviews/:threadId/messages` | a thread or a message, and a turn of the agent when the unit's session is live |
 | `POST {unit}/stages/:stage/execute`, `POST {unit}/execute` | the stage's attempt, or each stage's until one stops |
 | `POST {unit}/tool-runs` | a run, a `readOnly` tool's too |
-| `POST /api/films/:film/units/:scene/:shot/cut/render` | a render, preview or final |
+| `POST /api/films/:film/units/:scene/:shot/cut/render`, `POST {unit}/cut/render` of an episode | a render, preview or final |
 | `POST {level}/music/render` | a piece's render |
 | `POST /api/films/:film/footage`, `POST {unit}/footage` | files brought in: copied, probed, their proxies made |
 
@@ -107,7 +107,7 @@ Idempotency-Key: 2f0f3c1e-8a4b-4f0e-9d62-6f1f6f3f2b11
     restarts: once it answers `404 RUN_NOT_FOUND`, the unit's journal has the
     run's line, `GET {unit}/journal?correlationId=<run>`.
 - **A cut's render** replays its `202` though the gateway that rendered has
-  stopped: when `rendering` is null in the film's tree and the cut's `status`
+  stopped: when `rendering` is null in the film's tree, or in an episode's `GET …/cut/render`, and the cut's `status`
   names no newer render, it is gone, and a new key starts it again.
 - **Without the header** nothing is told from anything else, and nothing is
   kept. Every other route ignores it.
@@ -561,6 +561,19 @@ works on a film's unit.
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
 
+**A series' episode has a cut too** ([ADR-0116](../../../docs/adr/0116-an-episode-has-a-cut.md)), by the same routes under the episode:
+`/api/channels/:channel/series/:series/episodes/:episode/cut`, and `…/cut/check`, `/accept`, `/undo`, `/redo`, `/assemble`, `/frame` and
+`/render`, with a film's bodies, answers, refusals and events (`EPISODE_CUT_ROUTES`), and `level: "episode"`. What is its own:
+
+- `GET …/cut/render` is the render in progress, `{ rendering }` (`CutRendering`), null when none is; `DELETE …/cut/render` stops it. One render
+  runs per episode.
+- `POST …/cut/assemble` is refused `409 no-sections` and writes nothing: an episode's cut is not assembled yet.
+- Its format is that of its compiled timeline when it is first written; `409 no-format` for a spec-driven episode whose timeline is not built.
+- A clip's `project` is a file of the channel, by its path there: the channel's shared folders, its own series' (`series/<series>/…`), and the
+  files of a channel source or another episode that the episode pins. Any other is a problem of the cut, `outside`.
+- Its renders are in `output/cut/` (`status.final.path` is `cut/<id>.mp4`): `output/current.json`, the episode's deliverable, does not move.
+- A film's unit asked for here is `404 not-an-episode`; an episode asked for as a film's unit `404 not-a-film`.
+
 An entry of `GET /api/films/:film/journal` carries `undo` (and a unit's own
 journal, for each of its `events`, the same in its `undo`; ADR-0084), what a client
 asks to put back what its event changed, where the engine keeps what was
@@ -584,7 +597,7 @@ gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
 body: { attempt, expected } }`, refused when the take changed since. A
 `cut-changed` line that is the cut's **last step** gives `{ kind: "cut-undo",
 method: "POST", path: "/api/films/…/units/…/…/cut/undo", body: {
-expectedRevision } }`: the cut's own undo (ADR-0112), the same request the
+expectedRevision } }` (an episode's at its own address, `…/episodes/…/cut/undo`): the cut's own undo (ADR-0112), the same request the
 cut's routes take, at the revision the cut had when the page was read. A cut
 is taken back a step at a time, so every other `cut-changed` line has `undo:
 null` and `cutStep` beside it says why (null for every other entry; in a

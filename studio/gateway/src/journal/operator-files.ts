@@ -154,14 +154,13 @@ function setsMode(names: GuardedLibrary, place: string): boolean {
 
 // ── What a place is ─────────────────────────────────────────────────────────
 
-/** Whether `place` is a film unit's cut record. */
+/** Whether `place` is a unit's cut record: a film's, or an episode's (ADR-0116). */
 function isCutRecord(root: string, place: string): boolean {
   const parts = partsOf(root, place);
   const record = CUT_RECORD_PATH.split("/");
   if (!parts || parts.length < record.length + 1) return false;
   if (parts.slice(-record.length).map(guardedName).join("/") !== CUT_RECORD_PATH) return false;
   try {
-    if (projectKind(root, parts[0]!) !== "film") return false;
     const ref = unitAt(root, parts.slice(0, -record.length).join("/"));
     return ref !== null && ref !== undefined;
   } catch {

@@ -24,6 +24,7 @@ import { MediaMeasures } from "./workspace/media-measures.js";
 import { MediaProxies } from "./workspace/media-proxies.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
+import { registerEpisodeCutRoutes } from "./routes/cuts.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerFootageRoutes } from "./routes/footage.js";
 import { registerSourceRoutes } from "./routes/sources.js";
@@ -535,6 +536,8 @@ export async function createGateway(
 
   // Films: the tree, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
+  // The cut of a series' episode, by the same routes under its address (ADR-0116).
+  registerEpisodeCutRoutes(app, { root: libraryRoot, bus: events.bus });
   // The footage log of a film, and of a series' episode (ADR-0099).
   registerFootageRoutes(app, { root: libraryRoot });
   // A channel's sources, and a unit's pins on them (ADR-0035, ADR-0099).

@@ -185,7 +185,7 @@ export class ProductionWatch implements EventSubscriber {
     const { root, bus } = this.options;
     try {
       const ref = unitAt(root, folder);
-      if (!ref || projectKind(root, ref.channel) !== "film") return;
+      if (!ref) return;
       if (cutPath(root, ref) !== join(root, ...folder.split("/"), ...CUT_TIMELINE_PATH.split("/"))) return;
       // The revision the cut's status says: none when it is not one a cut can
       // have (a fraction, below 1, a word), and then no event, whose schema

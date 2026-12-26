@@ -124,14 +124,14 @@ interface Case {
   ask: (s: Studio, credential: "person" | "agent") => Promise<unknown>;
   needs?: boolean;
 }
-const spawned = async (s: Studio, credential: "person" | "agent", quality: string) => {
+const spawned = async (s: Studio, credential: "person" | "agent", quality: string, unit = FILM_UNIT) => {
   const ended = new Promise<void>((resolve, reject) => {
     s.gateway.events.bus.subscribe({ close: () => {}, isAlive: () => true, send: (event) => {
       if (event.type === "render.completed") resolve();
       if (event.type === "render.failed") reject(new Error(JSON.stringify(event.data)));
     } });
   });
-  await s.ask(credential, "POST", `${FILM_UNIT}/cut/render`, { quality });
+  await s.ask(credential, "POST", `${unit}/cut/render`, { quality });
   await ended;
 };
 const withCut = (s: Studio) => {
@@ -144,6 +144,13 @@ const withSteps = (s: Studio) => {
   editCut(s.root, filmUnit("tide"), [{ op: "set-marker", marker: { id: "m", at: 2 } }], { editor: "agent" });
 };
 const revision = (s: Studio) => (JSON.parse(readFileSync(join(s.film, "artifacts", "cut.json"), "utf-8")) as { revision: number }).revision;
+/** The same of an episode (ADR-0116), with its revision. */
+const episodeCut = (s: Studio) => { editCut(s.root, EPISODE, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#305020" }, duration: 6 } }]); };
+const episodeSteps = (s: Studio) => {
+  episodeCut(s);
+  editCut(s.root, EPISODE, [{ op: "set-marker", marker: { id: "m", at: 2 } }], { editor: "agent" });
+};
+const episodeRevision = (s: Studio) => (JSON.parse(readFileSync(join(s.episode, "artifacts", "cut.json"), "utf-8")) as { revision: number }).revision;
 const thread = async (s: Studio) => {
   const made = await s.ask("person", "POST", `${CHANNELS}/reviews`, { anchor: "script.md", body: "Shorter." }) as { id: string; messages: { id: string }[] };
   opened = { id: made.id, message: made.messages[0]!.id };
@@ -166,6 +173,13 @@ const CASES: Record<string, Case> = {
   },
   "POST /api/films/:film/units/:scene/:shot/cut/assemble": { unit: FILM, ask: (s, by) => s.ask(by, "POST", `${FILM_UNIT}/cut/assemble`, {}) },
   "POST /api/films/:film/units/:scene/:shot/cut/render": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview") },
+  "PUT /api/channels/:channel/series/:series/episodes/:episode/cut": { unit: EPISODE, first: episodeCut, ask: (s, by) => s.ask(by, "PUT", `${CHANNELS}/cut`, { ops: [{ op: "add-clip", track: "v1", clip: { id: "d", source: { color: "#ffffff" }, duration: 6 } }], expectedRevision: episodeRevision(s) }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/undo": { unit: EPISODE, first: episodeSteps, ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/cut/undo`, { expectedRevision: episodeRevision(s) }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/redo": {
+    unit: EPISODE, first: (s) => { episodeSteps(s); undoCut(s.root, EPISODE, { by: "agent" }); },
+    ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/cut/redo`, { expectedRevision: episodeRevision(s) }),
+  },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/render": { unit: EPISODE, first: episodeCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview", CHANNELS) },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/manifest`, { set: { title: "High tide" } }) },
   "PUT /api/films/:film/units/:scene/:shot/control": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/control`, { shots: "by-hand" }) },
   "PUT /api/channels/:channel/series/:series/episodes/:episode/manifest": { unit: EPISODE, ask: (s, by) => s.ask(by, "PUT", `${CHANNELS}/manifest`, { set: { title: "High tide" } }) },
@@ -230,6 +244,8 @@ const ELSEWHERE: Record<string, string> = {
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/complete": "take-routes.test.ts",
   "POST /api/channels/:channel/series/:series/episodes/:episode/execute": "take-routes.test.ts",
   "POST /api/films/:film/units/:scene/:shot/cut/accept": "below",
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/accept": "below",
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/assemble": "episode-cut.test.ts: it writes nothing yet",
 };
 
 describe("the gateway's routes that are asked to change something", () => {
@@ -270,6 +286,14 @@ describe("a route that writes a unit's files, asked while the agent's turn is op
       await s.ask("person", "POST", `${FILM_UNIT}/cut/accept`);
     });
     expect(agents).toEqual(["artifacts/cut.json"]);
+    const of = await studio();
+    episodeCut(of);
+    const episode = await during(of, EPISODE, async () => {
+      const cut = JSON.parse(readFileSync(join(of.episode, "artifacts", "cut.json"), "utf-8")) as Record<string, unknown>;
+      writeFileSync(join(of.episode, "artifacts", "cut.json"), JSON.stringify({ ...cut, revision: 9 }));
+      await of.ask("person", "POST", `${CHANNELS}/cut/accept`);
+    });
+    expect(episode.agents).toEqual(["artifacts/cut.json"]);
   });
 
   it.skipIf(!canRender)("takes only its own files for the person's: what the agent writes while it works is the agent's", { timeout: 120_000 }, async () => {
@@ -336,6 +360,8 @@ const strudel = (dir: (s: Studio) => string) => (s: Studio) => s.put(dir(s), "mu
 interface Quiet { unit?: Ref; first?: (s: Studio) => unknown; ask: (s: Studio) => Promise<unknown>; needs?: boolean }
 const QUIET: Record<string, Quiet> = {
   "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/cut/frame": { first: episodeCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${CHANNELS}/cut/frame`, { frame: 1, width: 160 }) },
+  "DELETE /api/channels/:channel/series/:series/episodes/:episode/cut/render": { first: async (s) => { episodeCut(s); await s.ask("person", "POST", `${CHANNELS}/cut/render`, { quality: "preview" }); }, needs: hasFfmpeg, ask: async (s) => { await s.ask("person", "DELETE", `${CHANNELS}/cut/render`); await pause(500); } },
   "POST /api/channels/:channel/series/:series/episodes/:episode/space/free": {
     first: async (s) => { for (const content of ["1", "2"]) await s.ask("person", "PUT", `${CHANNELS}/files`, { path: "script.md", content }); s.put(s.episode, ".cache/previews/frame-000001-r1.jpg", "x"); },
     ask: (s) => s.ask("person", "POST", `${CHANNELS}/space/free`, { dryRun: false, previews: true }),
