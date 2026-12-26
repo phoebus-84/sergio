@@ -224,6 +224,74 @@ describe("a start that its provider's command refused", () => {
   });
 });
 
+describe("a RunPod start", () => {
+  type Answer = (body: { gpu: { id: string } }, real: () => Promise<{ status: number; text: () => Promise<string> }>, signal?: AbortSignal) => Promise<{ status: number; text: () => Promise<string> }>;
+  /** A run whose creates are answered by `answer`; `isLate`: the run's time limit passes meanwhile. What the ledger counts, and the types asked for. */
+  const start = async (answer: Answer, { isLate = false, fails = /./ }: { isLate?: boolean; fails?: RegExp | null } = {}) => {
+    machinesFile({ gpuTypes: ["GPU-A", "GPU-B"] });
+    rp.stock.set("GPU-B", { cost: 0.8, dc: "EU-RO-1" });
+    const types: string[] = [];
+    const fetch = (async (url: string, init: { method: string; body?: string; signal?: AbortSignal }) => {
+      if (init.method !== "POST" || !url.endsWith("/pods")) return rp.fetch(url, init as never);
+      const body = JSON.parse(init.body!) as { gpu: { id: string } };
+      types.push(body.gpu.id);
+      if (isLate) vi.advanceTimersByTime(86_400_000);
+      return answer(body, () => rp.fetch(url, init as never) as never, init.signal);
+    }) as never;
+    setMachineDeps({
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }), pool: new TunnelPool(),
+      rent: { deps: { fetch, env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep }, publicKey: "k", ssh: () => async () => ({ code: 0, stdout: "", stderr: "" }), sshIntervalMs: 0, now: () => clock, signals: new EventEmitter() as EventEmitter & SignalSource },
+    });
+    if (isLate) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const run = runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => void (clock += 10_000) });
+      if (fails) await expect(run).rejects.toThrow(isLate ? /ran past maxSeconds/ : fails);
+      else await run;
+    } finally {
+      vi.useRealTimers();
+    }
+    const { counts, spentMicros } = await ledger();
+    return { counts, spentMicros, types };
+  };
+  const text = (status: number, said: string) => ({ status, text: async () => said });
+  const LOST: [string, Answer][] = [
+    ["was cut", async () => { throw new TypeError("fetch failed"); }],
+    ["was cut as it was read", async () => ({ status: 201, text: async () => { throw new TypeError("terminated"); } })],
+    ["could not be read", async () => text(201, "{")],
+    ["said no pod", async () => text(200, "{}")],
+    ["was a proxy's, for one that never came", async () => text(504, "<html>Gateway Timeout</html>")],
+  ];
+  for (const [what, answer] of LOST) for (const isLate of [false, true]) {
+    it(`whose answer ${what} may have made a machine: settled at what was reserved${isLate ? ", though its time limit passes meanwhile" : ", and no other type is tried"}`, async () => {
+      const { counts, spentMicros, types } = await start(answer, { isLate });
+      expect(counts).toMatchObject({ released: 0, settled: 1, open: 0 });
+      expect(spentMicros).toBeGreaterThan(0);
+      expect(types).toEqual(["GPU-A"]);
+    });
+  }
+
+  it("that was not answered in time, as its run's time limit passes, is settled too", async () => {
+    const { counts } = await start(async (_body, _real, signal) => { throw signal!.reason; }, { isLate: true });
+    expect(counts).toMatchObject({ released: 0, settled: 1, open: 0 });
+  });
+
+  it("whose answer was cut goes on with the pod it made, where RunPod lists it", async () => {
+    const { counts, types } = await start(async (_body, real) => { await real(); throw new TypeError("fetch failed"); }, { fails: null });
+    expect(counts).toMatchObject({ released: 0, settled: 1, open: 0 });
+    expect(types).toEqual(["GPU-A"]);
+    expect([...rp.pods.values()].map(({ deleted }) => deleted)).toEqual([true]);
+  });
+
+  it.each([false, true])("that RunPod refused, each type, made nothing: released (its time limit passes meanwhile: %s)", async (isLate) => {
+    const { counts } = await start(async (body) => text(500, JSON.stringify({ detail: `There are no instances currently available for ${body.gpu.id}` })), { isLate, fails: /no stock/ });
+    expect(counts).toMatchObject({ released: 1, settled: 0, open: 0 });
+  });
+
+  it("whose key was refused made nothing: released", async () => {
+    expect((await start(async () => text(401, "{}"), { fails: /refused the key/ })).counts).toMatchObject({ released: 1, settled: 0, open: 0 });
+  });
+});
+
 describe("the price a rented run was approved at", () => {
   const run = (approvedUsd: number | undefined, est = estimate()) => runRented({
     libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: est, ...(approvedUsd === undefined ? {} : { approvedUsd }), work: async () => void (clock += 10_000),
