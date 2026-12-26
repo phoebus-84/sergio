@@ -504,3 +504,11 @@ test("whether a leased machine still exists is not said by another address, anot
   const lost = { ...t.options, deps: { ...t.options.deps, fetch: async () => ({ status: 500, text: async () => "" }) } };
   await assert.rejects(rentedExists(MACHINES, pod.lease, lost));
 });
+
+test("a pod that answers 404 and that RunPod still lists exists", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const fetch: typeof t.rp.fetch = async (url, init) =>
+    init.method === "GET" && url.endsWith(`/pods/${pod.lease.id}`) ? { status: 404, text: async () => "" } : t.rp.fetch(url, init);
+  assert.equal(await rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch } }), true);
+});
