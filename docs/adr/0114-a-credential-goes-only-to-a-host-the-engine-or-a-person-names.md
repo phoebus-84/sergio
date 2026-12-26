@@ -62,7 +62,8 @@ say by itself that a person put it there.
    to close the lease with `sergio machines gone <lease>`, which asks nobody. It
    settles its price until now as its reservation allows it (ADR-0115), and not above what
    was reserved unless the person says what was billed. What they say is counted where it
-   is more than that price, and never lowers it. So is one made in another account.
+   is more than that price, and never lowers it. The lease goes only once every reservation
+   it names was settled for that very machine. So is one made in another account.
 7. **AWS's credentials are the `aws` CLI's, and go where the CLI sends them.** What a file
    gives it (an id, the name of a key pair or of a profile, a region) is given as a value of
    its option, held to its own shape, whatever it spells. One that has not that shape is

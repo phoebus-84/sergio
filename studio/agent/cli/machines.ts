@@ -210,6 +210,8 @@ function stopText(done: StopDone, did = "Stopped"): { text: string; failed: bool
   const b = done.budget;
   const settled = b.settled
     ? `settled in ${b.ledger}${b.parts ? " by share" : ""}${b.note ? ` (${b.note})` : ""}`
+    : b.before
+      ? [...(b.parts ?? []).filter((p) => p.settled).map((p) => `settled in ${p.ledger}`), b.reason ?? ""].join("; ")
     : b.retry
       ? `NOT settled in ${b.ledger ?? "its ledger"}: ${b.reason}; kept to settle: run sergio machines stop ${done.stopped} again once it can be written`
       : `not settled: ${b.reason}`;

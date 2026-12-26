@@ -345,7 +345,10 @@ export const isBilledAmount = (usd: number): boolean => Number.isFinite(usd) && 
  * where that is more than was reserved. `costUsd`, what the provider billed as
  * the console says it, can only raise that: it is counted where it is no less,
  * above what was reserved too, and else the other is. The lease goes
- * once that is written: where a ledger cannot be, it stays, to be closed again.
+ * once every reservation it names holds what the machine cost: settled here, or
+ * settled earlier for this very machine. Where one does not (a ledger that
+ * cannot be written, a reservation of another machine, one released), the lease
+ * stays: it is then all that says there was a machine.
  * Refused while a live run holds it.
  */
 export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
@@ -368,8 +371,14 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   if (above) {
     throw new Error(`${id} would be settled at $${round(above.share)} for ${above.unit}, its price until now, and $${round(above.reserved)} is reserved for it: nothing was settled. ${say}`);
   }
-  const budget = await settleLeftover(libraryRoot, lease, report, costUsd);
-  if (budget.retry) throw new Error(`${id} is not settled everywhere, so its lease stays: ${budget.reason}. What was settled is not settled again: close it again once that is mended`);
+  let budget = await settleLeftover(libraryRoot, lease, report, costUsd);
+  if (!budget.settled && !budget.before) {
+    const then = budget.retry ? "Close it again once that is mended"
+      : budget.unpriced ? say
+      : `Look in ${lease.provider}'s console whether it still runs and what it cost, see that the budget counts it, then remove ${lease.file}`;
+    throw new Error(`${id} is not settled everywhere, so its lease stays: ${budget.reason}. What was settled is not settled again. ${then}`);
+  }
+  if (budget.before && costUsd !== undefined) budget = { ...budget, reason: `${budget.reason}; $${costUsd} was typed and is not added to it` };
   forgetLease(lease);
   return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget };
 }

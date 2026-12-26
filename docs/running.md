@@ -541,8 +541,9 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   until now, or what `--cost-usd` says was billed where that is more; without
   `--cost-usd` it refuses a price above what was reserved. It is a person's to run,
   and refuses where `AVG_HEADLESS` is set. A machine the provider
-  billed less for is counted at its price until now all the same. Where a ledger
-  cannot be written the lease stays); a stop whose ledger could not be written is kept in
+  billed less for is counted at its price until now all the same. Where a
+  ledger cannot be written, or no reservation of that very machine holds what it
+  cost, the lease stays and `gone` says why); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under

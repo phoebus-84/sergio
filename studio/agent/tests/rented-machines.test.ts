@@ -349,6 +349,34 @@ describe("every rented run goes through one door: budget before, real cost after
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([150_000, 50_000]);
   });
 
+  it("a batch's machine seen gone keeps its lease until each payer is settled, and none is settled twice", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    // a file where the locks' folder of ep2's ledger goes
+    const locks = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), ".locks");
+    rmSync(locks, { recursive: true, force: true });
+    writeFileSync(locks, "");
+    clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 100_000;
+    await expect(closeGone(root, pod)).rejects.toThrow(/its lease stays: chan\/ser\/ep2: .*Close it again once that is mended/);
+    expect(leaseFiles()).toHaveLength(1);
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).counts.open]).toEqual([15_000, 1]);
+    rmSync(locks);
+    clock += 100_000;
+    // ep1 was settled at three quarters of $0.02, ep2 is now at a quarter of $0.04
+    expect((await closeGone(root, pod)).budget).toMatchObject({ before: true, reason: expect.stringContaining("was settled earlier for this machine, at $0.015") });
+    expect(leaseFiles()).toEqual([]);
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([15_000, 10_000]);
+  });
+
   it("a stopped machine's payer whose settlement fails is kept to settle: listed, and settled by stopping it again, the others never twice", async () => {
     const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
     const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });

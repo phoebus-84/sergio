@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { startRented, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { remotionRecipe } from "@av/render-worker";
-import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { readBudget, releaseSpend, settleSpend } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { machinesCommand, parseArgs } from "../cli/machines.js";
@@ -427,6 +427,83 @@ describe("a lease that names another host than the provider's", () => {
     }
     // as the rest of the studio reads it: empty and 0 are a person's
     expect((await sergioMachines(["gone", pod], { AVG_LIBRARY_ROOT: root, AVG_HEADLESS: "0" })).code).toBe(0);
+  });
+
+  /** Ends a lease's reservation as `how` says, by the ledger's own functions. */
+  async function closedBy(reserveId: string, how: "released" | "settled", detail?: Record<string, unknown>) {
+    const dir = episodePath(root, UNIT.channel, UNIT.series, UNIT.episode);
+    const done = how === "released"
+      ? await releaseSpend(dir, { episode: UNIT, reserveId, reason: "nothing was started" })
+      : await settleSpend(dir, { episode: UNIT, reserveId, cost: { currency: "USD", micros: 10_000 }, basis: "provider", ...(detail ? { detail } : {}) });
+    expect(done.ok).toBe(true);
+  }
+
+  it("stays where no reservation holds what its machine cost, whatever is typed, and gone says why and what to do", async () => {
+    const NOWHERE = `rsv_${"0".repeat(26)}`;
+    const kinds: [string, (made: { pod: string; reserveId: string; file: string }) => Promise<void> | void, RegExp][] = [
+      ["a reservation of another machine", ({ file }) => {
+        const lease = JSON.parse(readFileSync(file, "utf-8"));
+        writeFileSync(file, JSON.stringify({ ...lease, machine: "another-gpu" }));
+      }, /was not made for another-gpu/],
+      ["one released", ({ reserveId }) => closedBy(reserveId, "released"), /was released: nothing is counted for it/],
+      ["one settled for another machine", ({ reserveId }) => closedBy(reserveId, "settled", { lease: "pod-other" }), /was settled for pod-other, not for this machine/],
+      ["one settled that names no machine", ({ reserveId }) => closedBy(reserveId, "settled"), /was settled without naming a machine/],
+      ["one there is not", ({ file }) => {
+        const lease = JSON.parse(readFileSync(file, "utf-8"));
+        lease.meta.spend.reserveId = NOWHERE;
+        writeFileSync(file, JSON.stringify(lease));
+      }, new RegExp(`no reservation ${NOWHERE}`)],
+      ["none named", ({ file }) => {
+        const { spend: _spend, ...meta } = JSON.parse(readFileSync(file, "utf-8")).meta;
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), meta }));
+      }, /names no reservation/],
+      ["a ledger outside the library", ({ file }) => {
+        const lease = JSON.parse(readFileSync(file, "utf-8"));
+        lease.meta.spend.ledger = "../elsewhere";
+        writeFileSync(file, JSON.stringify(lease));
+      }, /outside the library/],
+    ];
+    for (const [name, change, why] of kinds) {
+      const { pod, before } = await changed(100, {});
+      const file = join(root, ".render", "leases", leaseFiles()[0]!);
+      await change({ pod, reserveId: before.open.at(-1)!.reserveId, file });
+      const now = await ledger();
+      for (const args of [[], ["--cost-usd=0.05"]]) {
+        const out = await sergioMachines(["gone", pod, ...args]);
+        expect(out, name).toMatchObject({ code: 1, stdout: "" });
+        expect(out.stderr, name).toMatch(why);
+        for (const said of ["its lease stays", "runpod's console", file]) expect(out.stderr, name).toContain(said);
+        expect(leaseFiles(), name).toHaveLength(1);
+        expect(await ledger(), name).toEqual(now);
+      }
+      rmSync(file);
+    }
+  });
+
+  it("is closed by gone where its reservation was settled for this very machine: it says so, at what, and that an amount typed is not added", async () => {
+    for (const args of [[], ["--cost-usd=0.05"]]) {
+      const { pod, before } = await changed(100, {});
+      await closedBy(before.open.at(-1)!.reserveId, "settled", { lease: pod });
+      const now = await ledger();
+      const out = await sergioMachines(["gone", pod, ...args]);
+      expect(out, out.stderr).toMatchObject({ code: 0, stderr: "" });
+      expect(out.stdout).toMatch(/was settled earlier for this machine, at \$0\.01/);
+      if (args.length > 0) expect(out.stdout).toContain("$0.05 was typed and is not added");
+      else expect(out.stdout).not.toContain("typed");
+      expect(leaseFiles()).toEqual([]);
+      expect(await ledger()).toEqual(now);
+    }
+  });
+
+  it("stays where nothing says what its machine cost and no amount is typed", async () => {
+    const { pod, before } = await changed(100, { started: "unknown" });
+    clock = Date.parse(before.open[0]!.at) - 1_000;
+    const out = await sergioMachines(["gone", pod]);
+    expect(out.code).toBe(1);
+    expect(out.stderr).toContain("its lease stays");
+    expect(out.stderr).toContain("--cost-usd=");
+    expect(leaseFiles()).toHaveLength(1);
+    expect(await ledger()).toEqual(before);
   });
 
   it("is not closed by gone while a run holds it", async () => {
