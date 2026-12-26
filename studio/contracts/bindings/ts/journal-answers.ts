@@ -144,6 +144,7 @@ export interface SelectTake {
 export interface UndoCutStep {
   kind: "cut-undo";
   method: "POST";
+  /** The unit's own: a film's, or an episode's (ADR-0116). */
   path: string;
   body: {
     /** The cut's revision when the page was read. */

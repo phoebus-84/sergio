@@ -62,6 +62,26 @@ test("a render a reference names is known where a disk folds case by any of its 
   assert.deepEqual(records(guardedAt(await guardedNames(root), join(root, "c/renders/one.mp4"))), ["reference-source"]);
 });
 
+test("the record of an episode's cut is known by any link that leads to it, there or not yet, and its episode moves only as an episode (ADR-0116)", async (t) => {
+  const { root, put, link } = library(t);
+  put("c/series/s/episodes/e/artifacts/cut-record.json", "{}");
+  put("c/kept/cut-record.json", "{}");
+  link("c/series/s/episodes/f/artifacts", join(root, "c/kept"));
+  link("c/series/s/episodes/g/artifacts/cut-record.json", join(root, "c/later.json"));
+  put("c/all/new/notes.md");
+  link("c/series/t/episodes", join(root, "c/all"));
+  put("c/series/t/series.md");
+  const names = await guardedNames(root);
+  for (const at of ["c/kept/cut-record.json", "c/later.json", "c/all/new/artifacts/cut-record.json"]) {
+    assert.deepEqual([...new Set(records(guardedAt(names, join(root, at))))], ["cut-record"], at);
+  }
+  assert.deepEqual(guardedAt(names, join(root, "c/kept/notes.md")), []);
+  const changed = async (...move) => changedNames(names, await guardedNames(root, op(root, ...move)), { strict: true });
+  assert.deepEqual(await changed("c/series/s/episodes/e", "c/series/s/episodes/h"), []);
+  assert.deepEqual((await changed("c/series/s/episodes/e", "c/aside")).map(({ left }) => left), [join(root, "c/series/s/episodes/e")]);
+  assert.deepEqual((await changed("c/kept", "c/elsewhere")).map(({ before }) => before.record), ["cut-record"]);
+});
+
 test("the disk is asked in proportion to the units, not to their square", async (t) => {
   const asked = async (shots) => {
     const { root, put, link } = library(t);

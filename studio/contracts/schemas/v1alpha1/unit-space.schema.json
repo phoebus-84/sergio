@@ -454,7 +454,7 @@
           "items": {
             "$ref": "#/$defs/NotMeasured"
           },
-          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any."
+          "description": "What the engine keeps beside the files and `bytes` does not count, whether or not there is any; `cutPieces` of an episode only once its cut has been rendered (ADR-0116)."
         },
         "strays": {
           "type": "array",

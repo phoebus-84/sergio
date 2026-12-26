@@ -122,7 +122,7 @@ export interface UnitSpace {
     oldest: string | null;
     again: Again;
   };
-  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any. */
+  /** What the engine keeps beside the files and `bytes` does not count, whether or not there is any; `cutPieces` of an episode only once its cut has been rendered (ADR-0116). */
   notMeasured: NotMeasured[];
   /** What is in the folders measured and is not the engine's. */
   strays: Stray[];

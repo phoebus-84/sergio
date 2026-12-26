@@ -302,7 +302,7 @@ function byName(look, real) {
   const [outer, inner] = CONTAINERS[film ? "film" : "channel"];
   if (names.at(-1) === "settings.yaml" && (parts.length === 2 || (parts[1] === outer && (parts.length === 4 || (parts.length === 6 && parts[3] === inner))))) return "settings";
   if (parts.length === 2 && names[0] === RENDER_DIR && PRICE_FILES.includes(names[1])) return "prices";
-  if (film && names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && [3, 5, 7].includes(parts.length)) return "cut-record";
+  if (names.at(-1) === "cut-record.json" && names.at(-2) === "artifacts" && (film ? [3, 5, 7].includes(parts.length) : parts.length === 7 && names[1] === outer && names[3] === inner)) return "cut-record";
   return null;
 }
 

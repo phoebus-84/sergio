@@ -118,6 +118,13 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   // The total is not all there is, and says what it leaves out.
   assert.deepEqual(all.notMeasured.map(({ what }) => what), ["cutPieces", "otherCaches"]);
   assert.deepEqual((await unitSpace(at.root, EPISODE)).notMeasured.map(({ what }) => what), ["levelFiles", "otherCaches"]);
+  // An episode that has rendered its cut has pieces too, and the cuts its edits replaced are counted (ADR-0116).
+  await at.put(EPISODE, ".cut/history/1.json", "xxxxxxx");
+  await at.put(EPISODE, ".cut/pieces/a.mp4", "xxxxxxxxxxxx");
+  const episode = await unitSpace(at.root, EPISODE);
+  held("UnitSpace", episode);
+  assert.deepEqual([episode.cutHistory.files, episode.cutHistory.bytes], [1, 7]);
+  assert.deepEqual(episode.notMeasured.map(({ what }) => what), ["cutPieces", "levelFiles", "otherCaches"]);
   const shot = await unitSpace(at.root, SHOT);
   assert.deepEqual([shot.level, shot.keptVersions.count, shot.previews.files, shot.mediaIndex.of], ["shot", 2, 1, "tide"]);
   assert.equal(await unitSpace(at.root, { ...SHOT, episode: "none" }), null);

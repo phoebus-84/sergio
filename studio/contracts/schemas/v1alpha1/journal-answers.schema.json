@@ -213,7 +213,7 @@
       "properties": {
         "kind": { "const": "cut-undo" },
         "method": { "const": "POST" },
-        "path": { "type": "string", "pattern": "^/api/films/[^/]+/units/[^/]+/[^/]+/cut/undo$" },
+        "path": { "type": "string", "pattern": "^/api/(?:films/[^/]+/units/[^/]+/[^/]+|channels/[^/]+/series/[^/]+/episodes/[^/]+)/cut/undo$", "description": "The unit's own: a film's, or an episode's (ADR-0116)." },
         "body": {
           "type": "object",
           "additionalProperties": false,

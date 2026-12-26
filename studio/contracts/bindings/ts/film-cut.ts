@@ -5,7 +5,9 @@
  */
 
 import type { Transition } from "./cut-timeline.js";
-import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus, CutDrift } from "./library-answers.js";
+import type { UnitRef, CutProblem, RenderQuality, CutStatus, CutDrift, RenderInProgress } from "./library-answers.js";
+
+export type CutLevel = "film" | "scene" | "shot" | "episode";
 
 export type CutRevisionExpected = number;
 
@@ -80,7 +82,7 @@ export type CutHash = string | null;
 
 export interface CutAnswer {
   unit: UnitRef;
-  level: FilmLevel;
+  level: CutLevel;
   cut: StoredCut;
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
@@ -95,7 +97,7 @@ export interface CutAnswer {
 
 export interface CutAssembled {
   unit: UnitRef;
-  level: FilmLevel;
+  level: CutLevel;
   cut: StoredCut;
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
@@ -124,4 +126,8 @@ export interface CutRenderStarted {
 export interface RenderStopping {
   /** The key of the unit whose render is being stopped. */
   stopping: string;
+}
+
+export interface CutRendering {
+  rendering: RenderInProgress | null;
 }

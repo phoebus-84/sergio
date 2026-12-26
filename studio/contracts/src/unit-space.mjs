@@ -51,6 +51,8 @@ const MEANING = [".cache", "media-index"];
 const MEASURED = MEDIA_COPIES_DIR.split("/");
 /** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
 const CUTS = CUT_HISTORY_DIR.split("/");
+/** Where the pieces a cut was rendered from are kept (@studio/film's cut-render.ts). */
+const PIECES = [".cut", "pieces"];
 const MARKS = [LOCKS_DIR, "space"];
 /** How long the media index waits for a writer at work before it says it is busy (@av/media-index). */
 const INDEX_WAIT_MS = 30_000;
@@ -71,14 +73,15 @@ const AGAIN = Object.freeze({
 
 /**
  * What an answer's total leaves out, so that nobody shows it as all there is:
- * the pieces of a cut are a film's, and only a channel has files in no unit.
+ * the pieces of a cut are a film's, or an episode's that has rendered one, and
+ * only a channel has files in no unit.
  */
 const NOT_MEASURED = Object.freeze({
   cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/pieces/): a render without them draws them again. They can be large. The rest of .cut/ is not theirs: .cut/history/ is what an undo puts back, and is counted as cutHistory" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
   otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), and the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer" },
 });
-const notMeasured = (level) => [NOT_MEASURED[["film", "scene", "shot"].includes(level) ? "cutPieces" : "levelFiles"], NOT_MEASURED.otherCaches];
+const notMeasured = (level, pieces) => [...(level !== "episode" || pieces ? [NOT_MEASURED.cutPieces] : []), ...(level === "episode" ? [NOT_MEASURED.levelFiles] : []), NOT_MEASURED.otherCaches];
 
 // ── The units asked about ───────────────────────────────────────────────────
 
@@ -304,7 +307,7 @@ async function measure(root, scope) {
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level, (await engineFolder(scope.dir, ...PIECES).catch(() => null)) !== null) };
 }
 
 /**
