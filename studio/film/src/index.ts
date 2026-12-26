@@ -4,6 +4,7 @@
 export * from "./units.js";
 export * from "./authoring.js";
 export * from "./cut-store.js";
+export { EPISODE_DEFAULTS, projectWord } from "./episode-cut.js";
 export * from "./cut-record.js";
 export * from "./cut-journal.js";
 export { CUT_HISTORY_DIR, CUT_HISTORY_KEPT, CUT_HISTORY_SHOWN, countChange, cutHistory, isAgentsToTake, type CutChange, type CutHistory, type CutHistoryEntry, type CutStepBy, type StepMaker } from "./cut-history.js";

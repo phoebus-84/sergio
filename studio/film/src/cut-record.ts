@@ -24,12 +24,13 @@
 // to compare. This makes outside work visible; it is not a sandbox.
 // ---------------------------------------------------------------------------
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentMode, type AgentMode } from "@studio/contracts/src/agent-mode.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
-import { unitDir, type UnitRef } from "./units.js";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
+import { cutUnitDir, type UnitRef } from "./units.js";
 
 export const CUT_RECORD_PATH = "artifacts/cut-record.json";
 
@@ -75,9 +76,9 @@ export interface CutDrift {
   held: boolean;
 }
 
-export const recordPath = (root: string, ref: UnitRef): string => join(unitDir(root, ref), CUT_RECORD_PATH);
+export const recordPath = (root: string, ref: UnitRef): string => join(cutUnitDir(root, ref), CUT_RECORD_PATH);
 
-/** The operator's mode for a unit of a film: the film's settings.yaml. */
+/** The operator's mode for a unit: the film's settings.yaml; of an episode, its series', else its channel's. */
 export const modeOf = (root: string, ref: UnitRef): AgentMode => agentMode(root, ref, parseYaml).mode;
 
 /** The record beside a cut; null when there is none or it cannot be read. */
@@ -85,7 +86,7 @@ export function readCutRecord(root: string, ref: UnitRef): CutRecord | null {
   const file = recordPath(root, ref);
   if (!existsSync(file)) return null;
   try {
-    const doc = JSON.parse(readFileSync(file, "utf-8")) as CutRecord;
+    const doc = JSON.parse(readRegularFileSync(file).toString("utf-8")) as CutRecord;
     if (!doc || typeof doc.hash !== "string" || !doc.cut || !Array.isArray(doc.cut.tracks)) return null;
     return doc;
   } catch {

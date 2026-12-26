@@ -29,7 +29,7 @@ import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { readPointer } from "./cut-render.js";
 import { cutOrEmpty, readCut, revisionOf, writeCut, type WriteCutOptions } from "./cut-store.js";
 import { leadsOut } from "./footage.js";
-import { FilmError, childUnits, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
+import { FilmError, childUnits, cutLevelOf, existingCutUnitDir, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
 
 const VIDEO = /\.(mp4|mov|mkv|webm|m4v|mxf|avi)$/i;
 const IMAGE = /\.(png|jpe?g|webp|tiff?|bmp)$/i;
@@ -182,6 +182,8 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
 /**
  * Assemble a unit's cut.
  *
+ * An episode's is not assembled yet: refused, with nothing written (ADR-0116).
+ *
  * A shot: one clip of its media. A scene or the film: its units in order on
  * the picture track. Units already in the cut keep their clip — its effects,
  * its trim, its sound — and take their unit's present length, unless the clip
@@ -192,6 +194,13 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
  * when that moved it.
  */
 export async function assembleCut(root: string, ref: UnitRef, options: AssembleOptions = {}): Promise<AssembleResult> {
+  if (cutLevelOf(root, ref) === "episode") {
+    existingCutUnitDir(root, ref);
+    throw new FilmError(
+      `the cut of ${unitLabel(ref)} is not assembled: an episode's is laid from its sections, each rendered to a file of its own, and this engine does not make those yet. Nothing was written. Lay the cut by hand, with operations that add its clips`,
+      "no-sections",
+    );
+  }
   if (levelOf(ref) === "shot") return assembleShot(root, ref, options);
   existingUnitDir(root, ref);
   const cut = cutOrEmpty(root, ref);

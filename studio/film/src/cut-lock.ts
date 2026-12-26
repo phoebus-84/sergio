@@ -18,9 +18,10 @@
 // a cut is.
 // ---------------------------------------------------------------------------
 
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
+import { readRegularFileSync } from "@studio/contracts/src/read-checked.mjs";
 import { FilmError } from "./units.js";
 
 /** Longer than any write of a cut takes; a lockfile older than this was left by a crash. */
@@ -42,10 +43,12 @@ const sleep = (ms: number): void => void Atomics.wait(pause, 0, 0, ms);
 function heldUntil(file: string): { until: number; token: string | null } | null {
   let raw: string;
   try {
-    raw = readFileSync(file, "utf-8");
+    raw = readRegularFileSync(file).toString("utf-8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+    // What is no file is no holder's: it counts as half a lockfile does, unless it is a folder, which nobody removes here.
+    if ((error as NodeJS.ErrnoException).code !== "NOT_A_REGULAR_FILE" || statSync(file, { throwIfNoEntry: false })?.isDirectory()) throw error;
+    raw = "";
   }
   try {
     const holder = JSON.parse(raw) as Partial<Holder>;
