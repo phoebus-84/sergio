@@ -121,9 +121,11 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   // An episode that has rendered its cut has pieces too, and the cuts its edits replaced are counted (ADR-0116).
   await at.put(EPISODE, ".cut/history/1.json", "xxxxxxx");
   await at.put(EPISODE, ".cut/pieces/a.mp4", "xxxxxxxxxxxx");
+  // What else the engine keeps in `.cut/` is neither counted here nor taken for somebody's.
+  await at.put(EPISODE, ".cut/sections/intro~attempt.json", "{}");
   const episode = await unitSpace(at.root, EPISODE);
   held("UnitSpace", episode);
-  assert.deepEqual([episode.cutHistory.files, episode.cutHistory.bytes], [1, 7]);
+  assert.deepEqual([episode.cutHistory.files, episode.cutHistory.bytes, episode.strays], [1, 7, []]);
   assert.deepEqual(episode.notMeasured.map(({ what }) => what), ["cutPieces", "levelFiles", "otherCaches"]);
   const shot = await unitSpace(at.root, SHOT);
   assert.deepEqual([shot.level, shot.keptVersions.count, shot.previews.files, shot.mediaIndex.of], ["shot", 2, 1, "tide"]);

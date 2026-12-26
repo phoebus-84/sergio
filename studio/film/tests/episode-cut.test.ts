@@ -299,6 +299,22 @@ describe("the renders of an episode's cut", () => {
     for (const path of [".cut/pieces/a.mp4", "output/.sections/a.mp4", ".cache/previews/a.jpg"]) expect(codeOf(() => editCut(root, ref, [clip("own", { path })]))).toBe("bad-edit");
   }, 60_000);
 
+  it.skipIf(!hasFfmpeg)("leave what else the engine keeps in the episode's .cut/ as it was: renders, a frame, edits, steps back", async () => {
+    const kept = [".cut/sections/intro~0123456789abcdef.json", ".cut/sections/intro~attempt.json"].map((name) => put(join(dir(), name), `{"of":"${name}"}`));
+    const before = kept.map((file) => readFileSync(file, "utf-8"));
+    editCut(root, ref, [clip("a")]);
+    editCut(root, ref, [clip("b")]);
+    await renderUnit(root, ref, { quality: "preview" });
+    await renderUnit(root, ref, { quality: "final" });
+    await renderUnitFrame(root, ref, 1, { preview: true });
+    undoCut(root, ref);
+    redoCut(root, ref);
+    await renderUnit(root, ref, { force: true });
+    expect(cutHistory(root, ref).damaged).toBeUndefined();
+    expect(kept.map((file) => readFileSync(file, "utf-8"))).toEqual(before);
+    expect(readdirSync(join(dir(), ".cut/sections")).sort()).toEqual(["intro~0123456789abcdef.json", "intro~attempt.json"]);
+  }, 60_000);
+
   it.skipIf(!hasFfmpeg)("read a clip of the episode's own footage that a person had linked, as its log says", () => {
     const original = put(at("away/shot.mp4"), "12345");
     mkdirSync(join(dir(), "footage/media"), { recursive: true });
