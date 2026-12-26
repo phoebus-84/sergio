@@ -952,7 +952,11 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
   it("a session of Codex's already live goes on when such a file comes, and the next one is not started", async () => {
     const root = library();
     const codex = scriptedCodex();
-    const running = await gatewayOver(root, codex.make);
+    let manager!: CodexSessionManager;
+    const running = await gatewayOver(root, (libraryRoot, bus) => (manager = new CodexSessionManager(codex.options(libraryRoot, bus))));
+    // the question of the login has a Codex of its own: it is answered and gone, so that what follows is of the session's alone
+    await manager.choosing();
+    await manager.askLogin();
     await say(running, "First.");
     await until(running, "idle");
     const started = codex.lines("starts.jsonl").length;
