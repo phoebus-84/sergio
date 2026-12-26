@@ -175,13 +175,41 @@ const RUNTIMES = {
   "tools/plugin.mjs": "names the Node of the plugin's hooks, which reads nothing of a folder",
 };
 
+/**
+ * Whether a source starts a runtime by itself, or names the one this process is
+ * run by: `execPath`, `argv0`, `process.argv[0]`; `fork`, under another name too;
+ * `Bun.spawn`; and a runtime's name as the program of a call, or as the first
+ * word of a line for a shell, after `env` or not. It does not see a program held
+ * in a variable (`argv[0]` of a list called so among them), a name put together,
+ * a line of a shell that does something else first, npm or a package's own
+ * script, nor what a library starts: those are read by whoever reviews the change.
+ */
+const startsARuntime = (text) => {
+  const program = String.raw`(?:/usr/bin/)?(?:env\s+(?:-\S+\s+)*)?(?:node|bun|bunx|npx|tsx)(?=["'\`\s])`;
+  const call = String.raw`\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|execSync|run|exec|exec[A-Z]\w*)\(\s*`;
+  return /\bexecPath\b|\bargv0\b|\bprocess\.argv(?:\?\.)?\[\s*0\s*\]|\bfork\s*(?:\(|as\b|:|,[^)]*\}\s*(?:=|from))|\{[^{}]*\bfork\b[^{}]*\}\s*(?:=|from)|\bBun\s*(?:\?\.|\.)\s*(?:spawn|spawnSync|\$)/.test(text)
+    || new RegExp(`${call}["'\`]${program}`).test(text)
+    || new RegExp(`${call}["'\`](?:/usr/bin/)?env["'\`]\\s*,\\s*\\[\\s*["'\`]${program}`).test(text)
+    || new RegExp(`${call}["'\`](?:/bin/)?(?:sh|bash)["'\`]\\s*,\\s*\\[\\s*["'\`]-c["'\`]\\s*,\\s*["'\`]${program}`).test(text);
+};
+
+test("it sees a runtime however it is started, but in what it says it does not", () => {
+  for (const text of [
+    "spawn(process.execPath, [a])", "const { execPath } = process", "spawn(process.argv0, [])", "spawn(process.argv[0], [])", "const [p] = [process.argv[ 0 ]]",
+    "fork(file)", 'import { fork } from "node:child_process"', 'import { spawn, fork as start } from "node:child_process"', "const { fork: start } = childProcess", "childProcess.fork(file)",
+    "Bun.spawn([a])", "Bun.spawnSync({ cmd })", "Bun.$`x`", 'spawn("node", [a])', 'execFile("bun", [a])', 'exec("node x.mjs")', "execSync(`npx tsx ${file}`)", 'spawn("env", ["node", a])', 'spawn("/usr/bin/env", ["bun", a])',
+    'spawn("sh", ["-c", "node x"])', 'execSync("env bun x")', 'execFileAsync("tsx", [a])',
+  ]) assert.ok(startsARuntime(text), text);
+  for (const text of ['spawn("git", ["node"])', "process.argv.slice(2)", 'const args = process.argv[2]', 'exec("nodemon-like x")', 'spawn("ffmpeg", args)', "a forked path", 'import { spawn } from "node:child_process"']) assert.ok(!startsARuntime(text), text);
+});
+
 test("a runtime of the engine's own is started with ownRuntime, so that nothing of a folder decides what it runs", () => {
   const found = new Set();
   let started = 0;
   for (const dir of [...listWorkspaces(ROOT), "bin", "tools"]) {
     for (const file of sources(join(ROOT, dir))) {
       const text = readFileSync(file, "utf-8").replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
-      if (/\bexecPath\b|\bfork\(|\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|run|exec)\(\s*["'`](?:node|bun|bunx|npx|tsx)["'`]/.test(text)) found.add(relative(ROOT, file).split("\\").join("/"));
+      if (startsARuntime(text)) found.add(relative(ROOT, file).split("\\").join("/"));
       if (/\bownRuntime\(/.test(text)) started += 1;
     }
   }
