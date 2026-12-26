@@ -18,7 +18,7 @@ vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
   return {
     ...actual,
-    renderTimeline: async (options: { timeline: any; outputPath: string }) => {
+    renderTimeline: async (options: { timeline: any; outputPath: string } & typeof asked) => {
       asked = options;
       if (failRender) throw new actual.ComposerError("render-failed", "Remotion could not render the timeline: out of memory");
       mkdirSync(dirname(options.outputPath), { recursive: true });

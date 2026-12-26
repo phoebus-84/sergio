@@ -76,18 +76,18 @@ const HARNESS_KEY_NAMES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
 export const ENV_FILE_KEY_NAMES = Object.freeze(PROVIDER_KEY_NAMES.filter((name) => !HARNESS_KEY_NAMES.includes(name)));
 
 /** One key under two names. */
-const SAME_KEY = [["FAL_KEY", "FAL_API_KEY"], ["Runpod_Api_Key", "RUNPOD_API_KEY"], ["FREESOUND_API_KEY", "FREESOUND_API_TOKEN"]];
+const TWO_NAMES = [["FAL_KEY", "FAL_API_KEY"], ["Runpod_Api_Key", "RUNPOD_API_KEY"], ["FREESOUND_API_KEY", "FREESOUND_API_TOKEN"]];
 
 /**
  * What of a .env's values (`parseEnvFile`) is taken beside the environment
- * `env`: a name `env` does not set, even to nothing, under either of a key's
- * names. The environment is the person's, and comes first.
+ * `env`: a name `env` does not set, even to nothing, of a key it does not hold
+ * under its other name. The environment is the person's, and comes first.
  * @param {Record<string, string | undefined>} env
  * @param {Map<string, string>} file
  * @returns {Map<string, string>}
  */
 export function besideEnvironment(env, file) {
-  return new Map([...file].filter(([name]) => (SAME_KEY.find((names) => names.includes(name)) ?? [name]).every((one) => env[one] === undefined)));
+  return new Map([...file].filter(([name]) => env[name] === undefined && !TWO_NAMES.some((names) => names.includes(name) && names.some((other) => env[other]))));
 }
 
 /**

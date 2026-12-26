@@ -217,7 +217,7 @@ describe("POST /api/keys/:provider/check (#238)", () => {
 });
 
 describe("the keys the agent reads from its .env (#238)", () => {
-  // The agent reads FAL_KEY, the archives' and Atlas' keys from the .env
+  // The agent reads every key but the harness's from the .env
   // SERGIO_ENV_FILE names (the checkout's), not only from its environment:
   // a key set only there was listed "not set" though the agent had it.
   const FILE_FAL = "fal-from-the-file-9876";
@@ -230,16 +230,18 @@ describe("the keys the agent reads from its .env (#238)", () => {
     vi.stubEnv("FAL_KEY", undefined);
     vi.stubEnv("MAPILLARY_TOKEN", undefined);
     vi.stubEnv("ELEVENLABS_API_KEY", undefined);
-    await writeEnvFile(`# keys\nexport FAL_KEY="${FILE_FAL}"\nMAPILLARY_TOKEN='m-123'\nELEVENLABS_API_KEY=e-456\n`);
+    vi.stubEnv("OPENAI_API_KEY", undefined);
+    await writeEnvFile(`# keys\nexport FAL_KEY="${FILE_FAL}"\nMAPILLARY_TOKEN='m-123'\nELEVENLABS_API_KEY=e-456\nOPENAI_API_KEY=o-789\n`);
     const res = await gateway.app.inject({ method: "GET", url: "/api/keys", headers: auth });
     const listed = res.json();
     expect(validateGatewayInfo("ProviderKeys", listed)).toEqual([]);
     const byName = Object.fromEntries(listed.keys.map((k: { name: string }) => [k.name, k]));
     expect(byName.FAL_KEY).toMatchObject({ set: true, source: "env-file" });
     expect(byName.MAPILLARY_TOKEN).toMatchObject({ set: true, source: "env-file" });
-    // The agent reads ElevenLabs' key from its environment alone: the file's does not reach it.
-    expect(byName.ELEVENLABS_API_KEY).toMatchObject({ set: false, source: null });
-    for (const part of [FILE_FAL, "m-123", "e-456", String(FILE_FAL.length)]) expect(res.body).not.toContain(part);
+    expect(byName.ELEVENLABS_API_KEY).toMatchObject({ set: true, source: "env-file" });
+    // The harness's keys are its own: the agent's tools take none from that file.
+    expect(byName.OPENAI_API_KEY).toMatchObject({ set: false, source: null });
+    for (const part of [FILE_FAL, "m-123", "e-456", "o-789", String(FILE_FAL.length)]) expect(res.body).not.toContain(part);
   });
 
   it("a key set in the environment is the environment's, as the agent reads it first; set empty there, the agent has none", async () => {

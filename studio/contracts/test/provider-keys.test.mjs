@@ -48,4 +48,6 @@ test("what a .env gives is taken beside the environment: not a key it has, set t
   const file = new Map([["FAL_API_KEY", "f"], ["Runpod_Api_Key", "f"], ["RUNPOD_API_KEY", "f"], ["PEXELS_API_KEY", "f"], ["PIXABAY_API_KEY", "f"]]);
   assert.deepEqual([...besideEnvironment({}, file)], [...file]);
   assert.deepEqual([...besideEnvironment({ FAL_KEY: "e", RUNPOD_API_KEY: "e", PEXELS_API_KEY: "" }, file)], [["PIXABAY_API_KEY", "f"]]);
+  // under the other name set to nothing: it is not held there
+  assert.deepEqual([...besideEnvironment({ FAL_KEY: "" }, new Map([["FAL_API_KEY", "f"]]))], [["FAL_API_KEY", "f"]]);
 });
