@@ -121,6 +121,11 @@ Two limits:
 `sergio init` and `doctor` name a `bunfig.toml`, or a `.env` that names what it may not, in
 the studio folder. They warn, and hold nothing.
 
+## Left open
+
+- A run that ends after its machine's lease was closed by hand still gives its own cost in
+  its result, and the ledger does not hold that cost: it holds what the lease was closed at.
+
 ## Consequences
 
 - Whoever named an API of their own for RunPod in the machines file names it in
