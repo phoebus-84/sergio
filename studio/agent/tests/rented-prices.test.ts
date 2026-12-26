@@ -113,6 +113,13 @@ describe("what a machine left running is settled at", () => {
     expect(spentMicros).toBeLessThan(40_000);
   });
 
+  it("is the share its reservation has of it, whatever the lease says of shares", async () => {
+    const { id, file } = await leftRunning();
+    edit(file, (lease) => { lease.meta.spend.share = 0.01; });
+    await stopLease(root, id);
+    expect((await ledger()).spentMicros).toBe(20_000);
+  });
+
   it("closes only a reservation made for that machine", async () => {
     const other = await reserveSpend(unitDir(), { episode: UNIT, capability: "video.generate", provider: "fal", estimate: { currency: "USD", micros: 5_000_000 } });
     if (!other.ok) throw new Error(other.reason);
