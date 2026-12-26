@@ -12,6 +12,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { installedPi } from "./installed-pi.js";
 import {
   askVersion,
@@ -72,7 +73,8 @@ export function piCandidates(given?: string): PiCandidate[] {
     "/opt/homebrew/bin/pi",
   ].filter((path) => existsSync(path)).map((path) => ({ command: path, prefix: [], name: path }));
   const installed = installedPi();
-  const repository = installed ? [{ command: process.execPath, prefix: [installed.cli], name: `the Pi installed with the repository (${installed.cli})` }] : [];
+  const own = installed && ownRuntime([installed.cli]);
+  const repository = installed && own ? [{ command: own.command, prefix: own.args, name: `the Pi installed with the repository (${installed.cli})` }] : [];
   return [...folders, ...repository, { command: "pi", prefix: [], name: "pi on PATH", onPath: true }];
 }
 

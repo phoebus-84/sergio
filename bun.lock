@@ -43,6 +43,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@av/public-fetch": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@resvg/resvg-wasm": "2.6.2",
         "saxes": "^6.0.0",
       },
@@ -215,6 +216,7 @@
       "name": "@av/media-index",
       "version": "0.1.0",
       "dependencies": {
+        "@av/start-environment": "workspace:*",
         "@huggingface/tokenizers": "0.3.0",
       },
       "devDependencies": {

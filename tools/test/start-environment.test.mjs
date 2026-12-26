@@ -160,3 +160,27 @@ test("the engine's loader of TypeScript reads no tsconfig.json of the folder a p
   assert.deepEqual(found, [], "register({ tsconfig: false }): a paths of that file is a way for our own imports");
   assert.equal(told, 3, "each place is seen: one added is counted here");
 });
+
+/** Who starts a runtime of ours by itself, or names the one this process is run by, each with why it may. */
+const RUNTIMES = {
+  "packages/start-environment/src/runtime.mjs": "the place itself",
+  "studio/gateway/src/runtime/client.ts": "npx, for a cliPath that is TypeScript, which a test names: the gateway's own is the built one, started with ownRuntime",
+  "studio/contracts/scripts/moves-trial.mjs": "a developer's trial, in the folder they are in",
+  "tools/gen-integrations.mjs": "a developer's, started in this repository",
+  "tools/package-engine.mjs": "copies this Node into a package, and installs in the folder it made",
+  "tools/plugin.mjs": "names the Node of the plugin's hooks, which reads nothing of a folder",
+};
+
+test("a runtime of the engine's own is started with ownRuntime, so that nothing of a folder decides what it runs", () => {
+  const found = new Set();
+  let started = 0;
+  for (const dir of [...listWorkspaces(ROOT), "bin", "tools"]) {
+    for (const file of sources(join(ROOT, dir))) {
+      const text = readFileSync(file, "utf-8").replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
+      if (/\bexecPath\b|\bfork\(|\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|run|exec)\(\s*["'`](?:node|bun|bunx|npx|tsx)["'`]/.test(text)) found.add(relative(ROOT, file).split("\\").join("/"));
+      if (/\bownRuntime\(/.test(text)) started += 1;
+    }
+  }
+  assert.deepEqual([...found].sort(), Object.keys(RUNTIMES).sort(), "start it with ownRuntime (@av/start-environment/runtime), or say here why not");
+  assert.ok(started >= 9, `ownRuntime is used in ${started} files`);
+});

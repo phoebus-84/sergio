@@ -3,7 +3,9 @@
 
 import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { ArchiveError } from "./errors.js";
 import { sizeOf } from "./image-size.js";
 import { LIMITS } from "./svg-reading.mjs";
@@ -129,7 +131,10 @@ export function drawnApart(svg: Buffer, fit: { width: number } | { side: number 
     const told = { bytes: svg.length, fit, limits, most: MAX_PIXELS, within: withinMs + 500 };
     // Windows starts no program without its own folder.
     const env = process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {};
-    const child = spawn(process.execPath, [...CHILD_FLAGS, fileURLToPath(new URL("./draw-child.mjs", import.meta.url)), JSON.stringify(told)], { env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+    const program = fileURLToPath(new URL("./draw-child.mjs", import.meta.url));
+    // In the engine's own folder: it has no business in the one this process is in.
+    const { command, args } = ownRuntime([...CHILD_FLAGS, program, JSON.stringify(told)]);
+    const child = spawn(command, args, { cwd: dirname(program), env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     /** Why this process ended it, when it did. */
     let ended: { reason: unknown } | null = null;
     const end = (reason: unknown) => { ended ??= { reason }; child.kill("SIGKILL"); };

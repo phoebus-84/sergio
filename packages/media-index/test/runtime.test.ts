@@ -122,6 +122,6 @@ describe("the runtime", () => {
       expect(integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/);
     }
     const { dependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8")) as { dependencies: object };
-    expect(Object.keys(dependencies)).toEqual(["@huggingface/tokenizers"]);
+    expect(Object.keys(dependencies).sort()).toEqual(["@av/start-environment", "@huggingface/tokenizers"]);
   });
 });

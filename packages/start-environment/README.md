@@ -75,6 +75,7 @@ travels. Everything else goes in the environment.
 | `folderProblem(folder)` | What in a folder decides what a program started there runs, or where it sends its login; null when nothing does. |
 | `folderWarning(folder)` | The same, as `sergio init` and `doctor` tell it to a person. It holds nothing. |
 | `EMPTY_WHEN_UNSET` | Names to hand a program empty, where the person set none, so that nothing found where it starts takes their place. |
+| `ownRuntime(args)`, of `@av/start-environment/runtime` | The command and the arguments that start a program of the engine's own with this runtime, so that no settings and no `.env` of the folder it starts in are read, however often it is started. |
 | `shownAddress(address)`, `shownIn(text)` | An address, or each in a text, as it may be shown: without a user or a password. |
 
 Load it before anything else, and before the process changes its folder.

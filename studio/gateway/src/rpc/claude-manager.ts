@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { ownRuntime } from "@av/start-environment/runtime";
 import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials, recordDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
@@ -788,8 +789,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       mcpServers: {
         pva: {
           type: "stdio",
-          command: process.execPath,
-          args: [join(repoRoot, "bin", "sergio"), "mcp"],
+          ...ownRuntime([join(repoRoot, "bin", "sergio"), "mcp"]),
           env: agentEnv,
         },
       },

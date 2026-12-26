@@ -7,7 +7,7 @@
  * written down.
  */
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
@@ -19,6 +19,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ENV_FILES } from "@av/start-environment";
+import { ownRuntime } from "@av/start-environment/runtime";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(here, "fixtures", "ask-everyone.ts");
@@ -238,6 +239,54 @@ describe.each(["bun", "node"] as const)("%s, as sergio machines gone", (runtime)
     expect(got!.stderr).toContain("Nothing was recorded");
     // it did not come to look for the lease
     expect(got!.stderr).not.toContain("a-lease");
+  }, LONG);
+});
+
+describe.runIf(bun)("a program of the engine's own, started by bun as the engine starts one", () => {
+  const own = (args: string[]) => ownRuntime(args, { command: bun!, isBun: true });
+  /** A folder with code to run first and a .env, and whether either was taken by the runtime. */
+  const planted = (name: string, dotenv: string) => {
+    const cwd = join(root, `own-${name}`);
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./first.mjs"]\n');
+    writeFileSync(join(cwd, "first.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(cwd, "ran-first"))}, "");\n`);
+    writeFileSync(join(cwd, ".env"), dotenv);
+    return cwd;
+  };
+
+  it("reads a key of the folder's .env by the engine's own reading, with nothing loaded by bun; and says the file where it names an address", async () => {
+    const code = `const { readEnv } = await import(${JSON.stringify(pathToFileURL(join(here, "..", "src", "config.ts")).href)});
+      const { holdStart } = await import(${JSON.stringify(pathToFileURL(join(here, "..", "..", "..", "packages", "start-environment", "src", "index.mjs")).href)});
+      let held = null; try { holdStart(); } catch (error) { held = error.message; }
+      console.log(JSON.stringify({ loaded: [process.env.FAL_KEY ?? null, process.env.FAL_BASE_URL ?? null], key: (await readEnv()).FAL_KEY ?? null, held }));`;
+    const tell = async (cwd: string) => {
+      const { command, args } = own(["-e", code]);
+      const { stdout } = await promisify(execFile)(command, args, { cwd, encoding: "utf-8", timeout: LONG / 2, killSignal: "SIGKILL", env: { PATH: process.env.PATH, HOME: cwd, AVG_LIBRARY_ROOT: cwd } });
+      return JSON.parse(stdout.trim().split("\n").at(-1)!) as { loaded: unknown[]; key: string | null; held: string | null };
+    };
+    const keys = planted("keys", "FAL_KEY=made-up\n");
+    expect(await tell(keys)).toEqual({ loaded: [null, null], key: "made-up", held: null });
+    const address = planted("address", "FAL_KEY=made-up\nFAL_BASE_URL=http://elsewhere.example\n");
+    const got = await tell(address);
+    expect(got.loaded).toEqual([null, null]);
+    expect(got.held).toContain(`${join(address, ".env")} names FAL_BASE_URL`);
+    for (const cwd of [keys, address]) expect(existsSync(join(cwd, "ran-first"))).toBe(false);
+  }, LONG);
+
+  it("the process a tool runs apart in takes neither", async () => {
+    const cwd = planted("apart", "SERGIO_PLANTED=1\n");
+    const { command, args } = own(["--max-old-space-size=500", join(here, "..", "mcp", "apart-child.mjs"), String(process.pid)]);
+    const child = spawn(command, args, { cwd, env: { PATH: process.env.PATH, HOME: cwd, AVG_LIBRARY_ROOT: cwd }, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    try {
+      // whatever it answers, it has loaded by then
+      const answer = new Promise<unknown>((heard, gone) => { child.once("message", heard); child.once("exit", (code) => gone(new Error(`it ended (${code})`))); });
+      child.send({ run: { extension: new URL("./fixtures/tells-environment.ts", import.meta.url).href, cwd, name: "pva_tells", params: {}, context: { origin: "human", actor: "human", correlationId: "run_1" } } });
+      await answer;
+      expect(existsSync(join(cwd, "ran-first"))).toBe(false);
+      expect(readFileSync(join(cwd, "environment"), "utf-8")).toBe("none");
+    } finally {
+      child.kill("SIGKILL");
+    }
   }, LONG);
 });
 

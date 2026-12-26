@@ -15,6 +15,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { ErrorCode, GatewayError, withoutLibraryPlace } from "../errors/index.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -247,7 +248,8 @@ export class RuntimeClient {
             windowsHide: true,
           });
         } else {
-          proc = spawn(process.execPath, [this.cliPath, ...fullArgs], {
+          const own = ownRuntime([this.cliPath, ...fullArgs]);
+          proc = spawn(own.command, own.args, {
             env,
             stdio: ["ignore", "pipe", "pipe"],
             windowsHide: true,

@@ -30,6 +30,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber } from "../events/bus.js";
 import type { ComponentHealth } from "../health/index.js";
@@ -119,9 +120,14 @@ const NOT_SENT = "Not sent: the turn was stopped before Codex could take this me
  */
 export const PVA_TOOL_TIMEOUT_SEC = 2 * 86_400;
 
-/** The pva server's command, as the Claude backend gives it: this Node, `bin/sergio mcp`. */
+/**
+ * The pva server's command, as the Claude backend gives it: this runtime,
+ * `bin/sergio mcp`. The agent starts it, in the library, and may start it again
+ * in the middle of a session: the command itself says that no settings and no
+ * environment of a folder are read (ADR-0114).
+ */
 export function pvaServer(repoRoot: string): { command: string; args: string[] } {
-  return { command: process.execPath, args: [join(repoRoot, "bin", "sergio"), "mcp"] };
+  return ownRuntime([join(repoRoot, "bin", "sergio"), "mcp"]);
 }
 
 /**

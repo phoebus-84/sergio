@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.d.mts",
       "import": "./src/index.mjs"
+    },
+    "./runtime": {
+      "types": "./src/runtime.d.mts",
+      "import": "./src/runtime.mjs"
     }
   },
   "scripts": {

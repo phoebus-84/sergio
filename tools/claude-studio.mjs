@@ -17,6 +17,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { ownRuntime } from "../packages/start-environment/src/runtime.mjs";
 import { READ_ONLY_TOOLS } from "../studio/agent/cli/init.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -30,8 +31,7 @@ const studio = resolve(folder);
 const mcpConfig = {
   mcpServers: {
     pva: {
-      command: process.execPath,
-      args: [join(root, "bin", "sergio"), "mcp"],
+      ...ownRuntime([join(root, "bin", "sergio"), "mcp"]),
       env: { SERGIO_STUDIO_DIR: studio, AVG_CLAUDE_CHANNEL: "1" },
     },
   },

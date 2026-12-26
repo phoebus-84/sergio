@@ -80,8 +80,14 @@ say by itself that a person put it there.
    with a `.env` that names what point 2 does not let it, is refused as `AGENT_START_FOLDER`,
    with the file's name. What cannot be judged is such a file, a link among them. It looks at
    the folder the agent starts in, and for Codex, which starts the server of Sergio's tools in
-   the library, at the library too. A session already live goes on as it is: the gateway looks
-   as it starts one. The agent is
+   the library, at the library too. For the engine's own programs the look is what tells the
+   person, before anything is started; what holds is how each is started, for as long as a
+   session lives and however often an agent starts the server again: **a program of the
+   engine's reads no configuration of the folder it starts in, not the runtime's and not
+   TypeScript's.** On bun its command says so (`@av/start-environment/runtime`: the settings
+   and the environment's files are an empty file of the engine's); on any runtime its loader of
+   TypeScript is told to read no `tsconfig.json`. A key in the library's `.env` is read by the
+   engine's own code, by point 2. The agent is
    handed the gateway's own word on the addresses of point 4, on what Pi and any program load
    or whom they believe, also that there is none: what is in an agent's environment no file
    replaces. Its proxies are the gateway's own, and this machine is asked without one. Pi is started with
@@ -96,7 +102,8 @@ say by itself that a person put it there.
    | Claude Code | none of its settings, servers or hooks: no source of settings is given it, and only the gateway's server | as before |
    | Codex | `.codex/config.toml`, in a folder the person trusts in Codex | Codex, whose documentation says it takes no address and no provider from there; the gateway reads back what it says of Sergio's server (ADR-0076) |
    | | `AGENTS.md` | text for the model |
-   | Sergio's server, which Claude Code and Codex start in the library, on bun | `bunfig.toml`, the `.env` files | the session is not started where they are |
+   | Sergio's server, which Claude Code and Codex start in the library, and a tool run apart, on bun | none of `bunfig.toml` and the `.env` files | its command; and nothing is started where they are |
+   | The same, on any runtime | no `tsconfig.json` | the engine's loader of TypeScript |
 
 10. **No sentence says the user or the password an address carries.**
 
@@ -104,8 +111,8 @@ say by itself that a person put it there.
 
 Held is what the engine's own code sends, and what the gateway starts in the library or in a
 unit's folder: an agent, the server of Sergio's tools, and a tool a person runs that has a
-process of its own (ADR-0093). That tool is not started while the library holds a file of
-point 9, looked for each time, and its run says so. What the gateway starts in the folder it
+process of its own (ADR-0093). That tool is started as point 9 says, and not while the
+library holds a file of it, so that its run tells the person. What the gateway starts in the folder it
 was itself started in is as that folder is: the person chose it. A harness a person
 starts by hand is theirs: Pi, Claude Code and Codex each have settings of a project folder
 that the person is asked to trust, and what those say of the harness, of its login and of
