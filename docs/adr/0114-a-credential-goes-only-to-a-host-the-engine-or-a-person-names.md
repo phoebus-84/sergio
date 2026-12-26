@@ -78,7 +78,10 @@ say by itself that a person put it there.
 9. **The gateway starts an agent only where no file decides what the agent runs or where its
    login goes.** It looks each time, before it starts one: a folder with a `bunfig.toml`, or
    with a `.env` that names what point 2 does not let it, is refused as `AGENT_START_FOLDER`,
-   with the file's name. What cannot be judged is such a file, a link among them. The agent is
+   with the file's name. What cannot be judged is such a file, a link among them. It looks at
+   the folder the agent starts in, and for Codex, which starts the server of Sergio's tools in
+   the library, at the library too. A session already live goes on as it is: the gateway looks
+   as it starts one. The agent is
    handed the gateway's own word on the addresses of point 4, on what Pi and any program load
    or whom they believe, also that there is none: what is in an agent's environment no file
    replaces. Its proxies are the gateway's own, and this machine is asked without one. Pi is started with
@@ -93,6 +96,7 @@ say by itself that a person put it there.
    | Claude Code | none of its settings, servers or hooks: no source of settings is given it, and only the gateway's server | as before |
    | Codex | `.codex/config.toml`, in a folder the person trusts in Codex | Codex, whose documentation says it takes no address and no provider from there; the gateway reads back what it says of Sergio's server (ADR-0076) |
    | | `AGENTS.md` | text for the model |
+   | Sergio's server, which Claude Code and Codex start in the library, on bun | `bunfig.toml`, the `.env` files | the session is not started where they are |
 
 10. **No sentence says the user or the password an address carries.**
 

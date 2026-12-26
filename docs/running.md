@@ -2359,7 +2359,7 @@ With another name or one of those signs in it, or where it is no such file,
 nothing is sent, to a provider or to the gateway, and no program is
 run: the tools say the file, what is wrong and what to do. Those that read
 only what is on this machine still answer. The gateway starts no agent in a folder
-that holds a `bunfig.toml` or such a `.env`. What `pi`, `claude` or `codex` started by hand
+that holds a `bunfig.toml` or such a `.env`, nor Codex while the library does. What `pi`, `claude` or `codex` started by hand
 loads of the folder you start it in is yours to trust: look at it first.
 `sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
 a folder, `doctor` looks at `$SERGIO_STUDIO_DIR`, else `~/sergio-studio`). A

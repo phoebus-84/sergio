@@ -15,6 +15,8 @@
 //   version           what `--version` prints after `codex-cli ` (0.179.0 when absent)
 //   fail-start        exit at once, code 1, saying this file's text on stderr (removed)
 //   logged-out        account/read answers no account, `requiresOpenaiAuth: true`
+//   hold-login        leave account/read unanswered until this file is removed
+//   login-holding     written by this script while it leaves one unanswered (removed after)
 //   hold              hold each turn before its end, until `release` or an interrupt
 //   holding           written by this script while it holds (removed after)
 //   release           written by the test to end the turn held
@@ -241,6 +243,15 @@ function handle(message) {
       optedOut = new Set(params.capabilities?.optOutNotificationMethods ?? []);
       return answer(id, { userAgent: `${params.clientInfo?.name ?? "client"}/${version} (scripted)`, codexHome: process.env.CODEX_HOME ?? `${process.env.HOME}/.codex`, platformFamily: "unix", platformOs: "linux" });
     case "account/read":
+      if (has("hold-login")) {
+        writeFileSync(at("login-holding"), "");
+        void (async () => {
+          while (has("hold-login")) await sleep(5);
+          rmSync(at("login-holding"), { force: true });
+          handle({ ...message, released: true });
+        })();
+        return;
+      }
       return answer(id, has("logged-out")
         ? { account: null, userId: null, requiresOpenaiAuth: true }
         : { account: { type: "apiKey" }, userId: null, requiresOpenaiAuth: true });

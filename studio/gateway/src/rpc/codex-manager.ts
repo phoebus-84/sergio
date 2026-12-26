@@ -36,6 +36,7 @@ import type { ComponentHealth } from "../health/index.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
 import { INHERITED_SESSION_ENV, resolveRepoRoot, reviewTurn } from "./claude-manager.js";
+import { holdStartFolder } from "./start-folder.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import { chooseCodex, codexCandidates } from "./codex-choice.js";
 import { CodexClient, CodexRequestError, type CodexExit, type CodexServerRequest } from "./codex-client.js";
@@ -1164,6 +1165,15 @@ export class CodexSessionManager implements AgentSessionManager {
     const choice = await this.choosing();
     const codex = choice.chosen;
     if (!codex) throw new Error(choice.unavailable ?? "No Codex can be driven.");
+    // Codex starts the server of Sergio's tools in the library: that folder is
+    // looked at each time too, before anything is made or ended for the session.
+    // The unit's own, which Codex is started in, is looked at as it starts (CodexClient).
+    try {
+      holdStartFolder("Codex", this.options.libraryRoot);
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
     if (existing) await this.shutdownSession(episodeSlug);
     if (this.sessions.size >= this.maxProcesses) await this.evictOne();
 
