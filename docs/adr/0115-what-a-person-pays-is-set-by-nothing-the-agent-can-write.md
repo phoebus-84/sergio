@@ -116,10 +116,12 @@ is said, by its name, and nothing paid starts on it.
   from the two. What was replaced is said, and the line is then an `estimate`.
 - **A start that made nothing** is released and not settled: one refused before a
   machine was asked for, or by the provider's own answer. One whose answer was
-  lost may have made a machine, and is settled at what was reserved, whatever a
-  later try of it was answered, and also where the run's time limit passes
-  meanwhile. After a lost answer from AWS nothing else is tried, no other type or
-  zone: there could be two machines, and one of them on no record.
+  lost, or cannot be read, may have made a machine, and is settled at what was
+  reserved, whatever a later try of it was answered, and also where the run's time
+  limit passes meanwhile. So for AWS and for RunPod alike. After a lost answer
+  nothing else is tried, no other type or zone: there could be two machines, and
+  one of them on no record. A pod RunPod made after all is looked for in its list
+  first, and the run goes on with it.
 
 What a call itself asks for (a clip's seconds, its resolution, the characters of
 a line) decides its price as before: that is the request, not a record of it.
@@ -161,6 +163,20 @@ a line) decides its price as before: that is the request, not a record of it.
   512 MB at most. It is removed when that is done, or fails. An engine that is
   killed meanwhile leaves it there: a person can remove it, and nothing reads it
   again.
+- **Names that worked and are refused now**, to a person and to Sergio alike. In a
+  channel, a series or an episode called just `_`: every page, route and tool that
+  names it says it is no name of a unit. From the command line alone, which asked
+  less than the application, also a name that begins with `_` or `.`, or has a
+  backslash in it: the application and the tools refused those before. No other
+  name changes: `Vol. 2`, capitals, `a--b`, accents, a name that ends in a dot or a
+  space are units as they were.
+- **A library that holds such a folder** loses nothing. Its files are still read,
+  changed, moved and renamed by the channel's own files
+  (`/api/channels/<channel>/files`, `…/move`), and by hand. What is refused is to
+  work on it as an episode: its pages, its stages, its budget, its renders. A person
+  gives it another name, and it is an episode again, with its journal, its budget
+  and what was spent. Sergio is refused that rename where a budget or a journal is
+  in it, and asks for it.
 - **Left.** Some readers pass over a name that begins with `.` and not one that
   begins with `_`: the runtime's discovery of workspaces, the gateway's watcher and
   its small copies of media, the run records of jobs, the pairings of models and the
