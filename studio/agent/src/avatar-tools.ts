@@ -43,6 +43,7 @@ import {
   type H3MaxLipSyncResolution,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { ownSound, type OwnSound } from "@studio/episode";
 import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
@@ -70,7 +71,7 @@ const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const HEARTBEAT_MS = 15_000;
 const MAX_WAIT_MS = 900_000;
 const IMAGE_TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
-const AUDIO_TYPES: Readonly<Record<string, string>> = { ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4" };
+const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([".wav", ".mp3", ".m4a"]);
 
 const usd = (amount: number) => `$${Number(amount.toFixed(4))}`;
 
@@ -181,6 +182,10 @@ export function likenessConsent(recordBytes: Buffer, recordPath: string, imageSh
 
 interface Measured { durationSeconds?: number; width?: number; height?: number }
 
+/** The sound a clip is made to say, as the engine's own copy: fal bills its seconds, so it is what is measured, priced and sent (ADR-0115). */
+export const avatarSound = (file: string, signal?: AbortSignal): Promise<OwnSound> =>
+  ownSound(regularFile(file), { mostSeconds: H3_MAX_LIP_SYNC.audioSeconds.max, ...(signal ? { signal } : {}) });
+
 /** A file's length and frame size by ffprobe. */
 export function measure(file: string, signal?: AbortSignal): Promise<Measured> {
   return new Promise((resolve, reject) => {
@@ -288,8 +293,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       if (!audioGuard.allowed) throw new Error(audioGuard.reason ?? `Audio path rejected: ${params.audioPath}`);
       const audioFull = audioGuard.resolved!;
       if (!existsSync(audioFull) || !statSync(audioFull).isFile()) throw new Error(`Audio not found: ${params.audioPath}`);
-      const audioType = AUDIO_TYPES[extname(audioFull).toLowerCase()];
-      if (!audioType) throw new Error(`Unsupported audio type: ${extname(audioFull) || "no extension"} (wav, mp3 or m4a)`);
+      if (!AUDIO_EXTENSIONS.has(extname(audioFull).toLowerCase())) throw new Error(`Unsupported audio type: ${extname(audioFull) || "no extension"} (wav, mp3 or m4a)`);
 
       // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
       const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
@@ -303,8 +307,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       const resolution: H3MaxLipSyncResolution = params.resolution ?? defaultResolution;
 
       // Measured here, before any request: the audio's length is the video's, and the price's.
-      const audioSeconds = (await measure(audioFull, signal)).durationSeconds;
-      if (audioSeconds === undefined) throw new Error(`${params.audioPath} has no duration ffprobe can read`);
+      const sound = await avatarSound(audioFull, signal);
+      const audioSeconds = sound.seconds;
       const audioProblem = avatarAudioProblem(audioSeconds);
       if (audioProblem) throw new Error(`${params.audioPath}: ${audioProblem}`);
       const picture = await measure(imageFull, signal);
@@ -368,7 +372,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
             try {
               // Uploads are free and come first: if one fails, nothing was generated.
               const imageUrl = await client.uploadFile({ bytes: imageBytes, fileName: `image${extname(imageFull).toLowerCase()}`, contentType: imageType }, signal);
-              const audioUrl = await client.uploadFile({ bytes: audioBytes, fileName: `audio${extname(audioFull).toLowerCase()}`, contentType: audioType }, signal);
+              const audioUrl = await client.uploadFile({ bytes: sound.wav, fileName: "audio.wav", contentType: "audio/wav" }, signal);
               spend.sending();
               const generated = await client.submitAndWait({
                 idempotencyKey: `${params.channel}-${params.series}-${params.episode}-${params.shotId}-${requestHash}`,
@@ -431,7 +435,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         content: [{
           type: "text" as const,
           text: `✅ assets/video/${params.shotId}.mp4 — ${(data.length / 1024 / 1024).toFixed(1)}MB, ${audioSeconds.toFixed(1)} s at ${resolution}, seed ${seed}, ` +
-            `${result.cost ? `$${result.cost.amount}` : `~${usd(priceUsd)}`} (${result.profileId})`,
+            `${result.cost ? `$${result.cost.amount}` : `~${usd(priceUsd)}`} (${result.profileId})` + sound.notes.map((note) => `\n⚠️ ${note}`).join(""),
         }],
         details: {
           outputPath,
@@ -442,6 +446,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
           seed,
           resolution,
           audioDurationSeconds: audioSeconds,
+          ...(sound.notes.length > 0 ? { sound: sound.notes } : {}),
           cost: result.cost,
           estimatedCostUsd: priceUsd,
         },

@@ -496,6 +496,21 @@ test("runpod: a create that does not answer in time is found by the mark it carr
   assert.equal(lost.requests.filter((r) => r.method === "POST").length, 1);
 });
 
+test("runpod: an answer that says a pod was made refuses nothing, whatever else it says: with no pod named, one is looked for, and nothing else is created", async () => {
+  for (const status of [200, 201, 202]) {
+    const rp = fakeRunPod();
+    rp.stock.set("GPU-B", { cost: 0.5, dc: "EU-RO-1" });
+    const odd: typeof rp.fetch = async (url, init) => {
+      if (init.method !== "POST") return rp.fetch(url, init);
+      await rp.fetch(url, init);
+      return { status, text: async () => JSON.stringify({ id: null, detail: "There are no instances currently available" }) };
+    };
+    await assert.rejects(runpodProvisioner({ fetch: odd, env, sleep: noSleep }).start({ ...GPU, gpuTypes: ["GPU-A", "GPU-B"] }, { machine: "g", publicKey: "k" }),
+      (e: Error) => code("provider-failed")(e) && (e as { madeNothing?: boolean }).madeNothing === false, String(status));
+    assert.equal(rp.requests.filter((r) => r.method === "POST").length, 1, String(status));
+  }
+});
+
 test("runpod: every request has a timeout of its own", async () => {
   const rp = fakeRunPod();
   const hang: typeof rp.fetch = (_url, init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));

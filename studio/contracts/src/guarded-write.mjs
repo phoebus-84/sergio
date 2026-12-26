@@ -14,13 +14,14 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
+import { askNoUnit, askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 import { realPathOfSync } from "./write-place.mjs";
 import { engineRecordAt, guardedName } from "./engine-records.mjs";
 import { isPersons } from "./guarded-names.mjs";
+import { saysSpend } from "./older-spend.mjs";
 
 /** File systems with no hard links: a new file is then made by its own name, exclusively. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK", "EXDEV"]);
@@ -39,6 +40,26 @@ const makesQuiet = (file, content, real) => isQuiet(file, content) && !statSync(
 
 /** Whether to say where a file is written is to say all that it changes: not of settings that say something, which are read by what they say. */
 const tellsAll = (file, quiet) => quiet || guardedName(path.basename(file)) !== "settings.yaml";
+
+const MANIFEST = "manifest.json";
+/** Whether writing `content` as `file` may bring older spend: only a manifest does, and one, or the folder it is in, whose content is not known may. */
+const bringsSpend = (file, content) => {
+  const name = guardedName(path.basename(file));
+  return content === undefined ? name === MANIFEST || name === "assets" : name === MANIFEST && saysSpend(content);
+};
+/** The same of what is at `made`, a file or a folder, given the name `file`. */
+const bringsSpendFrom = (made, file) => {
+  const name = guardedName(path.basename(file));
+  if (name !== MANIFEST && name !== "assets") return false;
+  try {
+    return saysSpend(readFileSync(name === MANIFEST ? made : path.join(made, MANIFEST)));
+  } catch (error) {
+    return error.code !== "ENOENT"; // an empty folder brings none
+  }
+};
+
+/** What `file` will hold, given what is at `from`: read of settings alone, for the doors; not known of what is no file. */
+const heldFrom = (from, file) => (guardedName(path.basename(file)) === "settings.yaml" && lstatSync(from).isFile() ? readFileSync(from, "utf-8") : undefined);
 
 /** Give what is at `temporary` the name `real`, only where nothing is: EEXIST, as the disk says it. */
 function nameFresh(temporary, real) {
@@ -72,7 +93,7 @@ function putAt(real, make, { fresh = false } = {}) {
 export function putFile(file, content, { fresh, own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   const quiet = makesQuiet(file, content, real);
-  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet) });
+  askTheDoors(file, real, { own: ownAt(real, own), quiet, tells: tellsAll(file, quiet), brings: bringsSpend(file, content), content });
   putAt(real, (temporary) => writeFileSync(temporary, content, { flag: "wx" }), { fresh });
 }
 
@@ -84,7 +105,7 @@ export function putFile(file, content, { fresh, own } = {}) {
 export function putFiles(files) {
   const made = files.map(({ file, content }) => {
     const real = realPathOfSync(path.resolve(file));
-    askTheDoors(file, real);
+    askTheDoors(file, real, { brings: bringsSpend(file, content), content });
     return { real, content, temporary: temporaryFor(real), was: statSync(real, { throwIfNoEntry: false }) ? readFileSync(real) : null };
   });
   try {
@@ -119,7 +140,7 @@ export function putFiles(files) {
 export function putCopy(from, file, { own } = {}) {
   const real = realPathOfSync(path.resolve(file));
   askWhereFrom(from, realPathOfSync(path.resolve(from)));
-  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false) });
+  askTheDoors(file, real, { own: ownAt(real, own), tells: tellsAll(file, false), brings: bringsSpendFrom(from, file), content: heldFrom(from, file) });
   putAt(real, (temporary) => copyFileSync(from, temporary, constants.COPYFILE_FICLONE));
 }
 
@@ -154,11 +175,11 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
   // Where nothing is, or an empty folder, it takes the place of nothing; and it brings no link.
   const isLink = (at) => lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
   const alone = !fresh && (holdsAnything(entry) || [temporary, ...held.map((each) => path.join(temporary, each))].some(isLink));
-  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false) });
+  askTheDoors(file, entry, { own: ownAt(entry, own), gone: !fresh, alone, tells: tellsAll(file, false), brings: bringsSpendFrom(temporary, file), content: heldFrom(temporary, file) });
   for (const each of held) {
     const put = path.join(entry, each);
     const quiet = quietIn(path.join(temporary, each), put);
-    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet) });
+    askTheDoors(path.join(file, each), put, { own: ownAt(put, own), quiet, tells: tellsAll(put, quiet), brings: bringsSpendFrom(path.join(temporary, each), put), content: heldFrom(path.join(temporary, each), put) });
   }
   mkdirSync(path.dirname(entry), { recursive: true });
   if (fresh) reportWrite(entry, () => nameFresh(temporary, entry));
@@ -173,7 +194,7 @@ export function putMade(temporary, file, { fresh = false, own } = {}) {
  */
 export function makeFolder(dir, { own } = {}) {
   const real = realPathOfSync(path.resolve(dir));
-  askTheDoors(dir, real, { own: ownAt(real, own), tells: true });
+  askTheDoors(dir, real, { own: ownAt(real, own), tells: true, brings: false });
   mkdirSync(path.dirname(real), { recursive: true });
   mkdirSync(real);
 }
@@ -181,7 +202,7 @@ export function makeFolder(dir, { own } = {}) {
 /** Ask for a place that something else is about to make a file or a folder at (a link, a program's output). Answers where it is. `own` as putFile's; `content`, what is to be written there, where it is known; `here`, that it is written by one of these functions, which says so as it does. */
 export function placeAsked(file, { own, content, here = content !== undefined } = {}) {
   const real = realPathOfSync(path.resolve(file));
-  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real), tells: here });
+  askTheDoors(file, real, { own: ownAt(real, own), only: true, quiet: makesQuiet(file, content, real), tells: here, brings: bringsSpend(file, content), content });
   return real;
 }
 
@@ -205,9 +226,10 @@ export function takeAway(file, { own, quiet = false } = {}) {
 export function takeFolder(folder, { empty = false, own } = {}) {
   const entry = entryOf(folder);
   if (!lstatSync(entry, { throwIfNoEntry: false })) return;
+  if (!empty) askNoUnit(folder, entry);
   const held = empty ? [] : filesIn(entry);
   askTheDoors(folder, entry, { own: ownAt(entry, own), gone: true });
-  for (const each of held) askTheDoors(path.join(folder, each), path.join(entry, each), { own: ownAt(path.join(entry, each), own) });
+  for (const each of held) askTheDoors(path.join(folder, each), path.join(entry, each), { own: ownAt(path.join(entry, each), own), brings: false, content: null });
   const told = held.length > 0 ? held.map((each) => path.join(entry, each)) : entry;
   movedHere(folder, () => reportWrite(told, () => (empty ? rmdirSync(entry) : rmSync(entry, { recursive: true, force: true }))));
 }
@@ -215,11 +237,12 @@ export function takeFolder(folder, { empty = false, own } = {}) {
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
 export function moveFolder(from, to, files) {
   const [taken, put] = [entryOf(from), realPathOfSync(path.resolve(to))];
+  askNoUnit(from, taken);
   askTheDoors(from, taken, { gone: true });
   askTheDoors(to, put);
   for (const each of filesIn(taken)) {
-    askTheDoors(path.join(from, each), path.join(taken, each));
-    askTheDoors(path.join(to, each), path.join(put, each));
+    askTheDoors(path.join(from, each), path.join(taken, each), { brings: false, content: null });
+    askTheDoors(path.join(to, each), path.join(put, each), { content: heldFrom(path.join(taken, each), each) });
   }
   mkdirSync(path.dirname(put), { recursive: true });
   movedHere(to, () => reportWrite(files.flatMap((each) => [path.join(taken, each), path.join(put, each)]), () => renameSync(taken, put)));

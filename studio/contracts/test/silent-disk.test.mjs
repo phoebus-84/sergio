@@ -6,13 +6,15 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, test as testOf } from "node:test";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
 import { deleteFile, moveFile, writeFiles } from "../src/file-history.mjs";
 import { guardedAt, guardedNames } from "../src/guarded-names.mjs";
 import { putFile } from "../src/guarded-write.mjs";
 import { askOf, beginThread, threads } from "../src/look-threads.mjs";
 
+/** None of these goes on without end: a thread that is never heard is said, and not waited for. */
+const test = (name, work) => testOf(name, { timeout: 120_000 }, work);
 const HELD = new URL("../scripts/lib/silent-disk.mjs", import.meta.url).href;
 const was = { ...threads };
 let begun = 0;
@@ -48,7 +50,8 @@ function library(t) {
 }
 /** Until the disk that answers again is heard: the thread that waited says so by itself. */
 async function heard(root) {
-  for (;;) {
+  for (const until = Date.now() + 100_000; ;) {
+    assert.ok(Date.now() < until, "the disk that answers again was not heard");
     const look = await guardedNames(root);
     if (look.unknown.length === 0) return look;
     await new Promise((resolve) => setImmediate(resolve));

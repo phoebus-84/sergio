@@ -344,6 +344,18 @@ describe("a batch of episodes on one rented machine start", () => {
     expect(runs()).toHaveLength(0);
     expect(current("ep-a")).toBeNull();
   });
+
+  it("holds an approval to the price an estimate alone stated", async () => {
+    episode("ep-a");
+    await batchTool({ channel: CH, series: SER, machine: "cloud-render", estimateOnly: true });
+    const dearer = structuredClone(MACHINES);
+    dearer.machines["cloud-render"].provision.maxPerHour = 3;
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify(dearer));
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render", approvedUsd: 20 });
+    expect(result.content[0]!.text).toMatch(/\$2\/h then, and now at up to \$3\/h/);
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-a")).counts).toMatchObject({ open: 0, settled: 0, released: 0 });
+  });
 });
 
 describe("pva_compose_video with a rented machine", () => {
@@ -464,6 +476,23 @@ describe("the installation's Remotion image: asked first, built only on the oper
     const library = await readBudget(join(root, ".render", "spend"));
     expect(library.counts).toMatchObject({ open: 0, settled: 0, released: 1 });
     expect(library.spentMicros).toBe(0);
+  });
+
+  it("a build starts nothing and reserves nothing where a record of a machine cannot be read, or the machine is not the one its cost was worked out for", async () => {
+    const { buildRemotionImage, remotionImageEstimate, remotionImageState } = await import("../src/rented-render.js");
+    const { studioMachines } = await import("../src/machines.js");
+    const machines = studioMachines(root);
+    const state = remotionImageState(root, machines, "cloud-render");
+    if (state.action !== "build") throw new Error("expected a build");
+    const estimate = remotionImageEstimate(machines.machines.find((m) => m.name === "cloud-render")!, state);
+    const dearer = structuredClone(machines);
+    dearer.machines.find((m) => m.name === "cloud-render")!.provision!.maxPerHour = 50;
+    await expect(buildRemotionImage(root, dearer, "cloud-render", estimate, 5)).rejects.toThrow(/changed since its cost was worked out/);
+    mkdirSync(join(root, ".render", "leases"), { recursive: true });
+    writeFileSync(join(root, ".render", "leases", "cloud-render-i-1.json"), "{");
+    await expect(buildRemotionImage(root, machines, "cloud-render", estimate, 5)).rejects.toThrow(/cloud-render-i-1\.json/);
+    expect(runs()).toHaveLength(0);
+    expect(existsSync(join(root, ".render", "spend"))).toBe(false);
   });
 
   it("a build that fails after the builder started settles the builder's real seconds in the library ledger, not the estimate, and says so", async () => {

@@ -14,7 +14,7 @@ import { dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   SELF, FILM_MANIFEST, SCENE_MANIFEST, SHOT_MANIFEST, SCENES_CONTAINER, SHOTS_CONTAINER,
-  episodePath, filmPath, projectKind, scenePath,
+  episodePath, filmPath, projectKind, scenePath, isLevelName,
 } from "@studio/contracts/src/layout.mjs";
 import {
   sceneOrder, shotOrder, validateManifest,
@@ -138,7 +138,7 @@ export function readManifest<T = FilmManifest | SceneManifest | ShotManifest>(ro
 }
 
 const isUnitDirectory = (dir: string, name: string): boolean => {
-  if (name.startsWith(".") || name.startsWith("_")) return false;
+  if (!isLevelName(name)) return false;
   try {
     return statSync(join(dir, name)).isDirectory();
   } catch {

@@ -1,0 +1,6 @@
+{
+  "from": "assets/manifest.json",
+  "byCurrency": { "USD": 400000 },
+  "costed": 2,
+  "uncosted": 1
+}

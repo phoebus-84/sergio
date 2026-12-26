@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -455,4 +455,18 @@ test("a step the work holds (a create whose answer names something to record) fi
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(order, ["held step done", "delete"]);
   assert.equal(t.rp.pods.get("pod1")!.deleted, true);
+});
+
+test("leases that are there and cannot be read are said, never none", async () => {
+  const t = setup();
+  assert.deepEqual(readLeases(t.stateDir), []);
+  mkdirSync(t.stateDir, { recursive: true });
+  for (const [name, text] of [["cloud-gpu-pod1.json", "{"], ["cloud-gpu-pod2.json", "{}"], ["cloud-gpu-pod3.json", "null"]] as const) writeFileSync(path.join(t.stateDir, name), text);
+  mkdirSync(path.join(t.stateDir, "cloud-gpu-pod4.json"));
+  const leases = readLeases(t.stateDir);
+  assert.deepEqual(leases.map((l) => [l.id, typeof l.unreadable]), [1, 2, 3, 4].map((n) => [`cloud-gpu-pod${n}`, "string"]));
+  const file = path.join(path.dirname(t.stateDir), "a-file");
+  writeFileSync(file, "");
+  assert.throws(() => readLeases(file), { code: "bad-leases" });
+  assert.match((await leftovers(MACHINES, { ...t.options, stateDir: file })).problems.join(), /a-file cannot be read/);
 });

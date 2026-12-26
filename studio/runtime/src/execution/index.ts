@@ -1,6 +1,6 @@
 export { ExecutionService, dependenciesMet, agentClaimMaxTtl } from "./service.js";
 export { JournalReviewGate, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
-export { JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability } from "./budget.js";
+export { JournalBudgetGuard, budgetInSettings, readEpisodeBudget, ledgerDirOf, declaresPaidCapability } from "./budget.js";
 export type { BudgetReport } from "./budget.js";
 export { provenBy } from "./pairings.js";
 export { stalenessOf } from "./staleness-report.js";

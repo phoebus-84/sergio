@@ -28,7 +28,11 @@ import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
+import { budgetSaid, declaresNothing } from "./budget-said.mjs";
+import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
+
+export { budgetSaid, carryOlder };
 
 /** Capabilities that cost money when a stage performs them. */
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
@@ -67,13 +71,7 @@ export async function resolveLibraryBudget(root, parse) {
     if (e?.code === "ENOENT") return { envelope: null, from: null, ledgerDir: libraryLedgerDir(root) };
     throw new Error(`The library's budget cannot be read from ${file}: ${e?.message ?? String(e)}`);
   }
-  let doc;
-  try {
-    doc = parse(text);
-  } catch (e) {
-    throw new Error(`The library's budget cannot be read: ${file} does not parse (${e?.message ?? String(e)}); fix it before spending`);
-  }
-  const envelope = envelopeFromSettings(doc);
+  const envelope = declaredIn(text, parse, file, "The library's budget");
   return { envelope, from: envelope ? "library" : null, ledgerDir: libraryLedgerDir(root) };
 }
 
@@ -85,7 +83,6 @@ const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 25;
 
 const RESERVE_ID = /^rsv_[0-9A-HJKMNP-TV-Z]{26}$/;
-const CURRENCY = /^[A-Z]{3}$/;
 
 /** A fresh reservation id, time-ordered like every other journal id. */
 export function newReserveId(now = Date.now()) {
@@ -111,12 +108,6 @@ export function formatMoney(micros, currency) {
   return currency === "USD" ? `$${amount}` : `${amount} ${currency ?? ""}`.trimEnd();
 }
 
-function isMoney(value) {
-  return !!value && typeof value === "object" &&
-    typeof value.currency === "string" && CURRENCY.test(value.currency) &&
-    Number.isInteger(value.micros) && value.micros >= 0;
-}
-
 // ── The envelope ────────────────────────────────────────────────────────────
 
 /**
@@ -132,6 +123,31 @@ export function envelopeFromSettings(doc) {
   const currency = typeof raw.currency === "string" && CURRENCY.test(raw.currency) ? raw.currency : "USD";
   const warn = Number.isInteger(raw.warnAtMicros) && raw.warnAtMicros >= 0 ? raw.warnAtMicros : null;
   return { currency, limitMicros: raw.limitMicros, warnAtMicros: warn };
+}
+
+/** The budget that the text of a settings.yaml declares, null when it declares none; throws, naming the file, when it cannot be told: a limit nobody can read is not "no limit". */
+function declaredIn(text, parse, file, whose) {
+  if (declaresNothing(text)) return null;
+  let doc;
+  try {
+    doc = parse(text);
+  } catch (e) {
+    throw new Error(`${whose} cannot be read: ${file} does not parse (${e?.message ?? String(e)}); fix it before spending`);
+  }
+  const envelope = envelopeFromSettings(doc);
+  if (!envelope && doc && typeof doc === "object" && doc.budget !== undefined && doc.budget !== null) {
+    throw new Error(`${whose} cannot be read: the budget in ${file} has no limitMicros that is a whole number from 0 up; fix it before spending`);
+  }
+  return envelope;
+}
+
+/** A settings.yaml that may set a unit's budget is there and cannot be read: `level`, whose it is. */
+export class BudgetUnreadable extends Error {
+  constructor(message, level, options) {
+    super(message, options);
+    this.name = "BudgetUnreadable";
+    this.level = level;
+  }
 }
 
 /**
@@ -177,23 +193,24 @@ export function budgetLedgerDir(root, ref, from = null) {
  * The budget governing a unit: the nearest declaration wins, and nothing
  * is defaulted. `parse` turns YAML text into an object — contracts carries no
  * parser of its own, and every caller already has one. `ledgerDir` is where
- * that budget's spend is recorded (`budgetLedgerDir`).
+ * that budget's spend is recorded (`budgetLedgerDir`). Settings that are there
+ * and cannot be read throw: only a file that is not there declares nothing.
  */
 export async function resolveBudgetEnvelope(root, ref, parse) {
   for (const { file, level } of budgetSettingsFiles(root, ref)) {
     let text;
     try {
       text = await readFile(file, "utf-8");
-    } catch {
-      continue;
+    } catch (e) {
+      if (e?.code === "ENOENT" || e?.code === "ENOTDIR") continue;
+      throw new BudgetUnreadable(`The budget cannot be read from ${file}: ${e?.message ?? String(e)}`, level);
     }
-    let doc;
+    let envelope;
     try {
-      doc = parse(text);
-    } catch {
-      continue;
+      envelope = declaredIn(text, parse, file, "The budget");
+    } catch (e) {
+      throw new BudgetUnreadable(e.message, level, { cause: e });
     }
-    const envelope = envelopeFromSettings(doc);
     if (envelope) return { envelope, from: level, ledgerDir: budgetLedgerDir(root, ref, level) };
   }
   return { envelope: null, from: null, ledgerDir: budgetLedgerDir(root, ref, null) };
@@ -201,34 +218,9 @@ export async function resolveBudgetEnvelope(root, ref, parse) {
 
 // ── What was spent before there was a ledger ───────────────────────────────
 
-/**
- * Costs older productions wrote into `assets/manifest.json`. Nothing in the
- * current tree writes them, but money already spent must not read as $0 —
- * so they count as spent, and are reported apart from the journal's figures.
- */
+/** What was spent before the ledger, as the file of it says now (older-spend.mjs): null when it says nothing of any; throws when it is there and cannot be read. */
 export async function readLegacySpend(episodeDir) {
-  let manifest;
-  try {
-    manifest = JSON.parse(await readFile(path.join(episodeDir, "assets", "manifest.json"), "utf-8"));
-  } catch {
-    return null;
-  }
-  const byCurrency = {};
-  let costed = 0;
-  let uncosted = 0;
-  for (const group of Array.isArray(manifest?.assets) ? manifest.assets : []) {
-    for (const attempt of Array.isArray(group?.attempts) ? group.attempts : []) {
-      const cost = attempt?.cost;
-      if (cost && typeof cost.micros === "number" && Number.isFinite(cost.micros)) {
-        const currency = typeof cost.currency === "string" ? cost.currency : "USD";
-        byCurrency[currency] = (byCurrency[currency] ?? 0) + cost.micros;
-        costed++;
-      } else {
-        uncosted++;
-      }
-    }
-  }
-  return costed + uncosted === 0 ? null : { byCurrency, costed, uncosted };
+  return legacyNow(episodeDir);
 }
 
 // ── Derivation ──────────────────────────────────────────────────────────────
@@ -249,7 +241,9 @@ function isDetail(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
+export function deriveBudget(events, { envelope = null, legacy: read = null } = {}) {
+  const told = olderIn(events);
+  const legacy = told === undefined ? read : told;
   const reservations = new Map();
   const order = [];
   for (const event of events) {
@@ -366,8 +360,8 @@ export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
  * let the next call through.
  */
 export async function readBudget(episodeDir, { envelope = null } = {}) {
-  const [events, legacy] = await Promise.all([readEvents(episodeDir), readLegacySpend(episodeDir)]);
-  return deriveBudget(events, { envelope, legacy });
+  const events = await readEvents(episodeDir);
+  return deriveBudget(events, { envelope, legacy: olderIn(events) === undefined ? await readLegacySpend(episodeDir) : null });
 }
 
 async function readEvents(episodeDir) {
@@ -483,7 +477,20 @@ export async function reserveSpend(episodeDir, input) {
 
   try {
     return await underBudgetLock(episodeDir, now, async () => {
-      const budget = await readBudget(episodeDir, { envelope });
+      let events = await readEvents(episodeDir);
+      let legacy = null;
+      if (olderIn(events) === undefined) {
+        legacy = await readLegacySpend(episodeDir);
+        // Taken in meanwhile, before the file was changed (carryOlder): what the file says now is not it.
+        events = await readEvents(episodeDir);
+      }
+      const isAsked = olderIn(events) === undefined;
+      if (!isAsked) legacy = null;
+      // Before anything is judged by it, so that a refusal leaves it said as well.
+      if (legacy && !(await appendJournalEvent(episodeDir, { type: "spend-carried", actor, episode, data: { from: MANIFEST, ...legacy } }))) {
+        return refuse("BUDGET_UNRECORDED", "What was spent before the ledger could not be written to the journal, so the call was not made");
+      }
+      const budget = deriveBudget(events, { envelope, legacy });
       if (envelope && budget.committedMicros + estimate.micros > envelope.limitMicros) {
         const cur = envelope.currency;
         return refuse("BUDGET_EXCEEDED",
@@ -501,6 +508,7 @@ export async function reserveSpend(episodeDir, input) {
           ...(purpose ? { purpose } : {}),
           estimate,
           ...(priced ? {} : { priced: false }),
+          ...(isAsked && !legacy ? { older: "none" } : {}),
           ...(isDetail(detail) ? { detail } : {}),
         },
       });

@@ -66,7 +66,7 @@ import {
   type BatchUnit, type JobDeclaration, type JobRunResult, type JobTarget, type PreparedBatch, type UnitResult,
 } from "@av/jobs";
 import {
-  findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readLeases, readMeasurements, recordMeasurement,
+  findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement,
   type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
 import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
@@ -77,8 +77,8 @@ import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, t
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { jobReferences } from "./job-references.js";
-import { leasesDir, machineDeps, studioMachines } from "./machines.js";
-import { estimateLine, estimateRented, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { machineDeps, studioMachines } from "./machines.js";
+import { estimateLine, estimateRented, readLibraryLeases, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
 export const RUN_JOB_TOOL = "pva_run_job";
 export const JOB_RUNS_RELATIVE = join(".render", "job-runs");
@@ -678,8 +678,9 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
     if (!gone) stopped = `the studio process that ran it (pid ${p.pid} on ${p.host}) has not written for ${silent} s, so it is taken as stopped`;
   }
   const rented = record.kind === "rented" || !!record.reservation || !!record.lease;
+  const kept = rented ? readLibraryLeases(libraryRoot) : { found: [], problems: [] };
   const leases = rented
-    ? readLeases(leasesDir(libraryRoot)).filter((l) => l.owner === runId || l.id === record.lease?.id)
+    ? kept.found.filter((l) => l.owner === runId || l.id === record.lease?.id)
       .map((l) => ({ id: l.id, machine: l.machine, provider: l.provider, started: l.started }))
     : [];
   const reservation = record.reservation ? `its reservation ${record.reservation.id} in the ${record.reservation.ledger} ledger` : "its reservation";
@@ -693,7 +694,8 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
       : `unknown — machine may be running: ${stopped}, and no lease of it is on disk (its machine was deleted or never created); ` +
         `ask the operator to run \`sergio machines\`, which lists any machine a provider still runs for this library.` +
         `${record.reservation ? ` ${reservation[0]!.toUpperCase()}${reservation.slice(1)} stays open, counted at the estimate: no lease is left to settle it against.` : ""}`;
-  return { ...record, state: "unknown", note, ...(rented ? { leases } : {}) };
+  const unread = kept.problems.length > 0 ? ` A lease may be there that cannot be read: ${kept.problems.join("; ")}.` : "";
+  return { ...record, state: "unknown", note: `${note}${unread}`, ...(rented ? { leases } : {}) };
 }
 
 /**
@@ -831,7 +833,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         ? { declaration: declared.declaration, runsHere: here }
         : undefined;
       // A rented machine starts only with the cap the operator approved; a setting may choose it, never approve it.
-      const rented = estimate ? rentedApproval([estimate], params.approvedUsd, `${found.job.name} ×${batch.units.length}`) ?? undefined : undefined;
+      const rented = estimate ? rentedApproval(libraryRoot, [estimate], params.approvedUsd, `${found.job.name} ×${batch.units.length}`) ?? undefined : undefined;
       if (localShell || rented) {
         const asks: string[] = [];
         if (localShell) {

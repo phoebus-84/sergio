@@ -1,4 +1,4 @@
-export { MeasureError, type MeasureErrorCode, type Tools, type Interval, type Span } from "./run.js";
+export { MeasureError, ffmpegOf, ffprobeOf, type MeasureErrorCode, type Tools, type Interval, type Span } from "./run.js";
 export { probeMedia, type MediaFacts } from "./probe.js";
 export {
   auditDelivery, DECODE_STRETCH, SOUND_DURATION_TOLERANCE, LOUDNESS_TOLERANCE, TRUE_PEAK_TOLERANCE,

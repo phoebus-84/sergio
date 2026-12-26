@@ -99,6 +99,16 @@ const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/
 /** A request RunPod did not answer in time: a create's pod may exist all the same. */
 class RequestTimedOut extends MachineError {}
 
+/**
+ * What RunPod says where it has none of a type to give, word for word, as it
+ * comes with a server's error (500): the first by its REST API, as the fake
+ * has it and as a user's report of a create quotes it; the second as its
+ * GraphQL API's clients quote it.
+ */
+const NO_STOCK = /\bThere are no instances currently available\b|\bThere are no longer any instances available\b/;
+/** The statuses that refuse a create before anything is made: a request that is wrong, and too many of them. A refused key (401, 403) is thrown by `client`. */
+const REFUSED = new Set([400, 429]);
+
 /** The variable a pod's create carries, so a create whose answer was lost can be found again. */
 const CREATE_MARK = "AV_CREATE";
 
@@ -357,27 +367,36 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           continue;
         }
         // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded.
-        // Its own timeout only: then the pod it may have made is looked for by the mark it carries
+        // Its answer lost, the pod it may have made is looked for by the mark it carries
         const mark = randomUUID();
-        const made = await api(base, "POST", "/pods", { body: podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS, mark) })
-          .catch(async (e: unknown) => {
-            if (!(e instanceof RequestTimedOut)) throw e;
-            log(`runpod: ${type}: ${e.message}; looking for the pod it may have made`);
-            const found = await madeAnyway(base, options.machine, mark);
-            if (!found) {
-              throw new MachineError("provider-failed", `RunPod did not answer the create of a ${type} pod in ${(deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000} s, and no pod it made is listed: ` +
-                `check RunPod for a pod named ${instanceName(options.machine)} (leftovers lists one)`, { cause: e });
-            }
-            return { status: 201, json: found as unknown, detail: "" };
+        let isLate = false;
+        let made = await api(base, "POST", "/pods", { body: podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS, mark) })
+          .catch((e: unknown) => {
+            // refused, or never asked; anything else is an answer that was lost
+            if (e instanceof MachineError && !(e instanceof RequestTimedOut)) throw e;
+            isLate = e instanceof RequestTimedOut;
+            return { status: 0, json: null as unknown, detail: message(e) };
           });
+        // released only by what is known to refuse, never by an answer that says it was done; no answer, one that names no pod, and any other says nothing of what was made
+        const isRefused = REFUSED.has(made.status) || (made.status >= 400 && made.json !== null && NO_STOCK.test(made.detail));
+        if (!isRefused && !([200, 201].includes(made.status) && (made.json as Pod | null)?.id)) {
+          log(`runpod: ${type}: the answer to its create was lost (${made.status || made.detail}); looking for the pod it may have made`);
+          const found = await madeAnyway(base, options.machine, mark);
+          if (!found) {
+            const wait = isLate ? ` in ${(deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000} s` : " in a way that can be read";
+            // nothing else is tried: there could be two pods, and one of them on no record
+            throw Object.assign(new MachineError("provider-failed", `RunPod did not answer the create of a ${type} pod${wait}, and no pod it made is listed (${made.detail || made.status}): ` +
+              `check RunPod for a pod named ${instanceName(options.machine)} (leftovers lists one)`), { madeNothing: false });
+          }
+          made = { status: 201, json: found, detail: "" };
+        }
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
           log(`runpod: ${type}: no stock (${made.status})`);
           continue;
         }
-        const pod = (made.json ?? {}) as Pod;
-        if (!pod.id) throw new MachineError("provider-failed", `RunPod created a pod but did not say its id (${made.status})`);
+        const pod = made.json as Pod & { id: string };
         const created: Created = {
           id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base,
           account: runpodKeyFingerprint(key.key), credential: key.name,

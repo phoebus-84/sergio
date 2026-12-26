@@ -123,6 +123,8 @@ describe("budget", () => {
     expect(report.warn).toBe(true);
     expect(report.exhausted).toBe(false);
 
+    // What was spent before the ledger is the journal's from the first look (ADR-0115): another unit.
+    await fs.rm(join(episodeDir, "journal"), { recursive: true });
     await writeManifest([{ id: "a", cost: { currency: "USD", micros: 1_200_000 } }]);
     report = await buildBudgetReport(TMP, REF);
     expect(report.exhausted).toBe(true);

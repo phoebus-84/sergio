@@ -4,7 +4,7 @@
 
 import type { FileSystem } from "../ports/filesystem.js";
 import { TREE_BY_KIND } from "./tree.js";
-import { SERIES_CONTAINER, EPISODES_CONTAINER, SCENES_CONTAINER, FILM_MANIFEST } from "@studio/contracts/src/layout.mjs";
+import { SERIES_CONTAINER, EPISODES_CONTAINER, SCENES_CONTAINER, FILM_MANIFEST, isLevelName } from "@studio/contracts/src/layout.mjs";
 import type { WorkspaceKind } from "./types.js";
 
 // ---- Types -----------------------------------------------------------------
@@ -267,7 +267,7 @@ async function listDirs(fs: FileSystem, parentPath: string): Promise<string[]> {
   // Subdirectories that look like workspace slugs: not hidden, not set aside
   // with "_" (_archive, _demos), and not files (a README.md beside the
   // channels is not a channel).
-  const names = readR.value.filter((name) => !name.startsWith(".") && !name.startsWith("_"));
+  const names = readR.value.filter(isLevelName);
   const dirs: string[] = [];
   for (const name of names) {
     const statR = await fs.stat(`${parentPath}/${name}`);

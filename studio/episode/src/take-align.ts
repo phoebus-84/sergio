@@ -17,7 +17,7 @@
 import { editRecordFor } from "./audio-edit.js";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, forcedAlignment } from "@av/elevenlabs";
 import { putFiles } from "@studio/contracts/src/guarded-write.mjs";
 import { folderNow } from "@studio/contracts/src/folder-now.mjs";
@@ -26,7 +26,7 @@ import type { ModelBinding } from "@studio/contracts/src/model-choice.mjs";
 import { validateNarrationTakes } from "@studio/contracts/src/narration-takes.mjs";
 import { readCheckedFile } from "@studio/contracts/src/read-checked.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
-import { AlignError, mapToText, measureEnergy, measureSilences, snapToSilences, type RawWord } from "./speech-align.js";
+import { AlignError, mapToText, measureEnergy, measureSilences, ownSound, snapToSilences, type RawWord } from "./speech-align.js";
 import { notWritable } from "./inside.js";
 
 export const TAKES_PATH = "artifacts/narration/takes.json";
@@ -99,7 +99,7 @@ export interface AlignTakeOptions {
   elevenlabs?: {
     apiKey: string;
     baseUrl?: string;
-    /** Reserve and settle the call's estimated cost; may refuse (AlignError "budget"). */
+    /** Reserve and settle the call's estimated cost, at the minutes the engine measured of what it sends; may refuse (AlignError "budget"). */
     pay?: <T>(minutes: number, call: () => Promise<T>) => Promise<T>;
     /** The spend `pay` paid it on, once it has: the timing names it (ADR-0102). */
     reserveId?: () => string | undefined;
@@ -115,6 +115,8 @@ export interface AlignedTake {
   unmapped: string[];
   /** Pauses inside the speech longer than REPORTED_PAUSE_SECONDS, in seconds. */
   pauses: number[];
+  /** What of the take's sound was not sent as it was (OwnSound), when any was. */
+  sound?: string[];
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -181,18 +183,25 @@ async function synthesisWords(episodeDir: string, hash: string, takeId: string):
   return { words, model: found.record.model ?? "unknown", provider: found.record.provider };
 }
 
-async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string, minutes: number): Promise<{ words: RawWord[]; model: string }> {
+/** The longest take sent to be aligned: an hour, where it is no larger than MOST_SOUND_BYTES. */
+export const MOST_ALIGNED_SECONDS = 3600;
+
+async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string): Promise<{ words: RawWord[]; model: string; sound: string[] }> {
   if (!options?.apiKey) throw new AlignError("no-key", "ElevenLabs needs its API key (ELEVENLABS_API_KEY)");
+  // Paid by the minute of what is sent, which is the engine's own copy (ADR-0115): takes.json and the file only say how long they are.
+  const { wav, seconds, notes } = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
+  if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 60} minutes that are sent to be aligned: nothing was reserved or sent`);
+  const audio = { bytes: wav, name: `${basename(audioPath, extname(audioPath))}.wav` };
   const call = async () => {
     try {
-      return await forcedAlignment({ audioPath, text, apiKey: options.apiKey, ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}) });
+      return await forcedAlignment({ audioPath, audio, text, apiKey: options.apiKey, ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}) });
     } catch (error) {
       if (error instanceof ElevenLabsError) throw new AlignError(error.code, error.message);
       throw error;
     }
   };
-  const result = options.pay ? await options.pay(minutes, call) : await call();
-  return { words: result.words, model: "forced-alignment" };
+  const result = options.pay ? await options.pay(seconds / 60, call) : await call();
+  return { words: result.words, model: "forced-alignment", sound: notes };
 }
 
 /**
@@ -240,8 +249,9 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     ?? (provider === "derived"
     ? derivedWords(episodeDir, take.audio.hash, take.id)
     : provider === "elevenlabs"
-    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text, take.audio.durationSeconds / 60)
+    ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text)
     : await alignLocally(options.workerUrl, audioPath, take.text, language));
+  const sound = "sound" in aligned ? (aligned.sound as string[]) : [];
   const { words, unmapped } = mapToText(take.text, aligned.words);
   const measured = await measureSilences(audioPath);
   const timed = snapToSilences(words, measured.silences, measured.durationSeconds);
@@ -284,5 +294,5 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const pauses = measured.silences
     .filter(([s, e]) => s > 0 && e < measured.durationSeconds && e - s > REPORTED_PAUSE_SECONDS)
     .map(([s, e]) => Math.round((e - s) * 1000) / 1000);
-  return { timing, path, unmapped: unmapped.map((i) => words[i]!.text), pauses };
+  return { timing, path, unmapped: unmapped.map((i) => words[i]!.text), pauses, ...(sound.length > 0 ? { sound } : {}) };
 }

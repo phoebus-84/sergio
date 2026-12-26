@@ -79,6 +79,9 @@ Rules that follow:
   person's: the gateway refuses the agent's credential a write, a move, a delete or a
   restore of a cut's record, and of a `settings.yaml` that would change `agent.mode`
   (403 `operator`), as it refuses it keeping a held cut. A shell is still not held.
+  *Amended by [ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md):*
+  a `budget`, at any level, and the prices in the library's `.render` are a person's too, and
+  what is kept there of rented machines is the engine's.
   *Amended, 24 December 2026:* a change is judged by the real places it touches, never by
   how they are spelled. A person may keep one of these files, its folder or its unit
   elsewhere, through links, one after another; so may be kept the records only the engine

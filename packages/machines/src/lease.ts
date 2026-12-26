@@ -49,6 +49,8 @@ export interface Lease {
   image?: ChosenImage & { stale?: boolean };
   /** The lease file. */
   file: string;
+  /** Why the file does not say which machine it is: one may be running all the same. Its other fields are then its name's, and no price or time of it is known. */
+  unreadable?: string;
 }
 
 export interface LeaseOptions {
@@ -138,18 +140,32 @@ function writeLease(dir: string, lease: Omit<Lease, "file">): Lease {
   return { ...lease, file };
 }
 
-/** The leases in `stateDir`: machines started and not yet seen gone. */
+/**
+ * The leases in `stateDir`: machines started and not yet seen gone; none when
+ * there is no such folder. A folder that is there and cannot be read throws,
+ * and a lease that cannot be is said (`unreadable`): never "none".
+ */
 export function readLeases(stateDir: string): Lease[] {
-  if (!existsSync(stateDir)) return [];
+  let names: string[];
+  try {
+    names = readdirSync(stateDir).filter((n) => n.endsWith(".json")).sort();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new MachineError("bad-leases", `${stateDir} cannot be read: ${message(e)}`);
+  }
   const leases: Lease[] = [];
-  for (const name of readdirSync(stateDir).filter((n) => n.endsWith(".json")).sort()) {
+  for (const name of names) {
     const file = path.join(stateDir, name);
     try {
-      const body = JSON.parse(readFileSync(file, "utf-8")) as Omit<Lease, "file">;
-      if (body && typeof body.id === "string" && typeof body.provider === "string") leases.push({ ...body, file });
-    } catch {
-      // a lease that does not parse is still a machine that may be running: report it by its name
-      leases.push({ machine: name.replace(/-[^-]*\.json$/, ""), provider: "unknown", id: name.replace(/\.json$/, ""), type: "unknown", pricePerHour: 0, started: "", file });
+      const body = JSON.parse(readFileSync(file, "utf-8")) as Omit<Lease, "file"> | null;
+      if (typeof body?.id !== "string" || typeof body.provider !== "string") throw new Error("it names no machine");
+      const { unreadable: _said, ...lease } = body;
+      leases.push({ ...lease, file });
+    } catch (e) {
+      // its machine was stopped as the folder was read
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      // a lease that cannot be read is still a machine that may be running: report it by its name
+      leases.push({ machine: name.replace(/-[^-]*\.json$/, ""), provider: "unknown", id: name.replace(/\.json$/, ""), type: "unknown", pricePerHour: 0, started: "", file, unreadable: message(e) });
     }
   }
   return leases;
@@ -283,9 +299,14 @@ export interface Leftovers {
 
 /** Every rented machine that may still be running: by lease, and by what each provider lists as ours; with `images`, the prepared images retired and not yet deleted. */
 export async function leftovers(machines: Machines, options: LeaseOptions & { images?: string }): Promise<Leftovers> {
-  const leases = readLeases(options.stateDir);
-  let images: RetiredImage[] = [];
   const problems: string[] = [];
+  let leases: Lease[] = [];
+  try {
+    leases = readLeases(options.stateDir);
+  } catch (e) {
+    problems.push(message(e));
+  }
+  let images: RetiredImage[] = [];
   try {
     images = options.images ? readRetiredImages(options.images) : [];
   } catch (e) {
@@ -624,6 +645,8 @@ export async function withRentedMachine<T>(
   } catch (e) {
     // past the limit, whatever the work threw on its aborted signal, the reason is the limit (a machine left running says more)
     const cause = timedOut && !(e instanceof MachineError && e.code === "lease-left") ? timedOut : e;
+    // The limit that passes while a start fails does not hide that it may have made a machine.
+    if (cause !== e && e instanceof MachineError && e.madeNothing === false) (cause as MachineError).madeNothing = false;
     failure = cause;
     if (rented) {
       try {

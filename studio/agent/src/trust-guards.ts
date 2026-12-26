@@ -9,7 +9,7 @@
 import * as path from "node:path";
 import { guardPath, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
 import { PathRefused } from "@studio/contracts/src/write-place.mjs";
-import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { SELF, UnitNameError, episodePath, isLevelName } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "../src/config.js";
 
 // The guard of a path inside a folder, links followed (#280), is the contracts':
@@ -170,6 +170,7 @@ export function sanitizeSlug(slug: string): TrustCheck & { sanitized?: string } 
   }
 
   const parts = slug.split("/");
+  if (parts.some((part) => part !== SELF && !isLevelName(part))) return { allowed: false, reason: `Slug "${slug}" names no unit`, code: "INVALID_SLUG" };
   if (parts.length !== 3) {
     return { allowed: false, reason: "Slug must have exactly 3 segments", code: "INVALID_SLUG" };
   }
@@ -212,6 +213,13 @@ export async function trustGuard(
   if (params.channel && params.series && params.episode) {
     const slug = sanitizeSlug(`${params.channel}/${params.series}/${params.episode}`);
     if (!slug.allowed) return slug;
+    // Whether `_` is a unit is the project's to say: a film has levels of its own so named, a channel none.
+    try {
+      episodePath(config.libraryRoot, params.channel, params.series, params.episode);
+    } catch (error) {
+      if (!(error instanceof UnitNameError)) throw error;
+      return { allowed: false, reason: error.message, code: "INVALID_SLUG" };
+    }
   }
 
   // 3. Path containment

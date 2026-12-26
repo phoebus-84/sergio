@@ -28,6 +28,7 @@ import {
   avatarRequestBody,
   avatarTerms,
   registerAvatarTools,
+  measure,
 } from "../src/avatar-tools.js";
 import { videoGenerationStatus } from "../src/capability-status.js";
 
@@ -208,7 +209,9 @@ describe("pva_generate_avatar_speech", () => {
     const updates: unknown[] = [];
     const result = await generate({ seed: 11 }, (u) => updates.push(u));
     expect(uploads.map((u) => [u.name, u.type])).toEqual([["image.png", "image/png"], ["audio.wav", "audio/wav"]]);
-    expect(uploads[1]!.bytes).toBe(readFileSync(join(fixtures, "line.wav")).length);
+    // The engine's own copy of the sound, which loses nothing of it: every sample, under a header of its own.
+    const line = readFileSync(join(fixtures, "line.wav"));
+    expect(uploads[1]!.bytes).toBe(44 + line.length - (line.indexOf("data") + 8));
     expect(submitted).toEqual({
       image_url: "https://files.example/image.png",
       audio_url: "https://files.example/audio.wav",
@@ -305,6 +308,45 @@ describe("pva_generate_avatar_speech", () => {
     // ffprobe's length is within a few ms of what ffmpeg was asked for.
     expect(Math.abs(reserved - expected)).toBeLessThan(expected * 0.01);
     expect(submitted).toMatchObject({ resolution });
+  });
+
+  it("prices and sends the same sound, whatever the file says of its own length", async () => {
+    budget(100_000_000);
+    const file = join(dir, "artifacts", "narration", "line.wav");
+    const bytes = readFileSync(join(fixtures, "long.wav"));
+    // It says that it holds less than it does.
+    bytes.writeUInt32LE(bytes.readUInt32LE(28) * OK_SECONDS, bytes.indexOf("data") + 4);
+    writeFileSync(file, bytes);
+    const done = await generate({ seed: 5 });
+    const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
+    const sent = (uploads[1]!.bytes - 44) / bytes.readUInt32LE(28);
+    // The request is known by the file and not by the copy: asked again for it, fal has the same one (ADR-0103).
+    const { idempotencyKey, audioSha256, imageSha256 } = JSON.parse(readFileSync(join(dir, "assets", "video", "shot-1.provenance.json"), "utf-8"));
+    const sha = (what: Buffer | string) => createHash("sha256").update(what).digest("hex");
+    expect(audioSha256).toBe(sha(bytes));
+    expect(idempotencyKey).toBe(`${CHANNEL}-${SERIES}-${EPISODE}-shot-1-${sha(JSON.stringify({ resolution: defaultResolution, seed: 5, imageSha256, audioSha256 })).slice(0, 20)}`);
+    expect(done.content[0]!.text).toMatch(/cut to what it declares/);
+    expect(sent).toBeCloseTo(OK_SECONDS, 1);
+    expect(reserved).toBe(toMicros(h3MaxLipSyncPriceUsd(defaultResolution, sent)));
+  });
+
+  it.each([2, 10])("is priced by what is decoded of an MP3, not by the count of frames its header gives (%i)", async (frames) => {
+    budget(100_000_000);
+    const file = join(dir, "artifacts", "narration", "line.mp3");
+    ffmpeg(["-i", join(fixtures, "long.wav"), "-c:a", "libmp3lame", file]);
+    const bytes = readFileSync(file);
+    const count = Math.max(bytes.indexOf("Xing"), bytes.indexOf("Info")) + 8;
+    expect(count).toBeGreaterThan(8);
+    bytes.writeUInt32BE(frames, count);
+    writeFileSync(file, bytes);
+    // What ffprobe says of it is far under its length, or, by the version, nothing at all: neither is what is priced.
+    expect((await measure(file)).durationSeconds ?? 0).toBeLessThan(1);
+    const done = await generate({ audioPath: "artifacts/narration/line.mp3" });
+    const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
+    const expected = toMicros(h3MaxLipSyncPriceUsd(defaultResolution, LONG_SECONDS));
+    expect(Math.abs(reserved - expected)).toBeLessThan(expected * 0.02);
+    expect((uploads[1]!.bytes - 44) / 16_000).toBeGreaterThan(LONG_SECONDS - 0.5);
+    expect(done.content[0]!.text).not.toMatch(/⚠️/);
   });
 
   it("reserves the long-video price for audio past the profile's threshold", async () => {

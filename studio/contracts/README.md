@@ -351,6 +351,22 @@ library file's is, by the same recipe: its path begins with `/library/`, and no 
 `MediaProvenance` may name a provider's licence with its version (`provider:apache-2.0`, `provider:ofl-1.1`), which a
 reader at an earlier version refuses.
 
+**0.39.0** (ADR-0115) has what a person pays set by nothing the agent can write. A journal may have a `spend-carried` line
+(`SpendCarried`, `execution-event.schema.json`), what an older production's files said was spent, taken in once; and a
+`spend-reserved` line may have `older: "none"`. An `EngineRecord` may be `rentals`, what the library's `.render` keeps of
+rented machines. **What breaks for a client**, the schemas being closed: a validator of 0.38.0 refuses a journal line, and a
+refusal, that has them. What a client meets anew: `403 operator`, to the agent's credential, for a `settings.yaml` of any level whose
+`budget` a change would make, change, remove or leave unreadable, and for a move, a rename or a delete that takes a level with a
+`budget` of its own, or has a unit held to another than it is, or deletes one that spent under one; `500 BUDGET_UNREADABLE` from `GET …/budget`, and
+`503 BUDGET_UNAVAILABLE` from the release of a reservation, where a `settings.yaml` that may set the budget cannot be read,
+which was read as no budget. In `src/`: `isLevelName` and `holdLevelName` (`layout.mjs`), what a level may be called, which
+`episodePath` and `seriesPath` now hold: they throw `UnitNameError`, `UNIT_NAME`, for a name that is no level's, and for `_` in a channel;
+`budgetSaid`, `carryOlder` and `BudgetUnreadable`, which says the `level` (`budget.mjs`); `carryTouched`, `carryMoved`, `saysSpend` and
+`hasLedger` (`older-spend.mjs`); `budgetChange` and `readsSettingsBy` (`budget-said.mjs`), and `askForBudget` (`doors.mjs`): the one rule of whose a budget is to change, for every writer, which refuses the agent every `settings.yaml` that says anything in a process that has said no reader of YAML; `textHeld`, what is to be written as a text; `askNoUnit` (`doors.mjs`), which `takeFolder` and `moveFolder` ask, so that no tool of the agent's
+moves or takes away a unit; `disk` of a `GuardedLibrary`; `resolveBudgetEnvelope` and `readLegacySpend` throw for a file that is there
+and cannot be read; `prices` among what is `Guarded` (`guarded-names.mjs`); `RENDER_DIR`, `RENTAL_FOLDERS`, `RENTAL_FILES` and
+`PRICE_FILES` (`engine-records.mjs`).
+
 **0.38.0** (ADR-0073, amended) says of a unit that is made what of its style is not there: `styleNotApplied`, `{ code, message }`
 (`StyleNotApplied`, `film-units.schema.json`), may be in `FilmCreated`, `SceneCreated`, `ShotCreated`, `ChannelCreated`, `SeriesCreated`
 and `EpisodeCreated`, with `201`; it is there only then. A film found already there with a style asked for says so there too, `film-exists`.

@@ -58,6 +58,16 @@ describe("vpr sheet", () => {
     expect(status.out.message).toMatch(/the render checks that the sheet still pictures the timeline/);
   });
 
+  it("of an episode in a folder set aside says that it is, and that another name makes it one again", () => {
+    for (const [unit, name] of [["sample/_poetry/morning", "_poetry"], ["sample/poetry/_", "_"], ["sample/poetry/.old", ".old"]]) {
+      mkdirSync(episodePath(root, "sample", "poetry", "morning"), { recursive: true });
+      const refused = spawnSync("node", [cliPath, "sheet", "status", unit!, "--library", root], { encoding: "utf-8", env: { ...process.env, AVG_HEADLESS: "" } });
+      expect(refused.status, unit).not.toBe(0);
+      expect(`${refused.stdout}${refused.stderr}`).toContain(`"${name}" is no name of a unit: a folder so called is set aside`);
+      expect(`${refused.stdout}${refused.stderr}`).toContain("Give it another name first, and it is a unit again");
+    }
+  });
+
   it("takes --note before the episode too", () => {
     laySheet();
     const approved = vpr(["sheet", "approve", "--note", "fine", "sample/poetry/morning"], asOperator());

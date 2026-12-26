@@ -412,6 +412,7 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
     }
   }
 
+  if (ctx.settings.unusable) throw new Error(`${ctx.settings.unusable}. What a step costs is not known until the operator mends it: nothing was submitted or reserved`);
   let request: Record<string, unknown> = {};
   let accepted = false;
   try {

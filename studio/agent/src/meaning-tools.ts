@@ -16,11 +16,10 @@ import { MODEL_NAME, MediaIndexError, installedModel, siglipEmbedder, type Embed
 import { ArchiveError } from "@av/archive-media";
 import type { MediaFound, MediaPlace, MeaningRefusal } from "@studio/contracts/bindings/ts/media-meaning.js";
 import { FOOTAGE_ORIGINS, type FootageOrigin } from "@studio/film";
-import { SELF } from "@studio/contracts/src/layout.mjs";
 import { archiveSettings } from "./archive-tools.js";
 import { resolveConfig } from "./config.js";
 import { NotIndexed, findByMeaning, findSimilar, pickDifferent, refreshMeaning, type MediaFilters, type MediaScope, type MediaUnit } from "./media-meaning.js";
-import { workspaceOf } from "./workspace-target.js";
+import { holdSlug, workspaceOf } from "./workspace-target.js";
 
 /** How much a file's own words count when the caller does not say. */
 const WORDS_WEIGHT = 0.25;
@@ -41,8 +40,7 @@ type UnitParams = { channel: string; series?: string; episode?: string };
 /** `channel` and `series` and `episode`, checked as every tool checks a unit's names. */
 function unitOf(root: string, { channel, series, episode }: UnitParams): MediaUnit {
   if (series === undefined && episode === undefined) {
-    // Its name held to the same rule, with a unit's place filled in.
-    workspaceOf(root, { channel, series: SELF, episode: SELF });
+    holdSlug(channel);
     return { channel };
   }
   workspaceOf(root, { channel, ...(series === undefined ? {} : { series }), ...(episode === undefined ? {} : { episode }) });

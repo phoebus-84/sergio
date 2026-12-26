@@ -154,6 +154,53 @@ export const WORKSPACE_DIR = ".workspace";
 export const EPISODE_SPEC_PATH = "episode-spec.json";
 export const SERIES_TEMPLATE_MANIFEST = "series-template.json";
 
+// ── Names ───────────────────────────────────────────────────────────────────
+
+/**
+ * A unit named in a way the layout cannot place: a caller's mistake, not a
+ * fault. A RangeError still, so what caught one before catches this; `code`
+ * says which mistake, for whoever answers the caller (the gateway: 400).
+ */
+export class UnitNameError extends RangeError {
+  /** @param {string} code @param {string} message */
+  constructor(code, message) {
+    super(message);
+    this.name = "UnitNameError";
+    this.code = code;
+  }
+}
+
+/** The code of a name that is no unit's: a separator, `..`, a NUL, a leading `.` or `_`, nothing at all. */
+export const UNIT_NAME = "UNIT_NAME";
+
+/** Whether `name` is one folder's name: not empty, no separator, no NUL, not `.` nor `..`. */
+export function isName(name) {
+  return typeof name === "string" && name.length > 0 && name !== "." && name !== ".." && !/[/\\\u0000]/.test(name);
+}
+
+/**
+ * Whether a folder so named is a level of the library where levels are: a
+ * project, a series, an episode, a scene, a shot. The one that says it
+ * (ADR-0115): what guards a level's settings and its moves, what reads its
+ * budget, what makes its path and the tools' check of a slug all ask this, so
+ * that none takes for a unit what another does not hold as one. A name that
+ * begins with `.` is the studio's own, and with `_` one set aside.
+ */
+export function isLevelName(name) {
+  return isName(name) && !/^[._]/.test(name);
+}
+
+/** A name as a refusal says it: never a control character, never at length. */
+const said = (name) => JSON.stringify(typeof name === "string" && name.length > 80 ? `${name.slice(0, 80)}…` : name);
+
+/** Refuse (UnitNameError) a name that is no level's: of a folder set aside, with what makes a unit of it. For a unit somebody named; who walks a library passes over it (`isLevelName`). */
+export function holdLevelName(name) {
+  if (isName(name) && !isLevelName(name)) {
+    throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: a folder so called is set aside, as every one is that begins with \`${name[0]}\`. Give it another name first, and it is a unit again, with all that is in it`);
+  }
+  if (!isLevelName(name)) throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: one folder's name, without a slash, a backslash or \`..\`, that does not begin with \`.\` or \`_\``);
+}
+
 // ── Project kinds ───────────────────────────────────────────────────────────
 
 /**
@@ -213,6 +260,7 @@ export function seriesContainerPath(root, channel) {
 /** `<root>/<channel>/series/<series>`, or `<root>/<film>/scenes/<scene>`; the film itself for `_`. */
 export function seriesPath(root, channel, series) {
   if (series === SELF && projectKind(root, channel) === "film") return channelPath(root, channel);
+  holdLevelName(series);
   return join(seriesContainerPath(root, channel), series);
 }
 
@@ -222,26 +270,14 @@ export function episodesContainerPath(root, channel, series) {
 }
 
 /**
- * A unit named in a way the layout cannot place: a caller's mistake, not a
- * fault. A RangeError still, so what caught one before catches this; `code`
- * says which mistake, for whoever answers the caller (the gateway: 400).
- */
-export class UnitNameError extends RangeError {
-  /** @param {string} code @param {string} message */
-  constructor(code, message) {
-    super(message);
-    this.name = "UnitNameError";
-    this.code = code;
-  }
-}
-
-/**
  * `<root>/<channel>/series/<series>/episodes/<episode>`, or
  * `<root>/<film>/scenes/<scene>/shots/<shot>`.
  *
  * In a film, `_` is the level itself: `(film, scene, "_")` is the scene's
  * directory and `(film, "_", "_")` the film's. A film has no shot outside a
- * scene, so `(film, "_", shot)` is refused rather than guessed at.
+ * scene, so `(film, "_", shot)` is refused rather than guessed at. In a channel
+ * there is no such unit, and a name that is no level's is refused in both
+ * (`isLevelName`).
  */
 export function episodePath(root, channel, series, episode) {
   return episodePathAs(projectKind(root, channel), root, channel, series, episode);
@@ -250,12 +286,16 @@ export function episodePath(root, channel, series, episode) {
 /** The same in a project whose kind is told already: nothing is read. */
 export function episodePathAs(kind, root, channel, series, episode) {
   const [outer, inner] = CONTAINERS[kind];
+  holdLevelName(channel);
   if (kind === "film" && series === SELF) {
     if (episode !== SELF) throw new UnitNameError("SHOT_OUTSIDE_SCENE", `A film's shot is inside a scene: ${channel}/_/${episode} names none`);
     return channelPath(root, channel);
   }
+  holdLevelName(series);
   const at = join(channelPath(root, channel), outer, series);
-  return kind === "film" && episode === SELF ? at : join(at, inner, episode);
+  if (kind === "film" && episode === SELF) return at;
+  holdLevelName(episode);
+  return join(at, inner, episode);
 }
 
 /** `<root>/<film>` */

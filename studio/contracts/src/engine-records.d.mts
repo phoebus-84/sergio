@@ -2,7 +2,7 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "requests" | "media-copies" | "cut-history";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "steps" | "staging" | "turns" | "pairings" | "rentals" | "requests" | "media-copies" | "cut-history";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
@@ -19,6 +19,13 @@ export declare const CUT_HISTORY_DIR: ".cut/history";
 export declare const STAGING_DIR = ".making";
 /** The folder of the library's proven pairings (model-pairings.mjs, ADR-0102). */
 export declare const PAIRINGS_DIR: ".pairings";
+/** The folder of the library where its machines, its own ledger and its runs are kept. */
+export declare const RENDER_DIR: ".render";
+/** What the engine records of rented machines there: folders, with all they hold, and files (ADR-0115). */
+export declare const RENTAL_FOLDERS: readonly string[];
+export declare const RENTAL_FILES: readonly string[];
+/** What a person writes there that says what is paid (ADR-0115). */
+export declare const PRICE_FILES: readonly string[];
 /** The folder of a level where the keys of the requests that started its work are kept (ADR-0103). */
 export declare const REQUESTS_DIR = ".requests";
 /** Whether a path, by its names, is in a folder that only the engine reads: a level's `.requests` (ADR-0103), its case folded. */

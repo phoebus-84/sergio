@@ -45,11 +45,16 @@ export type Workspace =
 
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 
+/** Refuse a name that is no slug. */
+export function holdSlug(name: string): void {
+  if (!SLUG.test(name) || name.includes("..")) throw new Error(`"${name}" is not a slug`);
+}
+
 /** The workspace the parameters name; an error saying what is wrong when they name none, or two. */
 export function workspaceOf(libraryRoot: string, p: WorkspaceParams): Workspace {
   const parts = [p.channel, p.series, p.episode, p.source].filter((x): x is string => x !== undefined);
-  // `_` names the level itself in a film: <film>/<scene>/_ is the scene's own unit (ADR-0050).
-  for (const part of parts) if ((!SLUG.test(part) && !(part === SELF && part !== p.channel && part !== p.source)) || part.includes("..")) throw new Error(`"${part}" is not a slug`);
+  // `_` names the level itself in a film: <film>/<scene>/_ is the scene's own unit (ADR-0050). In a channel the layout refuses it.
+  for (const part of parts) if (part !== SELF || part === p.channel || part === p.source) holdSlug(part);
   if (p.source !== undefined) {
     if (p.series !== undefined || p.episode !== undefined) throw new Error("give either series and episode, or source, not both");
     const dir = sourcePath(libraryRoot, p.channel, p.source);

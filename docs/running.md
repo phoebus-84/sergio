@@ -514,6 +514,10 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `pva_budget_status` reports when called without channel, series and episode.
   The reservation is the approved cap, and the detail records the estimate,
   the approved cap and the time limit.
+- **The price approved.** What you are asked names the machine's cap per hour.
+  Change that machine's `provision` in the machines file afterwards, and its next
+  run starts nothing and asks you again. While a lease or an unsettled stop in
+  `.render` cannot be read, no rented machine starts: the refusal names the file.
 - **Leftovers.** A start writes a lease in `.render/leases` (with the account
   that made the machine) and a verified stop removes it. Every rented machine
   also stops itself: its time limit (from the approved cap; 6 h when a caller
@@ -1240,7 +1244,11 @@ committed to this repository.
   ```
 
   - `credits` are the prices of your rate card, in credits (1,000 to the
-    dollar). Atlas's documentation prices only a splat: 500 for a draft,
+    dollar). One raises a published price and never lowers it, and a 0 is a
+    price not known; while the file cannot be read, no paid step begins
+    ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
+    The file is yours: the agent's tools do not write it.
+    Atlas's documentation prices only a splat: 500 for a draft,
     5,000 refined; for the rest it sends you to the rate card in the
     platform. The numbers above are placeholders, not prices. A step with no
     price is refused by a film that has a budget, and recorded as unpriced
@@ -2160,6 +2168,11 @@ budget:
   a stage that declares a paid capability (`image.generate`, `image.edit`,
   `video.generate`) is reported `blocked` and refuses to start. Stages that
   spend nothing still run.
+- **A budget is a person's to set**, at any level: the agent's credential may edit
+  a `settings.yaml`, but not its `budget`
+  ([ADR-0115](adr/0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
+  Settings that cannot be read, or a budget with no whole `limitMicros`, stop
+  every paid call until they are mended.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.

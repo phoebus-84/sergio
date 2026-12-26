@@ -136,8 +136,8 @@ What is not secret and belongs to the operator's account is a library file,
   shown in the platform … rather than embedding model prices in client
   code". A task whose price nobody gave is *unpriced*: under a budget the
   ledger refuses it, as it does any call it cannot check against the limit.
-  No price is guessed, and the operator's price is used before the published
-  one.
+  No price is guessed, and the operator's price is used where it is above the
+  published one ([ADR-0115](0115-what-a-person-pays-is-set-by-nothing-the-agent-can-write.md)).
 - **`plan`**: `paid` or `free`. The Terms give the customer what was made
   through paid access and keep what was made through free, trial or
   promotional access for World Labs, licensed for personal, non-commercial

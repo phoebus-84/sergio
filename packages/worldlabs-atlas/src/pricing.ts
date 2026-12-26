@@ -7,8 +7,9 @@
 // code". So a price is one of three things, and says which:
 //
 // - published: in the documentation, below, with the page it is on;
-// - operator:  given by whoever holds the account, from its rate card, and
-//              used before a published one, since the card can change;
+// - operator:  given by whoever holds the account, from its rate card. It
+//              raises a published price and never lowers one: what is set
+//              aside for a call is at least what the documentation says;
 // - unknown:   nobody said. An unknown price is never guessed: a caller with
 //              a budget must refuse the call.
 //
@@ -73,21 +74,27 @@ export function priceKeyOf(task: AtlasTask, request: { refine?: boolean; views?:
 /** What a request is expected to cost. */
 export function estimate(task: AtlasTask, request: { refine?: boolean; views?: number } = {}, operator: OperatorCredits = {}): AtlasEstimate {
   const { key, units } = priceKeyOf(task, request);
-  const own = operator[key], published = PUBLISHED_CREDITS[key];
-  const each = valid(own) ? own : valid(published) ? published : null;
-  if (each === null) return { key, units, credits: 0, usd: 0, priced: false, basis: "unknown" };
-  const credits = each * units;
-  return { key, units, credits, usd: creditsToUsd(credits), priced: true, basis: valid(own) ? "operator" : "published" };
+  const price = priceEach(key, operator);
+  if (price === null) return { key, units, credits: 0, usd: 0, priced: false, basis: "unknown" };
+  const credits = price.credits * units;
+  return { key, units, credits, usd: creditsToUsd(credits), priced: true, basis: price.basis };
 }
 
-const valid = (credits: number | undefined): credits is number => typeof credits === "number" && Number.isFinite(credits) && credits >= 0;
+/** A number of credits a run may cost: 0 is what nobody knows, not a run that is free. */
+const valid = (credits: number | undefined): credits is number => typeof credits === "number" && Number.isFinite(credits) && credits > 0;
+
+/** What one unit costs, and who says so: the higher of the two where both do; null when nobody does. */
+function priceEach(key: PriceKey, operator: OperatorCredits): { credits: number; basis: "operator" | "published" } | null {
+  const own = operator[key], published = PUBLISHED_CREDITS[key];
+  if (valid(own) && !(valid(published) && published >= own)) return { credits: own, basis: "operator" };
+  return valid(published) ? { credits: published, basis: "published" } : null;
+}
 
 /** The price list as lines a person reads. */
 export function describePrices(operator: OperatorCredits = {}): string[] {
   return PRICE_KEYS.map((key) => {
-    const own = operator[key], published = PUBLISHED_CREDITS[key];
-    if (valid(own)) return `${key}: ${own} credits ($${creditsToUsd(own)}), the operator's`;
-    if (valid(published)) return `${key}: ${published} credits ($${creditsToUsd(published)}), published`;
-    return `${key}: not known`;
+    const price = priceEach(key, operator);
+    if (price === null) return `${key}: not known`;
+    return `${key}: ${price.credits} credits ($${creditsToUsd(price.credits)}), ${price.basis === "operator" ? "the operator's" : "published"}`;
   });
 }

@@ -27,7 +27,7 @@
 // provider starts it, so it has no `ssh`, and it is never routed to by
 // `prefer` or by a service search. It is used only when a tool names it.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { MachineError } from "./errors.js";
 import { isObject, keys } from "./fields.js";
 import { checkProvision, type Provision, type Providers } from "./provision.js";
@@ -282,17 +282,22 @@ export function parseMachines(value: unknown, file: string | null = null, option
 
 /**
  * The machines `file` declares. A missing file is no machines unless
- * `required` (a file the operator named explicitly must exist).
+ * `required` (a file the operator named explicitly must exist). One that is
+ * there and cannot be read is an error, never "no machines".
  */
 export function readMachines(file: string | undefined, options: { required?: boolean } = {}): Machines {
   if (!file) return NO_MACHINES;
-  if (!existsSync(file)) {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf-8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new MachineError("bad-machines-file", `${file} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
     if (options.required) throw new MachineError("bad-machines-file", `${file} does not exist`);
     return NO_MACHINES;
   }
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(file, "utf-8"));
+    value = JSON.parse(text);
   } catch (e) {
     throw new MachineError("bad-machines-file", `${file} is not JSON: ${e instanceof Error ? e.message : String(e)}`);
   }

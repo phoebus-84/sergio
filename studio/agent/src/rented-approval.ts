@@ -6,11 +6,20 @@
 // the time limit a ceiling buys, the `approvedUsd` parameter every tool that
 // can start a rented machine takes, and the check runRented (rented.ts) and
 // the tools' own early checks make before anything is reserved.
+//
+// An approval is of a price: what is asked of a person names the machine's cap
+// per hour as the machines file has it then. The terms that were asked are kept,
+// a file each machine, and a run is held to them (ADR-0115): of a machine whose
+// block of the file is another one by now, nothing starts, and it is asked again.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import { Type } from "typebox";
+import type { Machine } from "@av/machines";
 import { readBudget, type BudgetEnvelope } from "@studio/contracts/src/budget.mjs";
+import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
 import type { RentedEstimate } from "./rented-estimates.js";
+import { APPROVALS_RELATIVE, readRecord, recordAt, writeRecord } from "./rented-records.js";
 
 /** The cap to approve is the estimate and this share more: a slower machine of the same type, a slower image pull. */
 export const RENTED_CAP_MARGIN = 0.25;
@@ -92,7 +101,8 @@ export const APPROVED_USD_PARAM = Type.Optional(Type.Number({
 /** Why a rented run did not start, and what to ask the operator: the tool's answer, not an error. */
 export interface RentedApproval {
   started: false;
-  approval: "needed" | "under-the-estimate";
+  /** `price-changed`: the machine is not as it was when a person was last asked about it. */
+  approval: "needed" | "under-the-estimate" | "price-changed";
   machine: string;
   /** The machine's cap per hour: the most an hour can cost. */
   pricePerHour: number;
@@ -116,18 +126,57 @@ export class RentedApprovalNeeded extends Error {
   }
 }
 
+/** What a rented machine is by the machines file, in one word: another price, provider, type or image is another. */
+export function termsOf(machine: Machine): string {
+  return `sha256:${createHash("sha256").update(canonicalJson(machine.provision ?? null)).digest("hex")}`;
+}
+
+/** What a person was last asked to approve of a machine. */
+interface Asked {
+  machine: string;
+  terms: string;
+  pricePerHour: number;
+  at: string;
+}
+
+/** Keep what a person is now told of these machines: the price they approve is this one. An answer is given though it cannot be kept, and that is said. */
+export function noteAsked(libraryRoot: string, estimates: readonly RentedEstimate[]): void {
+  for (const { machine, terms, pricePerHour } of new Map(estimates.map((e) => [e.machine, e])).values()) {
+    if (terms === undefined) continue;
+    try {
+      writeRecord(recordAt(libraryRoot, APPROVALS_RELATIVE, machine), { machine, terms, pricePerHour, at: new Date().toISOString() } satisfies Asked);
+    } catch (e) {
+      console.warn(`rented approval: what was asked of ${machine} was not kept: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
+/** The price a person was last asked about, of the first of these machines that is not as it was then; null when each is, or was never asked about. */
+function changedSinceAsked(libraryRoot: string, estimates: readonly RentedEstimate[]): Asked | null {
+  for (const { machine, terms } of estimates) {
+    if (terms === undefined) continue;
+    const asked = readRecord<Asked>(libraryRoot, recordAt(libraryRoot, APPROVALS_RELATIVE, machine), (value) => typeof value?.terms === "string" && typeof value.pricePerHour === "number");
+    if (asked && asked.terms !== terms) return asked;
+  }
+  return null;
+}
+
 /**
  * Whether `approvedUsd` approves a run of these estimates (one per machine
- * started together): null when it does, else what to ask the operator. A
- * number under the estimate, or none, never starts anything.
+ * started together): null when it does, else what to ask the operator, which
+ * is kept as what they were asked. A number under the estimate, or none, never
+ * starts anything; nor does one given for the machine at other terms.
  */
-export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what = "this run"): RentedApproval | null {
+export function rentedApproval(libraryRoot: string, estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what = "this run"): RentedApproval | null {
   if (estimates.length === 0) return null;
   const usd = estimates.reduce((n, e) => n + e.usd, 0);
   const least = estimates.reduce((n, e) => n + leastCap(e), 0);
   const given = typeof approvedUsd === "number" && Number.isFinite(approvedUsd) && approvedUsd > 0 ? approvedUsd : undefined;
   // a cent's millionth of slack: an amount said to the cent is not refused for floating point
-  if (given !== undefined && given + 1e-9 >= least) return null;
+  const isEnough = given !== undefined && given + 1e-9 >= least;
+  const changed = isEnough ? changedSinceAsked(libraryRoot, estimates) : null;
+  if (isEnough && !changed) return null;
+  noteAsked(libraryRoot, estimates);
   const leastSaid = centsUp(least).toFixed(2);
   const first = estimates[0]!;
   const machine = [...new Set(estimates.map((e) => e.machine))].join(", ");
@@ -136,18 +185,21 @@ export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd
   const several = estimates.length > 1 ? `${estimates.length} rented ${machine} started together` : `the rented ${machine}`;
   const said = `${what} would start ${several} at up to $${first.pricePerHour}/h: about ${estimate.seconds} s and $${estimate.usd.toFixed(2)} (${estimate.basis}); ` +
     `the cap to ask for is $${cap.usd.toFixed(2)} (the machine is stopped once that is spent, after ${cap.seconds} s at most)`;
-  const next = given === undefined
+  const next = changed
+    ? `Nothing was reserved or started: ${changed.machine} is not as it was when the operator was asked about it: at up to $${changed.pricePerHour}/h then, and now at up to $${first.pricePerHour}/h${changed.pricePerHour === first.pricePerHour ? ", with something else of its provision changed in the machines file" : ""}. ` +
+      `${said[0]!.toUpperCase()}${said.slice(1)}. Tell the operator what changed, the estimate and the cap; once they approve it as it is now, call again with approvedUsd set to the cap they approved (at least $${leastSaid}).`
+    : given === undefined
     ? `Nothing was reserved or started: ${said}. Tell the operator the estimate and the cap; once they approve, call again with the same arguments and approvedUsd set to the cap they approved (at least $${leastSaid}: the estimate and the machine's stop).`
     : `Nothing was reserved or started: approvedUsd $${given} is under $${leastSaid}, the estimate and the machine's stop. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${leastSaid} (the estimate and the machine's stop), then call again with approvedUsd set to it.`;
   return {
-    started: false, approval: given === undefined ? "needed" : "under-the-estimate", machine, pricePerHour: first.pricePerHour,
+    started: false, approval: changed ? "price-changed" : given === undefined ? "needed" : "under-the-estimate", machine, pricePerHour: first.pricePerHour,
     ...(estimates.length > 1 ? { machines: estimates.length } : {}), estimate, cap, ...(given !== undefined ? { approvedUsd: given } : {}), next,
   };
 }
 
 /** Throws RentedApprovalNeeded unless `approvedUsd` approves these estimates. */
-export function requireApproval(estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what?: string): void {
-  const asked = rentedApproval(estimates, approvedUsd, what);
+export function requireApproval(libraryRoot: string, estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what?: string): void {
+  const asked = rentedApproval(libraryRoot, estimates, approvedUsd, what);
   if (asked) throw new RentedApprovalNeeded(asked);
 }
 
