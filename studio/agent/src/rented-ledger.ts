@@ -270,6 +270,8 @@ export interface UnsettledStop {
 
 const unsettledFile = (libraryRoot: string, id: string) => recordAt(libraryRoot, UNSETTLED_RELATIVE, id);
 const writeUnsettled = (libraryRoot: string, record: UnsettledStop): void => writeRecord(unsettledFile(libraryRoot, record.lease.id), record);
+/** Takes a machine's unsettled record away: once its cost is written, or when its stop failed and its lease still says all. */
+export const forgetUnsettled = (libraryRoot: string, id: string): void => rmSync(unsettledFile(libraryRoot, id), { force: true });
 
 /** Every stopped machine whose cost is still to settle (UNSETTLED_RELATIVE), oldest first; and what is there and cannot be read. */
 export function readUnsettled(libraryRoot: string): Records<UnsettledStop> {
@@ -292,7 +294,7 @@ async function settleKeeping(libraryRoot: string, lease: Omit<Lease, "file">, re
   const parts = budget.parts ?? [budget];
   const left = spends.filter((spend) => parts.some((p) => p.reserveId === spend.reserveId && !p.settled && p.retry));
   if (left.length === 0) {
-    rmSync(unsettledFile(libraryRoot, lease.id), { force: true });
+    forgetUnsettled(libraryRoot, lease.id);
     return budget;
   }
   const meta = (lease.meta ?? {}) as Record<string, unknown>;
@@ -315,15 +317,12 @@ export async function stopAndSettle(libraryRoot: string, lease: Lease, stop: () 
   try {
     report = await stop();
   } catch (e) {
-    rmSync(unsettledFile(libraryRoot, lease.id), { force: true });
+    forgetUnsettled(libraryRoot, lease.id);
     throw e;
   }
   writeUnsettled(libraryRoot, { lease: body, report, at });
   return { report, budget: await settleKeeping(libraryRoot, body, report) };
 }
-
-/** Takes away a stopped machine's unsettled record, once its cost is written. */
-export const forgetUnsettled = (libraryRoot: string, id: string): void => rmSync(unsettledFile(libraryRoot, id), { force: true });
 
 /** What to do, for a tool's message as for the operator's, about a lease whose machine they saw gone in its provider's console, when no stop can be asked. */
 export const goneCommand = (lease: Pick<Lease, "id">): string => `ask the operator to run \`sergio machines gone ${shellQuote(lease.id)}\`, which closes its lease and settles what it cost`;
