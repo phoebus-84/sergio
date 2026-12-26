@@ -57,6 +57,7 @@ const APART: Record<string, readonly [string, string]> = {
   "contracts/src/model-pairings.mjs": ["the engine's record of proven pairings", "renameSync rmSync×2 writeFileSync"],
   "contracts/src/move-at-once.mjs": ["the same, for what cannot wait", "appendFileSync×2"],
   "contracts/src/read-checked.mjs": ["opens to read, by flags it is given", "open"],
+  "contracts/src/older-spend.mjs": ["what was spent before the ledger, a line of the unit's own journal", "appendFileSync"],
   "contracts/src/recovered.mjs": ["what could not be put in place, kept in the cache", "appendFile copyFile rename rm rmdir writeFile×2"],
   "contracts/src/step-record.mjs": ["the engine's record of a step", "copyFile rename rm×2 writeFile"],
   "contracts/src/turn-files.mjs": ["the engine's record of a turn", "appendFileSync rename×6 rm×5 rmdir×2 unlink writeFile×9"],

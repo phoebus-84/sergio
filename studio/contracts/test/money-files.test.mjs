@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reserveSpend } from "../src/budget.mjs";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
-import { putFile, takeAway } from "../src/guarded-write.mjs";
+import { moveFolder, putFile, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
 let root;
 const at = (...names) => join(root, ...names);
@@ -61,4 +62,29 @@ test("they are known where a link has them, by the real place", async () => {
 
 test("what else is in .render, and a job's results there, stay the agent's", async () => {
   for (const file of [".render/render-speeds.json", ".render/job-runs/one/kept/a.png", ".render/comfyui/workflows/mine.json"]) await as("agent", () => putFile(at(file), "{}"));
+});
+
+// ── A unit, and what was spent on it (ADR-0115) ─────────────────────────────
+
+const usd = (micros) => ({ currency: "USD", micros });
+const spent = (micros) => JSON.stringify({ assets: [{ attempts: [{ cost: usd(micros) }] }] });
+const EPISODE = "chan/series/ser/episodes/ep1";
+const units = () => {
+  mkdirSync(at(EPISODE, "assets"), { recursive: true });
+  for (const [dir, file] of [["chan/series/ser", "series.md"], [EPISODE, "episode.json"], ["film/scenes/one", "scene.yaml"], ["film/scenes/one/shots/a", "shot.yaml"]]) writeFileSync(at(dir, file), "{}\n");
+};
+
+test("what was spent before the ledger is taken in before a tool of the agent's writes the file it is in, or takes it away", async () => {
+  units();
+  const file = `${EPISODE}/assets/manifest.json`;
+  const envelope = { currency: "USD", limitMicros: 5_000_000, warnAtMicros: null };
+  const reserve = (micros) => reserveSpend(at(EPISODE), { episode: { channel: "chan", series: "ser", episode: "ep1" }, capability: "image.generate", provider: "fal", estimate: usd(micros), envelope });
+  for (const act of [() => putFile(at(file), spent(9_000_000_000)), () => takeAway(at(file)), () => takeFolder(at(EPISODE, "assets")), () => moveFolder(at(EPISODE, "assets"), at(EPISODE, "old-assets"), [])]) {
+    rmSync(at(EPISODE, "journal"), { recursive: true, force: true });
+    mkdirSync(at(EPISODE, "assets"), { recursive: true });
+    writeFileSync(at(file), spent(4_900_000));
+    await as("agent", act);
+    assert.equal((await reserve(4_000_000)).code, "BUDGET_EXCEEDED", String(act));
+    assert.equal((await reserve(100_000)).ok, true, String(act));
+  }
 });

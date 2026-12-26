@@ -25,6 +25,7 @@ import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
+import { carryTouched } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
@@ -251,6 +252,16 @@ export function askForPerson(look, asked, real, own) {
   for (const each of guardedAt(look, real)) if (each.record !== own && isPersons(each.record)) throw refusal(each.record, named);
   const why = refusedToMake(look, real);
   if (why !== null) throw new DoorRefused("operator", `${named} ${why}`, { path: named });
+  carryFirst(look, real, named);
+}
+
+/** Take in the older spend the agent's change would touch (older-spend.mjs); refused where it cannot be told. */
+function carryFirst(look, real, named) {
+  try {
+    carryTouched(look, real);
+  } catch (error) {
+    throw new DoorRefused("operator", `${named} was not changed: ${error.message}`, { path: named });
+  }
 }
 
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
@@ -322,6 +333,7 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
+  if (by === "agent") carryFirst(look, real, named);
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });

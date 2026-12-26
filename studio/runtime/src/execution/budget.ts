@@ -21,7 +21,7 @@
 import { load as loadYaml } from "js-yaml";
 import { err, ok, type Result } from "../result.js";
 import {
-  PAID_CAPABILITIES, budgetSaid, formatMoney, readBudget, resolveBudgetEnvelope,
+  PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
@@ -48,6 +48,12 @@ export async function ledgerDirOf(libraryRoot: string, ref: EpisodeRef): Promise
 export async function readEpisodeBudget(libraryRoot: string, ref: EpisodeRef): Promise<BudgetReport> {
   // In a film the ledger is the journal of the level that declares the budget, shared by every unit under it.
   const { envelope, from, ledgerDir } = await resolveBudgetEnvelope(libraryRoot, ref, parseYaml);
+  try {
+    // What was spent before the ledger is the journal's from the first time anyone asks (ADR-0115).
+    carryOlder(ledgerDir, ref);
+  } catch {
+    // Read below: what cannot be read is said there, and what cannot be written is read again next time.
+  }
   return { ...(await readBudget(ledgerDir, { envelope })), limitFrom: from };
 }
 

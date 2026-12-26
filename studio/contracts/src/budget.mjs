@@ -24,12 +24,15 @@
 // the same-user boundary avg-qr4.8 owns. The ledger keeps the TOOLS honest.
 // ---------------------------------------------------------------------------
 
-import { readFile, mkdir, stat } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { canonicalJson } from "./receipt.mjs";
+import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
+
+export { carryOlder };
 
 /** Capabilities that cost money when a stage performs them. */
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
@@ -80,7 +83,6 @@ const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 25;
 
 const RESERVE_ID = /^rsv_[0-9A-HJKMNP-TV-Z]{26}$/;
-const CURRENCY = /^[A-Z]{3}$/;
 
 /** A fresh reservation id, time-ordered like every other journal id. */
 export function newReserveId(now = Date.now()) {
@@ -104,12 +106,6 @@ export function formatMoney(micros, currency) {
   // Six places, then trailing zeros dropped down to cents: $5.00, $0.025.
   const amount = (micros / 1_000_000).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1");
   return currency === "USD" ? `$${amount}` : `${amount} ${currency ?? ""}`.trimEnd();
-}
-
-function isMoney(value) {
-  return !!value && typeof value === "object" &&
-    typeof value.currency === "string" && CURRENCY.test(value.currency) &&
-    Number.isSafeInteger(value.micros) && value.micros >= 0;
 }
 
 // ── The envelope ────────────────────────────────────────────────────────────
@@ -227,62 +223,9 @@ export async function resolveBudgetEnvelope(root, ref, parse) {
 
 // ── What was spent before there was a ledger ───────────────────────────────
 
-const MANIFEST = "assets/manifest.json";
-/** The most such a file is read for: thousands of attempts are some megabytes. */
-const MOST_MANIFEST_BYTES = 64 * 1024 * 1024;
-
-/**
- * Costs older productions wrote into `assets/manifest.json`. Nothing in the
- * current tree writes them, but money already spent must not read as $0 —
- * so they count as spent, and are reported apart from the journal's figures.
- *
- * It is a file of the unit's like any other, so it is asked once: the first
- * reservation takes what it says into the journal (`spend-carried`), or says on
- * its own line that there was nothing (`older: "none"`), and from then on the
- * journal answers (ADR-0115). A cost that is no money, whole and from 0 up,
- * is an attempt whose cost is not known. Null when it says nothing of any; a
- * file that is there and cannot be read throws.
- */
+/** What was spent before the ledger, as the file of it says now (older-spend.mjs): null when it says nothing of any; throws when it is there and cannot be read. */
 export async function readLegacySpend(episodeDir) {
-  const file = path.join(episodeDir, "assets", "manifest.json");
-  let manifest;
-  try {
-    const { size } = await stat(file).then((found) => (found.isFile() ? found : Promise.reject(new Error("it is no file"))));
-    if (size > MOST_MANIFEST_BYTES) throw new Error("it is larger than any manifest");
-    manifest = JSON.parse(await readFile(file, "utf-8"));
-  } catch (e) {
-    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
-    throw new Error(`What was spent before the ledger cannot be told: ${MANIFEST} cannot be read (${e?.message ?? String(e)}); mend it, or take it away if nothing was`);
-  }
-  const byCurrency = {};
-  let costed = 0;
-  let uncosted = 0;
-  for (const group of Array.isArray(manifest?.assets) ? manifest.assets : []) {
-    for (const attempt of Array.isArray(group?.attempts) ? group.attempts : []) {
-      const raw = attempt?.cost;
-      const cost = raw && typeof raw === "object" ? { currency: raw.currency ?? "USD", micros: raw.micros } : null;
-      const sum = isMoney(cost) ? (byCurrency[cost.currency] ?? 0) + cost.micros : NaN;
-      if (Number.isSafeInteger(sum)) {
-        byCurrency[cost.currency] = sum;
-        costed++;
-      } else {
-        uncosted++;
-      }
-    }
-  }
-  return costed + uncosted === 0 ? null : { byCurrency, costed, uncosted };
-}
-
-/** What a journal says was spent before it: null for nothing, undefined while nothing was reserved since it says so (`readLegacySpend` answers then). */
-function olderIn(events) {
-  for (const { type, data } of events) {
-    if (type === "spend-reserved" && data?.older === "none") return null;
-    if (type !== "spend-carried") continue;
-    const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
-    const byCurrency = Object.fromEntries(Object.entries(data?.byCurrency ?? {}).filter(([currency, micros]) => isMoney({ currency, micros })));
-    return { byCurrency, costed: count(data?.costed), uncosted: count(data?.uncosted) };
-  }
-  return undefined;
+  return legacyNow(episodeDir);
 }
 
 // ── Derivation ──────────────────────────────────────────────────────────────
@@ -539,9 +482,15 @@ export async function reserveSpend(episodeDir, input) {
 
   try {
     return await underBudgetLock(episodeDir, now, async () => {
-      const events = await readEvents(episodeDir);
+      let events = await readEvents(episodeDir);
+      let legacy = null;
+      if (olderIn(events) === undefined) {
+        legacy = await readLegacySpend(episodeDir);
+        // Taken in meanwhile, before the file was changed (carryOlder): what the file says now is not it.
+        events = await readEvents(episodeDir);
+      }
       const isAsked = olderIn(events) === undefined;
-      const legacy = isAsked ? await readLegacySpend(episodeDir) : null;
+      if (!isAsked) legacy = null;
       // Before anything is judged by it, so that a refusal leaves it said as well.
       if (legacy && !(await appendJournalEvent(episodeDir, { type: "spend-carried", actor, episode, data: { from: MANIFEST, ...legacy } }))) {
         return refuse("BUDGET_UNRECORDED", "What was spent before the ledger could not be written to the journal, so the call was not made");

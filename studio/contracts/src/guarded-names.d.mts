@@ -40,6 +40,8 @@ export interface GuardedLibrary {
   /** The library's root, where it really is. */
   root: string;
   names: Map<string, GuardedName>;
+  /** The disk as it was looked at: `key`, a place in the one spelling the disk takes it by; `holds`, whether a folder is, or has in it, a place. */
+  disk: { key(place: string): string; holds(folder: string, place: string): boolean };
   levels: Map<string, { kind: "library" | "channel" | "series" | "episode" | "film" | "scene" | "shot"; place: string; real: string; origin: string | null; record: boolean }>;
   /** Folders kept through a link in which a file so placed is guarded, whether or not it is there. */
   patterns: { place: string; real: string; level: string; at: (names: string[]) => Guarded | null }[];

@@ -49,6 +49,7 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
+import { carryMoved, carryTouched } from "@studio/contracts/src/older-spend.mjs";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
@@ -303,6 +304,10 @@ export async function refusedToAgent(
     const message = refusedByName(root, change, named) ?? refusedByLink(await (looks.library ??= guardedNames(root)), change, named);
     if (message) return { path: named, message };
   }
+  for (const change of changes) {
+    const kept = carried(await (looks.library ??= guardedNames(root)), [entryAt(change.absolute), realPathOfSync(path.resolve(change.absolute))], namedIn(root, change));
+    if (kept) return kept;
+  }
   return null;
 }
 
@@ -357,7 +362,18 @@ export async function refusedMove(
     const would = budgetInSettings(textAt(after, place));
     if (budgetInSettings(textAt(before, place)) !== would) return { path: named(from), message: refusals.budget(named(from), would) };
   }
-  return null;
+  return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), to === null ? undefined : entryAt(from));
+}
+
+/** What was spent before the ledger, taken in before a change of the file it is in, or a move (`moved`) of its unit; refused where it cannot be read. */
+function carried(names: GuardedLibrary, places: readonly string[], named: string, moved?: string): OperatorRefusal | null {
+  try {
+    for (const place of places) carryTouched(names, place);
+    if (moved !== undefined) carryMoved(names, moved);
+    return null;
+  } catch (error) {
+    return { path: named, message: `${named} was not changed: ${(error as Error).message}` };
+  }
 }
 
 /** The refusal, as the file routes send it: 403 `operator` (level-files.schema.json: FileRefusal). */
