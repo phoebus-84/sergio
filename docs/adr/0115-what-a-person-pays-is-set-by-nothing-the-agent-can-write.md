@@ -44,24 +44,42 @@ is said, by its name, and nothing paid starts on it.
 - **A budget.** The agent's credential may change a `settings.yaml` as before, but
   for what sets `agent.mode` and, at every level, `budget`: neither made, changed,
   removed nor left unreadable. By the tools' own writers a unit's settings are a
-  person's, as a series' and a channel's are. A level that is renamed, moved to a
-  place of its kind or deleted whole takes its budget with it, as it takes its
-  ledger. Settings that cannot be read, or whose budget has no limit that is a
+  person's, as a series' and a channel's are. Settings that cannot be read, or whose budget has no limit that is a
   whole number, stop a paid call, and not a call that costs nothing.
+- **Where a unit is, is what holds it to a budget**, so a move, a rename and a
+  delete are changes of one. The agent's is refused, whole, where a level whose
+  own settings set a budget would go, or a folder that holds one; where a unit
+  would be held to another budget than it is, another level's or none, inherited
+  ones as much as its own; and where a unit that spent under one would be deleted,
+  its ledger with it. It is told by the library as it would be after, at every
+  level: film, scene, shot, series, episode. A person's same act passes. The agent
+  still moves and renames what stays under the same budget, or has none. By the
+  routes of a level's files alone can a folder of a unit's be moved or deleted; no
+  tool does it, and the writers they share refuse it.
 - **What was spent before the ledger.** An older production's costs are taken
-  into the journal once, by the first reservation asked for, whether it is then
-  made or refused: a `spend-carried` line, or `older: "none"` on the reservation
-  when there were none. After that the file is not read. A cost that is not a
-  whole number of micros from 0 up is an attempt whose cost is not known.
+  into the journal once: a `spend-carried` line, or `older: "none"` on a
+  reservation when there were none. After that the file is not read. It is done
+  before the agent's first change of the file or of the folder it is in, by a
+  route or a tool, before a move of its unit, at the first look at the budget by
+  anyone, or at the first reservation, whichever comes first. So what counts is
+  what was there, and never what the agent's change brings. A cost that is not a
+  whole number of micros from 0 up is an attempt whose cost is not known. A figure
+  so taken in stays: where it is wrong, a person sets the unit's limit higher, or
+  lower, by the difference.
 - **Sound paid by its length** (an alignment by ElevenLabs, a speaking picture).
   What a file says of its length and what is in it can differ, and two programs
   may read it differently, so measuring it is not enough. The engine decodes the
   sound into a copy of its own, and that copy is what is measured, priced and
-  sent. It loses nothing: PCM in a WAV, at the file's own rate and channels (two at
-  most), 16 bits, or 24 where the file has more. A WAV is as large as it was; an
-  MP3 or an M4A some ten times larger. It is held in memory, and no file is made of
-  it. A take to be aligned is an hour at most: a longer one is refused before
-  anything is reserved. A request is still known by the file, so the same take asked
+  sent, as PCM in a WAV. A WAV of 16 or 24 bits in one or two channels keeps every
+  sample; an MP3 or an M4A is decoded at its own rate and channels to 16 bits, some
+  ten times larger. The rest is converted, and the tool's answer says so: more than
+  two channels are mixed into two, floating point and more than 24 bits become 24,
+  and a rate outside 8 to 192 kHz the nearer of them. The file is opened once, only
+  if it is a regular one, and what is read of it is kept in a temporary folder
+  until it is decoded. A take to be aligned is an hour at most, and a sound is
+  256 MB at most, as a file and decoded: that is the largest take that is read, and
+  it is held in memory; it is 93 minutes of a voice at 24 kHz, 46 at 48, and 23 in
+  stereo. A longer or larger one is refused before anything is reserved. A request is still known by the file, so the same take asked
   again is the same request (ADR-0103).
 - **Atlas.** A price in the file raises a published one and never lowers it; 0 is a
   price not known. With the file unreadable, or a price in it that is none, no paid
@@ -84,7 +102,8 @@ is said, by its name, and nothing paid starts on it.
   from the two. What was replaced is said, and the line is then an `estimate`.
 - **A start that made nothing** is released and not settled: one refused before a
   machine was asked for, or by the provider's own answer. One whose answer was
-  lost may have made a machine, and is settled at what was reserved.
+  lost may have made a machine, and is settled at what was reserved, whatever a
+  later try of it was answered.
 
 What a call itself asks for (a clip's seconds, its resolution, the characters of
 a line) decides its price as before: that is the request, not a record of it.
@@ -102,6 +121,16 @@ a line) decides its price as before: that is the request, not a record of it.
   by hand or in the application, where a write of theirs is as before. The agent's
   credential is answered `403 operator` for it, and nothing of that write is made.
   No tool of the engine wrote one (`studio/agent/tests/settings-writers.test.ts`).
+- **What Sergio asks a person to move, rename or delete.** An episode, a series, a
+  shot or a scene that has a budget of its own, or that holds one that has. An
+  episode going to a series with another budget, or with none; a shot going to such
+  a scene. Any of them being set aside from under a budget. An episode that has
+  spent under a budget, being deleted.
+- **A sound whose header says less than it holds** is sent, and priced, at the
+  length the header says, which is what FFmpeg plays of it. The tool's answer says
+  that it was cut to what it declares.
+- A sound in stereo longer than 23 minutes at 48 kHz, or in mono than 46, is no longer
+  sent to be aligned from an MP3 or an M4A: made mono, or cut at a pause, it is.
 - An account that pays less than a published price has the published one set aside,
   and settled, as Atlas does not say what it charged.
 - The first approval of a machine after it is asked about holds for its later runs

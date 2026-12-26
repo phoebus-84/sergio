@@ -962,7 +962,9 @@ or the project's link is taken out of it; a person's changes elsewhere are made.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
 change of a `settings.yaml`, of any level, that would make, change or remove its `budget`, or leave the file
-unreadable; the rest of the file is its own. A level renamed, or deleted whole, takes its budget with it. What the
+unreadable; the rest of the file is its own. A move, a rename or a delete of its is refused the same way, whole,
+where a level whose own settings set a budget is in what goes, where a unit would then be held to another budget
+than it is, inherited ones too, or where a unit that spent under one would be deleted. What the
 library's `.render` keeps of rented machines is a record of the engine's, `rentals`, where a link has a
 route reach it; the prices a person writes there are refused to the agent, `403 operator`.
 
