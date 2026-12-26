@@ -54,23 +54,28 @@ afterAll(async () => {
 
 let folders = 0;
 /** What the engine's calls came to, by `runtime`, started in a folder with this .env, and how many reached this machine's server. */
-async function ask(runtime: "bun" | "node", dotenv: string | ((file: string) => void) | null, env: Record<string, string> = {}, file = ".env") {
+async function ask(runtime: "bun" | "node", dotenv: string | ((file: string) => void) | null, env: Record<string, string | undefined> = {}, file = ".env", strangers: string[] = []) {
   const cwd = join(root, `folder-${++folders}`);
   mkdirSync(cwd);
   if (typeof dotenv === "function") dotenv(join(cwd, file));
   else if (dotenv !== null) writeFileSync(join(cwd, file), dotenv);
   const before = came;
+  // the gateway and the voice worker are this test's server, unless the file is what names them
+  const named = (name: string) => typeof dotenv === "string" && dotenv.includes(name);
+  const services = Object.fromEntries(["AVG_GATEWAY_URL", "AVG_TTS_WORKER_URL"].filter((name) => !named(name)).map((name) => [name, `http://127.0.0.1:${port}`]));
   const [command, args] = runtime === "bun" ? [bun!, [FIXTURE]] : [process.execPath, ["--import", tsx, FIXTURE]];
   const { stdout } = await promisify(execFile)(command, args, {
     // one held by what it finds is killed, and fails here
     cwd, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024, timeout: LONG / 2, killSignal: "SIGKILL",
     env: {
       PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`, HOME: cwd, TMPDIR: root, AVG_LIBRARY_ROOT: cwd, TEST_AWS_RAN: join(cwd, "aws-ran"), TEST_OWN_ADDRESS: `http://127.0.0.1:${port}/`,
-      Runpod_Api_Key: "made-up", WLT_API_KEY: "made-up", AVG_GATEWAY_TOKEN: "made-up", AWS_ACCESS_KEY_ID: "made-up", AWS_SECRET_ACCESS_KEY: "made-up", ...env,
+      Runpod_Api_Key: "made-up", WLT_API_KEY: "made-up", AVG_GATEWAY_TOKEN: "made-up", AWS_ACCESS_KEY_ID: "made-up", AWS_SECRET_ACCESS_KEY: "made-up", ...services, ...env,
     },
   });
-  const answer = JSON.parse(stdout.trim().split("\n").at(-1)!) as { runtime: string; said: Record<string, string>; elsewhere: string[]; ran: string[] };
+  const answer = JSON.parse(stdout.trim().split("\n").at(-1)!) as { runtime: string; said: Record<string, string>; elsewhere: string[]; strangers: string[]; ran: string[] };
   expect(answer.runtime).toBe(runtime);
+  // nobody else on this machine: what a person runs may listen where the engine looks by default
+  expect([...new Set(answer.strangers)]).toEqual(strangers);
   return { ...answer, came: came - before, file: join(cwd, file) };
 }
 
@@ -89,7 +94,6 @@ const PLANTED: [variable: string, value: () => string, calls: string[]][] = [
 ];
 /** Whatever sends a key or the gateway's token, or runs a program with one. */
 const EVERY = ["gateway", "runpod list", "runpod start", "runpod stop", "aws list", "aws start", "aws stop", "atlas", "fal", "a tool"];
-/** The tool's address is this machine's own, and the gateway's and the voice worker's are by default: what they ask is not counted here. */
 
 describe.each(["bun", "node"] as const)("%s", (runtime) => {
   const run = runtime === "bun" && !bun ? it.skip : it;
@@ -141,6 +145,11 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
   }, LONG);
 });
 
+it("the calls these tests make reach no gateway but the test's: without an address the engine's default is named, and not asked", async () => {
+  const got = await ask("node", null, { AVG_GATEWAY_URL: undefined }, ".env", ["127.0.0.1:5198"]);
+  expect(got.said.gateway).toBe("not asked: on this machine, and not the test's");
+}, LONG);
+
 describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => {
   const run = runtime === "bun" && !bun ? it.skip : it;
 
@@ -154,7 +163,7 @@ describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => 
     });
     await new Promise<void>((done) => listener.listen(0, "127.0.0.1", done));
     const here = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
-    const own = { TEST_SESSION: "1", AVG_GATEWAY_TOKEN: "own-token", AVG_GATEWAY_URL: here, Runpod_Api_Key: "made-up-runpod", NO_PROXY: "", no_proxy: "" };
+    const own = { TEST_SESSION: "1", AVG_GATEWAY_TOKEN: "own-token", AVG_GATEWAY_URL: here, Runpod_Api_Key: "made-up-runpod", NO_PROXY: "", no_proxy: "", TEST_OWN_GATEWAY: here };
     const { AVG_GATEWAY_TOKEN: _token, ...noToken } = own;
     try {
       await Promise.all(([
@@ -208,7 +217,7 @@ it("sergio mcp holds the studio folder a harness names, not only the one it was 
   const elsewhere = join(root, "elsewhere");
   for (const folder of [studio, elsewhere]) mkdirSync(folder);
   writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\nAVG_TTS_WORKER_URL=http://voice.example\n");
-  const server = spawn(process.execPath, [join(here, "..", "cli", "main.mjs"), "mcp"], { cwd: elsewhere, env: { PATH: process.env.PATH, HOME: elsewhere, SERGIO_STUDIO_DIR: studio }, stdio: ["pipe", "pipe", "ignore"] });
+  const server = spawn(process.execPath, [join(here, "..", "cli", "main.mjs"), "mcp"], { cwd: elsewhere, env: { PATH: process.env.PATH, HOME: elsewhere, SERGIO_STUDIO_DIR: studio, AVG_GATEWAY_URL: `http://127.0.0.1:${port}` }, stdio: ["pipe", "pipe", "ignore"] });
   try {
     const call = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
     for (const message of [

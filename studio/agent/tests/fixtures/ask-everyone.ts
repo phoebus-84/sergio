@@ -1,6 +1,8 @@
 // Run by a runtime of its own (bun, node) in a folder the test made: asks each
 // provider once, as the engine does, and prints what became of each. Whatever
-// is not on this machine is written down and not asked.
+// is not on this machine is written down and not asked, and so is whatever is
+// on it and not the test's own: a person's gateway or voice worker may listen
+// where the engine looks by default.
 import "@av/start-environment";
 import { readFileSync } from "node:fs";
 import { awsProvisioner, runpodProvisioner, type AwsProvision, type RunPodProvision } from "@av/machines";
@@ -12,9 +14,15 @@ import { holdingStart } from "../../src/start-door.js";
 
 const real = globalThis.fetch;
 const elsewhere: string[] = [];
+const strangers: string[] = [];
+const OWN = new Set([process.env.TEST_OWN_ADDRESS, process.env.TEST_OWN_GATEWAY].flatMap((one) => (one ? [new URL(one).port] : [])));
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-  const { hostname } = new URL(input instanceof Request ? input.url : String(input));
-  if (hostname === "localhost" || hostname === "127.0.0.1") return real(input, init);
+  const { hostname, host, port } = new URL(input instanceof Request ? input.url : String(input));
+  if (hostname === "localhost" || hostname === "127.0.0.1") {
+    if (OWN.has(port)) return real(input, init);
+    strangers.push(host);
+    throw new Error("not asked: on this machine, and not the test's");
+  }
   elsewhere.push(hostname);
   throw new Error("not asked: not on this machine");
 }) as typeof fetch;
@@ -78,5 +86,5 @@ const ran = (() => {
     return [];
   }
 })();
-process.stdout.write(`\n${JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", said, elsewhere, ran })}\n`);
+process.stdout.write(`\n${JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", said, elsewhere, strangers, ran })}\n`);
 process.exit(0);
