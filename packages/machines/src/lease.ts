@@ -270,6 +270,14 @@ export async function stopRented(machines: Machines, lease: Lease, options: Leas
   return { seconds, cost: (seconds * lease.pricePerHour) / 3600 };
 }
 
+/** Whether a leased machine still exists, as its provider says it now: nothing is deleted, and the lease stays. Throws where that cannot be told. */
+export async function rentedExists(machines: Machines, lease: Lease, options: LeaseOptions): Promise<boolean> {
+  const machine = rentedMachine(machines, lease.machine);
+  const provisioner = provisionerFor(machine.provision!, depsOf(machines, options), options.providers);
+  if (!provisioner.exists) throw new MachineError("stop-unverified", `${provisioner.provider} cannot say whether ${lease.id} still exists`);
+  return provisioner.exists(stopTarget(lease, options.closeIt), machine.provision!);
+}
+
 /** What a provider is made with: the caller's, and the file the machines are from. */
 const depsOf = (machines: Machines, options: LeaseOptions): ProvisionerDeps => ({ ...options.deps, ...(machines.file ? { machinesFile: machines.file } : {}) });
 

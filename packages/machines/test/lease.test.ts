@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
+  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, rentedExists, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
@@ -469,4 +469,38 @@ test("leases that are there and cannot be read are said, never none", async () =
   writeFileSync(file, "");
   assert.throws(() => readLeases(file), { code: "bad-leases" });
   assert.match((await leftovers(MACHINES, { ...t.options, stateDir: file })).problems.join(), /a-file cannot be read/);
+});
+
+test("whether a leased machine still exists is asked and nothing is deleted: a pod and an instance that run, and that are gone", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const instance = await startRented(MACHINES, "cloud-cpu", t.options);
+  assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [true, true]);
+  assert.ok(!t.rp.requests.some((r) => r.method === "DELETE"));
+  assert.ok(!t.ec2.calls.some((c) => c.includes("terminate-instances")));
+  t.rp.pods.get(pod.lease.id)!.deleted = true;
+  t.ec2.instances.get(instance.lease.id)!.state = "terminated";
+  assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [false, false]);
+  // one RunPod still shows as ended
+  t.rp.terminatedVisible.add(pod.lease.id);
+  assert.equal(await rentedExists(MACHINES, pod.lease, t.options), false);
+  // one AWS no longer knows
+  t.ec2.instances.delete(instance.lease.id);
+  assert.equal(await rentedExists(MACHINES, instance.lease, t.options), false);
+  assert.equal(leaseFiles(t.stateDir).length, 2);
+});
+
+test("whether a leased machine still exists is not said by another address, another account or a list that cannot be read", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const instance = await startRented(MACHINES, "cloud-cpu", t.options);
+  const before = t.rp.requests.length;
+  await assert.rejects(rentedExists(MACHINES, { ...pod.lease, endpoint: "https://elsewhere.example/v2" }, t.options));
+  assert.equal(t.rp.requests.length, before);
+  t.rp.accounts.set("rp_OTHER_ACCOUNT", "user_two");
+  const other = { ...t.options, deps: { ...t.options.deps, env: { Runpod_Api_Key: "rp_OTHER_ACCOUNT" } } };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, other), (e: Error & { code?: string }) => e.code === "wrong-account");
+  await assert.rejects(rentedExists(MACHINES, { ...instance.lease, id: "i-0gone", account: "999999999999" }, t.options));
+  const lost = { ...t.options, deps: { ...t.options.deps, fetch: async () => ({ status: 500, text: async () => "" }) } };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, lost));
 });

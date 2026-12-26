@@ -22,7 +22,7 @@ export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvid
 export { backstopCommand, RUNPOD_API, RUNPOD_API_ENV, RUNPOD_IMAGE_PLACE, RUNPOD_START, runpod, runpodKeyFingerprint, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
 export { aws, AWS_BASE_IMAGE, awsArguments, awsProvisioner, type AwsProvision } from "./providers/aws.js";
 export {
-  defaultPublicKey, forgetLease, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopOpenLeases, stopRented, withRentedMachine,
+  defaultPublicKey, forgetLease, knownHostsFile, leftovers, readLeases, rentedExists, rentedMachine, startRented, stopOpenLeases, stopRented, withRentedMachine,
   type ClosedLease, type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
 } from "./lease.js";
 export {

@@ -138,6 +138,12 @@ export interface Provisioner {
   start(spec: Provision, options: StartOptions): Promise<Started>;
   /** Deletes it, disk included, and resolves only once the provider says it is gone. */
   stop(instance: StopTarget, spec: Provision): Promise<void>;
+  /**
+   * Whether it still exists, asked as `stop` asks and deleting nothing: false
+   * only where `stop` would believe it gone. Throws where that cannot be told
+   * (another address, another account, no answer).
+   */
+  exists?(instance: StopTarget, spec: Provision): Promise<boolean>;
   /** The instances this package started (by tag or name) that still exist. */
   list(spec: Provision): Promise<RentedInstance[]>;
   /** Today's prices for the block's types, where the provider can say without starting anything. */

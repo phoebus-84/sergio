@@ -334,13 +334,20 @@ describe("a lease that names another host than the provider's", () => {
     expect((await sergioMachines(["stop", "x", "--cost-usd=1"])).code).toBe(2);
   });
 
-  /** A lease left, changed as the library's files may be, `seconds` after its start. */
+  /** Its provider lets a pod go: it is asked after, and is not there. */
+  const isGone = (pod: string) => {
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+  };
+
+  /** A lease left, its machine gone since, changed as the library's files may be, `seconds` after its start. */
   async function changed(seconds: number, change: Record<string, unknown>) {
     const pod = await leftRun();
     const file = join(root, ".render", "leases", leaseFiles()[0]!);
     const lease = JSON.parse(readFileSync(file, "utf-8")) as { started: string };
     writeFileSync(file, JSON.stringify({ ...lease, ...change }));
     clock = Date.parse(lease.started) + seconds * 1000;
+    isGone(pod);
     return { pod, before: await ledger() };
   }
 
@@ -526,20 +533,51 @@ describe("a lease that names another host than the provider's", () => {
 
   it("is closed by gone with the word that nobody was asked: a machine that still runs still bills, and is stopped in its provider's console", async () => {
     for (const args of [[], ["--cost-usd=0.05"]]) {
-      const { pod } = await changed(100, {});
+      const { pod } = await changed(100, { endpoint: "https://elsewhere.example/v2" });
       const before = rp.requests.length;
       const out = await sergioMachines(["gone", pod, ...args]);
       expect(out.code, out.stderr).toBe(0);
       expect(out.stdout).toContain(`runpod was not asked whether ${pod} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in runpod's own console, and stop it there.`);
       expect(rp.requests).toHaveLength(before);
     }
-    const { pod } = await changed(100, {});
+    const { pod } = await changed(100, { endpoint: "https://elsewhere.example/v2" });
     expect(JSON.parse((await sergioMachines(["gone", pod, "--json"])).stdout).notAsked).toContain("it still bills");
     // one stopped was asked: nothing of it
     rp.undying.clear();
     const stopped = await leftRun();
     rp.undying.clear();
     expect((await sergioMachines(["stop", stopped])).stdout).not.toContain("was not asked");
+  });
+
+  it("is not closed by gone while its provider, where it may be asked, still has the machine: it says to stop it, and deletes nothing", async () => {
+    const { pod, before } = await changed(100, {});
+    rp.pods.get(pod)!.deleted = false;
+    const requests = rp.requests.length;
+    for (const args of [[], ["--cost-usd=0"]]) {
+      const out = await sergioMachines(["gone", pod, ...args]);
+      expect(out).toMatchObject({ code: 1, stdout: "" });
+      expect(out.stderr).toContain(`runpod still has ${pod}: nothing was settled. Stop it with sergio machines stop ${pod}`);
+      expect(leaseFiles()).toHaveLength(1);
+      expect(await ledger()).toEqual(before);
+    }
+    expect(rp.requests.slice(requests).map((r) => r.method)).not.toContain("DELETE");
+    // gone, and its provider says so: nothing is left to look for
+    isGone(pod);
+    const out = await sergioMachines(["gone", pod]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(out.stdout).toContain(`runpod says ${pod} is gone.`);
+    expect(out.stdout).not.toContain("still bills");
+  });
+
+  it("is closed by gone where its provider does not answer, or no key is there: the answer says that it was not told", async () => {
+    for (const fetch of [async () => ({ status: 500, text: async () => "" }), async () => { throw new Error("no way there"); }]) {
+      const { pod } = await changed(100, {});
+      deps(aws.run, fetch);
+      const out = await sergioMachines(["gone", pod]);
+      deps();
+      expect(out.code, out.stderr).toBe(0);
+      expect(out.stdout).toContain(`runpod did not say whether ${pod} is gone: if it still runs, it still bills`);
+    }
   });
 
   it("is not closed by gone while a run holds it", async () => {

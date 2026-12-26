@@ -341,6 +341,8 @@ describe("every rented run goes through one door: budget before, real cost after
     const started = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started);
     // $0.39 is reserved by share: $0.2925 and $0.0975. At $0.42 three quarters are $0.315
     clock = started + 2_100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
     await expect(closeGone(root, pod)).rejects.toThrow(/would be settled at \$0\.315 for chan\/ser\/ep1, .*\$0\.29\d* is reserved for it: nothing was settled.*--cost-usd=/);
     expect([(await ledger()).counts.open, (await ledger(OTHER)).counts.open]).toEqual([1, 1]);
     // $0.20 is more than one payer's reservation, and no payer's share of it is
@@ -362,6 +364,8 @@ describe("every rented run goes through one door: budget before, real cost after
       },
     })).rejects.toThrow(/may still be running/);
     clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 1_000_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
     expect((await closeGone(root, pod, 0.04)).budget).toMatchObject({ settled: true, cost: 0.04 });
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([30_000, 10_000]);
   });
@@ -383,6 +387,8 @@ describe("every rented run goes through one door: budget before, real cost after
     rmSync(locks, { recursive: true, force: true });
     writeFileSync(locks, "");
     clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
     await expect(closeGone(root, pod)).rejects.toThrow(/its lease stays: chan\/ser\/ep2: .*Close it again once that is mended/);
     expect(leaseFiles()).toHaveLength(1);
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).counts.open]).toEqual([15_000, 1]);

@@ -32,7 +32,7 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, readRetiredImages, shellQuote, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, MachineError, readRetiredImages, rentedExists, shellQuote, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
@@ -296,7 +296,9 @@ export interface StopDone {
   cost?: number;
   leaseRemoved?: true;
   alreadyStopped?: true;
-  /** For a lease closed without asking its provider: that the machine may still run, and where it is then stopped. */
+  /** For a lease closed: that its provider said its machine is gone. */
+  seenGone?: string;
+  /** Or that it was not asked, or did not say: that the machine may still run, and where it is then stopped. */
   notAsked?: string;
   /** For a lease closed that names no process, or one of another computer: that a run may still use its machine. */
   mayBeUsed?: string;
@@ -340,10 +342,27 @@ export const BILLED_AMOUNT = "what the provider billed in dollars, 0 or more and
 /** Whether a number is an amount the ledger holds whole: 0 or more, and no finer than it counts. */
 export const isBilledAmount = (usd: number): boolean => Number.isFinite(usd) && usd >= 0 && Number.isSafeInteger(toMicros(usd)) && toMicros(usd) / 1e6 === usd;
 
+/** Errors that mean the provider was asked nothing. */
+const NOT_ASKED = new Set(["host-refused", "refused-argument", "unknown-provider", "bad-machines-file", "no-machine", "not-rented"]);
+
+/**
+ * Whether a lease's machine is still there, as its provider says it now: or
+ * that it may not be asked (its lease's address is not one a credential goes
+ * to, ADR-0114), or that no answer says it.
+ */
+async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "not-asked" | "not-said"> {
+  try {
+    return await rentedExists(studioMachines(libraryRoot), lease, rentOptions(libraryRoot));
+  } catch (e) {
+    return e instanceof MachineError && NOT_ASKED.has(e.code) ? "not-asked" : "not-said";
+  }
+}
+
 /**
  * Closes the lease `id` of a machine the operator saw gone in its provider's
  * console, where no stop can be asked (another account, an address that is not
- * the provider's). Nobody is asked: the operator's word is taken. The
+ * the provider's). Where the provider can be asked, it is, and a machine it
+ * still has is refused; else the operator's word is taken. The
  * reservations the lease names are settled at the lease's price for the time
  * until now, held to the reservation as a stop's is (ADR-0115), and refused
  * where that is more than was reserved. `costUsd`, what the provider billed as
@@ -372,6 +391,8 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
     throw new Error(`${id} is ${holder.live ? "not known to be left" : "held"}: ${holder.why}: nothing was settled. Its run stops its machine and settles what it cost; ` +
       `if no run uses it, close that studio process first, which stops the machines it rented, or run sergio machines stop ${shellQuote(id)}`);
   }
+  const still = await stillThere(libraryRoot, lease);
+  if (still === true) throw new Error(`${lease.provider} still has ${id}: nothing was settled. Stop it with sergio machines stop ${shellQuote(id)}, which settles what it cost`);
   // a time it does not say is no number, which the reservation then bounds
   const seconds = (now() - Date.parse(lease.started)) / 1000;
   const report = { seconds, cost: 0 };
@@ -392,7 +413,9 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   return {
     stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,
     ...(holder.state === "unknown" ? { mayBeUsed: `Whether a run still uses it cannot be told from here (${holder.why}): one that does settles nothing more when it ends.` } : {}),
-    notAsked: `${lease.provider} was not asked whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
+    ...(still === false ? { seenGone: `${lease.provider} says ${id} is gone.` } : {
+      notAsked: `${lease.provider} ${still === "not-asked" ? "was not asked" : "did not say"} whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
+    }),
   };
 }
 

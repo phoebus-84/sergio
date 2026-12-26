@@ -348,7 +348,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     return prices;
   };
 
-  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+  /** Where a leased pod is asked after, and with which key: refused where that key, or that address, says nothing about it. */
+  const reach = async (instance: StopTarget, block: Provision): Promise<{ base: HeldBase; path: string; using?: string }> => {
     const spec = block as RunPodProvision;
     // the address it was created through, as its lease recorded it; the file's only for a lease from before
     const base = instance.endpoint === undefined ? baseOf(spec) : heldBase(
@@ -372,9 +373,22 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               `set ${instance.credential ?? "the key variable"} to the key it was created with, and stop it again`,
           );
         }
-        log(`runpod: pod ${instance.id} was created with another key of this account; stopping it with ${now.name}`);
+        log(`runpod: pod ${instance.id} was created with another key of this account; asking with ${now.name}`);
       }
     }
+    return { base, path, ...(using !== undefined ? { using } : {}) };
+  };
+
+  const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
+    const { base, path, using } = await reach(instance, block);
+    const pod = await api(base, "GET", path, { using });
+    if (pod.status === 404) return stillListed(base, instance.id, using);
+    if (pod.status === 200) return !ended(pod.json as Pod | null);
+    throw new MachineError("stop-unverified", `RunPod did not say whether pod ${instance.id} exists (${pod.status}${pod.detail ? `: ${pod.detail}` : ""})`);
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+    const { base, path, using } = await reach(instance, block);
     const deleted = await api(base, "DELETE", path, { using });
     if (deleted.status === 404) {
       if (!(await stillListed(base, instance.id, using))) return;
@@ -518,6 +532,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no GPU type of the list has stock now: ${tried}`);
     },
     stop,
+    exists,
     async account(_block, using) {
       return runpodKeyFingerprint(credential(env, using).key);
     },

@@ -306,7 +306,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     sshChecked.add(key);
   };
 
-  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+  /** Where a leased instance is asked after, with whose credentials, and when a NotFound about it is believed. */
+  const reach = (instance: StopTarget, block: Provision): { region: string; spec: AwsProvision; gone: () => Promise<boolean> } => {
     const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
     const wrong = !INSTANCE.test(instance.id) ? `${said(instance.id, 80)}, which is not an instance's id` : !REGION.test(region) ? `${said(region, 80)}, which is not a region` : null;
     if (wrong) {
@@ -341,6 +342,21 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       await sleep(NOT_FOUND_POLL_MS);
       return false;
     };
+    return { region, spec, gone };
+  };
+
+  const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
+    const { region, spec, gone } = reach(instance, block);
+    for (;;) {
+      const now = await state(spec, region, instance.id);
+      if (now === "terminated") return false;
+      if (now !== "not-found") return true;
+      if (await gone()) return false;
+    }
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+    const { region, spec, gone } = reach(instance, block);
     for (;;) {
       const ended = await aws(spec, region, ["ec2", "terminate-instances", ["--instance-ids", instance.id]]);
       if (ended.code === 0) break;
@@ -508,6 +524,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no type has capacity in the allowed zones now: ${tried || "nothing to try"}`);
     },
     stop,
+    exists,
     async account(block: Provision, profile?: string) {
       const { profile: _file, ...rest } = block as AwsProvision;
       const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
