@@ -377,8 +377,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             isLate = e instanceof RequestTimedOut;
             return { status: 0, json: null as unknown, detail: message(e) };
           });
-        // released only by what is known to refuse; no answer, one that names no pod, and any other says nothing of what was made
-        const isRefused = REFUSED.has(made.status) || (made.json !== null && NO_STOCK.test(made.detail));
+        // released only by what is known to refuse, never by an answer that says it was done; no answer, one that names no pod, and any other says nothing of what was made
+        const isRefused = REFUSED.has(made.status) || (made.status >= 400 && made.json !== null && NO_STOCK.test(made.detail));
         if (!isRefused && !([200, 201].includes(made.status) && (made.json as Pod | null)?.id)) {
           log(`runpod: ${type}: the answer to its create was lost (${made.status || made.detail}); looking for the pod it may have made`);
           const found = await madeAnyway(base, options.machine, mark);
