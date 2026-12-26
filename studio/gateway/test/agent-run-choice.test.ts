@@ -837,12 +837,15 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
     writeFileSync(join(root, ".env"), "AVG_TTS_WORKER_URL=http://voice.example\n");
     const codex = scriptedCodex();
     const running = await gatewayOver(root, (libraryRoot, bus) => new CodexSessionManager({ ...codex.options(libraryRoot, bus), loginRecheckMs: 0 }));
+    const health = async () => (await running.request("/health")).body.pi.status as string;
+    // which Codex, and then its login: until both are said a message is taken
+    while (await health() === "unknown") await tick();
     const answer = await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } });
     expect([answer.status, answer.body.error]).toEqual([503, "AGENT_NOT_WIRED"]);
     expect(answer.body.message).toMatch(SAID);
     expect(answer.body.message).toMatch(/^Codex was not started/);
     writeFileSync(join(root, ".env"), "FAL_KEY=made-up\n");
-    for (let i = 0; i < 500 && (await running.request("/health")).body.pi.status !== "ready"; i++) await tick();
+    while (await health() !== "ready") await tick();
     await say(running, "Hello.");
   }, 30_000);
 
