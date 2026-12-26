@@ -198,7 +198,7 @@ export function holdLevelName(name) {
   if (isName(name) && !isLevelName(name)) {
     throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: a folder so called is set aside, as every one is that begins with \`${name[0]}\`. Give it another name first, and it is a unit again, with all that is in it`);
   }
-  if (!isLevelName(name)) throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: one folder's name, without a slash, a backslash or \`..\``);
+  if (!isLevelName(name)) throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: one folder's name, without a slash, a backslash or \`..\`, that does not begin with \`.\` or \`_\``);
 }
 
 // ── Project kinds ───────────────────────────────────────────────────────────
