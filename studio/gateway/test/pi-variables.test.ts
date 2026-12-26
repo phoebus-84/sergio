@@ -72,9 +72,19 @@ it.skipIf(!pi)("every name the installed Pi, and the loader of its extensions, r
   const judged = Object.values(JUDGED).flat();
   expect([...found].filter((name) => !word.includes(name) && !judged.includes(name)).sort(), "judge it: does it decide what code Pi loads, where its home is, or where a login goes?").toEqual([]);
   expect(judged.filter((name) => !found.has(name) || word.includes(name)), "no longer read, or handed").toEqual([]);
-  // npm's are Pi's by what it runs, and no word of Pi's source
+  // npm's are Pi's by what it runs, and no word of Pi's source: the next test holds them
   expect(PI_LOADS_BY.filter((name) => !/^npm_config_/i.test(name) && !found.has(name))).toEqual([]);
   expect(PI_SENDS_BY.filter((name) => !found.has(name))).toEqual([]);
+});
+
+/** By which npm finds a person's packages and its own settings, and where it takes one from. */
+const NPM = ["prefix", "userconfig", "globalconfig", "registry"];
+
+it("npm's own names, by which it finds a person's packages, are handed in small letters and in capitals, each as if it were not set", () => {
+  const names = NPM.flatMap((name) => [`npm_config_${name}`, `NPM_CONFIG_${name.toUpperCase()}`]);
+  expect(PI_LOADS_BY.filter((name) => /^npm_config_/i.test(name)).sort()).toEqual([...names].sort());
+  const word = ownWord({ npm_config_prefix: "/home/own/npm" });
+  for (const name of names) expect(word[name], name).toBe(name === "npm_config_prefix" ? "/home/own/npm" : "");
 });
 
 it("none of them is handed twice over, and each is the gateway's own, or none", () => {
