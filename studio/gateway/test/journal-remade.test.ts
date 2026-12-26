@@ -12,13 +12,14 @@ import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFilm } from "@studio/film";
+import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, buildJournalEvent, ulid } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { moneyOfRun } from "../src/generations/spends.js";
 import { JournalReader, JournalReplaced, JournalUnreadable, begunAgain, type JournalIndex } from "../src/journal/reader.js";
 import { registerGenerationRoutes } from "../src/routes/generations.js";
 import { registerJournalRoutes } from "../src/routes/journal.js";
+import { registerSeriesRoutes } from "../src/routes/series.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -289,5 +290,134 @@ describe("a journal made again while a request reads it", () => {
     }
     const { root, reader } = await library(REF, true);
     expect(await moneyOfRun(reader, root, REF, run)).toEqual({ reserved: null, settled: null });
+  });
+});
+
+/** A reader that says each time it is asked for a journal or for lines of one, before it reads. */
+class Watched extends JournalReader {
+  asked = 0;
+  meanwhile: (asked: number) => void = () => {};
+  private ask(): void { this.meanwhile(this.asked += 1); }
+  override current(file: string) { this.ask(); return super.current(file); }
+  override events(index: JournalIndex, places: number[]) { this.ask(); return super.events(index, places); }
+  override eventsNear(index: JournalIndex, places: readonly number[]) { this.ask(); return super.eventsNear(index, places); }
+}
+
+describe("whenever in a request a journal is made again, or removed", () => {
+  const SHOT = { channel: "tide", series: "010-shore", episode: "010-sky" };
+  const fileOf = (root: string, ref: Ref) => join(episodePath(root, ref.channel, ref.series, ref.episode), JOURNAL_RELATIVE_PATH);
+  const spent = (ref: Ref, run: string, micros: number) => {
+    const line = (type: "spend-reserved" | "spend-settled", data: Record<string, unknown>) => `${JSON.stringify(buildJournalEvent({ type, actor: "human", episode: ref, correlationId: run, data }))}\n`;
+    const reserveId = `rsv_${ulid()}`;
+    return line("spend-reserved", { reserveId, capability: "image.generate", provider: "fal", purpose: "image s1", estimate: { currency: "USD", micros } })
+      + line("spend-settled", { reserveId, cost: { currency: "USD", micros }, basis: "estimate" });
+  };
+  /** Runs that began and have no end, each with what it spent. */
+  const runs = (ref: Ref, names: readonly string[], micros: number) => names.map((run) => started(ref, run).line + spent(ref, run, micros)).join("");
+  const names = (n: number) => [...Array(n)].map(() => `run_${ulid()}`);
+  const STEP = names(1)[0]!;
+
+  type Ask = (root: string, reader: JournalReader) => Promise<unknown>;
+  const get = (url: string): Ask => async (root, reader) => {
+    const app = Fastify();
+    registerGenerationRoutes(app, { root, reader, hashOf: async () => "0".repeat(64), live: () => null });
+    registerJournalRoutes(app, { root, reader });
+    registerSeriesRoutes(app, { root, operatorKey: null, reader });
+    const res = await app.inject({ method: "GET", url });
+    await app.close();
+    const { correlationId: _each, ...body } = res.json();
+    return { status: res.statusCode, body };
+  };
+  const EPISODE = "/api/channels/lessons/series/physics/episodes/tides";
+  const ASKED: [string, Ref, Ask][] = [
+    ["a unit's generations", REF, get(`${EPISODE}/generations`)],
+    ["a page of them", REF, get(`${EPISODE}/generations?limit=2`)],
+    ["a shot's generations, its film's ledger made again", FILM, get("/api/channels/tide/series/010-shore/episodes/010-sky/generations")],
+    ["a unit's journal", REF, get(`${EPISODE}/journal`)],
+    ["a step of it", REF, get(`${EPISODE}/journal?correlationId=${STEP}`)],
+    ["a film's journal", FILM, get("/api/films/tide/journal")],
+    ["a step of a film's", FILM, get(`/api/films/tide/journal?correlationId=${STEP}`)],
+    ["a series' journal", REF, get("/api/channels/lessons/series/physics/journal")],
+    ["a step looked for in another unit", REF, get(`/api/channels/lessons/series/physics/episodes/moons/journal?correlationId=${STEP}`)],
+    ["what a run spent", REF, (root, reader) => moneyOfRun(reader, root, REF, STEP)],
+  ];
+
+  async function library() {
+    const root = await scratch();
+    mkdirSync(join(root, "lessons"), { recursive: true });
+    writeFileSync(join(root, "lessons", "channel.json"), JSON.stringify({ title: "Lessons" }));
+    createFilm(root, { slug: "tide", title: "Tide" });
+    createScene(root, { film: "tide", slug: "010-shore", title: "Shore" });
+    createShot(root, { film: "tide", scene: "010-shore", slug: "010-sky", title: "Sky", source: "generated" });
+    for (const ref of [REF, { ...REF, episode: "moons" }, FILM, SHOT]) mkdirSync(join(fileOf(root, ref), ".."), { recursive: true });
+    writeFileSync(fileOf(root, SHOT), runs(SHOT, [STEP], 1));
+    return root;
+  }
+  /** What was there is kept, and each request is made anew over it, with the journal replaced at one more of its readings each time. */
+  async function each(ref: Ref, ask: Ask, old: string, replace: (file: string) => void): Promise<{ point: number; answer: unknown; before: unknown; after: unknown }[]> {
+    const root = await library();
+    const file = fileOf(root, ref);
+    const answers = [];
+    for (let point = 1; ; point += 1) {
+      expect(point, "readings of one request").toBeLessThan(200);
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, old);
+      const reader = new Watched();
+      const before = await ask(root, reader);
+      const asked = reader.asked;
+      reader.meanwhile = (now) => { if (now === asked + point) replace(file); };
+      const answer = await ask(root, reader);
+      if (reader.asked < asked + point) return answers;
+      answers.push({ point, answer, before, after: await ask(root, new JournalReader()) });
+    }
+  }
+  /** A request over several journals may have read this one whole before: its answer is then the one before. */
+  const held = (ref: Ref, { answer, before, after }: { answer: unknown; before: unknown; after: unknown }) =>
+    JSON.stringify(answer) === JSON.stringify(after) || (ref === FILM && JSON.stringify(answer) === JSON.stringify(before));
+
+  for (const [name, ref, ask] of ASKED) {
+    it.each([["other runs", false], ["the same runs", true]])(`${name}: with %s in it, the answer is the new journal's, whole`, async (_what, same) => {
+      const first = [STEP, ...names(4)];
+      const old = runs(ref, first, 1);
+      const made = runs(ref, same ? first : [...names(5), STEP], 2) + runs(ref, names(1), 2);
+      const answers = await each(ref, ask, old, (file) => { rmSync(file); writeFileSync(file, made); });
+      expect(answers.length).toBeGreaterThan(0);
+      expect(answers.filter((one) => !held(ref, one)).map(({ point }) => point), `of ${answers.length} points`).toEqual([]);
+    });
+
+    it.each([["its journal", false], ["its folder", true]])(`${name}: with %s gone, the answer is that of a request made after`, async (_what, folder) => {
+      const answers = await each(ref, ask, runs(ref, [STEP, ...names(2)], 1), (file) => rmSync(folder && ref === REF ? join(file, "..", "..") : file, { recursive: true }));
+      expect(answers.length).toBeGreaterThan(0);
+      expect(answers.filter((one) => !held(ref, one)).map(({ point }) => point), `of ${answers.length} points`).toEqual([]);
+    });
+  }
+
+  it.each(ASKED)("%s: a journal gone as it was opened is asked for again, and is not said to be unread", async (_name, ref, ask) => {
+    const root = await library();
+    writeFileSync(fileOf(root, ref), runs(ref, [STEP, ...names(2)], 1));
+    const answer = await ask(root, new JournalReader());
+    for (let point = 1; ; point += 1) {
+      const reader = new Watched();
+      reader.meanwhile = (asked) => { if (asked === point) throw new JournalReplaced("it was removed while it was read"); };
+      expect(await ask(root, reader), `reading ${point}`).toEqual(answer);
+      if (reader.asked < point) return;
+    }
+  });
+
+  it("a journal that no longer fits the reader's memory once made again is read from its file", async () => {
+    const root = await library();
+    const file = fileOf(root, REF);
+    for (const path of ["generations", "journal", `journal?correlationId=${STEP}`]) {
+      writeFileSync(file, runs(REF, [STEP, ...names(1)], 1));
+      const probe = new JournalReader();
+      await probe.current(file);
+      const reader = new Watched({ maxBytes: probe.tableBytes });
+      const made = runs(REF, [...names(8), STEP], 2);
+      reader.meanwhile = (asked) => { if (asked === 2) { rmSync(file); writeFileSync(file, made); } };
+      const answer = await get(`${EPISODE}/${path}`)(root, reader);
+      expect(answer, path).toMatchObject({ status: 200 });
+      expect(reader.indexedJournals).toBe(0);
+      expect(answer).toEqual(await get(`${EPISODE}/${path}`)(root, new JournalReader()));
+    }
   });
 });

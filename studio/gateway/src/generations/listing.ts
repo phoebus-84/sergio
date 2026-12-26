@@ -453,10 +453,12 @@ async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, li
   let looked = 0;
   let weighed = 0;
 
-  /** A run's lines as its journal is now. */
-  const linesNow = async (name: string): Promise<Line[] | null> => {
+  /** A run's lines as its journal is now. One that no longer holds the line the run was met by is another journal, and the page is not told from both. */
+  const linesNow = async ({ run, line: met }: Met): Promise<Line[]> => {
     const now = await reader.current(join(dir, JOURNAL_RELATIVE_PATH));
-    return now ? (await linesOfSteps(reader, now, [name])).get(name)! : null;
+    const lines = now ? (await linesOfSteps(reader, now, [run])).get(run)! : [];
+    if (!lines.some(({ offset, event }) => offset === met.offset && event.id === met.event.id)) throw new JournalReplaced("it changed while it was read");
+    return lines;
   };
 
   /** The runs these are, whole, onto the page; true once it is full, `earlier` then saying where to go on. */
@@ -469,7 +471,7 @@ async function listOnce(options: ListingOptions, ref: UnitRef, { asset, kind, li
       const over = (of: readonly Line[]) => of.some(({ event }) => event.type === "tool-run");
       const held = !over(lines) && (live !== null || await isNameHeld(root, runName(name)));
       // Nobody is at work on it, and the journal as it was read has no end of it: it may have ended since.
-      if (!held && !over(lines) && line.event.type === STARTED) lines = await linesNow(name) ?? lines;
+      if (!held && !over(lines) && line.event.type === STARTED) lines = await linesNow({ run: name, line });
       // An older run met below its newest line was on a page before.
       if (line.event.type !== STARTED && lines.some((one) => one.offset > line.offset && MET_BY.has(one.event.type))) continue;
       const run = new Run(name, lines.map(({ event }) => event), live, held);
