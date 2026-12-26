@@ -76,7 +76,7 @@ export async function environmentFor(apart: Apart, from?: NodeJS.ProcessEnv): Pr
   for (const name of [...EVERY_PROGRAM, ...(apart.env ?? [])]) give(name, env[name]);
   if (keys.length > 0) {
     const read = (await readEnv()) as Record<string, string | undefined>;
-    for (const name of keys) give(name, env[name] ?? read[name]);
+    for (const name of keys) give(name, env[name] || read[name]);
   }
   // The studio's file of keys is looked for in the working folder when nothing names it: this names an empty one.
   return { ...values, SERGIO_ENV_FILE: devNull };

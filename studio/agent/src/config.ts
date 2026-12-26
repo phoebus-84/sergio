@@ -173,12 +173,12 @@ function overridesOf(env: NodeJS.ProcessEnv): EnvOverrides {
   return {
     AVG_LIBRARY_ROOT: env.AVG_LIBRARY_ROOT,
     AVG_GATEWAY_TOKEN: env.AVG_GATEWAY_TOKEN,
-    FAL_KEY: env.FAL_KEY ?? env.FAL_API_KEY,
+    FAL_KEY: env.FAL_KEY || env.FAL_API_KEY,
     AVG_TTS_WORKER_URL: env.AVG_TTS_WORKER_URL,
     ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, env[key]])),
     [ATLAS_KEY_NAME]: env[ATLAS_KEY_NAME],
     ELEVENLABS_API_KEY: env.ELEVENLABS_API_KEY,
-    FREESOUND_API_KEY: env.FREESOUND_API_KEY ?? env.FREESOUND_API_TOKEN,
+    FREESOUND_API_KEY: env.FREESOUND_API_KEY || env.FREESOUND_API_TOKEN,
   };
 }
 
