@@ -74,6 +74,31 @@ it("every source of a tool that names a settings.yaml is known, and what it does
   expect([...sources].filter(([file, text]) => names(file, text)).map(([file]) => file).sort()).toEqual(Object.keys(NAMES).sort());
 }, 60_000);
 
+/** Each source of a tool that has a folder moved or taken away, or a file by the history, and which: none a unit's, which guarded-write.mjs refuses the agent (ADR-0115). */
+const MOVERS: Record<string, string> = {
+  "studio/agent/src/location-tools.ts": "takeFolder: a location's, where nothing is in it",
+  "studio/agent/src/release-tools.ts": "takeFolder×2: a release of a character that was put there and is not on record",
+  "studio/contracts/src/unit-outputs.mjs": "deleteFile: a file that a step no longer makes, in its unit",
+  "studio/episode/src/references.ts": "takeFolder: a unit's copy of its references",
+  "studio/episode/src/version-compare.ts": "moveFolder: a comparison, in the unit's cache",
+  "studio/style/src/apply.ts": "moveFolder: a level's style, to its history",
+};
+
+it("every source of a tool that moves or takes away a folder is known, and none does a unit's, or its settings", () => {
+  const found: Record<string, string> = {};
+  for (const [file, text] of reached()) {
+    const calls = new Map<string, number>();
+    const walk = (node: ts.Node): void => {
+      const by = ts.isCallExpression(node) ? node.expression.getText().split(".").at(-1)! : "";
+      if (/^(takeFolder|moveFolder|moveFile|deleteFile)$/.test(by)) calls.set(by, (calls.get(by) ?? 0) + 1);
+      ts.forEachChild(node, walk);
+    };
+    walk(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".mjs") ? ts.ScriptKind.JS : ts.ScriptKind.TS));
+    if (calls.size > 0) found[file] = [...calls].map(([name, n]) => (n > 1 ? `${name}×${n}` : name)).join(" ");
+  }
+  expect(found).toEqual(Object.fromEntries(Object.entries(MOVERS).map(([file, what]) => [file, what.split(":")[0]])));
+}, 60_000);
+
 it("the tools that make a unit make it settings that say nothing", async () => {
   const root = mkdtempSync(join(tmpdir(), "settings-writers-"));
   const saved = process.env.AVG_LIBRARY_ROOT;

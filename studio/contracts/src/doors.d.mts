@@ -23,6 +23,8 @@ export declare function askForPerson(look: GuardedLibrary, asked: string, real: 
 export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean; only?: boolean }): void;
 /** Why the agent may not make what is not there yet at `real`, beside its being a guarded name: what makes a channel a film, or a person's file where a link leads to nothing yet; null when it may. */
 export declare function refusedToMake(look: GuardedLibrary, real: string): string | null;
+/** Throw (DoorRefused) when the agent would move or take away the folder at `entry`, and a unit is in it (ADR-0115). */
+export declare function askNoUnit(asked: string, entry: string): void;
 /** Something of the library was moved since it was looked at: looked at again, the same may pass. */
 export declare class MovedMeanwhile extends FilesBusyError {}
 /** How often the library is looked at for a work done in one go; a test may give its own. */

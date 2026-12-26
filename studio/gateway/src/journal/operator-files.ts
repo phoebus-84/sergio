@@ -24,8 +24,10 @@
 // And a budget is a person's at every level (ADR-0115): a unit's own settings,
 // which say nothing of the mode, may declare one, and it is what holds for that
 // unit. The agent's credential is refused what makes, changes or removes the
-// `budget` of any settings.yaml; the rest of the file stays its own, and a level
-// that travels or goes whole takes its budget with it, as it takes its ledger.
+// `budget` of any settings.yaml; the rest of the file stays its own. A budget holds
+// what is under it, so a move changes it too: the agent's is refused where a level
+// with a budget of its own would go, or where a unit would be held to another than
+// it is, or to none (`refusedByBudget`).
 // So are the prices a person writes in the library's `.render`, where a link
 // has a level's route reach them.
 // Which file a change is of is told by where it is, not by how it is named: the
@@ -49,6 +51,7 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
+import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched } from "@studio/contracts/src/older-spend.mjs";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
@@ -64,8 +67,6 @@ export interface FileChange {
   after: Buffer | string | null | (() => string);
   /** It is a folder that is made there. */
   folder?: true;
-  /** It goes, or comes, with the level it is of: what that says of its budget is said as before. */
-  withItsLevel?: true;
   /** The entry alone is taken away, a link: what it leads to stays. */
   entry?: true;
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
@@ -255,7 +256,7 @@ function refusedByName(root: string, change: FileChange, named: string): string 
     const after = modeWith(files, files[0]!, textOf(change));
     if (before !== after) return refusals.settings(named, before, after);
   }
-  for (const place of change.withItsLevel ? [] : places) {
+  for (const place of places) {
     if (!isSettingsPlace(library, place)) continue;
     if (change.folder) return refusals.place(named);
     const after = budgetInSettings(textOf(change));
@@ -347,8 +348,6 @@ export async function refusedMove(
   }
   // A level that comes or goes has a mode too: that of what it is in, where it has no settings.
   for (const [place, { record }] of [...before.names, ...after.names]) if (record === "settings") settings.add(place);
-  /** The settings that levels which are not where they were had: such a level takes its budget with it. */
-  const taken = new Set([...before.names.values()].filter((name) => name.record === "settings" && !after.levels.has(name.level)).map((name) => name.origin));
   for (const place of settings) {
     const [then, now] = [before.names.get(place), after.names.get(place)];
     if (then?.origin === now?.origin) continue;
@@ -356,14 +355,63 @@ export async function refusedMove(
       const [was, would] = [modeAt(before, place), modeAt(after, place)];
       if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
     }
-    const goes = then !== undefined && !after.levels.has(then.level);
-    const comes = now !== undefined && !before.levels.has(now.level) && taken.has(now.origin);
-    if (goes || comes) continue;
     const would = budgetInSettings(textAt(after, place));
     if (budgetInSettings(textAt(before, place)) !== would) return { path: named(from), message: refusals.budget(named(from), would) };
   }
+  const held = await refusedByBudget(before, after, to === null);
+  if (held !== null) return { path: named(from), message: `${named(from)} ${held}` };
   return carried(before, [entryAt(from), ...(to === null ? [] : [entryAt(to)])], named(from), to === null ? undefined : entryAt(from));
 }
+
+// ── What a unit may spend, wherever it goes (ADR-0115) ──────────────────────
+
+/** What the settings of a level say of a budget, as the file is on the disk now. */
+const budgetOf = (level: { origin: string | null }): string | null =>
+  (level.origin === null ? null : budgetInSettings(textIn(path.join(level.origin, SETTINGS))));
+
+/** The budget a level is held to: the nearest that says one, of its own settings and of what it is in, and which level says it. */
+function budgetOver(look: GuardedLibrary, place: string): { said: string; by: string } | null {
+  for (let at = place; ; at = path.dirname(path.dirname(at))) {
+    const level = look.levels.get(at);
+    if (!level) return null;
+    const said = budgetOf(level);
+    if (said !== null) return { said, by: look.disk.key(level.origin!) };
+    if (path.dirname(at) === look.root) return null;
+  }
+}
+
+/**
+ * Why the agent may not make the move or the delete that `before` becomes
+ * `after` by, for the budgets of the levels it moves; null when it may. One that
+ * takes a level whose own settings say a budget was refused before, as a change
+ * of those settings, wherever they are. Refused here is one that has a level held
+ * to another budget than it was, another level's, or none; and a delete of a unit that is held to one and has spent: what it spent
+ * would count no more, and one made again under its name would begin anew.
+ */
+async function refusedByBudget(before: GuardedLibrary, after: GuardedLibrary, isDelete: boolean): Promise<string | null> {
+  const inLibrary = (place: string): string => path.relative(before.root, place).split(path.sep).join("/");
+  /** Where each folder is read as a level after it; a link may give one more names than one. */
+  const nowAt = new Map<string, string[]>();
+  for (const { origin, place } of after.levels.values()) if (origin !== null) nowAt.set(after.disk.key(origin), [...(nowAt.get(after.disk.key(origin)) ?? []), place]);
+  for (const level of before.levels.values()) {
+    if (level.kind === "library") continue;
+    const now = nowAt.get(before.disk.key(level.real)) ?? [];
+    if (now.includes(level.place)) continue;
+    const what = inLibrary(level.place);
+    const ask = "what may be spent is a person's to say, not the agent's: ask them to do it. Nothing was changed";
+    const was = budgetOver(before, level.place);
+    const isAsItWas = (would: ReturnType<typeof budgetOver>): boolean => was?.said === would?.said && was?.by === would?.by;
+    if (now.length === 0 ? isAsItWas(null) : now.every((place) => isAsItWas(budgetOver(after, place)))) continue;
+    // One deleted is held to nothing any more: that counts where it spent, and its ledger goes with it.
+    if (isDelete && now.length === 0 && !(level.kind === "episode" && (await hasSpent(level.real)))) continue;
+    return `would ${isDelete ? `delete ${what} with what it has spent of its budget` : `have ${what} held to another budget than it is, or to none`} (ADR-0115): ${ask}`;
+  }
+  return null;
+}
+
+/** Whether anything was spent or set aside in a unit's own ledger; one that cannot be read may have. */
+const hasSpent = (dir: string): Promise<boolean> =>
+  readBudget(dir).then(({ committedMicros, otherCurrencies, counts }) => committedMicros > 0 || otherCurrencies !== undefined || counts.unpriced > 0, () => true);
 
 /** What was spent before the ledger, taken in before a change of the file it is in, or a move (`moved`) of its unit; refused where it cannot be read. */
 function carried(names: GuardedLibrary, places: readonly string[], named: string, moved?: string): OperatorRefusal | null {
@@ -406,12 +454,10 @@ async function changesOfTree(root: string, from: string, to: string | null): Pro
   const library = realPathOfSync(path.resolve(root));
   const add = async (file: string): Promise<void> => {
     const link = await fs.lstat(file).then((stat) => stat.isSymbolicLink(), () => false);
-    // A level that is in what goes has gone whole; one that is renamed is where it is read, as it was.
-    const whole = path.resolve(file) !== path.resolve(from) && levelOf(path.dirname(file)) !== null;
-    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}), ...(whole ? { withItsLevel: true as const } : {}) });
+    changes.push({ absolute: file, after: null, ...(link ? { entry: true as const } : {}) });
     if (to !== null) {
       const text = await fs.readFile(file).catch(() => null);
-      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text, ...(whole && renamed ? { withItsLevel: true as const } : {}) });
+      changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
     }
   };
   /** Whether `file` is at a unit's record place, and that unit's folder is `from` or inside it. */

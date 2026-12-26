@@ -25,7 +25,7 @@ import { FilesBusyError } from "./file-locks.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
-import { carryTouched } from "./older-spend.mjs";
+import { carryTouched, hasLedger } from "./older-spend.mjs";
 import { guardedAt, guardedNames, isPersons, keptThroughLinks, madeAt, refuseWhileUnknown } from "./guarded-names.mjs";
 
 /** One for the process, however many copies of this module are loaded in it (built packages, and a test's own). */
@@ -262,6 +262,20 @@ function carryFirst(look, real, named) {
   } catch (error) {
     throw new DoorRefused("operator", `${named} was not changed: ${error.message}`, { path: named });
   }
+}
+
+/**
+ * Throw when the agent would move or take away the folder at `entry`, asked as
+ * `asked`, and a unit is in it: with it goes what was spent on it, and what holds
+ * it to a budget may change (ADR-0115). A route of files says when it may.
+ */
+export function askNoUnit(asked, entry) {
+  const here = shared.here.getStore();
+  if ((here?.by ?? shared.by) !== "agent" || !here?.look) return;
+  const { look } = here;
+  if (![...look.levels.values()].some((level) => hasLedger(level) && look.disk.holds(entry, level.real))) return;
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  throw new DoorRefused("operator", `${named} is a unit, or holds one, with what was spent on it (ADR-0115): no tool of the agent's moves or takes it away. Nothing was written`, { path: named });
 }
 
 /** What `real` is by its own name in the library: a record, a person's file, or null. */

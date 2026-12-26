@@ -14,7 +14,7 @@
 
 import * as path from "node:path";
 import { chmodSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
+import { askNoUnit, askTheDoors, askWhereFrom, movedHere } from "./doors.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
 import { reportWrite } from "./write-ledger.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
@@ -205,6 +205,7 @@ export function takeAway(file, { own, quiet = false } = {}) {
 export function takeFolder(folder, { empty = false, own } = {}) {
   const entry = entryOf(folder);
   if (!lstatSync(entry, { throwIfNoEntry: false })) return;
+  if (!empty) askNoUnit(folder, entry);
   const held = empty ? [] : filesIn(entry);
   askTheDoors(folder, entry, { own: ownAt(entry, own), gone: true });
   for (const each of held) askTheDoors(path.join(folder, each), path.join(entry, each), { own: ownAt(path.join(entry, each), own) });
@@ -215,6 +216,7 @@ export function takeFolder(folder, { empty = false, own } = {}) {
 /** Move a folder to a place where nothing is; `files`, what it holds, is what the ledger is told. */
 export function moveFolder(from, to, files) {
   const [taken, put] = [entryOf(from), realPathOfSync(path.resolve(to))];
+  askNoUnit(from, taken);
   askTheDoors(from, taken, { gone: true });
   askTheDoors(to, put);
   for (const each of filesIn(taken)) {

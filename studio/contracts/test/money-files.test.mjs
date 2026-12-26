@@ -74,6 +74,24 @@ const units = () => {
   for (const [dir, file] of [["chan/series/ser", "series.md"], [EPISODE, "episode.json"], ["film/scenes/one", "scene.yaml"], ["film/scenes/one/shots/a", "shot.yaml"]]) writeFileSync(at(dir, file), "{}\n");
 };
 
+test("no tool of the agent's moves or takes away a folder that is a unit, or holds one; the engine's own work for a person does", async () => {
+  units();
+  const folders = [EPISODE, "chan/series/ser/episodes", "chan/series/ser", "chan/series", "film/scenes/one/shots/a", "film/scenes/one/shots", "film/scenes/one", "film/scenes"];
+  for (const folder of folders) {
+    await assert.rejects(as("agent", () => takeFolder(at(folder))), (error) => error.code === "operator" && error.message.includes(folder) && error.message.includes("ADR-0115"), folder);
+    await assert.rejects(as("agent", () => moveFolder(at(folder), at("chan", "aside"), [])), { code: "operator" }, folder);
+    assert.equal(existsSync(at(folder)), true, folder);
+  }
+  for (const folder of ["chan/series/ser/notes", `${EPISODE}/output`]) {
+    mkdirSync(at(folder, "a"), { recursive: true });
+    await as("agent", () => moveFolder(at(folder), at(`${folder}-old`), []));
+    await as("agent", () => takeFolder(at(`${folder}-old`)));
+    assert.equal(existsSync(at(`${folder}-old`)), false);
+  }
+  await as("human", () => moveFolder(at("film/scenes/one/shots/a"), at("film/scenes/one/shots/b"), []));
+  await as("human", () => takeFolder(at("film/scenes/one/shots/b")));
+});
+
 test("what was spent before the ledger is taken in before a tool of the agent's writes the file it is in, or takes it away", async () => {
   units();
   const file = `${EPISODE}/assets/manifest.json`;
