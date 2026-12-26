@@ -445,6 +445,12 @@ async function unitsBeside(root: string, ref: UnitRef): Promise<UnitRef[]> {
   return units.filter((unit) => unitKeyOf(unit) !== unitKeyOf(ref) && unitFolder(root, unit) !== null);
 }
 
+/** A unit's journal as it is now; null when the unit has none, or is not there. */
+function journalNow(reader: JournalReader, root: string, ref: UnitRef): Promise<JournalIndex | null> {
+  const dir = unitFolder(root, ref);
+  return dir === null ? Promise.resolve(null) : reader.current(join(dir, JOURNAL_RELATIVE_PATH));
+}
+
 /** The journals of several units as one list: a film's, its scenes' and its shots' (#189), or a series' episodes' (ADR-0098). */
 export type MergedJournal = Pick<FilmJournal, "entries" | "earlier" | "unread" | "malformed" | "unfinished">;
 
@@ -475,10 +481,9 @@ async function mergeOnce(
   // the end of its file.
   const read: Source[] = [];
   for (const ref of units) {
-    // A shot listed in its scene's manifest whose folder is not there has no journal to read.
-    if (!unitFolder(root, ref)) continue;
     try {
-      const index = await reader.current(join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH));
+      // None of a shot listed in its scene's manifest whose folder is not there.
+      const index = await journalNow(reader, root, ref);
       if (!index) continue;
       if (index.malformed > 0) answer.malformed.push({ unit: unitKeyOf(ref), lines: index.malformed });
       const key = unitKeyOf(ref);
@@ -573,8 +578,6 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     return { undo: each.map((one) => one.undo), noLongerKept: each.map((one) => one.noLongerKept), cutStep: each.map((one) => one.cutStep) };
   };
 
-  const journalOf = (ref: UnitRef) => join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH);
-
   /** The other journals that hold a step of `ref`: one that cannot be read is said, with no count. */
   const elsewhereOf = async (ref: UnitRef, step: string): Promise<StepElsewhere[]> => {
     const found: StepElsewhere[] = [];
@@ -582,7 +585,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       let events: number | null;
       try {
         events = await begunAgain(async () => {
-          const index = await reader.current(journalOf(unit));
+          const index = await journalNow(reader, root, unit);
           return index ? countOfStep(reader, index, step) : 0;
         });
       } catch (error) {
@@ -619,7 +622,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     }
 
     const page = async () => {
-      const index = await reader.current(journalOf(ref));
+      const index = await journalNow(reader, root, ref);
       // Its folder may have gone with it, since it was looked for.
       if (!index && !unitFolder(root, ref)) return noUnit();
       const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], noLongerKept: [], cutStep: [], earlier: null, malformed: index?.malformed ?? 0, unfinished: await unfinishedOf(root, ref), ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
