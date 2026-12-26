@@ -184,7 +184,7 @@ interface Measured { durationSeconds?: number; width?: number; height?: number }
 
 /** The sound a clip is made to say, as the engine's own copy: fal bills its seconds, so it is what is measured, priced and sent (ADR-0115). */
 export const avatarSound = (file: string, signal?: AbortSignal): Promise<OwnSound> =>
-  ownSound(regularFile(file), { rate: 48_000, channels: 2, mostSeconds: H3_MAX_LIP_SYNC.audioSeconds.max, ...(signal ? { signal } : {}) });
+  ownSound(regularFile(file), { mostSeconds: H3_MAX_LIP_SYNC.audioSeconds.max, ...(signal ? { signal } : {}) });
 
 /** A file's length and frame size by ffprobe. */
 export function measure(file: string, signal?: AbortSignal): Promise<Measured> {

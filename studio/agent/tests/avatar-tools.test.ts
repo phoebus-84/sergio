@@ -208,8 +208,9 @@ describe("pva_generate_avatar_speech", () => {
     const updates: unknown[] = [];
     const result = await generate({ seed: 11 }, (u) => updates.push(u));
     expect(uploads.map((u) => [u.name, u.type])).toEqual([["image.png", "image/png"], ["audio.wav", "audio/wav"]]);
-    // The engine's own copy of the sound, 16 bits, two channels at 48 kHz: as long as what is priced.
-    expect((uploads[1]!.bytes - 44) / 192_000).toBeCloseTo(OK_SECONDS, 2);
+    // The engine's own copy of the sound, which loses nothing of it: every sample, under a header of its own.
+    const line = readFileSync(join(fixtures, "line.wav"));
+    expect(uploads[1]!.bytes).toBe(44 + line.length - (line.indexOf("data") + 8));
     expect(submitted).toEqual({
       image_url: "https://files.example/image.png",
       audio_url: "https://files.example/audio.wav",
@@ -315,9 +316,15 @@ describe("pva_generate_avatar_speech", () => {
     // It says that it goes on for longer than it does.
     bytes.writeUInt32LE(0x7fffff00, bytes.indexOf("data") + 4);
     writeFileSync(file, bytes);
-    await generate();
+    const done = await generate({ seed: 5 });
     const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
-    const sent = (uploads[1]!.bytes - 44) / 192_000;
+    const sent = (uploads[1]!.bytes - 44) / bytes.readUInt32LE(28);
+    // The request is known by the file and not by the copy: asked again for it, fal has the same one (ADR-0103).
+    const { idempotencyKey, audioSha256, imageSha256 } = JSON.parse(readFileSync(join(dir, "assets", "video", "shot-1.provenance.json"), "utf-8"));
+    const sha = (what: Buffer | string) => createHash("sha256").update(what).digest("hex");
+    expect(audioSha256).toBe(sha(bytes));
+    expect(idempotencyKey).toBe(`${CHANNEL}-${SERIES}-${EPISODE}-shot-1-${sha(JSON.stringify({ resolution: defaultResolution, seed: 5, imageSha256, audioSha256 })).slice(0, 20)}`);
+    expect(done).toBeTruthy();
     expect(sent).toBeCloseTo(OK_SECONDS, 1);
     expect(reserved).toBe(toMicros(h3MaxLipSyncPriceUsd(defaultResolution, sent)));
   });

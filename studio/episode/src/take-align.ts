@@ -181,16 +181,14 @@ async function synthesisWords(episodeDir: string, hash: string, takeId: string):
   return { words, model: found.record.model ?? "unknown", provider: found.record.provider };
 }
 
-/** What is sent to be aligned: speech, at the rate a voice is made here. */
-const SENT = { rate: 24_000, channels: 1 };
-/** The longest take sent to be aligned: two hours, some 350 MB of it. */
-export const MOST_ALIGNED_SECONDS = 2 * 3600;
+/** The longest take sent to be aligned: an hour, some 170 MB of a voice made here, 690 of a stereo recording at 48 kHz. */
+export const MOST_ALIGNED_SECONDS = 3600;
 
 async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string): Promise<{ words: RawWord[]; model: string }> {
   if (!options?.apiKey) throw new AlignError("no-key", "ElevenLabs needs its API key (ELEVENLABS_API_KEY)");
   // Paid by the minute of what is sent, which is the engine's own copy (ADR-0115): takes.json and the file only say how long they are.
-  const { wav, seconds } = await ownSound(audioPath, { ...SENT, mostSeconds: MOST_ALIGNED_SECONDS });
-  if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 3600} hours that are sent to be aligned`);
+  const { wav, seconds } = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
+  if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 60} minutes that are sent to be aligned: nothing was reserved or sent`);
   const audio = { bytes: wav, name: `${basename(audioPath, extname(audioPath))}.wav` };
   const call = async () => {
     try {

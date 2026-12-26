@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { alignTake } from "../src/take-align.js";
-import { AlignError } from "../src/speech-align.js";
+import { AlignError, ownSound } from "../src/speech-align.js";
 import { sha256, specEpisode } from "../src/testing.js";
 
 /**
@@ -238,6 +238,21 @@ describe("alignTake with ElevenLabs", () => {
       const { minutes, sent } = await priced();
       expect(minutes).toBeCloseTo(0.1, 6);
       expect(sent).toBeCloseTo(minutes, 9);
+    });
+
+    it("loses nothing of the sound, leaves no file of it, and refuses one too long before anything is reserved", async () => {
+      const files = () => readdirSync(dir(), { recursive: true, encoding: "utf-8" }).filter((name) => !/timing|takes\.json/.test(name)).sort();
+      const before = files();
+      for (const [codec, bits] of [["pcm_s16le", 16], ["pcm_s24le", 24]] as const) {
+        const file = join(root, `${bits}.wav`);
+        execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=1:sample_rate=44100", "-ac", "2", "-c:a", codec, "-fflags", "+bitexact", "-flags", "+bitexact", file]);
+        const bytes = readFileSync(file);
+        const { wav, seconds } = await ownSound(file, { mostSeconds: 5 });
+        expect([seconds, wav.readUInt16LE(34), wav.readUInt32LE(24), wav.readUInt16LE(22)]).toEqual([1, bits, 44_100, 2]);
+        expect(wav.subarray(44).equals(bytes.subarray(bytes.indexOf("data") + 8))).toBe(true);
+      }
+      expect((await ownSound(join(root, "16.wav"), { mostSeconds: 0.1 })).seconds).toBeGreaterThan(0.1);
+      expect(files()).toEqual(before);
     });
 
     it("is never less than what is sent, where the file says it holds less than it does", async () => {

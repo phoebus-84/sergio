@@ -248,31 +248,50 @@ export async function measureSilences(audioPath: string): Promise<{ silences: [n
 }
 
 export interface OwnSound {
-  /** The sound as 16-bit PCM in a WAV this engine wrote: its header says what is in it. */
+  /** The sound as PCM in a WAV this engine wrote: its header says what is in it. */
   wav: Buffer<ArrayBuffer>;
   /** Its length, counted in the samples that are in it. */
   seconds: number;
 }
 
+/** How long decoding one sound may take: some minutes for an hour of it on a slow machine. */
+const DECODE_MS = 10 * 60_000;
+const within = (value: number, least: number, most: number, otherwise: number) => (Number.isInteger(value) && value > 0 ? Math.min(most, Math.max(least, value)) : otherwise);
+
 /**
  * A file's sound, decoded into a copy of the engine's own, for a call that is
  * paid by the second (ADR-0115). What a file says of its own length may not be
  * what is in it, and two programs may read it differently; so the copy is what
- * is measured, what is priced and what is sent, and they are one length. No
- * more than `mostSeconds` and a second is decoded: a longer sound comes back
- * longer than that, for its caller to refuse.
+ * is measured, what is priced and what is sent, and they are one length. It is
+ * held in memory alone, and no file is made of it.
+ *
+ * It loses nothing: the file's own rate (from 8 to 192 kHz) and channels (two
+ * at most), 16 bits, or 24 where the file has more than 16. A WAV is as large
+ * as it was; an MP3 or an M4A comes out some ten times larger. No more than
+ * `mostSeconds` and a second is decoded: a longer sound comes back longer than
+ * that, for its caller to refuse.
  */
-export async function ownSound(audioPath: string, { rate, channels, mostSeconds, signal }: { rate: number; channels: number; mostSeconds: number; signal?: AbortSignal }): Promise<OwnSound> {
-  const perSecond = rate * channels * 2;
+export async function ownSound(audioPath: string, { mostSeconds, signal }: { mostSeconds: number; signal?: AbortSignal }): Promise<OwnSound> {
+  const stops = { timeout: DECODE_MS, ...(signal ? { signal } : {}) };
   let pcm: Buffer;
+  let rate: number;
+  let channels: number;
+  let bytes: number;
   try {
-    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate), "-f", "s16le", "-"],
-      { encoding: "buffer", maxBuffer: Math.ceil((mostSeconds + 2) * perSecond), ...(signal ? { signal } : {}) }));
+    const { stdout } = await exec("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels,bits_per_sample,bits_per_raw_sample", "-of", "json", ...fileInput(audioPath)], stops);
+    const said = ((JSON.parse(stdout) as { streams?: Record<string, unknown>[] }).streams ?? [])[0];
+    if (!said) throw new Error("there is no sound in it");
+    rate = within(Number(said.sample_rate), 8_000, 192_000, 48_000);
+    channels = within(Number(said.channels), 1, 2, 2);
+    bytes = Math.max(Number(said.bits_per_sample) || 0, Number(said.bits_per_raw_sample) || 0) > 16 ? 3 : 2;
+    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate), "-f", bytes === 3 ? "s24le" : "s16le", "-"],
+      { encoding: "buffer", maxBuffer: Math.ceil((mostSeconds + 2) * rate * channels * bytes), ...stops }));
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
     throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
   }
   if (pcm.length === 0) throw new AlignError("bad-audio", `${audioPath} has no sound in it`);
+  const perSecond = rate * channels * bytes;
   const header = Buffer.alloc(44);
   header.write("RIFF", 0, "latin1");
   header.writeUInt32LE(36 + pcm.length, 4);
@@ -282,8 +301,8 @@ export async function ownSound(audioPath: string, { rate, channels, mostSeconds,
   header.writeUInt16LE(channels, 22);
   header.writeUInt32LE(rate, 24);
   header.writeUInt32LE(perSecond, 28);
-  header.writeUInt16LE(channels * 2, 32);
-  header.writeUInt16LE(16, 34);
+  header.writeUInt16LE(channels * bytes, 32);
+  header.writeUInt16LE(bytes * 8, 34);
   header.write("data", 36, "latin1");
   header.writeUInt32LE(pcm.length, 40);
   return { wav: Buffer.concat([header, pcm]), seconds: pcm.length / perSecond };
