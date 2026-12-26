@@ -852,6 +852,7 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
   }, 30_000);
 
   const LIBRARY = (root: string) => root;
+  const THE_SECOND = (root: string) => join(root, CHANNEL, "series", SERIES, "episodes", "second");
   const THE_UNIT = (root: string) => join(root, CHANNEL, "series", SERIES, "episodes", EPISODE);
   /** What decides what a runtime does in a folder, and what is said of it. */
   const FILES = {
@@ -896,16 +897,19 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
       const running = await gatewayOver(root, codex.make);
       await waitFor(() => existsSync(join(codex.dir, "login-holding")), "the question of the login");
       writeFileSync(join(root, file), FILES[file].text);
-      await notTaken(running, await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } }), FILES[file].says);
-      // the one start is the question's
-      expect(codex.lines("starts.jsonl")).toHaveLength(1);
-      expect(codex.requests("thread/start")).toEqual([]);
-      rmSync(join(codex.dir, "hold-login"));
+      try {
+        await notTaken(running, await running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } }), FILES[file].says);
+        // the one start is the question's
+        expect(codex.lines("starts.jsonl")).toHaveLength(1);
+        expect(codex.requests("thread/start")).toEqual([]);
+      } finally {
+        // whatever came of it, nobody waits on for an answer that does not come
+        rmSync(join(codex.dir, "hold-login"));
+      }
     }, 30_000);
 
     it("Codex, in the library, while it is being chosen: the message fails in the same words, and nothing is started", async () => {
       const root = library();
-      writeFileSync(join(root, file), FILES[file].text);
       const codex = scriptedCodex();
       let choose: () => void = () => undefined;
       const chosen = new Promise<void>((done) => { choose = done; });
@@ -914,11 +918,36 @@ describe("a message to an agent whose folder decides what it runs (ADR-0114)", (
       }));
       const answer = running.request(`${UNIT}/messages`, { method: "POST", body: { text: "Hello." } });
       while (!JSON.stringify(await page(running)).includes("Hello.")) await tick();
+      // it comes while the message waits
+      writeFileSync(join(root, file), FILES[file].text);
       choose();
       await notTaken(running, await answer, FILES[file].says);
       expect(codex.lines("starts.jsonl")).toEqual([]);
     }, 30_000);
   });
+
+  it.each([["the unit's folder", THE_SECOND], ["the library", LIBRARY]] as const)("a session of Codex's not started for a file in %s ends no other, where one has to end for a new one; and /health says why until one starts", async (_where, folderOf) => {
+    const root = library();
+    mkdirSync(THE_SECOND(root), { recursive: true });
+    const codex = scriptedCodex();
+    const running = await gatewayOver(root, (libraryRoot, bus) => new CodexSessionManager({ ...codex.options(libraryRoot, bus), maxProcesses: 1 }));
+    await say(running, "First.");
+    const live = (await until(running, "idle")).session;
+    expect(live).not.toBeNull();
+    writeFileSync(join(folderOf(root), "bunfig.toml"), FILES["bunfig.toml"].text);
+    const second = UNIT.replace(`/${EPISODE}/`, "/second/");
+    const answer = await running.request(`${second}/messages`, { method: "POST", body: { text: "Hello." } });
+    expect([answer.status, answer.body.handedOver]).toEqual([502, false]);
+    expect(answer.body.failure.error).toMatch(FILES["bunfig.toml"].says);
+    // the first goes on, the same one
+    expect((await page(running)).session).toMatchObject({ sessionId: (live as { sessionId: string }).sessionId });
+    expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: Codex was not started: \S+\/bunfig\.toml/) });
+    // taken away, the second is started, and the first makes room for it
+    rmSync(join(folderOf(root), "bunfig.toml"));
+    expect((await running.request(`${second}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
+    expect((await page(running)).session).toBeNull();
+    expect((await running.request("/health")).body.pi.status).toBe("ready");
+  }, 30_000);
 
   it("a session of Codex's already live goes on when such a file comes, and the next one is not started", async () => {
     const root = library();

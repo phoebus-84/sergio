@@ -1171,11 +1171,17 @@ export class CodexSessionManager implements AgentSessionManager {
     const choice = await this.choosing();
     const codex = choice.chosen;
     if (!codex) throw new Error(choice.unavailable ?? "No Codex can be driven.");
-    // Codex starts the server of Sergio's tools in the library: that folder is
-    // looked at each time too, before anything is made or ended for the session.
-    // The unit's own, which Codex is started in, is looked at as it starts (CodexClient).
+    const [channel, series, episode] = episodeSlug.split("/");
+    const folder = resolve(channel && series && episode
+      ? episodePath(this.options.libraryRoot, channel, series, episode)
+      : join(this.options.libraryRoot, episodeSlug));
+    // Both folders, before anything is made or ended for the session, so that
+    // the person is told which file it is and no other unit's session makes room
+    // for one that does not start: the library, where Codex starts the server of
+    // Sergio's tools, and the unit's own, where Codex is started. What holds the
+    // server for as long as the session lives is its command (pvaServer).
     try {
-      holdStartFolder("Codex", this.options.libraryRoot);
+      for (const one of [this.options.libraryRoot, folder]) holdStartFolder("Codex", one);
     } catch (error) {
       this.startFailure = error instanceof Error ? error.message : String(error);
       throw error;
@@ -1183,10 +1189,6 @@ export class CodexSessionManager implements AgentSessionManager {
     if (existing) await this.shutdownSession(episodeSlug);
     if (this.sessions.size >= this.maxProcesses) await this.evictOne();
 
-    const [channel, series, episode] = episodeSlug.split("/");
-    const folder = resolve(channel && series && episode
-      ? episodePath(this.options.libraryRoot, channel, series, episode)
-      : join(this.options.libraryRoot, episodeSlug));
     const stateDir = mkdtempSync(join(tmpdir(), "pva-codex-"));
     const env = this.spawnEnv(stateDir);
     const client = new CodexClient({
