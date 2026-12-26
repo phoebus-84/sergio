@@ -35,7 +35,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber } from "../events/bus.js";
 import type { ComponentHealth } from "../health/index.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
-import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
+import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentCommandLine, type AgentVersionProbe } from "./agent-choice.js";
 import { INHERITED_SESSION_ENV, resolveRepoRoot, reviewTurn } from "./claude-manager.js";
 import { holdStartFolder } from "./start-folder.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
@@ -978,14 +978,8 @@ export class CodexSessionManager implements AgentSessionManager {
     const choice = await this.choosing();
     const codex = choice.chosen;
     if (!codex) return { reason: choice.unavailable ?? "No Codex can be driven." };
-    const env = this.spawnEnv();
-    const client = new CodexClient({
-      command: codex.command,
-      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
-      cwd: this.options.libraryRoot,
-      env,
-      defaultTimeoutMs: START_TIMEOUT_MS,
-    });
+    // What it throws is said as it is: nothing was started to say anything else.
+    const client = this.asker(codex, this.spawnEnv());
     try {
       await client.connect();
       await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
@@ -998,6 +992,17 @@ export class CodexSessionManager implements AgentSessionManager {
     } finally {
       await client.shutdown().catch(() => {});
     }
+  }
+
+  /** A Codex started only to be asked, in the library, as a session's is. Throws when the server of Sergio's tools could not be started (pvaServer). */
+  private asker(codex: AgentCommandLine, env: Record<string, string>): CodexClient {
+    return new CodexClient({
+      command: codex.command,
+      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
+      cwd: this.options.libraryRoot,
+      env,
+      defaultTimeoutMs: START_TIMEOUT_MS,
+    });
   }
 
   private get repoRoot(): string {
@@ -1041,29 +1046,24 @@ export class CodexSessionManager implements AgentSessionManager {
     const codex = this.chosen?.chosen;
     if (!codex) return Promise.resolve();
     this.loginAsked = Date.now();
-    const env = this.spawnEnv();
-    const client = new CodexClient({
-      command: codex.command,
-      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
-      cwd: this.options.libraryRoot,
-      env,
-      defaultTimeoutMs: START_TIMEOUT_MS,
-    });
     this.asking = (async () => {
+      let client: CodexClient | null = null;
       try {
+        const env = this.spawnEnv();
+        client = this.asker(codex, env);
         await client.connect();
         await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
         client.notify("initialized");
         this.login = this.loginOf(await client.request("account/read", {}));
         this.configured = pvaConfigProblems(await client.request("config/read", { cwd: this.options.libraryRoot, includeLayers: false }), this.pvaGiven(env));
       } catch (error) {
-        const said = client.lastStderr;
+        const said = client?.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
         const named = this.given ? ", named by AVG_CODEX_COMMAND" : "";
         // refused before it was started: in the gateway's own words, and it is not about the login
-        this.login = { state: "failed", words: error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
+        this.login = { state: "failed", words: client === null || error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
-        await client.shutdown().catch(() => {});
+        await client?.shutdown().catch(() => {});
         this.asking = null;
       }
     })();
@@ -1182,6 +1182,7 @@ export class CodexSessionManager implements AgentSessionManager {
     // server for as long as the session lives is its command (pvaServer).
     try {
       for (const one of [this.options.libraryRoot, folder]) holdStartFolder("Codex", one);
+      pvaServer(this.repoRoot); // throws where that command cannot be made
     } catch (error) {
       this.startFailure = error instanceof Error ? error.message : String(error);
       throw error;

@@ -2,7 +2,7 @@
 // nothing of it: on this Node, and on the bun of this machine, really started.
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EMPTY_FILE, ownRuntime } from "../src/runtime.mjs";
@@ -31,8 +31,29 @@ test("on bun its options come first, before the runtime's own and the program", 
 test("the file the engine carries is looked at each time: one that is not there, not empty or not a file starts nothing", (t) => {
   const dir = folder(t, { full: "preload = []\n" });
   mkdirSync(join(dir, "folder"));
-  for (const [name, says] of [["none", /could not be read \(ENOENT\)/], ["full", /is not empty/], ["folder", /is not a plain file/]]) {
+  symlinkSync(EMPTY_FILE, join(dir, "link")); // empty today, wherever it leads
+  for (const [name, says] of [["none", /could not be read \(ENOENT\)/], ["full", /is not empty/], ["folder", /is not a plain file/], ["link", /is not a plain file/]]) {
     assert.throws(() => ownRuntime(["program.mjs"], { isBun: true, empty: join(dir, name) }), says);
+  }
+});
+
+test("what it says puts the file back does so, whatever is in its place", (t) => {
+  const dir = folder(t, { empty: "" });
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+  git("init", "-q");
+  git("add", "empty");
+  git("commit", "-qm", "the file");
+  const empty = join(dir, "empty");
+  for (const put of [() => {}, () => writeFileSync(empty, "preload = []\n"), () => mkdirSync(empty), () => symlinkSync(EMPTY_FILE, empty)]) {
+    rmSync(empty, { recursive: true });
+    put();
+    let said = "";
+    try { ownRuntime(["program.mjs"], { command: "/bun", isBun: true, empty }); } catch (error) { said = error.message; }
+    const command = /Put it back with: (git .*?) \(/.exec(said)?.[1];
+    assert.ok(command, said);
+    execFileSync("sh", ["-c", command], { stdio: "pipe" });
+    assert.equal(readFileSync(empty, "utf-8"), "");
+    assert.equal(ownRuntime(["program.mjs"], { command: "/bun", isBun: true, empty }).command, "/bun");
   }
 });
 

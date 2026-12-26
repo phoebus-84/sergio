@@ -8,6 +8,7 @@
 // empty file, and so is the environment's.
 
 import { lstatSync } from "node:fs";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The empty file the engine carries: settings that set nothing, and an environment that adds nothing. */
@@ -20,7 +21,8 @@ export const EMPTY_FILE = fileURLToPath(new URL("./empty", import.meta.url));
  * the program's. On Node, which reads nothing of the folder it starts in,
  * `args` are as they are given. On bun, the settings and the environment's
  * files are the engine's empty file, whatever a folder holds. Throws where that
- * file is not there or is not empty: bun says nothing of a file it does not find.
+ * file is not there or is not empty: bun itself refuses
+ * a settings file it does not find, and says nothing of an environment's file.
  * @param {readonly string[]} args the runtime's own options, the program, and the program's arguments
  */
 export function ownRuntime(args, { command = process.execPath, isBun = Boolean(process.versions.bun), empty = EMPTY_FILE } = {}) {
@@ -32,6 +34,6 @@ export function ownRuntime(args, { command = process.execPath, isBun = Boolean(p
   } catch (error) {
     is = `could not be read (${/** @type {NodeJS.ErrnoException} */ (error).code ?? "unknown"})`;
   }
-  if (is) throw new Error(`${empty} is a file of the engine, to be there and empty, and it ${is}: nothing was started. Install the engine again (sergio update)`);
+  if (is) throw new Error(`${empty} is a file of the engine, to be there and empty, and it ${is}: nothing was started. Put it back with: git -C "${dirname(empty)}" checkout -- ${basename(empty)} (where the engine is no git checkout, make it an empty file)`);
   return { command, args: [`--config=${empty}`, `--env-file=${empty}`, ...args] };
 }
