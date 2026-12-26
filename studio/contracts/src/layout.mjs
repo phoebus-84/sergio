@@ -193,9 +193,12 @@ export function isLevelName(name) {
 /** A name as a refusal says it: never a control character, never at length. */
 const said = (name) => JSON.stringify(typeof name === "string" && name.length > 80 ? `${name.slice(0, 80)}…` : name);
 
-/** Refuse (UnitNameError) a name that is no level's. */
+/** Refuse (UnitNameError) a name that is no level's: of a folder set aside, with what makes a unit of it. For a unit somebody named; who walks a library passes over it (`isLevelName`). */
 export function holdLevelName(name) {
-  if (!isLevelName(name)) throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: one folder's name, without a slash, a backslash or \`..\`, that does not begin with \`.\` or \`_\``);
+  if (isName(name) && !isLevelName(name)) {
+    throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: a folder so called is set aside, as every one is that begins with \`${name[0]}\`. Give it another name first, and it is a unit again, with all that is in it`);
+  }
+  if (!isLevelName(name)) throw new UnitNameError(UNIT_NAME, `${said(name)} is no name of a unit: one folder's name, without a slash, a backslash or \`..\``);
 }
 
 // ── Project kinds ───────────────────────────────────────────────────────────
