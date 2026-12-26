@@ -16,7 +16,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MachineError, readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
-import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
+import { readBudget, releaseSpend, settleSpend, toMicros } from "@studio/contracts/src/budget.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps, studioMachines } from "../src/machines.js";
@@ -398,6 +399,40 @@ describe("every rented run goes through one door: budget before, real cost after
     expect((await closeGone(root, pod)).budget).toMatchObject({ before: true, reason: expect.stringContaining("was settled earlier for this machine, at $0.015") });
     expect(leaseFiles()).toEqual([]);
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([15_000, 10_000]);
+  });
+
+  it.each(["released", "unreadable"] as const)("a batch's machine seen gone keeps its lease where one payer was settled earlier and the other's reservation is %s", async (other) => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const dirOf = (unit: typeof UNIT) => episodePath(root, unit.channel, unit.series, unit.episode);
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    clock += 100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    const settled = await settleSpend(dirOf(UNIT), {
+      episode: UNIT, reserveId: (await ledger()).open[0]!.reserveId, cost: { currency: "USD", micros: 15_000 }, basis: "provider", detail: { lease: pod },
+    });
+    expect(settled.ok).toBe(true);
+    if (other === "released") {
+      const released = await releaseSpend(dirOf(OTHER), { episode: OTHER, reserveId: (await ledger(OTHER)).open[0]!.reserveId, reason: "nothing was started" });
+      expect(released.ok).toBe(true);
+    } else {
+      const journal = join(dirOf(OTHER), JOURNAL_RELATIVE_PATH);
+      writeFileSync(journal, `${readFileSync(journal, "utf-8")}{ cut short\n`);
+    }
+    for (const usd of [undefined, 0.04]) {
+      await expect(closeGone(root, pod, usd)).rejects.toThrow(other === "released" ? /its lease stays: .*was released/ : /its lease stays: .*its ledger cannot be read/);
+      expect(leaseFiles()).toHaveLength(1);
+      expect((await ledger()).spentMicros).toBe(15_000);
+    }
   });
 
   it("a stopped machine's payer whose settlement fails is kept to settle: listed, and settled by stopping it again, the others never twice", async () => {
