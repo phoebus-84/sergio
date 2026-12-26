@@ -52,7 +52,10 @@ is said, by its name, and nothing paid starts on it.
   what makes its path and the tools' check of a slug ask it. A name that begins
   with `.` or `_` is no unit's to any of them; nor is `_` itself but in a film,
   where it is the film's or the scene's own level (ADR-0050). It is refused where a
-  unit is resolved (`400`, by a route), whatever is on the disk under it.
+  unit is resolved (`400`, by a route), whatever is on the disk under it. A library
+  that already holds such a folder keeps it as it is: it is no unit, so nothing is
+  paid under it, nothing shows it that did not, and nothing deletes it. A person
+  who wants it for one gives it another name.
 - **Where a unit is, is what holds it to a budget**, so a move, a rename and a
   delete are changes of one. The agent's is refused, whole, where a level whose
   own settings set a budget would go, or a folder that holds one; where a unit
@@ -74,7 +77,9 @@ is said, by its name, and nothing paid starts on it.
   so taken in stays: where it is wrong, a person sets the unit's limit higher, or
   lower, by the difference. It is written without the ledger's lock, before a
   change that cannot wait, so two processes at once may each write the line. That
-  is harmless: the first in the journal counts, and no other is added to it.
+  is harmless: the first in the journal counts, and no other is added to it. That
+  there was nothing is noted only before a change that may bring a cost, so what
+  makes a unit, which a look may see half made, writes no journal by it.
 - **Sound paid by its length** (an alignment by ElevenLabs, a speaking picture).
   What a file says of its length and what is in it can differ, and two programs
   may read it differently, so measuring it is not enough. The engine decodes the
@@ -156,6 +161,12 @@ a line) decides its price as before: that is the request, not a record of it.
   512 MB at most. It is removed when that is done, or fails. An engine that is
   killed meanwhile leaves it there: a person can remove it, and nothing reads it
   again.
+- **Left.** Some readers pass over a name that begins with `.` and not one that
+  begins with `_`: the runtime's discovery of workspaces, the gateway's watcher and
+  its small copies of media, the run records of jobs, the pairings of models and the
+  pointers to kept versions. None was found to spend by one. The slugs a unit may be
+  made with are narrower than the names one may have, and are not the same
+  everywhere (`a--b`, capitals, `Vol. 2`).
 - The note of a paid job (a location's) still names the reservation it closes and its
   price: that is a step of its own.
 - A start on RunPod that fails before anything is asked, for want of an SSH key, is
