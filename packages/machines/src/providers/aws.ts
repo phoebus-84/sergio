@@ -290,156 +290,146 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     }
   };
 
-  /** Starts one machine; `asked` says whether one may have been made, though this throws and no lease names it. */
-  const launch = async (block: Provision, options: StartOptions, asked: { mayHaveMade: boolean }): Promise<Started> => {
-    const spec = block as AwsProvision;
-    const market = spec.market ?? "on-demand";
-    if (!spec.keyName && !options.publicKey) {
-      throw new MachineError("provider-failed", "an AWS machine needs keyName or the SSH public key to let in (none was given): it could never be reached");
-    }
-    if (!spec.securityGroups?.length) throw new MachineError("provider-failed", "an AWS machine needs securityGroups, one of which lets SSH (tcp 22) in");
-    const userData = awsUserData(options.publicKey, options.maxSeconds, spec.user);
-    const skipped: Started["skipped"] = [];
-    let priceOnly = true;
-    // the account it is made in, read once before the first launch: the lease records it, a stop checks it
-    let account: string | undefined | null = null;
-    const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({
-      ResourceType,
-      Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
-    })));
-    for (const region of regionsOf(spec)) {
-      await checkSsh(spec, region);
-      for (const type of typesOf(spec)) {
-        options.signal?.throwIfAborted();
-        const image = await imageFor(spec, region, type, options.imageFor);
-        const ami = image.id;
-        // the zones to try, each with the price it would cost there (undefined: AWS picks, or not known yet)
-        let zones: { zone: string | null; price: number | undefined }[];
-        const listed = Array.isArray(spec.zones) ? spec.zones.filter((z) => z.startsWith(region)) : null;
-        if (market === "spot") {
-          const prices = await spotPrices(spec, region, type);
-          if (spec.zones === "auto") {
-            zones = [...prices].sort((a, b) => a[1] - b[1]).map(([zone, price]) => ({ zone, price }));
-            if (zones.length === 0) {
-              priceOnly = false;
-              skipped.push({ what: `${type} in ${region}`, reason: "no spot price: not offered there" });
-            }
-          } else if (listed) zones = listed.map((zone) => ({ zone, price: prices.get(zone) }));
-          else zones = [{ zone: null, price: prices.size > 0 ? Math.min(...prices.values()) : undefined }];
-        } else {
-          const price = priceOf(spec, type);
-          if (price === undefined) {
-            priceOnly = false;
-            skipped.push({ what: `${type} in ${region}`, reason: "no on-demand price declared for it" });
-            continue;
-          }
-          zones = (listed ?? [null]).map((zone) => ({ zone, price }));
-        }
-        for (const { zone, price } of zones) {
-          const where = `${type} in ${zone ?? region}`;
-          if (price !== undefined && price > spec.maxPerHour) {
-            skipped.push({ what: where, reason: `costs ${price} $/h, over maxPerHour ${spec.maxPerHour}` });
-            continue;
-          }
-          // idempotent: asked again with the same token, EC2 answers with the instance it already made
-          const token = randomUUID();
-          const args = [
-            "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1", "--client-token", token,
-            ...(spec.keyName ? ["--key-name", spec.keyName] : []),
-            "--security-group-ids", ...spec.securityGroups,
-            // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
-            "--instance-initiated-shutdown-behavior", "terminate",
-            "--user-data", userData,
-            ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
-            ...(market === "spot"
-              ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]
-              : []),
-            ...(spec.diskGb
-              ? ["--block-device-mappings", JSON.stringify([{ DeviceName: await rootDeviceOf(spec, region, ami), Ebs: { VolumeSize: spec.diskGb, VolumeType: "gp3", DeleteOnTermination: true } }])]
-              : []),
-            "--tag-specifications", tags,
-          ];
-          if (account === null) account = await callerAccount(spec, region);
-          log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
-          // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded.
-          // Its own timeout only: then it is asked again with the same client token, which never launches a second one
-          asked.mayHaveMade = true;
-          let launched = await aws(spec, region, args, undefined, launchTimeout);
-          for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
-            log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
-            launched = await aws(spec, region, args, undefined, launchTimeout);
-          }
-          if (launched.timedOut) {
-            throw new MachineError("provider-failed", `aws ec2 run-instances for ${where} did not answer in ${launchTimeout / 1000} s, ${LAUNCH_TRIES} times: ` +
-              `an instance it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
-          }
-          if (launched.code !== 0) {
-            // EC2 answered that it does not, or the CLI never asked it: nothing was made
-            if (REFUSED_EXITS.has(launched.code)) asked.mayHaveMade = false;
-            const why = NO_ROOM.exec(launched.stderr)?.[0];
-            if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
-            priceOnly = false;
-            skipped.push({ what: where, reason: why });
-            log(`aws: ${where}: ${why}`);
-            continue;
-          }
-          const instance = parse<{ Instances?: { InstanceId?: string; Placement?: { AvailabilityZone?: string } }[] }>(launched.stdout).Instances?.[0];
-          if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}`);
-          const id = instance.InstanceId;
-          const landed = instance.Placement?.AvailabilityZone ?? zone;
-          let cost = price;
-          if (market === "spot" && landed && (cost === undefined || landed !== zone)) {
-            cost = (await spotPrices(spec, region, type).catch(() => new Map<string, number>())).get(landed) ?? spec.maxPerHour;
-          }
-          const created: Created = {
-            id, type, pricePerHour: cost ?? spec.maxPerHour, region,
-            ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
-          };
-          let leased = false;
-          try {
-            await options.onCreated?.(created);
-            leased = options.onCreated !== undefined;
-            options.signal?.throwIfAborted();
-            await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
-            const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
-            const host = described.Reservations?.[0]?.Instances?.[0]?.PublicIpAddress;
-            if (!host) throw new MachineError("provider-failed", `AWS instance ${id} has no public address (the subnet gives none?); it was terminated`);
-            log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
-            return { ...created, address: { host, port: 22, user: spec.user }, image, skipped };
-          } catch (e) {
-            try {
-              await stop(created, spec);
-            } catch (stopError) {
-              throw leftRunning(e, `AWS instance ${id} in ${region}`, stopError, `${leased ? "its lease names it" : "no lease names it"}; check it in the EC2 console`);
-            }
-            throw e;
-          }
-        }
-      }
-    }
-    const tried = skipped.map((s) => `${s.what}: ${s.reason}`).join("; ");
-    if (priceOnly && skipped.length > 0) throw new MachineError("over-price", `everything costs more than maxPerHour ${spec.maxPerHour} now: ${tried}`);
-    throw new MachineError("no-capacity", `no type has capacity in the allowed zones now: ${tried || "nothing to try"}`);
-  };
-
-  return {
+  const provisioner = {
     provider: "aws",
-    async start(block, options): Promise<Started> {
-      const asked = { mayHaveMade: false };
-      try {
-        return await launch(block, options, asked);
-      } catch (e) {
-        if (!asked.mayHaveMade && e instanceof MachineError) e.madeNothing = true;
-        throw e;
+    /** `asked` says whether a machine may have been made, though this throws and no lease names it. */
+    async start(block: Provision, options: StartOptions, asked: { mayHaveMade: boolean }): Promise<Started> {
+      const spec = block as AwsProvision;
+      const market = spec.market ?? "on-demand";
+      if (!spec.keyName && !options.publicKey) {
+        throw new MachineError("provider-failed", "an AWS machine needs keyName or the SSH public key to let in (none was given): it could never be reached");
       }
+      if (!spec.securityGroups?.length) throw new MachineError("provider-failed", "an AWS machine needs securityGroups, one of which lets SSH (tcp 22) in");
+      const userData = awsUserData(options.publicKey, options.maxSeconds, spec.user);
+      const skipped: Started["skipped"] = [];
+      let priceOnly = true;
+      // the account it is made in, read once before the first launch: the lease records it, a stop checks it
+      let account: string | undefined | null = null;
+      const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({
+        ResourceType,
+        Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
+      })));
+      for (const region of regionsOf(spec)) {
+        await checkSsh(spec, region);
+        for (const type of typesOf(spec)) {
+          options.signal?.throwIfAborted();
+          const image = await imageFor(spec, region, type, options.imageFor);
+          const ami = image.id;
+          // the zones to try, each with the price it would cost there (undefined: AWS picks, or not known yet)
+          let zones: { zone: string | null; price: number | undefined }[];
+          const listed = Array.isArray(spec.zones) ? spec.zones.filter((z) => z.startsWith(region)) : null;
+          if (market === "spot") {
+            const prices = await spotPrices(spec, region, type);
+            if (spec.zones === "auto") {
+              zones = [...prices].sort((a, b) => a[1] - b[1]).map(([zone, price]) => ({ zone, price }));
+              if (zones.length === 0) {
+                priceOnly = false;
+                skipped.push({ what: `${type} in ${region}`, reason: "no spot price: not offered there" });
+              }
+            } else if (listed) zones = listed.map((zone) => ({ zone, price: prices.get(zone) }));
+            else zones = [{ zone: null, price: prices.size > 0 ? Math.min(...prices.values()) : undefined }];
+          } else {
+            const price = priceOf(spec, type);
+            if (price === undefined) {
+              priceOnly = false;
+              skipped.push({ what: `${type} in ${region}`, reason: "no on-demand price declared for it" });
+              continue;
+            }
+            zones = (listed ?? [null]).map((zone) => ({ zone, price }));
+          }
+          for (const { zone, price } of zones) {
+            const where = `${type} in ${zone ?? region}`;
+            if (price !== undefined && price > spec.maxPerHour) {
+              skipped.push({ what: where, reason: `costs ${price} $/h, over maxPerHour ${spec.maxPerHour}` });
+              continue;
+            }
+            // idempotent: asked again with the same token, EC2 answers with the instance it already made
+            const token = randomUUID();
+            const args = [
+              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1", "--client-token", token,
+              ...(spec.keyName ? ["--key-name", spec.keyName] : []),
+              "--security-group-ids", ...spec.securityGroups,
+              // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
+              "--instance-initiated-shutdown-behavior", "terminate",
+              "--user-data", userData,
+              ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
+              ...(market === "spot"
+                ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]
+                : []),
+              ...(spec.diskGb
+                ? ["--block-device-mappings", JSON.stringify([{ DeviceName: await rootDeviceOf(spec, region, ami), Ebs: { VolumeSize: spec.diskGb, VolumeType: "gp3", DeleteOnTermination: true } }])]
+                : []),
+              "--tag-specifications", tags,
+            ];
+            if (account === null) account = await callerAccount(spec, region);
+            log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
+            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded.
+            // Its own timeout only: then it is asked again with the same client token, which never launches a second one
+            asked.mayHaveMade = true;
+            let launched = await aws(spec, region, args, undefined, launchTimeout);
+            for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
+              log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
+              launched = await aws(spec, region, args, undefined, launchTimeout);
+            }
+            if (launched.timedOut) {
+              throw new MachineError("provider-failed", `aws ec2 run-instances for ${where} did not answer in ${launchTimeout / 1000} s, ${LAUNCH_TRIES} times: ` +
+                `an instance it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
+            }
+            if (launched.code !== 0) {
+              // EC2 answered that it does not, or the CLI never asked it: nothing was made
+              if (REFUSED_EXITS.has(launched.code)) asked.mayHaveMade = false;
+              const why = NO_ROOM.exec(launched.stderr)?.[0];
+              if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
+              priceOnly = false;
+              skipped.push({ what: where, reason: why });
+              log(`aws: ${where}: ${why}`);
+              continue;
+            }
+            const instance = parse<{ Instances?: { InstanceId?: string; Placement?: { AvailabilityZone?: string } }[] }>(launched.stdout).Instances?.[0];
+            if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}`);
+            const id = instance.InstanceId;
+            const landed = instance.Placement?.AvailabilityZone ?? zone;
+            let cost = price;
+            if (market === "spot" && landed && (cost === undefined || landed !== zone)) {
+              cost = (await spotPrices(spec, region, type).catch(() => new Map<string, number>())).get(landed) ?? spec.maxPerHour;
+            }
+            const created: Created = {
+              id, type, pricePerHour: cost ?? spec.maxPerHour, region,
+              ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
+            };
+            let leased = false;
+            try {
+              await options.onCreated?.(created);
+              leased = options.onCreated !== undefined;
+              options.signal?.throwIfAborted();
+              await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
+              const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
+              const host = described.Reservations?.[0]?.Instances?.[0]?.PublicIpAddress;
+              if (!host) throw new MachineError("provider-failed", `AWS instance ${id} has no public address (the subnet gives none?); it was terminated`);
+              log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
+              return { ...created, address: { host, port: 22, user: spec.user }, image, skipped };
+            } catch (e) {
+              try {
+                await stop(created, spec);
+              } catch (stopError) {
+                throw leftRunning(e, `AWS instance ${id} in ${region}`, stopError, `${leased ? "its lease names it" : "no lease names it"}; check it in the EC2 console`);
+              }
+              throw e;
+            }
+          }
+        }
+      }
+      const tried = skipped.map((s) => `${s.what}: ${s.reason}`).join("; ");
+      if (priceOnly && skipped.length > 0) throw new MachineError("over-price", `everything costs more than maxPerHour ${spec.maxPerHour} now: ${tried}`);
+      throw new MachineError("no-capacity", `no type has capacity in the allowed zones now: ${tried || "nothing to try"}`);
     },
     stop,
-    async account(block, profile) {
+    async account(block: Provision, profile?: string) {
       const { profile: _file, ...rest } = block as AwsProvision;
       const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
       return callerAccount(spec, regionsOf(spec)[0]!);
     },
-    async list(block): Promise<RentedInstance[]> {
+    async list(block: Provision): Promise<RentedInstance[]> {
       const spec = block as AwsProvision;
       const found: RentedInstance[] = [];
       for (const region of regionsOf(spec)) {
@@ -456,7 +446,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       }
       return found;
     },
-    async prices(block): Promise<PriceQuote[]> {
+    async prices(block: Provision): Promise<PriceQuote[]> {
       const spec = block as AwsProvision;
       const quotes: PriceQuote[] = [];
       for (const region of regionsOf(spec)) {
@@ -469,6 +459,19 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         }
       }
       return quotes.sort((a, b) => a.pricePerHour - b.pricePerHour);
+    },
+  } satisfies Omit<Provisioner, "start"> & Record<string, unknown>;
+
+  return {
+    ...provisioner,
+    async start(block, options) {
+      const asked = { mayHaveMade: false };
+      try {
+        return await provisioner.start(block, options, asked);
+      } catch (e) {
+        if (!asked.mayHaveMade && e instanceof MachineError) e.madeNothing = true;
+        throw e;
+      }
     },
   };
 }
