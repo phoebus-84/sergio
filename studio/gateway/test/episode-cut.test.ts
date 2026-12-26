@@ -154,6 +154,18 @@ describe("an episode's cut, through the gateway", () => {
     expect(existsSync(join(s.dir, "artifacts/cut.json"))).toBe(false);
   });
 
+  it("may name a file of its channel, by operations and in a whole cut: a path there, and no unit", async () => {
+    const s = await studio();
+    s.put("lessons/brand/logo.png", "x");
+    s.put("lessons/series/chemistry/look/a.png", "x");
+    const named = await s.answer("agent", "PUT", { expectedRevision: 0, ops: [clip("logo", { source: { project: "brand/logo.png" } })] });
+    expect(named.status).toMatchObject({ state: "not-rendered", problems: [] });
+    // Another series' is written as any clip is, and said by the check: a render refuses it.
+    named.cut.tracks[0].clips[0].source.project = "series/chemistry/look/a.png";
+    expect((await s.answer("person", "PUT", { expectedRevision: 1, cut: named.cut })).status.state).toBe("blocked");
+    expect((await s.answer("person", "GET /check")).problems.map(({ code }: { code: string }) => code)).toEqual(["outside"]);
+  });
+
   it("is not assembled yet: 409 no-sections, in words, and nothing written", async () => {
     const s = await studio();
     const why = await s.refused("person", "POST", `${CUT}/assemble`, {}, 409, "no-sections");
