@@ -292,8 +292,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   const provisioner = {
     provider: "aws",
-    /** `asked` says whether a machine may have been made, though this throws and no lease names it; `lost`, that an answer to a launch never came, which no later one makes up for. */
-    async start(block: Provision, options: StartOptions, asked: { mayHaveMade: boolean; lost?: boolean }): Promise<Started> {
+    /** `asked` says whether a machine may have been made, though this throws and no lease names it. */
+    async start(block: Provision, options: StartOptions, asked: { mayHaveMade: boolean }): Promise<Started> {
       const spec = block as AwsProvision;
       const market = spec.market ?? "on-demand";
       if (!spec.keyName && !options.publicKey) {
@@ -366,11 +366,18 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded.
             // Its own timeout only: then it is asked again with the same client token, which never launches a second one
             asked.mayHaveMade = true;
-            let launched = await aws(spec, region, args, undefined, launchTimeout);
+            // An answer that never came, which no later one makes up for: a machine may have been made.
+            let lost = false;
+            // Thrown is a call the CLI could not make.
+            const launch = () => aws(spec, region, args, undefined, launchTimeout).catch((e: unknown) => {
+              asked.mayHaveMade = lost;
+              throw e;
+            });
+            let launched = await launch();
             for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
               log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
-              asked.lost = true;
-              launched = await aws(spec, region, args, undefined, launchTimeout);
+              lost = true;
+              launched = await launch();
             }
             if (launched.timedOut) {
               throw new MachineError("provider-failed", `aws ec2 run-instances for ${where} did not answer in ${launchTimeout / 1000} s, ${LAUNCH_TRIES} times: ` +
@@ -378,16 +385,24 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             }
             if (launched.code !== 0) {
               // EC2 answered that it does not, or the CLI never asked it: nothing was made
-              if (!REFUSED_EXITS.has(launched.code)) asked.lost = true;
-              if (!asked.lost) asked.mayHaveMade = false;
+              lost ||= !REFUSED_EXITS.has(launched.code);
+              asked.mayHaveMade = lost;
               const why = NO_ROOM.exec(launched.stderr)?.[0];
-              if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
+              // With an answer lost nothing else is tried: there could be two machines, and one of them on no record.
+              if (lost || !why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}` +
+                (lost ? `; an answer was lost, so an instance may have been made: it carries the client token ${token}, and the ${MACHINE_TAG} tag leftovers lists. Nothing else was tried` : ""));
               priceOnly = false;
               skipped.push({ what: where, reason: why });
               log(`aws: ${where}: ${why}`);
               continue;
             }
-            const instance = parse<{ Instances?: { InstanceId?: string; Placement?: { AvailabilityZone?: string } }[] }>(launched.stdout).Instances?.[0];
+            const instance = (() => {
+              try {
+                return parse<{ Instances?: { InstanceId?: string; Placement?: { AvailabilityZone?: string } }[] }>(launched.stdout).Instances?.[0];
+              } catch {
+                return undefined; // an answer nobody can read: said below
+              }
+            })();
             if (!instance?.InstanceId) throw new MachineError("provider-failed", `aws ec2 run-instances did not say the instance it started for ${where}`);
             const id = instance.InstanceId;
             const landed = instance.Placement?.AvailabilityZone ?? zone;
@@ -467,11 +482,12 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   return {
     ...provisioner,
     async start(block, options) {
-      const asked: { mayHaveMade: boolean; lost?: boolean } = { mayHaveMade: false };
+      const asked = { mayHaveMade: false };
       try {
         return await provisioner.start(block, options, asked);
       } catch (e) {
-        if (e instanceof MachineError && (asked.lost || !asked.mayHaveMade)) e.madeNothing = !asked.lost;
+        // The reason it was cut short is not this start's alone to mark.
+        if (e instanceof MachineError && e !== options.signal?.reason) e.madeNothing = !asked.mayHaveMade;
         throw e;
       }
     },

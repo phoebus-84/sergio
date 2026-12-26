@@ -645,6 +645,8 @@ export async function withRentedMachine<T>(
   } catch (e) {
     // past the limit, whatever the work threw on its aborted signal, the reason is the limit (a machine left running says more)
     const cause = timedOut && !(e instanceof MachineError && e.code === "lease-left") ? timedOut : e;
+    // The limit that passes while a start fails does not hide that it may have made a machine.
+    if (cause !== e && e instanceof MachineError && e.madeNothing === false) (cause as MachineError).madeNothing = false;
     failure = cause;
     if (rented) {
       try {

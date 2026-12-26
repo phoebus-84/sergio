@@ -14,8 +14,8 @@ export class MachineError extends Error {
   /**
    * Set on the error of a start that made nothing for certain: it was refused
    * before a machine was asked for, or the provider's own answer refused it.
-   * False where the answer to one of its launches was lost: a machine may have
-   * been made, whatever the error is. Absent, only the code says.
+   * False where a machine may have been made, whatever the error is: the answer
+   * to a launch was lost, or could not be read. Absent, only the code says.
    */
   madeNothing?: boolean;
 }

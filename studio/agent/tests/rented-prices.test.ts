@@ -8,7 +8,7 @@
 // Against @av/machines' fake provider: no real cloud.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -145,20 +145,24 @@ describe("what a machine left running is settled at", () => {
 
 describe("a start that its provider's command refused", () => {
   const aws = { provider: "aws", types: ["c8a.large"], region: "eu-west-1", user: "ubuntu", securityGroups: ["sg-1"], keyName: "k", image: "ami-0123456789", pricePerHour: 0.5, maxPerHour: 1 };
-  type Answer = { code: number; stderr: string; timedOut?: boolean };
+  type Answer = { code: number; stderr: string; stdout?: string; timedOut?: boolean };
   /** What the command answers, one after the other, the last from then on. */
-  const start = async (given: Answer | Answer[], on = "run-instances", blockOf: object = aws) => {
+  const start = async (given: Answer | Answer[], on = "run-instances", blockOf: object = aws, past: () => void = () => undefined, meanwhile: () => void = () => undefined, says: string | RegExp = "") => {
     const answers = [given].flat();
     const last = answers.at(-1)!;
     machinesFile();
     writeFileSync(at("machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: blockOf, roles: {} } } }));
     const groups = JSON.stringify({ SecurityGroups: [{ GroupId: "sg-1", IpPermissions: [{ IpProtocol: "tcp", FromPort: 22, ToPort: 22, IpRanges: [{ CidrIp: "0.0.0.0/0" }] }] }] });
     const run = async (_program: string, args: string[]) => {
-      if (args.includes(on)) return { stdout: "", ...(answers.shift() ?? last) };
+      if (args.includes(on)) {
+        if (answers.length === 0) past();
+        meanwhile();
+        return { stdout: "", ...(answers.shift() ?? last) };
+      }
       return { code: 0, stderr: "", stdout: args.includes("describe-security-groups") ? groups : "{}" };
     };
     setMachineDeps({ rent: { deps: { run, sleep: noSleep, env: {} }, publicKey: "k", sshIntervalMs: 0, now: () => clock, signals: new EventEmitter() as EventEmitter & SignalSource } });
-    await expect(runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => 1 })).rejects.toThrow(last.stderr);
+    await expect(runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => 1 })).rejects.toThrow(says || last.stderr);
     expect(answers).toEqual([]);
     return (await ledger()).counts;
   };
@@ -179,13 +183,40 @@ describe("a start that its provider's command refused", () => {
   const TWO = { ...aws, types: ["c8a.large", "c8a.xlarge"], pricePerHour: { "c8a.large": 0.5, "c8a.xlarge": 0.6 } };
   const NO_ROOM = "InsufficientInstanceCapacity";
   it.each<[string, Answer[], object?]>([
+    // Nothing else is tried then: the answers given are all that is asked for.
     ["by a refusal", [LOST, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }]],
     ["by a lost one and a refusal", [LOST, LOST, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }]],
     ["by there being no room", [LOST, { code: 254, stderr: NO_ROOM }]],
-    ["by there being no room for another type either", [LOST, { code: 254, stderr: NO_ROOM }, { code: 254, stderr: NO_ROOM }], TWO],
-    ["of an answer cut short, by a refusal of the next type", [{ code: 255, stderr: NO_ROOM }, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }], TWO],
+    ["by there being no room, with another type to try", [LOST, { code: 254, stderr: NO_ROOM }], TWO],
+    ["by no room said as the connection was cut, with another type to try", [{ code: 255, stderr: NO_ROOM }], TWO],
+    ["by credentials that ran out", [LOST, { code: 254, stderr: "An error occurred (ExpiredToken)" }]],
   ])("a lost answer is not made up for %s: it is settled at what was reserved", async (_what, answers, block) => {
     expect(await start(answers, "run-instances", block)).toMatchObject({ released: 0, settled: 1, open: 0 });
+  });
+
+  it("with an answer lost and no room, no other type is started, though it would be made", async () => {
+    let made = 0;
+    const counts = await start([LOST, { code: 254, stderr: NO_ROOM }], "run-instances", TWO, () => { made += 1; });
+    expect(counts).toMatchObject({ released: 0, settled: 1, open: 0 });
+    expect(made).toBe(0);
+  });
+
+  it.each<[string, Answer[], object]>([
+    ["settled where an answer was lost", [LOST, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }], { released: 0, settled: 1 }],
+    ["settled where an answer could not be read", [{ code: 0, stderr: "", stdout: "{" }], { released: 0, settled: 1 }],
+    ["released where every answer refused it", [{ code: 254, stderr: "An error occurred (RequestLimitExceeded)" }], { released: 1, settled: 0 }],
+  ])("whose time limit passes meanwhile is %s", async (_what, answers, counts) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let asked = 0;
+      expect(await start(answers, "run-instances", aws, undefined, () => { if ((asked += 1) === answers.length) vi.advanceTimersByTime(86_400_000); }, /ran past maxSeconds/)).toMatchObject({ ...counts, open: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("credentials that are refused made nothing", async () => {
+    expect(await start({ code: 254, stderr: "An error occurred (ExpiredToken)" })).toMatchObject({ released: 1, settled: 0, open: 0 });
   });
 
   it("no room, with no answer lost, made nothing", async () => {
