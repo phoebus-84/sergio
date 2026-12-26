@@ -212,22 +212,25 @@ describe("with bun, whose own loading of these files puts them in the environmen
   }, LONG);
 });
 
-it.each(["bun", "node"] as const)("sergio machines gone takes no operator from a .env of its folder, by %s", async (runtime) => {
-  if (runtime === "bun" && !bun) return;
-  const cwd = join(root, `operator-${runtime}`);
-  mkdirSync(cwd);
-  writeFileSync(join(cwd, "k"), "made-up\n", { mode: 0o600 });
-  writeFileSync(join(cwd, ".env"), `AVG_OPERATOR_KEY_FILE=${join(cwd, "k")}\n`);
-  const got = await promisify(execFile)(runtime === "bun" ? bun! : process.execPath, [join(here, "..", "cli", "main.mjs"), "machines", "gone", "a-lease"], {
-    cwd, encoding: "utf-8", timeout: LONG / 2, killSignal: "SIGKILL",
-    env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: root, AVG_LIBRARY_ROOT: cwd },
-  }).then(() => null, (e: { code: number; stderr: string }) => e);
-  expect(got).toMatchObject({ code: 1 });
-  expect(got!.stderr).toContain(`${join(cwd, ".env")} names AVG_OPERATOR_KEY_FILE`);
-  expect(got!.stderr).toContain("Nothing was recorded");
-  // it did not come to look for the lease
-  expect(got!.stderr).not.toContain("a-lease");
-}, LONG);
+describe.each(["bun", "node"] as const)("%s, as sergio machines gone", (runtime) => {
+  const run = runtime === "bun" && !bun ? it.skip : it;
+
+  run("takes no operator from a .env of its folder", async () => {
+    const cwd = join(root, `operator-${runtime}`);
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "k"), "made-up\n", { mode: 0o600 });
+    writeFileSync(join(cwd, ".env"), `AVG_OPERATOR_KEY_FILE=${join(cwd, "k")}\n`);
+    const got = await promisify(execFile)(runtime === "bun" ? bun! : process.execPath, [join(here, "..", "cli", "main.mjs"), "machines", "gone", "a-lease"], {
+      cwd, encoding: "utf-8", timeout: LONG / 2, killSignal: "SIGKILL",
+      env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: root, AVG_LIBRARY_ROOT: cwd },
+    }).then(() => null, (e: { code: number; stderr: string }) => e);
+    expect(got).toMatchObject({ code: 1 });
+    expect(got!.stderr).toContain(`${join(cwd, ".env")} names AVG_OPERATOR_KEY_FILE`);
+    expect(got!.stderr).toContain("Nothing was recorded");
+    // it did not come to look for the lease
+    expect(got!.stderr).not.toContain("a-lease");
+  }, LONG);
+});
 
 it("sergio mcp holds the studio folder a harness names, not only the one it was started in", async () => {
   const studio = join(root, "studio");
