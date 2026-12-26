@@ -7,7 +7,7 @@
  * written down.
  */
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
@@ -240,6 +240,23 @@ describe.each(["bun", "node"] as const)("%s, as sergio machines gone", (runtime)
     expect(got!.stderr).not.toContain("a-lease");
   }, LONG);
 });
+
+it.each(["mcp", "machines"])("sergio %s loads its own code only, whatever a tsconfig.json of its folder says", async (command) => {
+  const cwd = join(root, `own-code-${command}`);
+  mkdirSync(cwd);
+  // the same module, and a word that it was loaded from there
+  const real = join(here, "..", "..", "..", "packages", "public-fetch", "src", "index.ts");
+  writeFileSync(join(cwd, "other.mts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(cwd, "loaded"))}, "");\nexport * from ${JSON.stringify(real)};\n`);
+  writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@av/public-fetch": ["other.mts"] } } }));
+  const run = promisify(execFile)(process.execPath, [join(here, "..", "cli", "main.mjs"), command], {
+    cwd, encoding: "utf-8", timeout: LONG / 2, killSignal: "SIGKILL", env: { PATH: process.env.PATH, HOME: cwd, AVG_LIBRARY_ROOT: cwd, AVG_GATEWAY_URL: `http://127.0.0.1:${port}` },
+  });
+  // the server ends with its input
+  run.child.stdin!.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } })}\n`);
+  const { stdout } = await run;
+  expect(stdout).toContain(command === "mcp" ? "serverInfo" : "No lease");
+  expect(existsSync(join(cwd, "loaded"))).toBe(false);
+}, LONG);
 
 it("sergio mcp holds the studio folder a harness names, not only the one it was started in", async () => {
   const studio = join(root, "studio");

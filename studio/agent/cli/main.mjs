@@ -73,7 +73,8 @@ async function enterStudio(env = process.env) {
 /** Load TypeScript the way the repository's own scripts do. */
 async function typescript() {
   const { register } = await import("tsx/esm/api");
-  register();
+  // no tsconfig.json of the folder it starts in: that one could say where our own imports are found (ADR-0114)
+  register({ tsconfig: false });
 }
 
 async function mcp() {

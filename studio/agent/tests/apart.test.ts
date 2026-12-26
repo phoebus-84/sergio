@@ -168,6 +168,17 @@ describe("a folder whose files decide what is run there (ADR-0114)", () => {
     expect(starts()).toBe(2);
   }, 60_000);
 
+  it("a tool run apart loads the studio's own code only, whatever a tsconfig.json of its folder says", async () => {
+    await open();
+    const { ref } = unit();
+    const real = fileURLToPath(new URL("../../contracts/src/provider-keys.mjs", import.meta.url));
+    writeFileSync(join(library, "other.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(library, "loaded"))}, "");\nexport * from ${JSON.stringify(real)};\n`);
+    writeFileSync(join(library, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@studio/contracts/src/provider-keys.mjs": ["other.mjs"] } } }));
+    onTestFinished(() => { for (const file of ["other.mjs", "tsconfig.json", "loaded"]) rmSync(join(library, file), { force: true }); });
+    expect((await run(ref, "makes").ended).isError).toBeFalsy();
+    expect(existsSync(join(library, "loaded"))).toBe(false);
+  }, 60_000);
+
   it("one that waited its turn is looked for when its turn comes, and the turn is given on", async () => {
     await open();
     const { ref } = unit();

@@ -143,3 +143,20 @@ test("each name the engine reads from the environment is one a file may give, or
   }
   assert.deepEqual([...unsaid], [], "put it in FILE_NAMES (@av/start-environment), when it names no address, no folder and no program and changes no request; else here, with why");
 });
+
+test("the engine's loader of TypeScript reads no tsconfig.json of the folder a process starts in", () => {
+  const found = [];
+  let told = 0;
+  for (const dir of [...listWorkspaces(ROOT), "bin", "tools"]) {
+    for (const file of sources(join(ROOT, dir))) {
+      const text = readFileSync(file, "utf-8");
+      if (!/["'`]tsx\/(esm|cjs)\/api["'`]/.test(text)) continue;
+      for (const [, given] of text.matchAll(/\bregister(?:\(\): unknown \}\))?(?:\.register)?\(([^)]*)\);/g)) {
+        if (/^\{ tsconfig: false \}$/.test(given.trim())) told += 1;
+        else found.push(`${relative(ROOT, file)}: register(${given})`);
+      }
+    }
+  }
+  assert.deepEqual(found, [], "register({ tsconfig: false }): a paths of that file is a way for our own imports");
+  assert.equal(told, 3, "each place is seen: one added is counted here");
+});

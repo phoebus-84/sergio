@@ -25,7 +25,8 @@ new Worker(new URL("./apart-watch.mjs", import.meta.url), { workerData: { parent
 
 try {
   const { register } = await import("tsx/esm/api");
-  register();
+  // no tsconfig.json of the library: that one could say where our own imports are found (ADR-0114)
+  register({ tsconfig: false });
   const { openRun } = await import("./apart-run.ts");
   hear = openRun((message) => process.send(message));
   for (const message of waiting) hear(message);
