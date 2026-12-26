@@ -298,6 +298,8 @@ export interface StopDone {
   alreadyStopped?: true;
   /** For a lease closed without asking its provider: that the machine may still run, and where it is then stopped. */
   notAsked?: string;
+  /** For a lease closed that names no process, or one of another computer: that a run may still use its machine. */
+  mayBeUsed?: string;
   /** How its cost was settled against the reservations its lease named. */
   budget: LeftoverSettlement;
 }
@@ -352,7 +354,8 @@ export const isBilledAmount = (usd: number): boolean => Number.isFinite(usd) && 
  * settled earlier for this very machine. Where one does not (a ledger that
  * cannot be written, a reservation of another machine, one released), the lease
  * stays: it is then all that says there was a machine.
- * Refused while a live run holds it.
+ * Refused while a run holds it, or the process that rented it still runs: a
+ * run's own settlement comes second, and a reservation is closed once.
  */
 export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
   const options = rentOptions(libraryRoot);
@@ -365,7 +368,10 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
       (leases.problems.length > 0 ? `. It may be in one that cannot be read: ${leases.problems.join("; ")}. ${UNREAD_WAY_OUT}` : ""));
   }
   const holder = leaseHolder(lease, now());
-  if (holder.state === "held") throw new Error(`${id} is held: ${holder.why}; its machine is stopped with its run, or by sergio machines stop ${id}`);
+  if (holder.state === "held" || holder.live) {
+    throw new Error(`${id} is ${holder.live ? "not known to be left" : "held"}: ${holder.why}: nothing was settled. Its run stops its machine and settles what it cost; ` +
+      `if no run uses it, close that studio process first, which stops the machines it rented, or run sergio machines stop ${shellQuote(id)}`);
+  }
   // a time it does not say is no number, which the reservation then bounds
   const seconds = (now() - Date.parse(lease.started)) / 1000;
   const report = { seconds, cost: 0 };
@@ -385,6 +391,7 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   forgetLease(lease);
   return {
     stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,
+    ...(holder.state === "unknown" ? { mayBeUsed: `Whether a run still uses it cannot be told from here (${holder.why}): one that does settles nothing more when it ends.` } : {}),
     notAsked: `${lease.provider} was not asked whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
   };
 }

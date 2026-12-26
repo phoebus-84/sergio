@@ -541,7 +541,8 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `--cost-usd` says was billed, else its price until now, which it refuses above
   what was reserved; with `--cost-usd` the ledger's line says both figures. It is the
   operator's alone, as `vpr budget <unit> release` is ("The operator key", below):
-  without their key, or where `AVG_HEADLESS` is set, nothing is read or recorded. Where a
+  without their key, or where `AVG_HEADLESS` is set, nothing is read or recorded; and it refuses while the studio process that rented
+  the machine still runs. Where a
   ledger cannot be written, or no reservation of that very machine holds what it
   cost, the lease stays and `gone` says why); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;

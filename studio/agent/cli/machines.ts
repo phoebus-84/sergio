@@ -218,7 +218,7 @@ function stopText(done: StopDone, did = "Stopped"): { text: string; failed: bool
   const head = done.alreadyStopped
     ? `${done.stopped} (${done.machine}, ${done.provider}) was stopped earlier; what was left to settle is ${settled.replace(/^settled/, "now settled")}`
     : `${did} ${done.stopped} (${done.machine}, ${done.provider}) after ${duration(done.seconds ?? 0)}: ${money(done.cost ?? 0)}, ${settled}`;
-  return { text: `${head}.\n${done.notAsked ? `${done.notAsked}\n` : ""}`, failed: !b.settled && b.retry === true };
+  return { text: `${head}.\n${[done.notAsked, done.mayBeUsed].flatMap((x) => (x ? [`${x}\n`] : [])).join("")}`, failed: !b.settled && b.retry === true };
 }
 
 function imageAnswerText(i: ImageAnswer): string {

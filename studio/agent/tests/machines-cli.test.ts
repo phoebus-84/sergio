@@ -10,11 +10,11 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { startRented, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { remotionRecipe } from "@av/render-worker";
@@ -552,6 +552,48 @@ describe("a lease that names another host than the provider's", () => {
         expect(leaseFiles()).toHaveLength(1);
       },
     });
+  });
+
+  it("is not closed by gone from another process while the studio process that rented it still runs, with an amount or without: its run settles what it cost", async () => {
+    // the command as the operator has it, in a process of its own: no key of a provider's, so nobody could be asked
+    const bin = resolve(import.meta.dirname, "../../../bin/sergio");
+    const elsewhere = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+      execFile(process.execPath, [bin, "machines", ...args], {
+        cwd: root, env: { PATH: process.env.PATH, HOME: join(root, "state"), TMPDIR: tmpdir(), AVG_LIBRARY_ROOT: root, AVG_OPERATOR_KEY_FILE: join(root, "state", "operator-key") },
+      }, (error, stdout, stderr) => done({ code: error ? Number(error.code) : 0, stdout, stderr }));
+    });
+    clock = Date.now();
+    const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
+    await runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        for (const args of [[], ["--cost-usd=0.05"]]) {
+          const out = await elsewhere(["gone", s.lease.id, ...args]);
+          expect(out, out.stderr).toMatchObject({ code: 1, stdout: "" });
+          expect(out.stderr).toContain(`pid ${process.pid}) still runs, and may be using it`);
+          expect(out.stderr).toContain("nothing was settled");
+          expect(leaseFiles()).toHaveLength(1);
+          expect((await ledger()).counts.open).toBe(1);
+        }
+        clock += 900_000;
+      },
+    });
+    // 900 s at $0.72 an hour
+    expect((await ledger()).spentMicros).toBe(180_000);
+  }, 60_000);
+
+  it("is closed by gone where nothing says whether a run still uses it, and the answer says that it cannot be told", async () => {
+    for (const [process, why] of [[{ pid: 1, host: "another-computer" }, "rented on another-computer"], [undefined, "its lease names no process"]] as const) {
+      const { pod } = await changed(100, {});
+      const file = join(root, ".render", "leases", leaseFiles()[0]!);
+      const lease = JSON.parse(readFileSync(file, "utf-8"));
+      writeFileSync(file, JSON.stringify({ ...lease, meta: { spend: lease.meta.spend, ...(process ? { process } : {}) } }));
+      const out = await sergioMachines(["gone", pod]);
+      expect(out.code, out.stderr).toBe(0);
+      expect(out.stdout).toContain(`Whether a run still uses it cannot be told from here (${why})`);
+    }
+    const { pod } = await changed(100, {});
+    expect((await sergioMachines(["gone", pod])).stdout).not.toContain("cannot be told from here");
   });
 
   it("is what another account's machine is closed by, too: the stop refused says so", async () => {
