@@ -261,8 +261,11 @@ export async function make(name: string, ask: Ask, says: Record<string, string> 
   const { failed, said } = await run(ask);
   const mine = sent;
   const priced = await tools.get("pva_estimate_cost")!.execute("call-2", { tool: ask.tool, params: { ...where, ...ask.params } }, undefined, undefined, undefined);
-  return { dir, failed, said, before: before.join("\n"), sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }): Record<string, unknown> => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
+  return { dir, failed, said, before: before.join("\n"), sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }): Record<string, unknown> => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => asReserved(data as Record<string, unknown>)), price: priced.content[0]!.text };
 }
+
+/** A reservation without the mark that a ledger's first one has (ADR-0115): of two made at once, either may be the first. */
+const asReserved = ({ older: _first, ...reserved }: Record<string, unknown>) => reserved;
 
 /** What is kept of an ask: its requests, its reservations and its price. */
 export async function kept(name: string, ask: Ask): Promise<Kept & { said: string }> {

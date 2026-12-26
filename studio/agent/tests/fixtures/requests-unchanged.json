@@ -21,8 +21,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 25000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: $0.025, an estimate from the price the studio keeps for fal-ai/flux/dev@v1. It is what the ledger would reserve; nothing was reserved or spent.\n  1024×576 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more."
@@ -49,8 +48,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 25000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: $0.025, an estimate from the price the studio keeps for fal-ai/flux/dev@v1. It is what the ledger would reserve; nothing was reserved or spent.\n  576×1024 is counted as 1 megapixel, rounded up as fal bills them. The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more."
@@ -77,8 +75,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 150000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: $0.15, an estimate from the price the studio keeps for fal-ai/nano-banana-pro@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -106,8 +103,7 @@
      "currency": "USD",
      "micros": 0
     },
-    "priced": false,
-    "older": "none"
+    "priced": false
    }
   ],
   "price": "pva_generate_image: not known: the studio has no price for fal-ai/flux/schnell (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
@@ -135,8 +131,7 @@
      "currency": "USD",
      "micros": 0
     },
-    "priced": false,
-    "older": "none"
+    "priced": false
    }
   ],
   "price": "pva_generate_image: not known: the studio has no price for someone/new-one (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
@@ -163,8 +158,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 0
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
@@ -191,8 +185,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 0
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
@@ -219,8 +212,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 0
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
@@ -247,8 +239,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 0
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
@@ -275,8 +266,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 0
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_image: nothing: the operator's subscription covers it: it is recorded at zero and held to no budget"
@@ -304,8 +294,7 @@
      "currency": "USD",
      "micros": 0
     },
-    "priced": false,
-    "older": "none"
+    "priced": false
    }
   ],
   "price": "pva_generate_image: not known: the studio has no price for fal-ai/nano-banana-2 (the studio has no profile of this model, which is where a price is written): under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges"
@@ -342,8 +331,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 25000
-    },
-    "older": "none"
+    }
    },
    {
     "capability": "image.generate",
@@ -392,8 +380,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 650000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_minimax_h3_video: $0.65, an estimate from the price the studio keeps for minimax/h3/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -432,8 +419,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 1040000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_minimax_h3_video: $1.04, an estimate from the price the studio keeps for minimax/h3/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -472,8 +458,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_minimax_h3_video: $0.20, an estimate from the price the studio keeps for minimax/h3-max-turbo/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -515,8 +500,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
@@ -558,8 +542,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
@@ -601,8 +584,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_flux3_max_video: not known: it is reserved at the price fal gives this account when the clip is made, and asking for that price is a call to fal"
@@ -641,8 +623,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 100000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_wan_video: $0.10, an estimate from the price the studio keeps for wan/v2.2-a14b/image-to-video/turbo@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -681,8 +662,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 50000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_wan_video: $0.05, an estimate from the price the studio keeps for wan/v2.2-a14b/image-to-video/turbo@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -749,8 +729,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 480000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_avatar_speech: $0.48, an estimate from the price the studio keeps for minimax/h3-max/lip-sync/image-to-video@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -803,8 +782,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 300000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_model: $0.30, an estimate from the price the studio keeps for tripo3d/h3.1/image-to-3d@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -857,8 +835,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 650000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_model: $0.65, an estimate from the price the studio keeps for tripo3d/h3.1/image-to-3d@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -911,8 +888,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_rig_model: $0.20, an estimate from the price the studio keeps for hyper3d/rigging@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -965,8 +941,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 200000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_rig_model: $0.20, an estimate from the price the studio keeps for meshy/rigging@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -1005,8 +980,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 80000
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_generate_motion: $0.08, an estimate from the price the studio keeps for fal-ai/hunyuan-motion@v1. It is what the ledger would reserve; nothing was reserved or spent."
@@ -1207,8 +1181,7 @@
      "currency": "USD",
      "micros": 0
     },
-    "priced": false,
-    "older": "none"
+    "priced": false
    }
   ],
   "price": "pva_location_set: not known: World Labs is paid by what the set has to make, which the tool works out from the pictures it is given"
@@ -1888,8 +1861,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 3900
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_synthesize_speech: $0.0039, an estimate from the price the studio keeps for elevenlabs-speech-synthesis. It is what the ledger would reserve; nothing was reserved or spent."
@@ -1913,8 +1885,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 3900
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_synthesize_speech: $0.0039, an estimate from the price the studio keeps for elevenlabs-speech-synthesis. It is what the ledger would reserve; nothing was reserved or spent."
@@ -1977,8 +1948,7 @@
     "estimate": {
      "currency": "USD",
      "micros": 670
-    },
-    "older": "none"
+    }
    }
   ],
   "price": "pva_align_take: not known: ElevenLabs is paid by the minute of the take, which the tool measures when it aligns it. The other providers are free"
