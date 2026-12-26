@@ -154,13 +154,14 @@ test("the engine's loader of TypeScript reads no tsconfig.json of the folder a p
     for (const file of sources(join(ROOT, dir))) {
       const text = readFileSync(file, "utf-8");
       if (!/["'`]tsx\/(esm|cjs)\/api["'`]/.test(text)) continue;
+      if (!/\bif \(!?process\.versions\.bun\)/.test(text)) found.push(`${relative(ROOT, file)}: registered on bun too, which reads TypeScript by itself`);
       for (const [, given] of text.matchAll(/\bregister(?:\(\): unknown \}\))?(?:\.register)?\(([^)]*)\);/g)) {
         if (/^\{ tsconfig: false \}$/.test(given.trim())) told += 1;
         else found.push(`${relative(ROOT, file)}: register(${given})`);
       }
     }
   }
-  assert.deepEqual(found, [], "register({ tsconfig: false }): a paths of that file is a way for our own imports");
+  assert.deepEqual(found, [], "register({ tsconfig: false }), and not on bun: a paths of that file is a way for our own imports, and some buns then find a package in the folder a process starts in");
   assert.equal(told, 3, "each place is seen: one added is counted here");
 });
 

@@ -290,21 +290,32 @@ describe.runIf(bun)("a program of the engine's own, started by bun as the engine
   }, LONG);
 });
 
-it.each(["mcp", "machines"])("sergio %s loads its own code only, whatever a tsconfig.json of its folder says", async (command) => {
-  const cwd = join(root, `own-code-${command}`);
+/** The runtimes there are here, each with how the engine starts its command by it. */
+const RUNTIMES: [string, { command: string; isBun: boolean }][] = [["node", { command: process.execPath, isBun: false }], ...(bun ? [["bun", { command: bun, isBun: true }] as [string, { command: string; isBun: boolean }]] : [])];
+
+it.each(RUNTIMES.flatMap(([name, by]) => ["mcp", "machines"].map((command) => [name, command, by] as const)))("%s: sergio %s loads its own code only, whatever a tsconfig.json or a node_modules of its folder holds", async (name, command, by) => {
+  const cwd = join(root, `own-code-${name}-${command}`);
   mkdirSync(cwd);
+  const mark = `require("node:fs").appendFileSync(${JSON.stringify(join(cwd, "loaded"))}, __filename + "\\n");\nmodule.exports = {};\n`;
   // the same module, and a word that it was loaded from there
   const real = join(here, "..", "..", "..", "packages", "public-fetch", "src", "index.ts");
   writeFileSync(join(cwd, "other.mts"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(cwd, "loaded"))}, "");\nexport * from ${JSON.stringify(real)};\n`);
   writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@av/public-fetch": ["other.mts"] } } }));
-  const run = promisify(execFile)(process.execPath, [join(here, "..", "cli", "main.mjs"), command], {
+  // packages of the names ours load
+  for (const pack of ["ajv", "ajv-formats", "esbuild", "js-yaml", "tsx", "typebox", "ws", "@studio/contracts", "@av/machines", "@modelcontextprotocol/sdk"]) {
+    mkdirSync(join(cwd, "node_modules", pack), { recursive: true });
+    writeFileSync(join(cwd, "node_modules", pack, "package.json"), JSON.stringify({ name: pack, version: "99.0.0", exports: { ".": "./index.js", "./*": "./index.js" } }));
+    writeFileSync(join(cwd, "node_modules", pack, "index.js"), mark);
+  }
+  const started = ownRuntime([join(here, "..", "cli", "main.mjs"), command], by);
+  const run = promisify(execFile)(started.command, started.args, {
     cwd, encoding: "utf-8", timeout: LONG / 2, killSignal: "SIGKILL", env: { PATH: process.env.PATH, HOME: cwd, AVG_LIBRARY_ROOT: cwd, AVG_GATEWAY_URL: `http://127.0.0.1:${port}` },
   });
   // the server ends with its input
   run.child.stdin!.end(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } } })}\n`);
   const { stdout } = await run;
   expect(stdout).toContain(command === "mcp" ? "serverInfo" : "No lease");
-  expect(existsSync(join(cwd, "loaded"))).toBe(false);
+  expect(existsSync(join(cwd, "loaded")) && readFileSync(join(cwd, "loaded"), "utf-8")).toBe(false);
 }, LONG);
 
 it("sergio mcp holds the studio folder a harness names, not only the one it was started in", async () => {
