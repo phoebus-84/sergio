@@ -330,16 +330,17 @@ describe("pva_generate_avatar_speech", () => {
     expect(reserved).toBe(toMicros(h3MaxLipSyncPriceUsd(defaultResolution, sent)));
   });
 
-  it("is priced by what is decoded of an MP3, not by the count of frames its header gives", async () => {
+  it.each([2, 10])("is priced by what is decoded of an MP3, not by the count of frames its header gives (%i)", async (frames) => {
     budget(100_000_000);
     const file = join(dir, "artifacts", "narration", "line.mp3");
     ffmpeg(["-i", join(fixtures, "long.wav"), "-c:a", "libmp3lame", file]);
     const bytes = readFileSync(file);
     const count = Math.max(bytes.indexOf("Xing"), bytes.indexOf("Info")) + 8;
     expect(count).toBeGreaterThan(8);
-    bytes.writeUInt32BE(2, count);
+    bytes.writeUInt32BE(frames, count);
     writeFileSync(file, bytes);
-    expect((await measure(file)).durationSeconds).toBeLessThan(1);
+    // What ffprobe says of it is far under its length, or, by the version, nothing at all: neither is what is priced.
+    expect((await measure(file)).durationSeconds ?? 0).toBeLessThan(1);
     const done = await generate({ audioPath: "artifacts/narration/line.mp3" });
     const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
     const expected = toMicros(h3MaxLipSyncPriceUsd(defaultResolution, LONG_SECONDS));
