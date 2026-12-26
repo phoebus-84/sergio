@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { chooseModel, wouldDo, type ModelBinding, type ModelRefusal, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
-import { SELF, UnitNameError } from "@studio/contracts/src/layout.mjs";
+import { SELF, UnitNameError, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import type { ModelProfile, ModelProvider } from "@studio/contracts/src/model-profile.mjs";
 import { PAIRINGS_DECIDE } from "@studio/contracts/src/model-pairings.mjs";
@@ -75,11 +75,14 @@ export const unitOf = (p: { channel?: string | undefined; series?: string | unde
 /** What the files of the unit a call names hold that no choice follows (modelsPassedOver); nothing for a call that names no unit well, which its tool refuses. A film's tools name it `film`. */
 export function passedOver(libraryRoot: string, params: Readonly<Record<string, unknown>>): string[] {
   const { film, channel = film, series, episode, source } = params as Record<string, string | undefined>;
-  const unit = film === undefined ? unitOf({ channel, series, episode, source }) : { channel: film, series: SELF, episode: SELF };
-  if (!unit || Object.values(unit).some((name) => typeof name !== "string")) return [];
+  const named = film === undefined ? unitOf({ channel, series, episode, source }) : { channel: film };
+  if (!named || Object.values(named).some((name) => typeof name !== "string")) return [];
   try {
     // Held here as at every door (ADR-0097), for one who asks past them.
-    guardUnitNames(unit);
+    guardUnitNames(named);
+    // A film's tool asked by a channel's name asks of no film's unit: what the project says is said.
+    const unit = film !== undefined && projectKind(libraryRoot, film) === "film" ? { channel: film, series: SELF, episode: SELF } : named;
+    if (unit.series !== undefined && unit.episode !== undefined) episodePath(libraryRoot, unit.channel, unit.series, unit.episode);
     return modelsPassedOver(libraryRoot, unit, { builtin: builtInPipelines() });
   } catch (error) {
     if (error instanceof UnitNameError) return [];
