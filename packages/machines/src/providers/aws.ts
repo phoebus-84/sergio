@@ -292,8 +292,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
   const provisioner = {
     provider: "aws",
-    /** `asked` says whether a machine may have been made, though this throws and no lease names it. */
-    async start(block: Provision, options: StartOptions, asked: { mayHaveMade: boolean }): Promise<Started> {
+    /** `asked` says whether a machine may have been made, though this throws and no lease names it; `lost`, that an answer to a launch never came, which no later one makes up for. */
+    async start(block: Provision, options: StartOptions, asked: { mayHaveMade: boolean; lost?: boolean }): Promise<Started> {
       const spec = block as AwsProvision;
       const market = spec.market ?? "on-demand";
       if (!spec.keyName && !options.publicKey) {
@@ -369,6 +369,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             let launched = await aws(spec, region, args, undefined, launchTimeout);
             for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
               log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
+              asked.lost = true;
               launched = await aws(spec, region, args, undefined, launchTimeout);
             }
             if (launched.timedOut) {
@@ -377,7 +378,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             }
             if (launched.code !== 0) {
               // EC2 answered that it does not, or the CLI never asked it: nothing was made
-              if (REFUSED_EXITS.has(launched.code)) asked.mayHaveMade = false;
+              if (!REFUSED_EXITS.has(launched.code)) asked.lost = true;
+              if (!asked.lost) asked.mayHaveMade = false;
               const why = NO_ROOM.exec(launched.stderr)?.[0];
               if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
               priceOnly = false;
@@ -465,11 +467,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   return {
     ...provisioner,
     async start(block, options) {
-      const asked = { mayHaveMade: false };
+      const asked: { mayHaveMade: boolean; lost?: boolean } = { mayHaveMade: false };
       try {
         return await provisioner.start(block, options, asked);
       } catch (e) {
-        if (!asked.mayHaveMade && e instanceof MachineError) e.madeNothing = true;
+        if (e instanceof MachineError && (asked.lost || !asked.mayHaveMade)) e.madeNothing = !asked.lost;
         throw e;
       }
     },

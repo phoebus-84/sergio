@@ -264,8 +264,9 @@ const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "u
  * and its reservation is released: a start the provider refused, or a time
  * limit or a signal before any lease was written (both wait for a create in
  * flight, so with no lease nothing was made); or one its provider's own answer
- * refused, or that failed before a machine was asked for (`madeNothing`).
+ * refused, or that failed before a machine was asked for (`madeNothing`). Never
+ * one of which the answer to a launch was lost, whatever refused it after.
  */
 export function nothingMade(e: unknown, made: boolean): boolean {
-  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.madeNothing === true || e.code === "time-limit" || e.code === "interrupted")));
+  return e instanceof MachineError && e.madeNothing !== false && (NEVER_STARTED.has(e.code) || (!made && (e.madeNothing === true || e.code === "time-limit" || e.code === "interrupted")));
 }

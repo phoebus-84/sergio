@@ -145,16 +145,21 @@ describe("what a machine left running is settled at", () => {
 
 describe("a start that its provider's command refused", () => {
   const aws = { provider: "aws", types: ["c8a.large"], region: "eu-west-1", user: "ubuntu", securityGroups: ["sg-1"], keyName: "k", image: "ami-0123456789", pricePerHour: 0.5, maxPerHour: 1 };
-  const start = async (answer: { code: number; stderr: string }, on = "run-instances") => {
+  type Answer = { code: number; stderr: string; timedOut?: boolean };
+  /** What the command answers, one after the other, the last from then on. */
+  const start = async (given: Answer | Answer[], on = "run-instances", blockOf: object = aws) => {
+    const answers = [given].flat();
+    const last = answers.at(-1)!;
     machinesFile();
-    writeFileSync(at("machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: aws, roles: {} } } }));
+    writeFileSync(at("machines.json"), JSON.stringify({ machines: { "cloud-gpu": { provision: blockOf, roles: {} } } }));
     const groups = JSON.stringify({ SecurityGroups: [{ GroupId: "sg-1", IpPermissions: [{ IpProtocol: "tcp", FromPort: 22, ToPort: 22, IpRanges: [{ CidrIp: "0.0.0.0/0" }] }] }] });
     const run = async (_program: string, args: string[]) => {
-      if (args.includes(on)) return { stdout: "", ...answer };
+      if (args.includes(on)) return { stdout: "", ...(answers.shift() ?? last) };
       return { code: 0, stderr: "", stdout: args.includes("describe-security-groups") ? groups : "{}" };
     };
     setMachineDeps({ rent: { deps: { run, sleep: noSleep, env: {} }, publicKey: "k", sshIntervalMs: 0, now: () => clock, signals: new EventEmitter() as EventEmitter & SignalSource } });
-    await expect(runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => 1 })).rejects.toThrow(answer.stderr);
+    await expect(runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate: estimate(), approvedUsd: 1, work: async () => 1 })).rejects.toThrow(last.stderr);
+    expect(answers).toEqual([]);
     return (await ledger()).counts;
   };
 
@@ -168,6 +173,23 @@ describe("a start that its provider's command refused", () => {
 
   it("whose answer was lost may have made one: it is settled at what was reserved", async () => {
     expect(await start({ code: 255, stderr: "Connection was closed before we received a valid response" })).toMatchObject({ released: 0, settled: 1, open: 0 });
+  });
+
+  const LOST = { code: 1, stderr: "", timedOut: true };
+  const TWO = { ...aws, types: ["c8a.large", "c8a.xlarge"], pricePerHour: { "c8a.large": 0.5, "c8a.xlarge": 0.6 } };
+  const NO_ROOM = "InsufficientInstanceCapacity";
+  it.each<[string, Answer[], object?]>([
+    ["by a refusal", [LOST, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }]],
+    ["by a lost one and a refusal", [LOST, LOST, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }]],
+    ["by there being no room", [LOST, { code: 254, stderr: NO_ROOM }]],
+    ["by there being no room for another type either", [LOST, { code: 254, stderr: NO_ROOM }, { code: 254, stderr: NO_ROOM }], TWO],
+    ["of an answer cut short, by a refusal of the next type", [{ code: 255, stderr: NO_ROOM }, { code: 254, stderr: "An error occurred (RequestLimitExceeded)" }], TWO],
+  ])("a lost answer is not made up for %s: it is settled at what was reserved", async (_what, answers, block) => {
+    expect(await start(answers, "run-instances", block)).toMatchObject({ released: 0, settled: 1, open: 0 });
+  });
+
+  it("no room, with no answer lost, made nothing", async () => {
+    expect(await start({ code: 254, stderr: NO_ROOM })).toMatchObject({ released: 1, settled: 0, open: 0 });
   });
 });
 
