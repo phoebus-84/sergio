@@ -50,7 +50,8 @@ import { episodePath } from "./layout.mjs";
 import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, realPathOf, recordTouched } from "./file-place.mjs";
 import { NotRegularFile } from "./disk.mjs";
 import { isSettings, isUntouchedBy } from "./guarded-names.mjs";
-import { askedFirst, refuseWhereGone } from "./doors.mjs";
+import { askForBudget, askedFirst, refuseWhereGone } from "./doors.mjs";
+import { guardedName } from "./engine-records.mjs";
 import { RecordNotKept, placeWithRecord } from "./guarded-write.mjs";
 import { UNCOUNTED, isCounted, movedLater, movesRead, whichLibrary } from "./library-moves.mjs";
 import { madeInTurn, madeSince, madeSoFar } from "./one-at-a-time.mjs";
@@ -623,6 +624,7 @@ async function writeOnce(history, files, allow) {
       for (const { file, named, target, place } of asked) {
         const hit = await recordTouched(levelDir, target, named, { ...doorOf(history, looks), own: file.own, real: place.real });
         if (hit) return { outcome: "record", path: named, hit };
+        if (persons(history)) askForBudget(await looks.library, target, place.real, file.temporary === undefined ? file.content : guardedName(path.basename(place.real)) === "settings.yaml" ? await fs.readFile(file.temporary) : undefined);
         place.settings = isSettings(await looks.library, place.real);
       }
       const refusal = allow ? await allow({ looks, files: asked.map(({ named, place }) => ({ named, real: place.real })) }) : null;

@@ -22,6 +22,7 @@ import { CONTAINERS } from "./layout.mjs";
 import { PRICE_FILES, REFERENCES_DIR, REFERENCE_SUFFIX, RENDER_DIR, engineRecordAt, guardedName } from "./engine-records.mjs";
 import { realPathOf } from "./file-place.mjs";
 import { FilesBusyError } from "./file-locks.mjs";
+import { budgetChange, settingsNow } from "./budget-said.mjs";
 import { UNCOUNTED, isCounted, movesRead, whichLibrary } from "./library-moves.mjs";
 import { movedAt, movesOf, movingIn, whichFolder } from "./move-at-once.mjs";
 import { madeAtOnce, madeSoFar } from "./one-at-a-time.mjs";
@@ -278,6 +279,15 @@ export function askNoUnit(asked, entry) {
   throw new DoorRefused("operator", `${named} is a unit, or holds one, with what was spent on it (ADR-0115): no tool of the agent's moves or takes it away. Nothing was written`, { path: named });
 }
 
+/** Throw when the agent would have a settings.yaml of any folder of a project say another budget than it does (budget-said.mjs): `content`, what it would hold, null for gone, undefined when it is not known. */
+export function askForBudget(look, asked, real, content) {
+  const parts = path.relative(look.root, real).split(path.sep);
+  if (guardedName(path.basename(real)) !== "settings.yaml" || parts.length < 2 || parts[0] === ".." || guardedName(parts[0]) === RENDER_DIR) return;
+  const named = path.relative(look.root, path.resolve(asked)).split(path.sep).join("/");
+  const why = budgetChange(named, settingsNow(real), content === undefined || content === null ? content : String(content));
+  if (why !== null) throw new DoorRefused("operator", why, { path: named });
+}
+
 /** What `real` is by its own name in the library: a record, a person's file, or null. */
 function byName(look, real) {
   const { disk, root } = look;
@@ -307,8 +317,9 @@ function byName(look, real) {
  * link. `tells`: it is a file, or a folder, made or written at this place, and
  * nothing else; with `only`, that whoever writes it asks here again. `brings`:
  * whether it may say of older spend, where that is read (older-spend.mjs).
+ * `content`: what the file will hold, where it is known, null for one that goes.
  */
-export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone } = {}) {
+export function askTheDoors(asked, real, { own, quiet = false, gone = false, only = false, alone = gone, tells = false, brings = !gone, content = gone ? null : undefined } = {}) {
   const here = shared.here.getStore();
   const by = here?.by ?? shared.by;
   if (!here?.look) {
@@ -348,7 +359,10 @@ export function askTheDoors(asked, real, { own, quiet = false, gone = false, onl
   if (gone) for (const each of look.names.values()) {
     if (each.linked && held(each.record) && each.origin !== null && [each.real, ...each.hops].some((at) => disk.holds(real, at))) throw refusal(each.record, named);
   }
-  if (by === "agent") carryFirst(look, real, named, brings);
+  if (by === "agent") {
+    askForBudget(look, asked, real, content);
+    carryFirst(look, real, named, brings);
+  }
   if (here.oneGo && !only) here.oneGo.begun = true;
   // It is made at once, next: whoever was judged before it is told, and what this request makes after it is not stopped by it.
   if (!(only && tells)) madeAtOnce(look.root, { alone, places: tells ? [quiet ? { quiet: real } : real] : null });

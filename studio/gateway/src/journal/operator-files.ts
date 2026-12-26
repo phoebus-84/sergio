@@ -51,6 +51,7 @@ import { refusedToMake } from "@studio/contracts/src/doors.mjs";
 import { realPathOfSync } from "@studio/contracts/src/write-place.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { budgetInSettings } from "@studio/runtime";
+import { budgetChange } from "@studio/contracts/src/budget-said.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { carryMoved, carryTouched, saysSpend } from "@studio/contracts/src/older-spend.mjs";
 import { unitAt } from "../events/production-watch.js";
@@ -237,7 +238,6 @@ const refusals = {
   "reference-picture": (named: string) => `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
   place: (named: string) => `${named} is where the operator's settings are read (ADR-0073): no folder is made there by the agent. Nothing was changed`,
   prices: (named: string) => `${named} is where a person says what is paid (ADR-0115): it is a person's to change, not the agent's. Nothing was changed`,
-  budget: (named: string, after: string | null) => `${named} ${after === "unreadable" ? "would not be readable as settings, so what budget it sets could not be told" : "would change the budget it sets, or that it sets none"} (ADR-0115): what may be spent is a person's to say, not the agent's. Nothing was changed`,
   settings: (named: string, before: string, after: string) => `${named} would change the operator's agent.mode from ${before} to ${after} (ADR-0073): that is a person's to choose, not the agent's. Nothing was changed`,
 };
 
@@ -263,8 +263,8 @@ function refusedByName(root: string, change: FileChange, named: string): string 
       if (isSettingsPlace(library, place)) return refusals.place(named);
       continue;
     }
-    const after = budgetInSettings(textOf(change));
-    if (budgetInSettings(textIn(place)) !== after) return refusals.budget(named, after);
+    const why = budgetChange(named, textIn(place), textOf(change));
+    if (why !== null) return why;
   }
   return null;
 }
@@ -284,8 +284,8 @@ function refusedByLink(names: GuardedLibrary, change: FileChange, named: string)
       const [before, after] = [modeAt(names, place), modeAt(names, place, written)];
       if (before !== after) return refusals.settings(named, before, after);
     }
-    const after = budgetInSettings(textAt(names, place, written));
-    if (budgetInSettings(textAt(names, place)) !== after) return refusals.budget(named, after);
+    const why = budgetChange(named, textAt(names, place), textAt(names, place, written));
+    if (why !== null) return why;
   }
   const made = refusedToMake(names, real);
   return made === null ? null : `${named} ${made}`;
@@ -359,8 +359,8 @@ export async function refusedMove(
       const [was, would] = [modeAt(before, place), modeAt(after, place)];
       if (was !== would) return { path: named(from), message: refusals.settings(named(from), was, would) };
     }
-    const would = budgetInSettings(textAt(after, place));
-    if (budgetInSettings(textAt(before, place)) !== would) return { path: named(from), message: refusals.budget(named(from), would) };
+    const why = budgetChange(named(from), textAt(before, place), textAt(after, place));
+    if (why !== null) return { path: named(from), message: why };
   }
   const held = await refusedByBudget(before, after, to === null);
   if (held !== null) return { path: named(from), message: `${named(from)} ${held}` };

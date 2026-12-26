@@ -24,6 +24,7 @@ import {
   PAID_CAPABILITIES, budgetSaid, carryOlder, formatMoney, readBudget, resolveBudgetEnvelope,
   type BudgetLevel, type BudgetState,
 } from "@studio/contracts/src/budget.mjs";
+import { readsSettingsBy } from "@studio/contracts/src/budget-said.mjs";
 import type { ResolvedStage } from "../pipeline/types.js";
 import type { BudgetGuard, DispatchContext, EpisodeRef, Reservation } from "./types.js";
 
@@ -35,6 +36,8 @@ export interface BudgetReport extends BudgetState {
 
 /** The YAML reader contracts asks for: it carries no parser of its own. */
 const parseYaml = (text: string): unknown => loadYaml(text);
+// And for what it asks of a settings.yaml that a tool writes for the agent.
+readsSettingsBy(parseYaml);
 
 /** What a settings.yaml's text says of a budget, read as the ledger reads it: for who asks whether a change of the file changes it (ADR-0115). */
 export const budgetInSettings = (text: string | null): string | null => budgetSaid(text, parseYaml);

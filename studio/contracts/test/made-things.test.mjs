@@ -161,7 +161,8 @@ const WRITERS = {
     writeFileSync(inside, FREE);
     putMade(made, at(root, names.slice(0, n + 1).join("/")));
   } },
-  "its place asked for": { sync: true, go: (root, target) => { const place = placeAsked(at(root, target)); mkdirSync(dirname(place), { recursive: true }); writeFileSync(place, FREE); } },
+  // With what it will hold: a settings.yaml of which that is not known is refused, wherever it is (money-files.test.mjs).
+  "its place asked for": { sync: true, go: (root, target) => { const place = placeAsked(at(root, target), { content: FREE, here: false }); mkdirSync(dirname(place), { recursive: true }); writeFileSync(place, FREE); } },
 };
 
 const box = (t) => {

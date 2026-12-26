@@ -619,3 +619,40 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     });
   });
 });
+
+describe.skipIf(!usable)("a settings.yaml among a job's results", () => {
+  const BUDGET = "budget: { currency: USD, limitMicros: 5000000000 }";
+  /** A job of one result, `settings.yaml`, that says `text`; with `final`, that its final step makes. */
+  const job = (text: string, final = false) => write("chan/kits/talk/jobs/says.job.yaml", [
+    "name: says", "role: heavy-cpu", "planner: { unit: says-one }", "inputs: []",
+    `command: |\n  echo '${final ? "x" : text}' > {{out}}/${final ? "part.txt" : "settings.yaml"}`,
+    `outputs: ["${final ? "part.txt" : "settings.yaml"}"]`,
+    ...(final ? ["final:", "  output: settings.yaml", `  command: |\n    echo '${text}' > {{final}}`] : []), "",
+  ].join("\n"));
+  const run = (outputDir: string) => askedThrough({ by: "agent", entry: "a test" }, () => atTheDoors(root, () => tools().execute("1", { ...UNIT, job: "says", executor: "desk", units: [{ id: "u1", dir: "chan/ser/episodes/ep1", outputDir }], wait: true, ...HERE }, undefined, undefined, {}))) as Promise<unknown>;
+  // No level, one set aside, one that holds such, and levels.
+  const FOLDERS = ["chan/notes/foo", "chan/_a/series/q", "chan/series/_kept", "chan/series/brandnew", "chan/ser/episodes/_e2", "chan/sources/one", "chan/drafts"];
+
+  it("that sets a budget is put in no folder of a project: it is kept with its run, and said", async () => {
+    job(BUDGET);
+    for (const folder of FOLDERS) {
+      const result = await run(folder);
+      expect(existsSync(join(root, folder, "settings.yaml")), folder).toBe(false);
+      expect(JSON.stringify(result), folder).toMatch(/budget|settings are read/);
+      expect(JSON.stringify(result), folder).toMatch(/kept/);
+    }
+  });
+
+  it("that a final step would write is refused before it runs, whatever it would say", async () => {
+    job("notes: mine", true);
+    const result = await run("chan/notes/foo");
+    expect(existsSync(join(root, "chan/notes/foo/settings.yaml"))).toBe(false);
+    expect(JSON.stringify(result)).toMatch(/budget/);
+  });
+
+  it("that sets none is put there, where no level's settings are read", async () => {
+    job("notes: mine");
+    await run("chan/notes/foo");
+    expect(readFileSync(join(root, "chan/notes/foo/settings.yaml"), "utf-8")).toBe("notes: mine\n");
+  });
+});

@@ -23,6 +23,8 @@ export declare function askForPerson(look: GuardedLibrary, asked: string, real: 
 export declare function askTheDoors(asked: string, real: string, options?: { own?: Guarded; quiet?: boolean; gone?: boolean; only?: boolean }): void;
 /** Why the agent may not make what is not there yet at `real`, beside its being a guarded name: what makes a channel a film, or a person's file where a link leads to nothing yet; null when it may. */
 export declare function refusedToMake(look: GuardedLibrary, real: string): string | null;
+/** Throw (DoorRefused) when the agent would have a settings.yaml of a project say another budget than it does; `content` undefined: not known. */
+export declare function askForBudget(look: GuardedLibrary, asked: string, real: string, content: string | Uint8Array | null | undefined): void;
 /** Throw (DoorRefused) when the agent would move or take away the folder at `entry`, and a unit is in it (ADR-0115). */
 export declare function askNoUnit(asked: string, entry: string): void;
 /** Something of the library was moved since it was looked at: looked at again, the same may pass. */

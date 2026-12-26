@@ -28,11 +28,11 @@ import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
-import { canonicalJson } from "./receipt.mjs";
+import { budgetSaid, declaresNothing } from "./budget-said.mjs";
 import { CURRENCY, MANIFEST, carryOlder, isMoney, legacyNow, olderIn } from "./older-spend.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
 
-export { carryOlder };
+export { budgetSaid, carryOlder };
 
 /** Capabilities that cost money when a stage performs them. */
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
@@ -125,9 +125,6 @@ export function envelopeFromSettings(doc) {
   return { currency, limitMicros: raw.limitMicros, warnAtMicros: warn };
 }
 
-/** Only blank lines and `#` comments (a BOM and CRLF allowed): settings that declare nothing. */
-const declaresNothing = (text) => text.replace(/^\uFEFF/, "").split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line));
-
 /** The budget that the text of a settings.yaml declares, null when it declares none; throws, naming the file, when it cannot be told: a limit nobody can read is not "no limit". */
 function declaredIn(text, parse, file, whose) {
   if (declaresNothing(text)) return null;
@@ -150,22 +147,6 @@ export class BudgetUnreadable extends Error {
     super(message, options);
     this.name = "BudgetUnreadable";
     this.level = level;
-  }
-}
-
-/**
- * What the text of a settings.yaml (null: there is none) says of a budget, to
- * tell whether a change of the file changes it: null for nothing, else the
- * whole `budget` in one spelling, or `unreadable`. Whether it is a budget that
- * holds is `resolveBudgetEnvelope`'s to say.
- */
-export function budgetSaid(text, parse) {
-  if (text === null || declaresNothing(text)) return null;
-  try {
-    const doc = parse(text);
-    return doc && typeof doc === "object" && doc.budget !== undefined && doc.budget !== null ? canonicalJson(doc.budget) : null;
-  } catch {
-    return "unreadable";
   }
 }
 

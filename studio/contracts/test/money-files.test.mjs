@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reserveSpend } from "../src/budget.mjs";
+import { writeFiles } from "../src/file-history.mjs";
 import { askedThrough, atTheDoors } from "../src/doors.mjs";
 import { makeFolder, moveFolder, placeAsked, putCopy, putFile, putFiles, putMade, takeAway, takeFolder } from "../src/guarded-write.mjs";
 
@@ -140,4 +141,36 @@ test("a unit that is being made is given no journal by what its making writes, w
   mkdirSync(at(EPISODE), { recursive: true });
   await as("agent", () => putFile(at(file), spent(9_000_000)));
   assert.match(readFileSync(at(EPISODE, "journal", "events.jsonl"), "utf-8"), /"spend-carried".*"costed":0/);
+});
+
+test("a settings.yaml that sets a budget is put by no writer of the engine's for the agent, in any folder of a project", async () => {
+  const BUDGET = "budget: { limitMicros: 9 }\n";
+  const beside = at("made");
+  mkdirSync(join(beside, "deep"), { recursive: true });
+  const made = join(beside, "deep", "settings.yaml");
+  const history = (dir) => ({ root, levelDir: at(dir), unit: null, origin: "agent", writer: "pi" });
+  for (const folder of ["chan/notes/foo", "chan/_a/series/q", "chan/series/_kept/more", "film/scenes/_/deep/er", "film/drafts"]) {
+    const file = at(folder, "settings.yaml");
+    const WAYS = {
+      written: () => putFile(file, BUDGET), "written with others": () => putFiles([{ file, content: BUDGET }]), copied: () => putCopy(made, file),
+      "given its name": () => putMade(made, file, { fresh: true }), "in a folder given its name": () => putMade(beside, at(folder, "x")), "asked for, its content not known": () => placeAsked(file),
+    };
+    for (const [way, work] of Object.entries(WAYS)) {
+      mkdirSync(join(beside, "deep"), { recursive: true });
+      writeFileSync(made, BUDGET);
+      await assert.rejects(as("agent", work), (error) => error.code === "operator" && /budget/.test(error.message) && /ADR-0115/.test(error.message), `${way}: ${folder}`);
+      assert.equal(existsSync(file), false, `${way}: ${folder}`);
+    }
+    mkdirSync(at(folder), { recursive: true });
+    for (const put of [{ content: Buffer.from(BUDGET) }, { temporary: made }]) {
+      await assert.rejects(writeFiles(history(folder), [{ path: "settings.yaml", ...put }]), { code: "operator" }, folder);
+      assert.equal(existsSync(file), false);
+    }
+    // One that sets none is the agent's; a person's budget there is not, to change or take away.
+    await as("agent", () => putFile(file, "notes: mine\n"));
+    await as("human", () => putFile(file, BUDGET));
+    await assert.rejects(as("agent", () => putFile(file, "notes: mine\n")), { code: "operator" });
+    await assert.rejects(as("agent", () => takeAway(file)), { code: "operator" });
+    assert.equal(readFileSync(file, "utf-8"), BUDGET);
+  }
 });
