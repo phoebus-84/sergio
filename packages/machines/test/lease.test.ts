@@ -478,6 +478,9 @@ test("whether a leased machine still exists is asked and nothing is deleted: a p
   assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [true, true]);
   assert.ok(!t.rp.requests.some((r) => r.method === "DELETE"));
   assert.ok(!t.ec2.calls.some((c) => c.includes("terminate-instances")));
+  // one stopped still bills its disk: it is not gone
+  t.ec2.instances.get(instance.lease.id)!.state = "stopped";
+  assert.equal(await rentedExists(MACHINES, instance.lease, t.options), true);
   t.rp.pods.get(pod.lease.id)!.deleted = true;
   t.ec2.instances.get(instance.lease.id)!.state = "terminated";
   assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [false, false]);
