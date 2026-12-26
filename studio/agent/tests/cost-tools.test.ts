@@ -168,12 +168,15 @@ describe("nothing, and not known", () => {
 
   it("stopped while it measures a sound, not answered", async () => {
     const slow = join(root, "ffprobe");
-    writeFileSync(slow, "#!/bin/sh\nexec sleep 25\n", { mode: 0o755 });
+    const started = join(root, "ffprobe-started");
+    writeFileSync(slow, `#!/bin/sh\n: > "${started}"\nexec sleep 25\n`, { mode: 0o755 });
     vi.stubEnv("FFPROBE_PATH", slow);
+    // Stopped once it is known to be measuring, by the ffprobe it was given, and not before.
     const stop = new AbortController();
-    setTimeout(() => stop.abort(), 50);
+    const watch = setInterval(() => { if (existsSync(started)) stop.abort(); }, 10);
     const asked = { tool: "pva_generate_avatar_speech", params: { ...REF, shotId: "a", imagePath: "assets/face.png", audioPath: "assets/line.wav", likenessConsentPath: "consent.json" } };
-    await expect(tools.get("pva_estimate_cost")!.execute("call", asked, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(tools.get("pva_estimate_cost")!.execute("call", asked, stop.signal)).rejects.toMatchObject({ name: "AbortError" }).finally(() => clearInterval(watch));
+    expect(existsSync(started)).toBe(true);
     vi.unstubAllEnvs();
   }, 20_000);
 

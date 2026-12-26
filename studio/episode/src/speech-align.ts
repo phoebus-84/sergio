@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { fileInput } from "@av/media-input";
+import { ffmpegOf, ffprobeOf } from "@av/media-measure";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
@@ -348,14 +349,14 @@ export async function ownSound(audioPath: string, { mostSeconds, mostBytes = MOS
     } finally {
       await from.close();
     }
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample", "-of", "json", ...fileInput(copy)], stops);
+    const { stdout } = await exec(ffprobeOf(), ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample", "-of", "json", ...fileInput(copy)], stops);
     const said = ((JSON.parse(stdout) as { streams?: Record<string, unknown>[] }).streams ?? [])[0];
     if (!said) throw new Error("there is no sound in it");
     const bits = Math.max(Number(said.bits_per_sample) || 0, Number(said.bits_per_raw_sample) || 0);
     const rate = within(Number(said.sample_rate), 8_000, 192_000, 48_000);
     const channels = within(Number(said.channels), 1, 2, 2);
     const bytes = bits > 16 ? 3 : 2;
-    await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(copy), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate),
+    await exec(ffmpegOf(), ["-hide_banner", "-loglevel", "error", ...fileInput(copy), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate),
       "-fs", String(mostBytes + 1), "-f", bytes === 3 ? "s24le" : "s16le", decoded], stops);
     const pcm = await open(decoded, "r");
     let wav: Buffer<ArrayBuffer>;

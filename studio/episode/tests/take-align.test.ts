@@ -325,6 +325,8 @@ describe("alignTake with ElevenLabs", () => {
           const real = execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf-8" }).trim();
           writeFileSync(join(bin, program), `#!/bin/sh\n${before}\n"${real}" "$@"\ncode=$?\nfor last; do :; done\n[ ${program} = ffmpeg ] && wc -c < "$last" >> "${bin}/wrote"\nexit $code\n`, { mode: 0o755 });
         }
+        // Named by no variable: an empty one names none.
+        for (const name of ["FFMPEG_PATH", "FFPROBE_PATH"]) vi.stubEnv(name, "");
         vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
         return () => Number(readFileSync(join(bin, "wrote"), "utf-8"));
       };
@@ -333,6 +335,19 @@ describe("alignTake with ElevenLabs", () => {
         execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `anullsrc=r=48000:cl=${layout}:d=${seconds}`, "-c:a", "libmp3lame", "-b:a", "32k", file]);
         return file;
       };
+
+      it("it is the one FFMPEG_PATH and FFPROBE_PATH name, with none on the PATH", async () => {
+        const file = silence("two.mp3", 2);
+        const bin = mkdtempSync(join(root, "named-"));
+        for (const program of ["ffmpeg", "ffprobe"]) {
+          const real = execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf-8" }).trim();
+          writeFileSync(join(bin, `my-${program}`), `#!/bin/sh\necho ${program} >> "${bin}/ran"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+          vi.stubEnv(`${program.toUpperCase()}_PATH`, join(bin, `my-${program}`));
+        }
+        vi.stubEnv("PATH", bin);
+        expect((await ownSound(file, { mostSeconds: 60 })).seconds).toBeCloseTo(2, 0);
+        expect(readFileSync(join(bin, "ran"), "utf-8")).toBe("ffprobe\nffmpeg\n");
+      });
 
       it("no more is written on the disk than is taken of one sound", async () => {
         const file = silence("long.mp3", 60);
