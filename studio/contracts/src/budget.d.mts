@@ -113,6 +113,8 @@ export declare function toMicros(amount: number): number;
 export declare function formatMoney(micros: number, currency: string | null): string;
 
 export declare function envelopeFromSettings(doc: unknown): BudgetEnvelope | null;
+/** What the text of a settings.yaml (null: there is none) says of a budget, in one spelling: null for nothing, `unreadable` when it cannot be told. */
+export declare function budgetSaid(text: string | null, parse: (text: string) => unknown): string | null;
 export declare function budgetSettingsFiles(root: string, ref: EpisodeRef): Array<{ file: string; level: BudgetLevel }>;
 export declare function resolveBudgetEnvelope(
   root: string,
@@ -122,6 +124,7 @@ export declare function resolveBudgetEnvelope(
 /** The directory whose journal is a unit's spend ledger: the episode's own; in a film, the level that declares the budget (the film by default). */
 export declare function budgetLedgerDir(root: string, ref: EpisodeRef, from?: BudgetLevel | null): string;
 
+/** What `assets/manifest.json` says was spent before the ledger; null for nothing. Throws when the file is there and cannot be read. Asked until the journal says it (`spend-carried`, or `older` on the first reservation). */
 export declare function readLegacySpend(episodeDir: string): Promise<LegacySpend | null>;
 export declare function deriveBudget(
   events: JournalEvent[],

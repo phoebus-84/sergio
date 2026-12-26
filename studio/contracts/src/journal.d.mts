@@ -21,6 +21,7 @@ export type JournalEventType =
   | "spend-reserved"
   | "spend-settled"
   | "spend-released"
+  | "spend-carried"
   | "deliverable-current-changed"
   | "cut-changed"
   | "file-changed"

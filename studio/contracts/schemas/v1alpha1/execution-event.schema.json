@@ -121,7 +121,8 @@
         "profile": { "type": "string", "minLength": 1 },
         "purpose": { "type": "string", "minLength": 1 },
         "estimate": { "$ref": "#/$defs/Money" },
-        "priced": { "const": false, "description": "Present only when no price is known for the model, so the estimate is a placeholder 0." }
+        "priced": { "const": false, "description": "Present only when no price is known for the model, so the estimate is a placeholder 0." },
+        "older": { "const": "none", "description": "On the first reservation of a ledger with nothing spent before it (ADR-0115): what is asked of older files is answered, and they are asked no more. Where something was, a `spend-carried` line says it." }
       }
     },
     "SpendSettled": {
@@ -144,6 +145,18 @@
       "properties": {
         "reserveId": { "type": "string", "pattern": "^rsv_[0-9A-HJKMNP-TV-Z]{26}$" },
         "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "SpendCarried": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What was spent before there was a ledger, as an older production's file said it (ADR-0115): taken in once, by the first reservation asked for, and from then on this line is what counts and not that file.",
+      "required": ["byCurrency", "costed", "uncosted"],
+      "properties": {
+        "from": { "type": "string", "minLength": 1, "description": "The file it was read from, by its place in the unit." },
+        "byCurrency": { "type": "object", "propertyNames": { "pattern": "^[A-Z]{3}$" }, "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "Integer micros, by their ISO currency." },
+        "costed": { "type": "integer", "minimum": 0, "description": "Attempts whose cost is in it." },
+        "uncosted": { "type": "integer", "minimum": 0, "description": "Attempts whose cost nobody knows: none was recorded, or what was is no money." }
       }
     },
     "StageFailed": {

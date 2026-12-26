@@ -39,6 +39,7 @@
         "spend-reserved",
         "spend-settled",
         "spend-released",
+        "spend-carried",
         "supersession-recorded",
         "deliverable-current-changed",
         "cut-changed",

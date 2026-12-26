@@ -105,6 +105,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "spend-reserved",
   "spend-settled",
   "spend-released",
+  // What was spent before there was a ledger, taken in once (ADR-0115).
+  "spend-carried",
   "deliverable-current-changed",
   // What a person or the agent changed through the gateway (ADR-0070, #229):
   // the cut, a file of the unit, its manifest or its control.
@@ -169,6 +171,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "spend-reserved": ["reserveId", "capability", "provider", "estimate"],
   "spend-settled": ["reserveId", "cost", "basis"],
   "spend-released": ["reserveId", "reason"],
+  "spend-carried": ["byCurrency", "costed", "uncosted"],
   // Edits through the gateway (ADR-0070): not replayed, but a line that does
   // not say what changed and on whose credential says nothing a history can show.
   "cut-changed": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],

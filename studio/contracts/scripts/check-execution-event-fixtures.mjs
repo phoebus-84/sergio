@@ -34,6 +34,7 @@ const validFixtures = [
   { path: "fixtures/execution-event/valid/spend-reserved.json", def: "SpendReserved" },
   { path: "fixtures/execution-event/valid/spend-settled.json", def: "SpendSettled" },
   { path: "fixtures/execution-event/valid/spend-released.json", def: "SpendReleased" },
+  { path: "fixtures/execution-event/valid/spend-carried.json", def: "SpendCarried" },
   { path: "fixtures/execution-event/valid/stage-released.json", def: "StageReleased" },
 ];
 
@@ -60,6 +61,7 @@ const invalidFixtures = [
   { path: "fixtures/execution-event/invalid/negative-attempt.json", def: "StageStarted" },
   { path: "fixtures/execution-event/invalid/take-selected-without-hashes.json", def: "TakeSelected" },
   { path: "fixtures/execution-event/invalid/spend-reserved-fractional-micros.json", def: "SpendReserved" },
+  { path: "fixtures/execution-event/invalid/spend-carried-below-zero.json", def: "SpendCarried" },
   { path: "fixtures/execution-event/invalid/stage-released-without-lease.json", def: "StageReleased" },
 ];
 

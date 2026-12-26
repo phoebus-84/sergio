@@ -254,7 +254,7 @@ async function choose(history, { asset, run, result = 1, expected, makes, alongs
 }
 
 /** The kinds of line a step that is undone may have beside its files: what they say is no state of the unit's. */
-const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled", "spend-released", "artifact-written", "result-chosen", "step-undone", "step-dropped"]);
+const NO_STATE = new Set(["tool-run", STARTED, "spend-reserved", "spend-settled", "spend-released", "spend-carried", "artifact-written", "result-chosen", "step-undone", "step-dropped"]);
 
 /**
  * Undo a step: every file it changed is put back to what it held before the
