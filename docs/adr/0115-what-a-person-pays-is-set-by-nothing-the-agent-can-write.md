@@ -43,7 +43,9 @@ is said, by its name, and nothing paid starts on it.
 
 - **A budget.** The agent's credential may change a `settings.yaml` as before, but
   for what sets `agent.mode` and, at every level, `budget`: neither made, changed,
-  removed nor left unreadable. By the tools' own writers a unit's settings are a
+  removed nor left unreadable. That is so of every file of the name in a channel or
+  a film, also in a folder that is no level: one set aside is a level again when a
+  person renames it, and is then held to no budget the agent wrote. By the tools' own writers a unit's settings are a
   person's, as a series' and a channel's are. Settings that cannot be read, or
   whose budget has no limit that is a whole number, stop a paid call, and not a
   call that costs nothing.
@@ -118,10 +120,15 @@ is said, by its name, and nothing paid starts on it.
   machine was asked for, or by the provider's own answer. One whose answer was
   lost, or cannot be read, may have made a machine, and is settled at what was
   reserved, whatever a later try of it was answered, and also where the run's time
-  limit passes meanwhile. So for AWS and for RunPod alike. After a lost answer
-  nothing else is tried, no other type or zone: there could be two machines, and
-  one of them on no record. A pod RunPod made after all is looked for in its list
-  first, and the run goes on with it.
+  limit passes meanwhile. After it nothing else is tried, no other type or zone:
+  there could be two machines, and one of them on no record.
+  - **AWS**: an answer is lost where the launch timed out in any of its tries, where
+    the command's end is not one of its refusals, or where what it says names no
+    machine.
+  - **RunPod**: where the connection was cut or timed out, where the answer names no
+    pod, or where it is a server's error (5xx) that does not say there is no
+    instance available. The pod is looked for in RunPod's list by the mark it
+    carries, and where it is there the run goes on with it.
 
 What a call itself asks for (a clip's seconds, its resolution, the characters of
 a line) decides its price as before: that is the request, not a record of it.
@@ -167,7 +174,9 @@ a line) decides its price as before: that is the request, not a record of it.
   channel, a series or an episode called just `_`: every page, route and tool that
   names it says it is no name of a unit. From the command line alone, which asked
   less than the application, also a name that begins with `_` or `.`, or has a
-  backslash in it: the application and the tools refused those before. No other
+  backslash in it: `vpr` used to work on a folder set aside (`vpr budget
+  harbour/_draft/e`), and no longer does. Give it another name first: the refusal
+  says so. The application and the tools refused those before. No other
   name changes: `Vol. 2`, capitals, `a--b`, accents, a name that ends in a dot or a
   space are units as they were.
 - **A library that holds such a folder** loses nothing. Its files are still read,
@@ -177,6 +186,10 @@ a line) decides its price as before: that is the request, not a record of it.
   gives it another name, and it is an episode again, with its journal, its budget
   and what was spent. Sergio is refused that rename where a budget or a journal is
   in it, and asks for it.
+- **Left.** What RunPod really answers where it has none to give is known from our
+  fake alone: one real call before a release tells. Said otherwise than there, a
+  type out of stock is settled as if it may have made a pod, and nothing else is
+  tried.
 - **Left.** Some readers pass over a name that begins with `.` and not one that
   begins with `_`: the runtime's discovery of workspaces, the gateway's watcher and
   its small copies of media, the run records of jobs, the pairings of models and the

@@ -961,7 +961,7 @@ a disk that does not answer. Then the agent changes nothing in the library until
 or the project's link is taken out of it; a person's changes elsewhere are made.
 
 **What may be spent is a person's to say** (ADR-0115). The agent's credential is refused `403 operator` a
-change of a `settings.yaml`, of any level, that would make, change or remove its `budget`, or leave the file
+change of a `settings.yaml`, of any level or in any other folder of a project, that would make, change or remove its `budget`, or leave the file
 unreadable; the rest of the file is its own. A move, a rename or a delete of its is refused the same way, whole,
 where a level whose own settings set a budget is in what goes, where a unit would then be held to another budget
 than it is, inherited ones too, or where a unit that spent under one would be deleted. What the
