@@ -228,12 +228,37 @@ describe("a move or a delete that would change what holds a unit to a budget", (
     expect(same.statusCode, same.body).toBeLessThan(300);
   });
 
+  it("is refused where one of the names a folder comes to be read by is held to another budget, and not for a name it had", async () => {
+    const [boats, ships] = ["harbour/series/boats", "harbour/series/ships"];
+    put(`${boats}/settings.yaml`, FIVE);
+    // Two links that lead to nothing yet, one in a series with the budget and one in a series with none.
+    mkdirSync(at("harbour/kept"), { recursive: true });
+    for (const series of [boats, ships]) symlinkSync(at("harbour/kept/x"), at(`${series}/episodes/later`));
+    rmSync(at(unitDir("one"), "journal"), { recursive: true });
+    await refusedWhole(() => move("agent", HARBOUR, "series/boats/episodes/one", "kept/x"), "(ADR-0");
+    for (const series of [boats, ships]) rmSync(at(`${series}/episodes/later`));
+    // An episode kept elsewhere that is read in two series: renamed in the one, it stays as it was in the other.
+    put("harbour/kept/two/episode.json", "{}");
+    for (const series of [boats, ships]) symlinkSync(at("harbour/kept/two"), at(`${series}/episodes/two`));
+    const res = await move("agent", HARBOUR, "series/ships/episodes/two", "series/ships/episodes/three");
+    expect(res.statusCode, res.body).toBeLessThan(300);
+  });
+
   it("is refused where the unit spent under its budget: a delete with its ledger", async () => {
     put("harbour/series/boats/settings.yaml", FIVE);
     expect(await reserve({ channel: "harbour", series: "boats", episode: "one" }, 4_000_000)).toMatchObject({ ok: true });
     const act = (who: keyof typeof tokens, episode: string) => ask(who, "DELETE", `${HARBOUR}/series/boats/files?path=episodes/${episode}&recursive=true`);
     await refusedWhole(() => act("agent", "one"));
     expect((await act("operator", "one")).statusCode).toBeLessThan(300);
+    // One whose ledger cannot be read may have spent, and one with a call of no known price has.
+    rmSync(at(`${unitDir("three")}`), { recursive: true, force: true });
+    mkdirSync(at(`${unitDir("three")}/journal/events.jsonl`), { recursive: true });
+    put(`${unitDir("three")}/episode.json`, "{}");
+    await refusedWhole(() => act("agent", "three"));
+    put(`${unitDir("four")}/episode.json`, "{}");
+    const { ledgerDir } = await resolveBudgetEnvelope(root, { channel: "harbour", series: "boats", episode: "four" }, parseYaml);
+    expect(await reserveSpend(ledgerDir, { episode: { channel: "harbour", series: "boats", episode: "four" }, capability: "image.generate", provider: "fal", estimate: usd(0), priced: false, unpricedBecause: "no price is known", envelope: null })).toMatchObject({ ok: true });
+    await refusedWhole(() => act("agent", "four"));
     // One that spent nothing is the agent's to take away.
     put(`${unitDir("two")}/episode.json`, "{}");
     const none = await act("agent", "two");
@@ -264,6 +289,31 @@ describe("a move or a delete that would change what holds a unit to a budget", (
     // And what is no unit: a folder of notes.
     put("tide/notes/a.md", "a\n");
     await passes(move("agent", TIDE, "notes", "old-notes"));
+  });
+});
+
+describe("a name that is no unit's in a channel", () => {
+  it("is none to who reads a budget or its ledger either: whatever the agent puts there, nothing is reserved by it", async () => {
+    put("harbour/settings.yaml", FIVE);
+    const theirs = FIVE.replace("5000000", "5000000000");
+    put("harbour/draft/settings.yaml", theirs);
+    // A folder set aside is the agent's to write in, as it is no unit's to anyone.
+    expect((await ask("agent", "PUT", `${HARBOUR}/files`, { path: "series/_/settings.yaml", content: theirs })).statusCode).toBeLessThan(300);
+    await ask("agent", "POST", `${HARBOUR}/files`, { path: "series/boats/episodes/_/settings.yaml", content: theirs });
+    await move("agent", HARBOUR, "draft", "series/_x/episodes/_");
+    for (const [series, episode] of [["_", "_"], ["_", "one"], ["boats", "_"], ["_x", "_"], ["_x", "one"], ["boats", "_x"], ["boats", ".x"]] as const) {
+      await expect(reserve({ channel: "harbour", series, episode }, 50_000_000), `${series}/${episode}`).rejects.toMatchObject({ code: "UNIT_NAME" });
+      const res = await ask("agent", "GET", `${HARBOUR}/series/${series}/episodes/${episode}/budget`);
+      expect(res.statusCode, res.body).toBe(400);
+    }
+    expect(await reserve({ channel: "harbour", series: "boats", episode: "one" }, 50_000_000)).toMatchObject({ code: "BUDGET_EXCEEDED" });
+  });
+
+  it("is a film's own level in a film, as before", async () => {
+    put("tide/settings.yaml", FIVE);
+    for (const [series, episode] of [["_", "_"], ["shore", "_"], ["shore", "close"]] as const) {
+      expect(await reserve({ channel: "tide", series, episode }, 50_000_000), `${series}/${episode}`).toMatchObject({ code: "BUDGET_EXCEEDED" });
+    }
   });
 });
 

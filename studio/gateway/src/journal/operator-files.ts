@@ -369,13 +369,12 @@ export async function refusedMove(
 const budgetOf = (level: { origin: string | null }): string | null =>
   (level.origin === null ? null : budgetInSettings(textIn(path.join(level.origin, SETTINGS))));
 
-/** The budget a level is held to: the nearest that says one, of its own settings and of what it is in, and which level says it. */
-function budgetOver(look: GuardedLibrary, place: string): { said: string; by: string } | null {
+/** Which level's budget one is held to: the nearest whose settings say one, of its own and of what it is in; null for none. */
+function budgetOver(look: GuardedLibrary, place: string): string | null {
   for (let at = place; ; at = path.dirname(path.dirname(at))) {
     const level = look.levels.get(at);
     if (!level) return null;
-    const said = budgetOf(level);
-    if (said !== null) return { said, by: look.disk.key(level.origin!) };
+    if (budgetOf(level) !== null) return look.disk.key(level.origin!);
     if (path.dirname(at) === look.root) return null;
   }
 }
@@ -395,13 +394,14 @@ async function refusedByBudget(before: GuardedLibrary, after: GuardedLibrary, is
   for (const { origin, place } of after.levels.values()) if (origin !== null) nowAt.set(after.disk.key(origin), [...(nowAt.get(after.disk.key(origin)) ?? []), place]);
   for (const level of before.levels.values()) {
     if (level.kind === "library") continue;
-    const now = nowAt.get(before.disk.key(level.real)) ?? [];
-    if (now.includes(level.place)) continue;
+    const at = nowAt.get(before.disk.key(level.real)) ?? [];
+    if (at.includes(level.place)) continue;
+    // Where it comes to be read, and not another name that a link gave it before: that one is as it was.
+    const now = at.filter((place) => before.levels.get(place)?.real !== level.real);
     const what = inLibrary(level.place);
     const ask = "what may be spent is a person's to say, not the agent's: ask them to do it. Nothing was changed";
     const was = budgetOver(before, level.place);
-    const isAsItWas = (would: ReturnType<typeof budgetOver>): boolean => was?.said === would?.said && was?.by === would?.by;
-    if (now.length === 0 ? isAsItWas(null) : now.every((place) => isAsItWas(budgetOver(after, place)))) continue;
+    if (now.length === 0 ? was === null : now.every((place) => budgetOver(after, place) === was)) continue;
     // One deleted is held to nothing any more: that counts where it spent, and its ledger goes with it.
     if (isDelete && now.length === 0 && !(level.kind === "episode" && (await hasSpent(level.real)))) continue;
     return `would ${isDelete ? `delete ${what} with what it has spent of its budget` : `have ${what} held to another budget than it is, or to none`} (ADR-0115): ${ask}`;
