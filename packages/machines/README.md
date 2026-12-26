@@ -52,7 +52,7 @@ file and reads no environment for it.
 
 `readMachines(file)` returns no machines when the file is missing. With
 `{ required: true }`, for a file the operator named explicitly, a missing file
-is an error. `parseMachines` reports every problem at once, each with its path
+is an error; so, always, is one that is there and cannot be read. `parseMachines` reports every problem at once, each with its path
 (`machines.gpu-box.roles.blender.bin: required`). It refuses any field it does
 not know, so a secret pasted in by mistake is not kept. Keys starting with `$`
 are comments.

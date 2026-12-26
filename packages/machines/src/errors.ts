@@ -10,6 +10,13 @@ export class MachineError extends Error {
     super(message, options);
     this.name = "MachineError";
   }
+
+  /**
+   * Set on the error of a start that made nothing for certain: it was refused
+   * before a machine was asked for, or the provider's own answer refused it.
+   * Absent, a machine may have been made though its answer was lost.
+   */
+  madeNothing?: true;
 }
 
 /**

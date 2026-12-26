@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -94,4 +94,13 @@ test("without a preference a process runs here and a service is looked for on it
   const preferred = parseMachines(GPU_BOX);
   assert.deepEqual(candidates(preferred, "blender").map(placeName), ["gpu-box", "local"]);
   assert.deepEqual(candidates(preferred, "remotion").map(placeName), ["local", "old-tower"]);
+});
+
+test("a machines file that is there and cannot be read is an error, never no machines", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "machines-unread-"));
+  assert.throws(() => readMachines(dir), { code: "bad-machines-file" });
+  writeFileSync(path.join(dir, "a-file"), "");
+  assert.throws(() => readMachines(path.join(dir, "a-file", "machines.json")), { code: "bad-machines-file" });
+  symlinkSync("round.json", path.join(dir, "round.json"));
+  assert.throws(() => readMachines(path.join(dir, "round.json")), { code: "bad-machines-file" });
 });
