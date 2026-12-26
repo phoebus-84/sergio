@@ -537,9 +537,11 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   the lease names (a lease that names another host than its provider's, or than
   the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
   the machine in the provider's console, then to run
-  `sergio machines gone <lease>`, which closes the lease and settles what
-  `--cost-usd` says was billed, else its price until now, and refuses where that is
-  more than was reserved; where a ledger cannot be written the lease stays); a stop whose ledger could not be written is kept in
+  `sergio machines gone <lease>`, which closes the lease and settles its
+  price until now, or what `--cost-usd` says was billed where that is more; without
+  `--cost-usd` it refuses a price above what was reserved. A machine the provider
+  billed less for is counted at its price until now all the same. Where a ledger
+  cannot be written the lease stays); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under

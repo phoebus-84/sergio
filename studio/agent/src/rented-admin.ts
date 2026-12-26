@@ -35,6 +35,7 @@ import {
   BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, readRetiredImages, shellQuote, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
+import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
   aboveReserved, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleLeftover, settleUnsettled, stopAndSettle, stopCommand,
@@ -329,21 +330,28 @@ export async function stopLease(libraryRoot: string, id: string): Promise<StopDo
 
 // --- gone -----------------------------------------------------------------
 
+/** What an amount billed has to be, for a message. */
+export const BILLED_AMOUNT = "what the provider billed in dollars, above 0 and with 6 decimals at most";
+
+/** Whether a number is an amount the ledger holds whole: above 0, and no finer than it counts. */
+export const isBilledAmount = (usd: number): boolean => Number.isFinite(usd) && usd > 0 && Number.isSafeInteger(toMicros(usd)) && toMicros(usd) / 1e6 === usd;
+
 /**
  * Closes the lease `id` of a machine the operator saw gone in its provider's
  * console, where no stop can be asked (another account, an address that is not
  * the provider's). Nobody is asked: the operator's word is taken. The
- * reservations the lease names are settled at `costUsd`, what the provider
- * billed as the console says it (0 when it billed nothing), else at the lease's
- * price for the time until now, held to the reservation as a stop's is
- * (ADR-0115), and refused where that is more than was reserved. The lease goes
+ * reservations the lease names are settled at the lease's price for the time
+ * until now, held to the reservation as a stop's is (ADR-0115), and refused
+ * where that is more than was reserved. `costUsd`, what the provider billed as
+ * the console says it, can only raise that: it is counted where it is no less,
+ * above what was reserved too, and else the other is. The lease goes
  * once that is written: where a ledger cannot be, it stays, to be closed again.
  * Refused while a live run holds it.
  */
 export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
   const options = rentOptions(libraryRoot);
   const now = options.now ?? Date.now;
-  if (costUsd !== undefined && !(Number.isFinite(costUsd) && costUsd >= 0)) throw new Error("what the provider billed is a number of dollars, 0 or more");
+  if (costUsd !== undefined && !isBilledAmount(costUsd)) throw new Error(`the amount is ${BILLED_AMOUNT}, not ${costUsd}`);
   const leases = readLibraryLeases(libraryRoot);
   const lease = leases.found.find((l) => l.id === id);
   if (!lease) {
@@ -355,7 +363,7 @@ export async function closeGone(libraryRoot: string, id: string, costUsd?: numbe
   // a time it does not say is no number, which the reservation then bounds
   const seconds = (now() - Date.parse(lease.started)) / 1000;
   const report = { seconds, cost: 0 };
-  const say = `Look at what ${lease.provider} billed for it in its console, then say it: sergio machines gone ${shellQuote(id)} --cost-usd=<what it billed, in dollars>`;
+  const say = `Look at what ${lease.provider} billed for it in its console, then say it: sergio machines gone ${shellQuote(id)} --cost-usd=<what it billed, in dollars>. Its price until now is counted where that is more`;
   const above = costUsd === undefined ? await aboveReserved(libraryRoot, lease, report) : null;
   if (above) {
     throw new Error(`${id} would be settled at $${round(above.share)} for ${above.unit}, its price until now, and $${round(above.reserved)} is reserved for it: nothing was settled. ${say}`);

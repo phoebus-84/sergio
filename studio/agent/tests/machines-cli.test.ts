@@ -23,7 +23,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { machinesCommand, parseArgs } from "../cli/machines.js";
 import { machineDeps, setMachineDeps, studioMachines } from "../src/machines.js";
-import { buildPreparedImage } from "../src/rented-admin.js";
+import { buildPreparedImage, closeGone } from "../src/rented-admin.js";
 import { estimateRented, runRented } from "../src/rented.js";
 import { setRentedRenderDeps } from "../src/rented-render.js";
 
@@ -304,7 +304,7 @@ describe("a lease that names another host than the provider's", () => {
   });
 
   it("is closed by gone, once the operator saw its machine gone: nobody is asked, the lease goes, and its reservation is settled at its price until now, or at what was billed", async () => {
-    for (const [args, cost] of [[[], 0.02], [["--cost-usd=0.05"], 0.05], [["--cost-usd=0"], 0]] as const) {
+    for (const [args, cost] of [[[], 0.02], [["--cost-usd=0.05"], 0.05], [["--cost-usd=0.02"], 0.02]] as const) {
       const pod = await leftRun();
       expect((await ledger()).counts.open).toBe(1);
       const file = join(root, ".render", "leases", leaseFiles()[0]!);
@@ -323,7 +323,12 @@ describe("a lease that names another host than the provider's", () => {
       expect(budget.spentMicros - spent).toBe(Math.round(cost * 1e6));
     }
     expect(await sergioMachines(["gone", "nobody"])).toMatchObject({ code: 1, stderr: expect.stringContaining("no lease nobody") });
-    expect((await sergioMachines(["gone", "x", "--cost-usd=-1"])).code).toBe(2);
+    for (const said of ["0", "0.000000", "-1", "", "none", "NaN", "Infinity", "1e-3", "0x10", "0.1234567", "0.0000001", "0.05000000", "99999999999999"]) {
+      const out = await sergioMachines(["gone", "x", `--cost-usd=${said}`]);
+      expect(out.code, said).toBe(2);
+      expect(out.stderr, said).toContain("--cost-usd is what the provider billed in dollars, above 0 and with 6 decimals at most");
+    }
+    for (const said of [0, -1, NaN, Infinity, 0.1234567]) await expect(closeGone(root, "x", said), String(said)).rejects.toThrow(/above 0 and with 6 decimals at most/);
     expect((await sergioMachines(["stop", "x", "--cost-usd=1"])).code).toBe(2);
   });
 
@@ -349,6 +354,41 @@ describe("a lease that names another host than the provider's", () => {
     // more than reserved is settled when the operator says it, and as they say it
     expect(await sergioMachines(["gone", pod, "--cost-usd=3"])).toMatchObject({ code: 0, stderr: "" });
     expect((await ledger()).spentMicros - before.spentMicros).toBe(3e6);
+  });
+
+  /** The detail of the line that settled a machine's run, the last there is. */
+  const lastLine = async () => (await ledger()).rentedMachines.at(-1)!;
+
+  it("is settled by gone at no less than the rule works out: an amount typed under it is said and not counted, one over it is counted as typed", async () => {
+    // 100 s at $0.72 an hour are $0.02
+    const under = await changed(100, {});
+    const out = await sergioMachines(["gone", under.pod, "--cost-usd=0.005"]);
+    expect(out, out.stderr).toMatchObject({ code: 0, stderr: "" });
+    for (const said of ["$0.005 was typed", "$0.02", "counted as the rule works it out; a lower amount is not taken from a command"]) expect(out.stdout).toContain(said);
+    expect((await ledger()).spentMicros - under.before.spentMicros).toBe(20_000);
+    expect(await lastLine()).toMatchObject({ basis: "estimate", detail: { cost: 0.02, typed: 0.005, heldTo: expect.stringMatching(/\$0\.005 was typed.*\$0\.02/) } });
+    expect((await lastLine()).detail).not.toHaveProperty("billed");
+
+    const over = await changed(100, {});
+    expect(await sergioMachines(["gone", over.pod, "--cost-usd=0.020001"])).toMatchObject({ code: 0, stderr: "" });
+    expect((await ledger()).spentMicros - over.before.spentMicros).toBe(20_001);
+    expect(await lastLine()).toMatchObject({ basis: "provider", detail: { cost: 0.020001, billed: "as the operator says" } });
+  });
+
+  it("is settled by gone at the rule's figure, also above what was reserved, where less is typed", async () => {
+    const { pod, before } = await changed(3_000, { pricePerHour: 1e9 });
+    const out = await sergioMachines(["gone", pod, "--cost-usd=0.5", "--json"]);
+    expect(out.code, out.stderr).toBe(0);
+    expect(JSON.parse(out.stdout)).toMatchObject({ cost: 0.833333, budget: { settled: true, note: expect.stringMatching(/which its reservation does not allow.*\$0\.5 was typed/) } });
+    expect((await ledger()).spentMicros - before.spentMicros).toBe(833_333);
+  });
+
+  it("is settled by gone at no less than what is reserved where neither its lease nor the clock says what it cost", async () => {
+    const { pod, before } = await changed(100, { started: "unknown" });
+    // a clock set back since the reservation says nothing of how long ago it was
+    clock = Date.parse(before.open[0]!.at) - 1_000;
+    expect((await sergioMachines(["gone", pod, "--cost-usd=0.05"])).code).toBe(0);
+    expect((await ledger()).spentMicros - before.spentMicros).toBe(390_000);
   });
 
   it("is settled by gone at a price and a time its reservation allows, whatever its file says", async () => {

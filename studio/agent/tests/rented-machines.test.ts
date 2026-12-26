@@ -343,9 +343,9 @@ describe("every rented run goes through one door: budget before, real cost after
     clock = started + 2_100_000;
     await expect(closeGone(root, pod)).rejects.toThrow(/would be settled at \$0\.315 for chan\/ser\/ep1, .*\$0\.29\d* is reserved for it: nothing was settled.*--cost-usd=/);
     expect([(await ledger()).counts.open, (await ledger(OTHER)).counts.open]).toEqual([1, 1]);
-    // $0.20 is more than one payer's reservation, and no payer's share of it is
+    // $0.20 is more than one payer's reservation, and no payer's share of it is; $0.04 typed is less than it, for each
     clock = started + 1_000_000;
-    expect((await closeGone(root, pod)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
+    expect((await closeGone(root, pod, 0.04)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
     expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([150_000, 50_000]);
   });
 

@@ -27,7 +27,7 @@
 import { MachineError, type SignalSource } from "@av/machines";
 import { leasesDir } from "../src/machines.js";
 import {
-  buildPreparedImage, closeGone, deleteRetired, duration, imageState, libraryRootOf, listRented, money, stopLease,
+  BILLED_AMOUNT, buildPreparedImage, closeGone, deleteRetired, duration, imageState, isBilledAmount, libraryRootOf, listRented, money, stopLease,
   type BuildOutcome, type ImageAnswer, type LeaseLine, type RentedList, type RetiredDeleted, type RetiredLine, type StopDone,
 } from "../src/rented-admin.js";
 import { readLibraryLeases, RENTED_SETTLE_WAIT_MS, stopRentedOnExit } from "../src/rented.js";
@@ -41,7 +41,8 @@ export const USAGE = `Usage:
   sergio machines gone <lease> [--cost-usd=<n>]
                                               for a machine you saw gone in its provider's console, when
                                               stop cannot ask for it: close its lease and settle what it
-                                              cost: what you say it was billed, else its price until now
+                                              cost: its price until now, or what you say it was billed
+                                              where that is more
   sergio machines image <machine>             whether its prepared Remotion image still matches, and
                                               what a build would take and cost, and the cap to give
   sergio machines build-image <machine> --approved-usd=<n>
@@ -141,7 +142,7 @@ export function parseArgs(args: string[]): Parsed {
   if (flags.has("--cost-usd")) {
     const raw = String(flags.get("--cost-usd")).replace(/^\$/, "");
     costUsd = Number(raw);
-    if (!raw.trim() || !Number.isFinite(costUsd) || costUsd < 0) throw new Usage(`--cost-usd is what the provider billed in dollars, 0 or more, not ${raw}`);
+    if (!/^\d+(\.\d{1,6})?$/.test(raw) || !isBilledAmount(costUsd)) throw new Usage(`--cost-usd is ${BILLED_AMOUNT}, not ${raw || "nothing"}`);
   }
   return { command, ...(target ? { target } : {}), json: flags.has("--json"), ...(approvedUsd !== undefined ? { approvedUsd } : {}), ...(costUsd !== undefined ? { costUsd } : {}), includeKept: flags.has("--include-kept") };
 }
