@@ -12,7 +12,7 @@
 
 import * as path from "node:path";
 import { isUnread } from "@studio/contracts/src/engine-records.mjs";
-import { workspacePath } from "@studio/contracts/src/layout.mjs";
+import { UnitNameError, workspacePath } from "@studio/contracts/src/layout.mjs";
 import { PATH_ENGINE_ONLY, isEngineOnly, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { guardUnitNames, guardUnitNamesWithin, namesUnit } from "@studio/contracts/src/unit-address.mjs";
 import { PathRefused } from "./trust-guards.js";
@@ -64,9 +64,16 @@ async function holdFromEngineOnly(params: Record<string, unknown>, root?: string
   const from = new Set<string>();
   if (root) {
     from.add(path.resolve(root));
-    if (names[0]) from.add(workspacePath(root, { channel: names[0] }));
-    if (names[0] && names[1]) from.add(workspacePath(root, { channel: names[0], series: names[1] }));
-    if (names[0] && names[1] && names[2]) from.add(workspacePath(root, { channel: names[0], series: names[1], episode: names[2] }));
+    const [channel, series, episode] = names;
+    for (const level of [{ channel }, { channel, series }, { channel, series, episode }]) {
+      if (Object.values(level).some((name) => name === undefined)) break;
+      try {
+        from.add(workspacePath(root, level as { channel: string }));
+      } catch (error) {
+        // A word that names no unit here, a person's own text among them (FREE): there is no level of it to lead from.
+        if (!(error instanceof UnitNameError)) throw error;
+      }
+    }
   }
   const refuse = (text: string) => new PathRefused(`Path "${text}" is in a folder only the engine reads`, PATH_ENGINE_ONLY);
   const library = root && await realPathOf(path.resolve(root));

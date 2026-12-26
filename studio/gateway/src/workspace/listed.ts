@@ -10,7 +10,7 @@
 
 import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { episodesContainerPath, isLevelName, projectKind, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
+import { episodesContainerPath, projectKind, seriesContainerPath } from "@studio/contracts/src/layout.mjs";
 
 /**
  * A content folder: a folder (a link is not followed, as a directory listing
@@ -18,7 +18,7 @@ import { episodesContainerPath, isLevelName, projectKind, seriesContainerPath } 
  * holding area.
  */
 export function listedEntry(name: string, isDirectory: boolean): boolean {
-  return isDirectory && isLevelName(name);
+  return isDirectory && !name.startsWith(".") && !name.startsWith("_");
 }
 
 const isDirectory = (path: string): boolean | null => {
