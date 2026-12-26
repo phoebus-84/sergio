@@ -5,7 +5,7 @@
  * the gateway's to test (studio/gateway/test/tool-runs-apart.test.ts).
  */
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -381,6 +381,41 @@ describe("its end", () => {
     expect(Date.now() - from).toBeLessThan(STOP_PLACING_MS - ANSWER_MS); // one waited for is ended an ask before the bound
     expect(result).toMatchObject({ isError: true, stopped: true });
     expect(wordsOf(result)).toBe("pva_synthesize_sound was stopped: it did not end by itself in time, and was ended with all it had started");
+  }, 60_000);
+
+  /** This process's clock, moved on as if it had been kept from its turn for so long: nothing is waited for.
+   * Put back when the test is over, and by nothing in the test: one cut by its time limit goes on, and would take the next one's clock away. */
+  const movedClock = () => {
+    const real = Date.now.bind(Date);
+    let moved = 0;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + moved);
+    onTestFinished(() => { spy.mockRestore(); });
+    return { on: (ms: number) => { moved += ms; } };
+  };
+
+  it("the bound of a stop is counted from the stop, however often this process is kept from its turn: a run at a step without end is ended", async () => {
+    // Left to itself it is done after so many asks, and has not been stopped.
+    const { ended } = await stoppedWhilePlacing({ micros: 24 });
+    // On a machine that holds this process too it may be ended before the last of them: no answer comes then.
+    let over = false;
+    const isOver = () => { over = true; };
+    ended.then(isOver, isOver);
+    const clock = movedClock();
+    const held = 2_000;
+    for (let times = 1; times * held <= STOP_PLACING_MS; times += 1) {
+      await until(() => over || said("asked").length >= times);
+      clock.on(held);
+    }
+    expect(await ended).toMatchObject({ isError: true, stopped: true });
+  }, 60_000);
+
+  it("an answer read after this process was kept from its turn is no younger for it: what puts nothing more is ended when it is old", async () => {
+    const { ended } = await stoppedWhilePlacing({ micros: 1, text: "stays" });
+    // Kept from the first ask on, for as long as a stop waits: its one "yes" is read after, and the timer comes late.
+    movedClock().on(STOP_MS);
+    expect(await ended).toMatchObject({ isError: true, stopped: true });
+    // The first ask, then those of the time an answer may be old, by their number and no clock.
+    expect(said("asked").length).toBeLessThanOrEqual(1 + ANSWER_MS / ASK_MS + 1);
   }, 60_000);
 
   it("a process that runs out of memory, is killed, or gives up is a failure said plainly, and the next run works", async () => {
