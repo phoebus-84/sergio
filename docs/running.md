@@ -1119,6 +1119,13 @@ do by hand at any point:
   process — the agent's `pva_render_cut`, a stage, the browser — and the
   refusal says what is being rendered. A render that finishes after its cut
   was edited and rendered again does not take the newer render's place.
+- **An episode has a cut too.** The tools of the cut take a series' episode,
+  by `channel`, `series` and `episode` in place of `film`, `scene` and
+  `shot`: the same edits, locks, history, checks and render
+  ([ADR-0116](adr/0116-an-episode-has-a-cut.md)). It is not assembled yet
+  (`pva_assemble_cut` says so), so it is laid by operations; it renders to
+  `output/cut/`, and the episode's deliverable stays the one its pipeline
+  renders.
 - **Who decides:** each level's `pipeline.yaml` names its pipeline and the
   one the levels under it run, from a person at every step to only a final
   review. See [the film families](pipelines.md#the-film-families).
