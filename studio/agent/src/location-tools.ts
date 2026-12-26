@@ -52,7 +52,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import {
-  API_KEY_ENV, ATLAS_TARGET_SIZES, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
+  API_KEY_ENV, ATLAS_TARGET_SIZES, BASE_URL_ENV, AtlasCancelledError, AtlasHttpError, AtlasOperationError, AtlasValidationError, FAILED_RUNS_FREE, KEY_SCOPES, MESH_CAMERAS,
   MESH_TEXTURES, POSED_PICTURES, PRICE_KEYS, SPLAT_FRAME_LIMITS, WIRE, atlasGenerateBody, createAtlasClient, describePrices, estimate, frameCamera, images2PosedRGBDBody, orbit,
   placed, posedFrame, posedImages2SplatsBody, modelProfiles as atlasModels, provenanceOf, push, readGeneratedFrames, readMesh, readPosedFrames, readSplat, sceneFocus, sha256, splats2MeshBody,
   wireCamera,
@@ -64,7 +64,7 @@ import { placeAsked, putFile, takeAway, takeFolder } from "@studio/contracts/src
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_SETTINGS_RELATIVE, readAtlasSettings, type AtlasSettings } from "./atlas-settings.js";
-import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
+import { environmentAddress, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
@@ -516,10 +516,17 @@ function framesFor(frames: readonly (PosedResult | GeneratedFrame)[], what: stri
   });
 }
 
-/** The Atlas key and API root: the environment first, then the project's untracked .env, as for the other providers. */
+/** The Atlas key, from the environment first and then the project's untracked .env, as the other providers'; and its API root, from the environment alone. */
 export async function atlasEnv(): Promise<NodeJS.ProcessEnv> {
-  const env = await readEnv();
-  return Object.fromEntries(ATLAS_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+  const key = (await readEnv())[API_KEY_ENV];
+  const root = process.env[BASE_URL_ENV];
+  return { ...(key ? { [API_KEY_ENV]: key } : {}), ...(root ? { [BASE_URL_ENV]: root } : {}) };
+}
+
+/** What an Atlas client is made from: `atlasEnv`, refused when a file names the root its key would be sent to (ADR-0114). */
+export async function atlasClientEnv(): Promise<NodeJS.ProcessEnv> {
+  await environmentAddress(BASE_URL_ENV);
+  return atlasEnv();
 }
 
 /**
@@ -595,7 +602,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       say(`Atlas operation ${event.operationId}: ${event.state}${event.progress !== null && event.progress !== undefined ? ` ${Math.round(event.progress * 100)}%` : ""}, ${Math.round((event.waitedMs ?? 0) / 1000)}s`);
     };
     let client: AtlasClient | undefined;
-    const env = deps.client ? {} : await atlasEnv();
+    const env = deps.client ? {} : await atlasClientEnv();
     const chosen = placeModel(LIBRARY_ROOT, tool, params.film, call);
     return {
       libraryRoot: LIBRARY_ROOT, chosen, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), by: runBy(), signal, say,
@@ -1078,7 +1085,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     async execute(_toolCallId, params, signal) {
       if (!NAME.test(params.film) || projectKind(LIBRARY_ROOT, params.film) !== "film") throw new Error(`${params.film} is not a film`);
       const settings = readAtlasSettings(LIBRARY_ROOT);
-      const env = deps.client ? {} : await atlasEnv();
+      const env = deps.client ? {} : await atlasClientEnv();
       const keyed = Boolean(env[API_KEY_ENV]) || Boolean(deps.client);
       let client: AtlasClient | undefined;
       const atlas = () => (client ??= deps.client ? deps.client({}) : createAtlasClient({ env }));

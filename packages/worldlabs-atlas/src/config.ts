@@ -5,6 +5,7 @@
 // TypeScript client read the same two variables.
 // ---------------------------------------------------------------------------
 
+import { ownAddress, shownAddress } from "@av/start-environment";
 import { AtlasUnavailableError } from "./errors.js";
 import type { AtlasConfig } from "./types.js";
 
@@ -21,10 +22,15 @@ const DEFAULT_MAX_RETRIES = 4;
 export function resolveConfig(env: NodeJS.ProcessEnv = process.env): AtlasConfig | AtlasUnavailableError {
   const apiKey = env[API_KEY_ENV]?.trim();
   if (!apiKey) return new AtlasUnavailableError(`${API_KEY_ENV} is not set`);
-  const baseUrl = (env[BASE_URL_ENV]?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  let baseUrl: string;
+  try {
+    baseUrl = (ownAddress(BASE_URL_ENV, env) ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  } catch (e) {
+    return new AtlasUnavailableError(e instanceof Error ? e.message : String(e));
+  }
   // The key goes to this address in a header: nothing but https, or this machine.
   if (!/^https:\/\/[^/?#]+(\/[^?#]*)?$/i.test(baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[^?#]*)?$/i.test(baseUrl)) {
-    return new AtlasUnavailableError(`${BASE_URL_ENV} must be an https API root such as ${DEFAULT_BASE_URL}, not ${baseUrl}`);
+    return new AtlasUnavailableError(`${BASE_URL_ENV} must be an https API root such as ${DEFAULT_BASE_URL}, not ${shownAddress(baseUrl)}`);
   }
   return { apiKey, baseUrl, maxRetries: DEFAULT_MAX_RETRIES };
 }

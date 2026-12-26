@@ -236,4 +236,8 @@ npm run build --workspace @av/remotion-composer && \
   REMOTION_E2E=1 npm test --workspace @av/remotion-composer    # also real renders, a real layout sheet and cache recovery/reuse checks
 ```
 
-The first render downloads Remotion's headless Chrome.
+The first render downloads Remotion's headless Chrome into this package's
+`node_modules/.remotion`, whatever folder it is started in, and every render
+draws in that one: a browser in the folder a render starts in, or in one above
+it, is not used. `npm run browser --workspace @av/remotion-composer` fetches it
+beforehand and prints where it is.

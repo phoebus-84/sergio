@@ -12,7 +12,7 @@ import {tmpdir, cpus} from 'node:os';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
-import {openBrowser, renderMedia, selectComposition} from '@remotion/renderer';
+import {openBrowser, renderMedia, selectComposition} from '../src/browser.js';
 import {stageAssets, sha256} from '../dist/assets.js';
 import {renderWithCache} from '../dist/cached-render.js';
 import {readLibraryKits, libraryEntry, resolveFromApplication, type LibraryKit} from '../dist/library-kits.js';

@@ -142,8 +142,10 @@ measurements; `--json` gives them as data.
 Any recent Chrome, Chromium or chrome-headless-shell. `findChrome()` takes, in
 order: `chromePath`; `STRUDEL_CHROME_PATH`, `CHROME_PATH`,
 `PUPPETEER_EXECUTABLE_PATH`; the headless shell Remotion downloaded
-(`node_modules/.remotion`); Playwright's browsers; a Chrome installed on the
-machine. With none, it says how to get one.
+(the engine's `node_modules/.remotion`, or that of a folder in `searchDirs`);
+Playwright's browsers; a Chrome installed on the machine. A browser in the
+folder the process starts in, or in one above it, is not used. With none, it
+says how to get one.
 
 ## Licence
 

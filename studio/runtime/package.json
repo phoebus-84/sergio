@@ -26,6 +26,10 @@
       "import": "./dist/src/execution/spec-hold.js",
       "types": "./dist/src/execution/spec-hold.d.ts"
     },
+    "./principal": {
+      "import": "./dist/src/execution/principal.js",
+      "types": "./dist/src/execution/principal.d.ts"
+    },
     "./cli": "./dist/src/cli.js"
   },
   "bin": {

@@ -5,7 +5,7 @@
 import {mkdir, mkdtemp, rm, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {renderMedia, selectComposition} from '@remotion/renderer';
+import {renderMedia, selectComposition} from './browser.js';
 import {stageAssets, sha256, type StagedAssets} from './assets.js';
 import {ComposerError} from './errors.js';
 import {normalizeLoudness, type LoudnessResult, type LoudnessTarget} from './loudness.js';

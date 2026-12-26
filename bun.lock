@@ -43,6 +43,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@av/public-fetch": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@resvg/resvg-wasm": "2.6.2",
         "saxes": "^6.0.0",
       },
@@ -88,6 +89,9 @@
     "packages/comfyui": {
       "name": "@av/comfyui",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/start-environment": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
@@ -129,6 +133,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@av/public-fetch": "workspace:*",
+        "@av/start-environment": "workspace:*",
       },
       "devDependencies": {
         "@types/node": "^20.11.0",
@@ -157,6 +162,7 @@
         "render-infographic": "./dist/cli.js",
       },
       "dependencies": {
+        "@av/remotion-composer": "workspace:*",
         "@remotion/bundler": "4.0.505",
         "@remotion/renderer": "4.0.505",
         "@remotion/transitions": "4.0.505",
@@ -198,6 +204,9 @@
     "packages/machines": {
       "name": "@av/machines",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/start-environment": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^24.10.0",
         "tsx": "^4.21.0",
@@ -208,6 +217,7 @@
       "name": "@av/media-index",
       "version": "0.1.0",
       "dependencies": {
+        "@av/start-environment": "workspace:*",
         "@huggingface/tokenizers": "0.3.0",
       },
       "devDependencies": {
@@ -271,6 +281,7 @@
       },
       "dependencies": {
         "@av/media-input": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@fontsource/anton": "5.3.0",
         "@fontsource/fraunces": "5.3.0",
         "@fontsource/inter": "5.3.0",
@@ -303,6 +314,10 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/start-environment": {
+      "name": "@av/start-environment",
+      "version": "0.1.0",
+    },
     "packages/strudel": {
       "name": "@av/strudel",
       "version": "0.1.0",
@@ -316,6 +331,7 @@
       },
       "devDependencies": {
         "@types/node": "^20.11.0",
+        "tsx": "^4.21.0",
         "typescript": "^5.3.3",
         "vitest": "^1.2.0",
       },
@@ -346,6 +362,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@av/public-fetch": "workspace:*",
+        "@av/start-environment": "workspace:*",
       },
       "devDependencies": {
         "@types/node": "^20.11.0",
@@ -394,6 +411,7 @@
         "@av/reference-stills": "workspace:*",
         "@av/remotion-composer": "workspace:*",
         "@av/render-worker": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@av/strudel": "workspace:*",
         "@av/terminal-recorder": "workspace:*",
         "@av/video-composer": "workspace:*",
@@ -446,7 +464,7 @@
     },
     "studio/contracts": {
       "name": "@studio/contracts",
-      "version": "0.37.0",
+      "version": "0.39.0",
       "dependencies": {
         "ajv": "^8.18.0",
         "ajv-formats": "^3.0.1",
@@ -465,6 +483,7 @@
         "@av/media-input": "workspace:*",
         "@av/media-measure": "workspace:*",
         "@av/remotion-composer": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@av/strudel": "workspace:*",
         "@studio/contracts": "workspace:*",
         "@studio/series": "workspace:*",
@@ -500,6 +519,7 @@
         "@anthropic-ai/claude-agent-sdk": "^0.3.300",
         "@av/audio-edit": "workspace:*",
         "@av/media-index": "workspace:*",
+        "@av/start-environment": "workspace:*",
         "@av/video-composer": "workspace:*",
         "@fastify/cors": "^9.0.1",
         "@fastify/multipart": "^8",
@@ -718,6 +738,8 @@
     "@av/remotion-composer": ["@av/remotion-composer@workspace:packages/remotion-composer"],
 
     "@av/render-worker": ["@av/render-worker@workspace:packages/render-worker"],
+
+    "@av/start-environment": ["@av/start-environment@workspace:packages/start-environment"],
 
     "@av/strudel": ["@av/strudel@workspace:packages/strudel"],
 

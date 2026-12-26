@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveCliCredential, defaultOperatorKeyPath } from "../../../src/execution/principal.js";
+import { resolveCliCredential, defaultOperatorKeyPath, isHeadless } from "../../../src/execution/principal.js";
 
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
@@ -43,6 +43,9 @@ describe("resolveCliCredential", () => {
         expect(resolveCliCredential({ AVG_OPERATOR_KEY_FILE: join(d, "k"), AVG_HEADLESS: value }))
           .toEqual({ principal: "operator", operatorKey: "secret" });
       }
+    });
+    it("is said by itself as the credential takes it", () => {
+      expect([undefined, "", "0", "1", "true"].map((value) => isHeadless({ AVG_HEADLESS: value }))).toEqual([false, false, false, true, true]);
     });
   });
   it("defaults to the file the gateway writes", () => {

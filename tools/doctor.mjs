@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { readFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { checkRequirements, resolveBinary } from "./requirements.mjs";
@@ -45,15 +46,12 @@ function probe(bin, args = ["--version"]) {
 
 /**
  * Remotion's headless Chrome, which the Remotion composer renders with. It is
- * not a system binary: Remotion downloads it into node_modules/.remotion of
- * the package that first renders, so its absence only means no render ran yet.
+ * not a system binary: it is downloaded into that package's node_modules, so
+ * its absence only means no render ran yet.
  */
 function headlessChrome() {
-  for (const dir of ["node_modules", "packages/remotion-composer/node_modules", "studio/agent/node_modules"]) {
-    const version = join(ROOT, dir, ".remotion", "chrome-headless-shell", "VERSION");
-    if (existsSync(version)) return `chrome-headless-shell ${readFileSync(version, "utf-8").trim()}`;
-  }
-  return null;
+  const version = join(ROOT, "packages/remotion-composer/node_modules/.remotion/chrome-headless-shell/VERSION");
+  return existsSync(version) ? `chrome-headless-shell ${readFileSync(version, "utf-8").trim()}` : null;
 }
 
 /**
@@ -90,13 +88,13 @@ const checks = [
     name: "chrome",
     detail: headlessChrome(),
     required: false,
-    missing: "not downloaded yet: Remotion fetches it on the first render (video.compose)",
+    missing: "not downloaded yet: the first render (video.compose) fetches it, or npm run browser --workspace @av/remotion-composer now",
   },
   {
     name: "music",
     detail: await musicChrome(),
     required: false,
-    missing: "no Chrome to render music with: a first video render downloads one, or set STRUDEL_CHROME_PATH to any Chrome or Chromium",
+    missing: "no Chrome to render music with: a first video render downloads one, as npm run browser --workspace @av/remotion-composer does, or set STRUDEL_CHROME_PATH to any Chrome or Chromium",
   },
   {
     name: "meaning",
@@ -123,6 +121,12 @@ for (const c of composed.components) for (const key of config.components[c.name]
 for (const key of envKeys) {
   console.log(`  ${process.env[key] ? "✓" : "!"} ${key.padEnd(10)} ${process.env[key] ? "set" : "not set"}`);
 }
+
+// The studio folder agents are started in: the one named here (npm run doctor -- <folder>), the harness's, or the one install.sh makes.
+const studio = process.argv[2] ?? process.env.SERGIO_STUDIO_DIR ?? join(homedir(), "sergio-studio");
+const { folderWarning } = await import("../packages/start-environment/src/index.mjs").catch(() => ({ folderWarning: () => null })); // an engine that is not whole
+const warning = folderWarning(resolve(studio));
+if (warning) console.log(`\nStudio folder:\n  ! ${warning}`);
 
 console.log("\nCapabilities:");
 for (const [cap, info] of Object.entries(composed.capabilities)) {

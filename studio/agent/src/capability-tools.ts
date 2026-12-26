@@ -5,6 +5,7 @@
 // Each tool calls the underlying service directly — Pi is a trusted local process.
 // ---------------------------------------------------------------------------
 
+import { shownIn } from "@av/start-environment";
 import { fetchFrom } from "@av/public-fetch";
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -16,7 +17,7 @@ import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRendere
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
-import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
+import { resolveConfig, studioEnvironment, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { fileInput, listOfFiles, refusedAsList, regularFile } from "@av/media-input";
 import { guardEpisodePath, guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
@@ -1587,7 +1588,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           };
         }
         if (provider === ELEVENLABS_PROVIDER) {
-          const apiKey = process.env[ELEVENLABS_KEY_NAME];
+          const apiKey = (await studioEnvironment())[ELEVENLABS_KEY_NAME];
           if (!apiKey) throw notHere(LIBRARY_ROOT, { binding, profile: null }, "ELEVENLABS_API_KEY is not set", unit);
           const made = await synthesizeWithElevenLabs({
             dir,
@@ -1722,7 +1723,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         } catch (e) {
           // Without a ComfyUI server to list, the worker's failure is the answer, as before.
           if (!comfy || "error" in comfy) throw e;
-          text = `voice worker: ${e instanceof Error ? e.message : String(e)}`;
+          text = `voice worker: ${shownIn(e instanceof Error ? e.message : String(e))}`;
         }
         if (comfy) text = `${text}\n${comfy.text}`;
         return { content: [{ type: "text" as const, text }], details: { voices, ...(comfy ? { comfyUi: { speakers: comfy.speakers, savedVoices: comfy.savedVoices } } : {}) } as Record<string, unknown> };
@@ -2160,6 +2161,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const render = await renderEpisode(dir, {
             episodeRef,
             by: runBy(),
+            env: await studioEnvironment(),
             ...(params.profile ? { profile: params.profile } : {}),
             ...(params.label ? { label: params.label } : {}),
             ...(hosts?.length
@@ -2408,7 +2410,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       try {
         const dir = where(params).dir;
         ({ provider, binding } = alignerFor(LIBRARY_ROOT, unit, provider));
-        const apiKey = process.env[ELEVENLABS_KEY_NAME];
+        const apiKey = (await studioEnvironment())[ELEVENLABS_KEY_NAME];
         let alignedOn: string | undefined;
         const result = await alignTake(dir, {
           take: params.take,
@@ -2745,7 +2747,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // The voice worker: speech only with a CustomVoice model installed, alignment only with /align (avg-twq, avg-07q).
       Object.assign(caps, await voiceWorkerStatus(process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL));
-      Object.assign(caps, elevenLabsStatus(Boolean(process.env[ELEVENLABS_KEY_NAME])));
+      Object.assign(caps, elevenLabsStatus(Boolean((await studioEnvironment())[ELEVENLABS_KEY_NAME])));
       // Speech from a ComfyUI server: optional, never a fallback for the worker.
       caps[`text-to-speech-${COMFYUI_PROVIDER}`] = await comfyUiSpeechStatus(LIBRARY_ROOT);
       // Any other workflow on the same server (pva_comfyui_run): images, video, music.

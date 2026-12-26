@@ -14,7 +14,7 @@ import { COMFYUI_NOT_CONFIGURED, comfyUiEndpointSet } from "./comfyui-speech.js"
 import { COMFYUI_CONFIG_RELATIVE, posix } from "./comfyui-library.js";
 import { MACHINES_RELATIVE } from "./machines.js";
 import { atlasEnv } from "./location-tools.js";
-import { resolveConfig } from "./config.js";
+import { resolveConfig, studioEnvironment } from "./config.js";
 import { gatherModels } from "./model-list.js";
 import { saidFor, type ModelUnit } from "./model-choice.js";
 import { chosenBy } from "./model-pairings.js";
@@ -38,7 +38,7 @@ async function hereNow(libraryRoot: string): Promise<(model: Model) => Here> {
   }
   const by: Record<ModelProvider, Here> = {
     fal: set(Boolean(config.falKeyRef), "FAL_KEY"),
-    elevenlabs: set(Boolean(process.env.ELEVENLABS_API_KEY), "ELEVENLABS_API_KEY"),
+    elevenlabs: set(Boolean((await studioEnvironment()).ELEVENLABS_API_KEY), "ELEVENLABS_API_KEY"),
     atlas: set(Boolean(atlas.WLT_API_KEY), "WLT_API_KEY"),
     codex: { usable: null, why: `whether the plan is logged in was not asked: ${ASK_STATUS}` },
     local: { usable: null, why: `whether the voice worker answers was not asked: ${ASK_STATUS}` },

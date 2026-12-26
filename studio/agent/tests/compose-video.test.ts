@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,6 +54,10 @@ const EPISODE = "giulio-cesare";
 let root: string;
 let previousRoot: string | undefined;
 
+// loaded here, not in a test: it takes seconds, and a test's time is for what it does
+beforeAll(async () => {
+  await import("../src/capability-tools.js");
+}, 60_000);
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "pva-compose-"));
   previousRoot = process.env.AVG_LIBRARY_ROOT;

@@ -18,9 +18,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { writeSync } from "node:fs";
 import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deserialize, serialize } from "node:v8";
 import { Worker } from "node:worker_threads";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { MediaIndexError, type MediaIndexErrorCode } from "./errors.js";
 import { loadRuntime } from "./runtime.js";
 import { openHalf, type Half, type OpenHalf } from "./siglip-half.js";
@@ -60,7 +62,8 @@ function endWithThisProcess(child: ChildProcess): void {
 /** What a runtime needs of the environment. Not the rest: the parent's may hold keys. */
 const PASSED_ON = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "windir", "TEMP", "TMP", "TMPDIR", "LANG", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "OMP_NUM_THREADS"];
 
-export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; runMs: number }): ModelProcess {
+export function modelProcess(asked: Setup, { idleMs, runMs }: { idleMs: number; runMs: number }): ModelProcess {
+  const setup: Setup = { ...asked, dir: resolve(asked.dir), runtime: resolve(asked.runtime) };
   let child: Child | null = null;
   let last = 0;
   /** How long the child may stay idle, or go without an answer. */
@@ -116,7 +119,11 @@ export function modelProcess(setup: Setup, { idleMs, runMs }: { idleMs: number; 
   };
   const start = (): Child => {
     // Not this process's flags (a loader, an --input-type), nor its output, which may be a protocol.
-    const one = spawn(process.execPath, [fileURLToPath(new URL("./siglip-process.js", import.meta.url)), CHILD, String(process.pid)], {
+    const program = fileURLToPath(new URL("./siglip-process.js", import.meta.url));
+    const { command, args } = ownRuntime([program, CHILD, String(process.pid)]);
+    const one = spawn(command, args, {
+      // In the engine's own folder: it has no business in the one this process is in, and what it is asked names its folders whole.
+      cwd: dirname(program),
       stdio: ["pipe", "ignore", "pipe", "pipe"], windowsHide: true,
       env: Object.fromEntries(PASSED_ON.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]]))),
     }) as Child;

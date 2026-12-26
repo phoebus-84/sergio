@@ -40,7 +40,7 @@ const APART: Record<string, readonly [string, string]> = {
   "agent/src/motion-tools.ts": ["a temporary folder", "rmSync"],
   "agent/src/paid-work.ts": ["a run's staging", "rm"],
   "agent/src/qwen-rented.ts": ["in a run's staging", "createWriteStream"],
-  "agent/src/rented-ledger.ts": ["the library's own .render", "rmSync×2"],
+  "agent/src/rented-ledger.ts": ["the library's own .render", "rmSync"],
   "agent/src/rented-records.ts": ["the library's own .render: the engine's records of rented machines", "renameSync writeFileSync"],
   "agent/src/release-tools.ts": ["a release's own hidden folder, until it is whole and is asked for (putMade)", "copyFileSync×2 rmSync×4 writeFileSync×3"],
   "agent/src/resolve-handoff.mjs": ["a file the person who runs it names", "link rm writeFile"],

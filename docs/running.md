@@ -534,7 +534,17 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   all (retired images included; each lease held by a live run, left, or that
   may be left, from the process it records), and `sergio machines stop <lease>`
   deletes a lease's machine and settles its real cost against the reservations
-  the lease names; a stop whose ledger could not be written is kept in
+  the lease names (a lease that names another host than its provider's, or than
+  the one `RUNPOD_API_BASE_URL` names, is not asked after: `stop` says to delete
+  the machine in the provider's console, then to ask the operator to run
+  `sergio machines gone <lease>`, which closes the lease and settles what
+  `--cost-usd` says was billed, else its price until now, which it refuses above
+  what was reserved; with `--cost-usd` the ledger's line says both figures. It is the
+  operator's alone, as `vpr budget <unit> release` is ("The operator key", below):
+  without their key, or where `AVG_HEADLESS` is set, nothing is read or recorded; and it refuses while the studio process that rented
+  the machine still runs, or its provider, where it may be asked, still has it. Where a
+  ledger cannot be written, or no reservation of that very machine holds what it
+  cost, the lease stays and `gone` says why); a stop whose ledger could not be written is kept in
   `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
   it exits 0 when done, 1 on an error, 2 for a usage error or a build that
   waits for an approved cap. Ctrl-C during `stop` waits for the delete under
@@ -1007,9 +1017,11 @@ Two things to know:
   (`samples({ rain: 'assets/sounds/rain.wav' })`), and a render records which
   it used. `network: true` on a tool lets a piece fetch a pack; what it took
   is recorded, and its licence is yours to check.
-- **Rendering needs a Chrome.** Remotion's is used once a video has been
-  rendered; otherwise any Chrome or Chromium on the machine, or the one
-  `STRUDEL_CHROME_PATH` names. `bun run doctor` shows which, under `music`.
+- **Rendering needs a Chrome.** The engine's own is used once a video has been
+  rendered, or once `npm run browser --workspace @av/remotion-composer`, in the
+  engine's folder, has downloaded it; otherwise any Chrome or Chromium on the
+  machine, or the one `STRUDEL_CHROME_PATH` names. One in the studio or library
+  folder is not used. `bun run doctor` shows which, under `music`.
 
 In the web studio, a `.strudel` file opens with a player around its text:
 `Ctrl+Enter` plays the text as it stands (and replaces what is playing),
@@ -2311,20 +2323,22 @@ the same absolute path for every process that needs to be the operator.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live |
-| `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease |
+| `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
+| `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease. Read from the environment only, as the next |
 | `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
-| `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to |
+| `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to. Read from the environment only: one in a `.env` is refused (ADR-0114) |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
 | `AVG_HEADLESS` | unset (the gateway sets `1` for Pi) | Any value but empty or `0` makes `vpr` an agent without reading the operator key |
 | `FAL_KEY` | — | Required for `image.generate` / `image.edit` |
 | `WLT_API_KEY` | — | World Labs Atlas, for a film location's 3D set (`world.reconstruct`, `world.mesh`, `world.render`). See [A location's 3D set](#a-location-s-3d-set) |
-| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2` |
-| `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
+| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2`. Read from the environment only: one in a `.env` is refused ([ADR-0114](adr/0114-a-credential-goes-only-to-a-host-the-engine-or-a-person-names.md)) |
+| `RUNPOD_API_BASE_URL` | `https://api.runpod.io/v2` | Another base URL for RunPod's API. The RunPod key is sent to RunPod's own or to this one, whole, and to no other a machines file or a lease names. Read from the environment only: one a `.env` names is not followed (ADR-0114) |
+| `FAL_BASE_URL` | `https://fal.run` | Another API root for fal. Read from the environment only, as the two above |
+| `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint. Read from the environment only: a `.env` that names it is refused ([how to move it](#moving-a-setting-out-of-env)) |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
-| `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
+| `STRUDEL_CHROME_PATH` | the engine's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
 | `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; the gateway writes nothing there, Codex keeps their threads there |
@@ -2336,7 +2350,53 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CODEX_TOKEN` | — | OpenAI Codex token for the image route outside Pi |
 
 Secrets are environment-only (ADR-0030). Put them in your shell profile or an
-untracked `.env`, never in a committed file.
+untracked `.env`, never in a committed file. A `.env` in the folder you start in
+may name [keys and a few settings](packages/start-environment.md) and nothing
+else; an address, a folder or a program goes in the environment. The tools read
+each of them from there, whichever runtime runs them, and the environment comes
+first. `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` may be there too, and nothing of
+Sergio's takes them: the harness reads its key from the environment. It is plain text:
+no `$`, no backtick and no `\` anywhere in it, in a comment neither ("it costs $5"
+counts), since programs do not read them alike. And it is a plain file of at most
+64 KB, never a link: if yours is a link to a file kept elsewhere (dotfiles, a
+secrets tool), copy the keys into a plain file, or set them in the environment.
+With another name or one of those signs in it, or where it is no such file,
+nothing is sent, to a provider or to the gateway, and no program is
+run: the tools say the file, what is wrong and what to do. Those that read
+only what is on this machine still answer. The gateway starts no agent in a folder
+that holds a `bunfig.toml` or such a `.env`, nor Codex while the library does; and a tool
+you run from the studio that has a process of its own is not started while the library
+does. What `pi`, `claude` or `codex` started by hand
+loads of the folder you start it in is yours to trust: look at it first.
+The engine's own programs take no settings, no package and no browser from the
+folder they start in: on bun, neither its `bunfig.toml` nor the one in your home.
+A Codex block that an earlier `sergio init`, run by bun, wrote keeps its command until you
+run `sergio init` again.
+`sergio init <folder>` and `bun run doctor -- <folder>` warn of either file (without
+a folder, `doctor` looks at `$SERGIO_STUDIO_DIR`, else `~/sergio-studio`). A
+program compiled by bun 1.2.0 also looks for packages in the `node_modules` of
+the folder it starts in and of those above; bun 1.4.5 does not.
+
+### Moving a setting out of `.env`
+
+The engine and its agents take such a setting from the environment they are
+started with: `bin/sergio`, `claude`, `pi`, `codex` and the gateway each hand on
+what the shell you start them from has. So the line goes in your shell's profile
+(`~/.profile`, or `~/.zshrc` where your shell is zsh), and you write it there
+yourself. For `AVG_TTS_WORKER_URL`, where your voice worker is on another machine:
+
+1. Open the studio's `.env` and read the line. An agent can write that file: if the
+   value is not one you know, it is not yours, and you only delete it.
+2. Delete the line.
+3. In your profile, write the address you know, in single quotes, which keep the
+   shell from reading anything in it:
+
+   ```bash
+   export AVG_TTS_WORKER_URL='http://voice.example:5197'
+   ```
+
+Then open a new shell and start again. It is the same for any other name, and for
+a key that has a `$`, a backtick or a `\` in it.
 
 ## If something is wrong
 

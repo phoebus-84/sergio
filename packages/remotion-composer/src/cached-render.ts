@@ -5,7 +5,7 @@ import {availableParallelism} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {ensureBrowser, openBrowser, renderMedia} from '@remotion/renderer';
+import {engineBrowser, openBrowser, renderMedia} from './browser.js';
 import {timed} from './timings.js';
 import type {VideoConfig} from 'remotion';
 import {shapesSegments} from './identity.js';
@@ -104,11 +104,7 @@ export async function rendererKey(serveUrl: string): Promise<string> {
   // Every part is read side by side; the files are hashed once per process
   // while they stay as they are (sha256Cached): the browser alone is 200 MB.
   const [browser, dependencies, bundle, runtime, ffmpegVersion] = await Promise.all([
-    timed('renderer key: browser', async () => {
-      const found = await ensureBrowser({chromeMode: chromeMode()});
-      if (!('path' in found)) throw new Error('No headless browser is available');
-      return sha256Cached(found.path);
-    }),
+    timed('renderer key: browser', async () => sha256Cached(await engineBrowser(chromeMode()))),
     dependencyVersions(),
     // The bundle includes the actual kit/React/Remotion code, hashed whole (a
     // volume change, which it holds, still misses). Node-side code is also

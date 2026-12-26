@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import { REPLAYED_HEADER, REQUEST_KEY_HEADER } from "@studio/contracts/src/request-key.mjs";
 import type { ToolRun } from "../src/contracts/types.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
@@ -253,6 +254,35 @@ describe("a run apart", () => {
       else if (params.text !== "no list") expect(JSON.parse(kept[0]!).result.content, what).toEqual([...["null", "a number", "null", "an object of no type"].map((odd) => ({ type: "text", text: `(a part of the answer was left out: it is ${odd})` })), { type: "text", text: "the rest" }]);
     }
   }, 60_000);
+
+  it.each([["bunfig.toml", ""], [".env", "AVG_TTS_WORKER_URL=http://voice.example\n"]])("is a run that failed, with nothing started, made or spent, where the library holds a %s that is not to be there; and its key answers of that run", async (file, text) => {
+    await writeFile(join(library, file), text);
+    const loaded = said("loaded").length;
+    const lines = journal(EPISODE).length;
+    const press = async (key: string) => {
+      const res = await fetch(`${base}${EPISODE}/tool-runs`, { method: "POST", headers: { ...operator, "content-type": "application/json", [REQUEST_KEY_HEADER]: key }, body: JSON.stringify({ tool: SOUND, params: { does: "makes" } }) });
+      return { status: res.status, replayed: res.headers.get(REPLAYED_HEADER), body: await res.json() as ToolRun };
+    };
+    try {
+      const first = await press(`made-up-key-${file}`);
+      expect(first).toMatchObject({ status: 202, replayed: null });
+      const done = await ended(EPISODE, first.body.id);
+      expect(done).toMatchObject({ state: "failed", error: expect.stringMatching(new RegExp(`^${SOUND} was not started: library/${file.replace(".", "\\.")} is in the folder it starts in`)), updates: [], reserved: null, settled: null });
+      expect(done.endedAt).not.toBeNull();
+      expect(lineOf(EPISODE, done.id).data).toMatchObject({ outcome: "failed", files: 0, error: done.error });
+      // its one line is all: no reservation, no spend, no file
+      expect(journal(EPISODE)).toHaveLength(lines + 1);
+      expect(said("loaded")).toHaveLength(loaded);
+      // a second press starts nothing and names the same run, which says why it was not started
+      expect(await press(`made-up-key-${file}`)).toMatchObject({ status: 202, replayed: "true", body: { id: done.id } });
+      expect(journal(EPISODE)).toHaveLength(lines + 1);
+      // once the file is away, another key has it done
+      rmSync(join(library, file));
+      expect((await ended(EPISODE, (await press(`made-up-key-${file}-again`)).body.id)).state).toBe("completed");
+    } finally {
+      rmSync(join(library, file), { force: true });
+    }
+  }, 30_000);
 
   it("whose process dies is a run that failed, and the gateway goes on", async () => {
     const { body } = await run(EPISODE, "dies");

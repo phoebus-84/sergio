@@ -4,18 +4,24 @@
 // address, and delete it (container disk included), checking it is gone.
 //
 // The key is read from the environment (Runpod_Api_Key, else RUNPOD_API_KEY)
-// and only ever sent in the Authorization header.
+// and only ever sent in the Authorization header, to RunPod's own host or to the
+// one a person names in the environment (RUNPOD_API_BASE_URL): a machines file or
+// a lease may name either of the two, and no other.
 
 import { createHash, randomUUID } from "node:crypto";
-import { leftRunning, MachineError } from "../errors.js";
+import { ownAddress, shownAddress } from "@av/start-environment";
+import { asMachineError, leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
-  type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, closeIt, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
+  type Created, type CredentialDestination, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
 export const RUNPOD_API = "https://api.runpod.io/v2";
+/** The variable a person names another API's base URL in; it is also the one asked when the machines file names none. */
+export const RUNPOD_API_ENV = "RUNPOD_API_BASE_URL";
+const KEY_GOES_TO = { hosts: [new URL(RUNPOD_API).host], environment: RUNPOD_API_ENV } satisfies CredentialDestination;
 const POLL_MS = 3000;
 /** 6 minutes for the pod's direct SSH address, as measured. */
 const ADDRESS_TRIES = 120;
@@ -53,7 +59,7 @@ export interface RunPodProvision extends Provision {
    * RunPod's images (it starts sshd from PUBLIC_KEY).
    */
   start?: string;
-  /** The API's base URL (https: the key is sent to it, and to no other host). Recorded in each lease, which is stopped through it. */
+  /** The API's base URL, at RunPod's own host or at the one RUNPOD_API_BASE_URL names in the environment. Recorded in each lease, which is stopped through it. */
   api?: string;
 }
 
@@ -93,8 +99,51 @@ export function runpodKeyFingerprint(key: string): string {
   return `key:${createHash("sha256").update(key, "utf-8").digest("hex").slice(0, 12)}`;
 }
 
-/** The API base a block names, without a trailing slash. */
-const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/, "");
+/** An API base the key may be sent to: only `heldBase` makes one, and a request takes nothing else. */
+type HeldBase = string & { readonly held: unique symbol };
+
+/** `url` as an https address, or undefined. */
+const httpsUrl = (url: string): URL | undefined => {
+  const parsed = URL.canParse(url) ? new URL(url) : undefined;
+  return parsed?.protocol === "https:" ? parsed : undefined;
+};
+
+/** An address without a slash at its end, nor a user, a query or a fragment. */
+const plain = (url: URL) => `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+/** An address as a sentence says it. */
+const said80 = (address: unknown) => said(shownAddress(address), 80);
+
+/** The API base the person's environment names, or undefined when it names none. */
+function environmentBase(env: Record<string, string | undefined>): string | undefined {
+  const named = ownAddress(RUNPOD_API_ENV, env);
+  if (!named) return undefined;
+  const url = httpsUrl(named);
+  if (!url) throw new MachineError("host-refused", `${RUNPOD_API_ENV} in the environment must be an https URL (the RunPod key is sent to it), not ${said80(named)}: nothing was asked`);
+  return plain(url);
+}
+
+/**
+ * `named` as a base the key may be sent to: RunPod's own, or the one the
+ * environment names, whole (its host, its port and its path). Any other is
+ * refused before the key is read, with `where` it is named (a file) and what
+ * can be done.
+ */
+function heldBase(env: Record<string, string | undefined>, named: unknown, where: string, otherwise = ""): HeldBase {
+  let theirs: string | undefined;
+  try {
+    theirs = environmentBase(env);
+  } catch (e) {
+    throw asMachineError(e, otherwise);
+  }
+  if (named === undefined) return (theirs ?? RUNPOD_API) as HeldBase;
+  const url = typeof named === "string" ? httpsUrl(named) : undefined;
+  if (!url) throw new MachineError("host-refused", `${where} names ${typeof named === "string" ? said80(named) : "what is no address"}, and RunPod's API must be an https URL (the key is sent to it): nothing was asked${otherwise}`);
+  const base = plain(url);
+  if (base !== RUNPOD_API && base !== theirs) {
+    throw new MachineError("host-refused", `${where} names ${said80(base)}, and the RunPod key is sent only to ${RUNPOD_API} or to the address ${RUNPOD_API_ENV} names in the environment: nothing was asked${otherwise}`);
+  }
+  return base as HeldBase;
+}
 
 /** A request RunPod did not answer in time: a create's pod may exist all the same. */
 class RequestTimedOut extends MachineError {}
@@ -117,10 +166,8 @@ function client(deps: ProvisionerDeps) {
   const env = deps.env ?? process.env;
   const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   /** One request; `using` names the variable whose key to send first (the one the pod was created with). */
-  return async (base: string, method: string, path: string, request: { body?: unknown; signal?: AbortSignal; using?: string | undefined } = {}) => {
+  return async (base: HeldBase, method: string, path: string, request: { body?: unknown; signal?: AbortSignal; using?: string | undefined } = {}) => {
     const { body, signal } = request;
-    // the key goes only over https, whatever a file or a lease says
-    if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
     const headers: Record<string, string> = { Authorization: `Bearer ${credential(env, request.using).key}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     // every request has a time of its own (a timer that keeps the process alive while it waits); the caller's signal, when given, cuts it short too
@@ -173,10 +220,11 @@ const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
 const stateOf = (pod: Pod | null | undefined) => pod?.status ?? pod?.desiredStatus;
 /** Gone: deleted for good. An EXITED pod still exists (and bills its disk) until it is deleted. */
 const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(stateOf(pod) ?? ""));
-const podsOf = (json: unknown): Pod[] => {
+const listIn = (json: unknown): Pod[] | undefined => {
   const raw = json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
-  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
+  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data);
 };
+const podsOf = (json: unknown): Pod[] => listIn(json) ?? [];
 /** The cursor of the list's next page, if there is one (v2 paginates GET /pods). */
 const nextCursor = (json: unknown): string | undefined => {
   const next = (json as { pagination?: { nextCursor?: unknown } } | null)?.pagination?.nextCursor;
@@ -233,14 +281,17 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const env = deps.env ?? process.env;
   const sleep = deps.sleep ?? realSleep;
   const log = deps.log ?? (() => undefined);
+  /** The API base a block names, else the environment's, else RunPod's. */
+  const baseOf = (spec: RunPodProvision) => heldBase(env, spec.api, `${deps.machinesFile ?? "the machines file"} (provision.api)`);
 
-  /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. */
-  const allPods = async (base: string, using?: string): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
+  /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. `isStrict`: a page that holds no list is one of those, and not an empty one. */
+  const allPods = async (base: HeldBase, using?: string, isStrict = false): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
     const pods: Pod[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const listed = await api(base, "GET", `/pods${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { using });
       if (listed.status !== 200) return { status: listed.status, detail: listed.detail };
+      if (isStrict && !Array.isArray(listIn(listed.json))) return { status: listed.status, detail: "its answer is not a list of pods" };
       pods.push(...podsOf(listed.json));
       cursor = nextCursor(listed.json);
       if (!cursor) return { pods };
@@ -253,8 +304,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
    * one pod means gone only when the list, read at the same address, agrees:
    * a wrong address answers 404 to everything.
    */
-  const stillListed = async (base: string, id: string, using?: string): Promise<boolean> => {
-    const listed = await allPods(base, using);
+  const stillListed = async (base: HeldBase, id: string, using?: string, isStrict = false): Promise<boolean> => {
+    const listed = await allPods(base, using, isStrict);
     if (!("pods" in listed)) {
       throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}${listed.detail ? `: ${listed.detail}` : ""}): check it in RunPod`);
     }
@@ -262,7 +313,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   /** The pod a create whose answer was lost made after all: named for the machine, carrying the create's mark. Looked for a few times. */
-  const madeAnyway = async (base: string, machine: string, mark: string): Promise<Pod | undefined> => {
+  const madeAnyway = async (base: HeldBase, machine: string, mark: string): Promise<Pod | undefined> => {
     for (let i = 0; i < 3; i++) {
       if (i > 0) await sleep(POLL_MS);
       const listed = await allPods(base).catch(() => null);
@@ -279,7 +330,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
    * in its cloud × its GPU count), read before anything is created. Empty
    * when the catalog cannot be read: the pod's own price is checked anyway.
    */
-  const listPrices = async (base: string, spec: RunPodProvision): Promise<Map<string, number>> => {
+  const listPrices = async (base: HeldBase, spec: RunPodProvision): Promise<Map<string, number>> => {
     const prices = new Map<string, number>();
     try {
       const catalog = await api(base, "GET", "/catalog/gpus");
@@ -299,10 +350,15 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     return prices;
   };
 
-  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+  /** Where a leased pod is asked after, and with which key: refused where that key, or that address, says nothing about it. */
+  const reach = async (instance: StopTarget, block: Provision): Promise<{ base: HeldBase; path: string; using?: string }> => {
     const spec = block as RunPodProvision;
     // the address it was created through, as its lease recorded it; the file's only for a lease from before
-    const base = (instance.endpoint ?? baseOf(spec)).replace(/\/$/, "");
+    const base = instance.endpoint === undefined ? baseOf(spec) : heldBase(
+      env, instance.endpoint, `${instance.file ?? `the lease of ${instance.id}`} (endpoint)`,
+      `. Pod ${instance.id} may still be running: look for it in RunPod's console and delete it there, then ${closeIt(instance)}; ` +
+        `or, if it was made at another address and that address is yours, name it in ${RUNPOD_API_ENV} in the environment and stop it again`,
+    );
     const path = `/pods/${encodeURIComponent(instance.id)}`;
     // the key it was created with: its variable first, and refused when the key now is another account's
     const using = instance.credential;
@@ -319,9 +375,22 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               `set ${instance.credential ?? "the key variable"} to the key it was created with, and stop it again`,
           );
         }
-        log(`runpod: pod ${instance.id} was created with another key of this account; stopping it with ${now.name}`);
+        log(`runpod: pod ${instance.id} was created with another key of this account; asking with ${now.name}`);
       }
     }
+    return { base, path, ...(using !== undefined ? { using } : {}) };
+  };
+
+  const exists = async (instance: StopTarget, block: Provision): Promise<boolean> => {
+    const { base, path, using } = await reach(instance, block);
+    const pod = await api(base, "GET", path, { using });
+    if (pod.status === 404) return stillListed(base, instance.id, using, true);
+    if (pod.status === 200) return !ended(pod.json as Pod | null);
+    throw new MachineError("stop-unverified", `RunPod did not say whether pod ${instance.id} exists (${pod.status}${pod.detail ? `: ${pod.detail}` : ""})`);
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+    const { base, path, using } = await reach(instance, block);
     const deleted = await api(base, "DELETE", path, { using });
     if (deleted.status === 404) {
       if (!(await stillListed(base, instance.id, using))) return;
@@ -465,6 +534,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no GPU type of the list has stock now: ${tried}`);
     },
     stop,
+    exists,
     async account(_block, using) {
       return runpodKeyFingerprint(credential(env, using).key);
     },
@@ -488,6 +558,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 
 export const runpod: ProviderDefinition = {
   name: "runpod",
+  credentialGoesTo: KEY_GOES_TO,
   fields: {
     gpuTypes: texts,
     gpuCount: positiveInteger,

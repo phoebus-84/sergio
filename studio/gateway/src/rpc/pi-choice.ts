@@ -12,6 +12,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { installedPi } from "./installed-pi.js";
 import {
   askVersion,
@@ -72,8 +73,18 @@ export function piCandidates(given?: string): PiCandidate[] {
     "/opt/homebrew/bin/pi",
   ].filter((path) => existsSync(path)).map((path) => ({ command: path, prefix: [], name: path }));
   const installed = installedPi();
-  const repository = installed ? [{ command: process.execPath, prefix: [installed.cli], name: `the Pi installed with the repository (${installed.cli})` }] : [];
+  const repository = installed ? [{ ...startedByUs(installed.cli), name: `the Pi installed with the repository (${installed.cli})` }] : [];
   return [...folders, ...repository, { command: "pi", prefix: [], name: "pi on PATH", onPath: true }];
+}
+
+/** The command that runs `cli` with this runtime, or why the engine cannot: another Pi may still be used, and a person is told of this one. */
+function startedByUs(cli: string): { command: string; prefix: string[]; problem?: string } {
+  try {
+    const { command, args } = ownRuntime([cli]);
+    return { command, prefix: args };
+  } catch (error) {
+    return { command: cli, prefix: [], problem: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /**

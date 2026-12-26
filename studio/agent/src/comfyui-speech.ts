@@ -28,6 +28,7 @@
 // times no words: the take is aligned afterwards like any other.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -122,7 +123,7 @@ export async function comfyUiEndpointOn(libraryRoot: string, name: string, env: 
   if (!settings) throw new Error(`${name} has no comfyui role in the library's machines file`);
   if (settings.url) {
     const url = settings.url.replace(/\/+$/, "");
-    if (!(await comfyUiAnswers(url).catch(() => false))) throw new Error(`ComfyUI on ${name} (${url}) does not answer`);
+    if (!(await comfyUiAnswers(url).catch(() => false))) throw new Error(`ComfyUI on ${name} (${shownAddress(url)}) does not answer`);
     return { config: { ...config, url }, url, via: "machine", machine, tunnel: false };
   }
   const { pool, spawn } = machineDeps();
@@ -135,11 +136,11 @@ export async function comfyUiEndpointOn(libraryRoot: string, name: string, env: 
 
 /** Where the server is, as a line of a report says it. */
 export function describeEndpoint(endpoint: ComfyUiEndpoint): string {
-  if (endpoint.via !== "machine") return endpoint.url;
+  if (endpoint.via !== "machine") return shownAddress(endpoint.url);
   const settings = endpoint.machine!.roles.comfyui ?? {};
   return endpoint.tunnel
-    ? `${endpoint.machine!.name} (through a tunnel to ${settings.host ?? "127.0.0.1"}:${settings.port ?? 8188}, here ${endpoint.url})`
-    : `${endpoint.machine!.name} (${endpoint.url})`;
+    ? `${endpoint.machine!.name} (through a tunnel to ${settings.host ?? "127.0.0.1"}:${settings.port ?? 8188}, here ${shownAddress(endpoint.url)})`
+    : `${endpoint.machine!.name} (${shownAddress(endpoint.url)})`;
 }
 
 /**

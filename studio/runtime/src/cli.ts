@@ -1584,7 +1584,12 @@ interface ModelDoor {
 /** The agent's workspace's door to the models, loaded by name, through tsx from the first: an import that failed for its TypeScript is remembered as failed. */
 async function modelDoor(): Promise<ModelDoor> {
   const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/model-choice.mjs"];
-  ((await import(loader)) as { register(): unknown }).register();
+  // bun reads TypeScript by itself, and finds each module from where it is
+  if (!process.versions.bun) {
+    const { register } = (await import(loader)) as { register(options: { tsconfig: false }): unknown };
+    // no tsconfig.json of the folder it starts in: that one could say where our own imports are found (ADR-0114)
+    register({ tsconfig: false });
+  }
   return (await import(door)) as ModelDoor;
 }
 

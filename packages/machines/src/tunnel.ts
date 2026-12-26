@@ -4,6 +4,7 @@
 // and closed when this process exits. No port is fixed, so two studios on one
 // machine do not collide.
 
+import { shownAddress } from "@av/start-environment";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { MachineError } from "./errors.js";
@@ -206,7 +207,7 @@ export async function reachService(
       if (settings.url) {
         const url = settings.url.replace(/\/+$/, "");
         if (await options.healthy(url).catch(() => false)) return { url, machine, via: "direct", skipped };
-        skipped.push({ name: machine.name, reason: `${url} did not answer` });
+        skipped.push({ name: machine.name, reason: `${shownAddress(url)} did not answer` });
         continue;
       }
       const tunnel = await pool.get({

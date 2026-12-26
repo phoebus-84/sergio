@@ -6,7 +6,8 @@
 import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {openBrowser, renderStill, selectComposition, type HeadlessBrowser} from '@remotion/renderer';
+import type {HeadlessBrowser} from '@remotion/renderer';
+import {openBrowser, renderStill, selectComposition} from './browser.js';
 import {stageAssets, sha256} from './assets.js';
 import {ComposerError} from './errors.js';
 import {timelineKits, type LockedKit} from './kit-lock.js';

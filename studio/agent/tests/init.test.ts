@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -164,6 +164,26 @@ describe("sergio init", () => {
   it("says where Sergio reads its keys from in a studio", () => {
     const out = init([join(dir, "studio")]);
     expect(out.stdout).toContain(`Keys: ${join(dir, "studio", ".env")}`);
+  });
+
+  it("warns of a file in the studio that names what is not a key, or that decides what runs there: the file, the name; and does as ever", () => {
+    const studio = join(dir, "studio");
+    expect(init([studio]).stdout).not.toContain("Warning:");
+    writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\n");
+    expect(init([studio]).stdout).not.toContain("Warning:");
+    writeFileSync(join(studio, ".env"), "FAL_KEY=made-up\nAVG_TTS_WORKER_URL=http://voice.example\n");
+    const named = init([studio]);
+    expect(named.stdout).toContain(`Warning: ${join(studio, ".env")} names AVG_TTS_WORKER_URL`);
+    expect(named.stdout).not.toContain("made-up");
+    rmSync(join(studio, ".env"));
+    symlinkSync("keys-elsewhere", join(studio, ".env"));
+    const linked = init([studio]);
+    expect(linked.stdout).toContain(`Warning: ${join(studio, ".env")} is a link, `);
+    expect(linked.stdout).not.toContain("keys-elsewhere");
+    writeFileSync(join(studio, "bunfig.toml"), "");
+    const settings = init([studio]);
+    expect(settings.stdout).toContain(`Warning: ${join(studio, "bunfig.toml")} is there`);
+    expect([named.status, settings.status]).toEqual([0, 0]);
   });
 
   it("refuses a studio inside Sergio's own code", () => {

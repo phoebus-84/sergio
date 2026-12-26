@@ -7,6 +7,8 @@
  * and TUI components.
  */
 
+// First: what the files of the folder this process started in name is found as it starts.
+import { shownAddress } from "@av/start-environment";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveConfig, checkServiceHealth } from "../src/config.js";
@@ -31,6 +33,7 @@ import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
 import { registerResearchTools } from "../src/research-tools.js";
+import { holdingStart } from "../src/start-door.js";
 import { refusingReferences } from "../src/reference-door.js";
 import { registerAudioTools } from "../src/audio-tools.js";
 import { registerMusicTools } from "../src/music-tools.js";
@@ -159,7 +162,7 @@ export default function (api: ExtensionAPI): void {
   // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
   // Then the text it is given is kept as its asset's prompt, before it asks anyone (ADR-0105); and, outermost,
   // the agent's call leaves the line in the journal that a person's run does.
-  const pi = sayingPassedOver(keepingPrompts(refusingReferences(holdingUnitNames(stepPerCall(journalingRuns(api, libraryRootNow), libraryRootNow), (name) => definitions.get(name), libraryRootNow)), libraryRootNow),
+  const pi = sayingPassedOver(keepingPrompts(refusingReferences(holdingUnitNames(stepPerCall(journalingRuns(holdingStart(api), libraryRootNow), libraryRootNow), (name) => definitions.get(name), libraryRootNow)), libraryRootNow),
     { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);
@@ -300,10 +303,10 @@ export default function (api: ExtensionAPI): void {
       // Strip secrets from output
       const safe = {
         libraryRoot: config.libraryRoot,
-        gatewayUrl: config.gatewayUrl,
+        gatewayUrl: shownAddress(config.gatewayUrl),
         gatewayToken: config.gatewayToken ? "***" : "<not set>",
         falKeyRef: config.falKeyRef ? "***" : "<not set>",
-        ttsWorkerUrl: config.ttsWorkerUrl,
+        ttsWorkerUrl: shownAddress(config.ttsWorkerUrl),
         graphicsRendererPath: config.graphicsRendererPath,
         ffmpegComposerPath: config.ffmpegComposerPath,
         resolved: config.resolved,

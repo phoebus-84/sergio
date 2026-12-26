@@ -8,6 +8,10 @@
 // extension, and calls the same `execute`; what the tool says, changes and
 // answers comes back as it does from a tool run in the gateway.
 //
+// It is started in the library, by a command that reads no settings and no
+// environment of that folder; and not while such a file is there, looked for
+// each time, so that the person is told of it (ADR-0114).
+//
 // The process is given an environment made for it and not the gateway's: what
 // any program needs to work, the library, and what the tool declared. It leads
 // a group, so that it is ended with all it started: when the run is over, when
@@ -20,9 +24,12 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { devNull } from "node:os";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { folderProblem } from "@av/start-environment";
+import { ownRuntime } from "@av/start-environment/runtime";
 import type { Apart } from "../src/apart.js";
-import { readEnv } from "../src/config.js";
+import { readEnv, studioEnvironment } from "../src/config.js";
 import { leftInUnit } from "../src/run-context.js";
 import type { FromRun, ToRun } from "./apart-run.js";
 import type { NoticeLevel } from "./host.js";
@@ -59,16 +66,17 @@ const EVERY_PROGRAM = [
 const NEVER = new Set(["AVG_GATEWAY_TOKEN", "AVG_OPERATOR_KEY_FILE", "SERGIO_ENV_FILE"]);
 
 /** The environment of a run: `from`'s, for the names every program needs and those the tool declared; its keys as the studio reads them. */
-export async function environmentFor(apart: Apart, from: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
+export async function environmentFor(apart: Apart, from?: NodeJS.ProcessEnv): Promise<Record<string, string>> {
+  const env = from ?? (await studioEnvironment());
   const keys = apart.keys ?? [];
   const asked = [...(apart.env ?? []), ...keys].find((name) => NEVER.has(name));
   if (asked) throw new Error(`a tool run apart is never given ${asked}`);
   const values: Record<string, string> = {};
   const give = (name: string, value: string | undefined) => { if (value !== undefined) values[name] = value; };
-  for (const name of [...EVERY_PROGRAM, ...(apart.env ?? [])]) give(name, from[name]);
+  for (const name of [...EVERY_PROGRAM, ...(apart.env ?? [])]) give(name, env[name]);
   if (keys.length > 0) {
     const read = (await readEnv()) as Record<string, string | undefined>;
-    for (const name of keys) give(name, from[name] ?? read[name]);
+    for (const name of keys) give(name, env[name] ?? read[name]);
   }
   // The studio's file of keys is looked for in the working folder when nothing names it: this names an empty one.
   return { ...values, SERGIO_ENV_FILE: devNull };
@@ -87,6 +95,17 @@ export interface ApartRunner {
   run(apart: Apart, name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<OperatorResult>;
   /** End every process at once, and start none. Resolves when they are gone. */
   close(): Promise<void>;
+}
+
+/**
+ * Why `name` is not started in `folder`, or null: a file there decides what a
+ * program started in it runs (ADR-0114). The gateway says it so of an agent
+ * (studio/gateway/src/rpc/start-folder.ts).
+ */
+function heldBy(name: string, folder: string): string | null {
+  const problem = folderProblem(folder);
+  return problem && `${name} was not started: ${basename(folder)}/${problem.file} is in the folder it starts in, and ${problem.why}. ` +
+    (problem.remedy ? `${problem.remedy}, then run it again. ${problem.elsewhere!("the gateway")}, and start it again` : "Move that file out of the library, then run it again");
 }
 
 /** How a process ended before it answered, in words. */
@@ -133,7 +152,11 @@ export function createApartRunner({ extension, cwd, log }: ApartRunnerOptions): 
   const perform = async (apart: Apart, name: string, params: Record<string, unknown>, { signal, context, onUpdate }: OperatorRunOptions): Promise<OperatorResult> => {
     const env = await environmentFor(apart);
     if (closed || signal.aborted) return answer(`${name} was stopped before it began: nothing was made`, true);
-    const child = spawn(process.execPath, [...(apart.memoryMb ? [`--max-old-space-size=${apart.memoryMb}`] : []), CHILD, String(process.pid)], {
+    // Last before the process is started, with nothing awaited between.
+    const held = heldBy(name, cwd);
+    if (held) return answer(held, false);
+    const { command, args } = ownRuntime([...(apart.memoryMb ? [`--max-old-space-size=${apart.memoryMb}`] : []), CHILD, String(process.pid)]);
+    const child = spawn(command, args, {
       cwd, env, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true,
       // The leader of a group, which is ended whole. (On Windows it would open a console, and a tree is ended by its root.)
       detached: process.platform !== "win32",

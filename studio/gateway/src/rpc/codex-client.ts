@@ -11,6 +11,7 @@
 // Lines are read by lines.ts, as Pi's are.
 // ---------------------------------------------------------------------------
 
+import { holdStartFolder } from "./start-folder.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { MAX_LINE_BYTES, readLines } from "./lines.js";
@@ -101,7 +102,8 @@ export class CodexClient extends EventEmitter {
   get lastStderr(): string | null { return this.lastStderrLine; }
 
   /** Starts Codex; resolves once it is spawned, rejects when it cannot be. */
-  connect(): Promise<void> {
+  async connect(): Promise<void> {
+    holdStartFolder("Codex", this.options.cwd);
     return new Promise((resolve, reject) => {
       const p = spawn(this.options.command, this.options.args, {
         cwd: this.options.cwd,

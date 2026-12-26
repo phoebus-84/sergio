@@ -37,6 +37,7 @@
     "packages/media-measure",
     "packages/jobs",
     "packages/public-fetch",
+    "packages/start-environment",
     "packages/media-input",
     "packages/reference-stills",
     "packages/render-worker",

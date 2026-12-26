@@ -44,7 +44,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import type { SpecHold } from "@studio/runtime/spec-hold";
 import { heldBySpec } from "./spec-hold.js";
-import { machineDeps } from "./machines.js";
+import { studioEnvironment } from "./config.js";
+import { rentDeps } from "./machines.js";
 import { runActor, runBy, runStep } from "./run-context.js";
 import {
   centsUp, estimateLine, estimateRented, holdToEstimate, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, leaseOf, ledgerRelative, noteAsked, refuseWhileUnread, termsOf, suggestedCap, rentedCeiling, rentedClosing,
@@ -220,7 +221,7 @@ async function buildApproved(
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
   const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], leastCap(estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
-  const rent = machineDeps().rent ?? {};
+  const rent = await rentDeps();
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
   const commit = head.code === 0 ? head.stdout.trim() : undefined;
   const log = options.onLog ?? (() => undefined);
@@ -561,8 +562,9 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
           });
           session.ready();
           const engines = { [machine.name]: { target, exec: session.exec } };
+          const settings = await studioEnvironment();
           const settled = await pool(group.episodes, atOnce, (episode) => deps.renderEpisode(episode.dir, {
-            episodeRef: episode.ref, by: runBy(), specAsked: true,
+            episodeRef: episode.ref, by: runBy(), specAsked: true, env: settings,
             ...(request.profile ? { profile: request.profile } : {}),
             ...(request.label ? { label: request.label } : {}),
             render: deps.renderer({

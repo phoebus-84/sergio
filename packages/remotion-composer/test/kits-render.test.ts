@@ -11,7 +11,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {renderStill, selectComposition} from '@remotion/renderer';
+import {renderStill, selectComposition} from '../src/browser.js';
 import {KIT_VERSIONS, drawnFor, previewCompositionId} from '../src/kits/index.js';
 import {bundlePreviews} from '../src/preview-bundle.js';
 import {drawnBox, overflow} from './drawn-box.js';

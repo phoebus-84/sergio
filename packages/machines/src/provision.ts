@@ -59,12 +59,19 @@ export interface StopTarget {
   id: string;
   region?: string;
   endpoint?: string;
+  /** The lease's file, to name in what is refused of it. */
+  file?: string;
+  /** What the person does once they have seen the machine gone, when no stop can: said in what is refused of it. */
+  close?: string;
   /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
   started?: string;
   /** The account and credential it was created with (`Created`), when the lease recorded them. */
   account?: string;
   credential?: string;
 }
+
+/** How a person closes the lease of a machine they saw gone: the caller's way, else its file deleted. */
+export const closeIt = (instance: StopTarget): string => instance.close ?? `delete ${instance.file ?? "its lease"}`;
 
 export interface Started extends Created {
   address: RentedAddress;
@@ -131,6 +138,12 @@ export interface Provisioner {
   start(spec: Provision, options: StartOptions): Promise<Started>;
   /** Deletes it, disk included, and resolves only once the provider says it is gone. */
   stop(instance: StopTarget, spec: Provision): Promise<void>;
+  /**
+   * Whether it still exists, asked as `stop` asks and deleting nothing: false
+   * only where `stop` would believe it gone. Throws where that cannot be told
+   * (another address, another account, no answer).
+   */
+  exists?(instance: StopTarget, spec: Provision): Promise<boolean>;
   /** The instances this package started (by tag or name) that still exist. */
   list(spec: Provision): Promise<RentedInstance[]>;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
@@ -160,6 +173,8 @@ export type CommandRunner = (program: string, args: string[], options?: { signal
 export interface ProvisionerDeps {
   fetch?: HttpClient;
   run?: CommandRunner;
+  /** The machines file the block is from, to name in what is refused of it. */
+  machinesFile?: string;
   /** Where credentials are read; default process.env. */
   env?: Record<string, string | undefined>;
   sleep?: (ms: number) => Promise<void>;
@@ -179,8 +194,18 @@ export interface ProvisionerDeps {
 /** How long one request to a provider may take: a minute (the AWS CLI's own retries make two). */
 export const REQUEST_TIMEOUT_MS = 60_000;
 
+/**
+ * Where a provider's credential is sent: to `hosts`, and to the one a person
+ * names in the `environment` variable, never to one a machines file, a lease
+ * or another file of the library names besides; or by a `program` of the
+ * provider's, with its own credentials and to its own addresses.
+ */
+export type CredentialDestination = { hosts: readonly string[]; environment?: string } | { program: string };
+
 export interface ProviderDefinition {
   name: string;
+  /** Where its credential goes. The provider holds it to that before it asks anything. */
+  credentialGoesTo: CredentialDestination;
   /** Every field the block may have besides `provider`, with its check. */
   fields: Record<string, Check>;
   required: string[];

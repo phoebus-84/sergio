@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { readEnv, resolveConfig } from "./config.js";
+import { readEnv, resolveConfig, studioEnvironment } from "./config.js";
 
 /** GitHub refuses longer new-issue links; keep well under it. */
 export const MAX_URL_LENGTH = 7500;
@@ -203,7 +203,8 @@ function harnessName(mode: string): string {
 
 async function secretsOnThisMachine(): Promise<string[]> {
   const values = new Set<string>();
-  for (const [key, value] of Object.entries(process.env)) {
+  // with the keys of the .env the studio reads
+  for (const [key, value] of Object.entries(await studioEnvironment())) {
     if (value && /KEY|TOKEN|SECRET|PASSWORD/i.test(key)) values.add(value);
   }
   const env = await readEnv();

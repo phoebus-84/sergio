@@ -24,8 +24,12 @@ process.on("uncaughtException", (error) => {
 new Worker(new URL("./apart-watch.mjs", import.meta.url), { workerData: { parent: Number(process.argv[2]) } }).unref();
 
 try {
-  const { register } = await import("tsx/esm/api");
-  register();
+  // bun reads TypeScript by itself, and finds each module from where it is
+  if (!process.versions.bun) {
+    const { register } = await import("tsx/esm/api");
+    // no tsconfig.json of the library: that one could say where our own imports are found (ADR-0114)
+    register({ tsconfig: false });
+  }
   const { openRun } = await import("./apart-run.ts");
   hear = openRun((message) => process.send(message));
   for (const message of waiting) hear(message);

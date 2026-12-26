@@ -1,8 +1,9 @@
 // An SVG is drawn, never kept: with what it holds and nothing else, in a process that ends when it has to.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { ownRuntime } from "@av/start-environment/runtime";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -44,6 +45,25 @@ const NOTHING = await draw(svg(""));
 const ENDLESS = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><filter id="f"><feTurbulence baseFrequency="0.9" numOctaves="9"/><feGaussianBlur stdDeviation="40"/></filter>${'<rect width="512" height="512" filter="url(#f)"/>'.repeat(100)}</svg>`;
 
 const endless = async (how: Parameters<typeof drawSvg>[2]) => drawSvg(Buffer.from(ENDLESS), { side: 512 }, how);
+
+it("is drawn by a process that takes nothing of the folder this one is in: it is in the engine's own, and on bun its command says so too", async () => {
+  await draw(svg(""));
+  const [{ args, options }] = started as [(typeof started)[number]];
+  expect(options.cwd).toBe(dirname(args.find((arg) => arg.endsWith("draw-child.mjs"))!));
+  const bun = spawnSync(process.env.AV_TEST_BUN ?? "bun", ["-e", "console.log(process.execPath)"], { encoding: "utf-8", cwd: tmpdir() });
+  if (bun.status !== 0) return console.warn("Not looked at with bun: there is none on this machine");
+  writeFileSync(join(dir, "bunfig.toml"), 'preload = ["./first.mjs"]\n');
+  writeFileSync(join(dir, "first.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(dir, "ran-first"))}, "");\n`);
+  // the module as bun runs it, from that folder: what comes of the drawing is not what is asked here
+  const module = join(dirname(args.find((arg) => arg.endsWith("draw-child.mjs"))!), "drawn.ts");
+  const code = `const { drawSvg } = await import(${JSON.stringify(module)}); await drawSvg(Buffer.from(${JSON.stringify(svg(""))}), { width: 20 }, { withinMs: 30000 }).catch(() => undefined);`;
+  const file = join(dir, "asks.mjs");
+  writeFileSync(file, code);
+  const own = ownRuntime([file], { command: bun.stdout.trim(), isBun: true });
+  const ran = spawnSync(own.command, own.args, { cwd: dir, encoding: "utf-8", env: { PATH: process.env.PATH, HOME: dir } });
+  expect(ran.status, ran.stderr).toBe(0);
+  expect(existsSync(join(dir, "ran-first"))).toBe(false);
+});
 
 describe("what an SVG is drawn with", () => {
   it("is what it holds: its own links, and the pictures it carries", async () => {

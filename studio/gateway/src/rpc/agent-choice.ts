@@ -31,6 +31,8 @@ export interface AgentFound extends AgentCommandLine {
   version: string | null;
   /** When it said no version because it did not answer in time: the time it had. */
   silentForMs?: number;
+  /** Why it is not asked its version: the engine cannot start it. */
+  problem?: string;
   usable: boolean;
 }
 
@@ -44,6 +46,8 @@ export interface AgentCandidate extends AgentCommandLine {
   name: string;
   given?: boolean;
   onPath?: boolean;
+  /** Why the engine cannot start it: it is said among those found, and not asked. */
+  problem?: string;
 }
 
 /** What was found, and the one the gateway uses (null when none can be). */
@@ -127,6 +131,10 @@ export async function chooseAgent(
 ): Promise<AgentChoice> {
   const found: AgentFound[] = [];
   for (const { given, onPath, ...candidate } of candidates) {
+    if (candidate.problem !== undefined) {
+      found.push({ ...candidate, version: null, usable: false });
+      continue;
+    }
     const said = await probe(candidate);
     const version = typeof said === "string" ? said : null;
     if (said === null && onPath) continue;
@@ -146,6 +154,7 @@ export function foundWords(what: string, found: AgentFound[]): string {
 }
 
 function versionWords(agent: AgentFound): string {
+  if (agent.problem !== undefined) return agent.problem;
   if (agent.version !== null) return agent.version;
   if (agent.silentForMs !== undefined) return `did not say its version within ${agent.silentForMs / 1000} s`;
   return "no version said";

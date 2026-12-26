@@ -21,6 +21,12 @@ export function defaultOperatorKeyPath(): string {
   return path.resolve(runtimeRoot, "..", "gateway", ".operator-key");
 }
 
+/** Whether HEADLESS_ENV says that an agent is the caller: any non-empty value but "0" counts. */
+export function isHeadless(env: NodeJS.ProcessEnv = process.env): boolean {
+  const headless = env[HEADLESS_ENV];
+  return !!headless && headless !== "0";
+}
+
 export function resolveCliCredential(
   env: NodeJS.ProcessEnv = process.env,
 ): { principal: Principal; operatorKey: string | null } {
@@ -28,13 +34,12 @@ export function resolveCliCredential(
   // user, and the default key path below made it the operator by accident —
   // `vpr approve` from Pi's bash tool signed a human grant. A headless caller
   // is an agent and the key is not even read. The gateway sets HEADLESS_ENV
-  // in Pi's environment (`piSpawnEnv`); any non-empty value but "0" counts.
+  // in Pi's environment (`piSpawnEnv`).
   //
   // This guards against accidents, not against a process that unsets the
   // variable or reads the key file itself: that boundary is avg-qr4.8's OS
   // isolation.
-  const headless = env[HEADLESS_ENV];
-  if (headless && headless !== "0") return { principal: "agent", operatorKey: null };
+  if (isHeadless(env)) return { principal: "agent", operatorKey: null };
   const operatorKey = readOperatorKey(env[OPERATOR_KEY_ENV] || defaultOperatorKeyPath());
   return operatorKey ? { principal: "operator", operatorKey } : { principal: "agent", operatorKey: null };
 }

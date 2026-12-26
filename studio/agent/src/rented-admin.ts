@@ -32,12 +32,14 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readRetiredImages, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, forgetLease, leftovers, MachineError, readRetiredImages, rentedExists, shellQuote, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
-import { leasesDir, machineDeps, studioMachines } from "./machines.js";
+import { toMicros } from "@studio/contracts/src/budget.mjs";
+import { leasesDir, rentDeps, studioMachines } from "./machines.js";
 import {
-  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap, UNREAD_WAY_OUT,
+  aboveReserved, forgetUnsettled, goneCommand, IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, noteAsked, readLibraryLeases, readUnsettled, rentedApproval, settleLeftover, settleUnsettled, stopAndSettle, stopCommand,
+  suggestedCap, UNREAD_WAY_OUT,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
 import type { BuiltImage } from "./rented-render.js";
@@ -226,9 +228,9 @@ function unsettledLine(u: UnsettledStop): UnsettledLine {
 }
 
 /** The rent options the tools use (tests put fake providers in machineDeps). */
-function rentOptions(libraryRoot: string) {
-  const rent = machineDeps().rent;
-  return { stateDir: leasesDir(libraryRoot), ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}) };
+async function rentOptions(libraryRoot: string) {
+  const rent = await rentDeps();
+  return { stateDir: leasesDir(libraryRoot), closeIt: goneCommand, deps: rent.deps, ...(rent.now ? { now: rent.now } : {}) };
 }
 
 /**
@@ -238,7 +240,7 @@ function rentOptions(libraryRoot: string) {
  */
 export async function listRented(libraryRoot: string): Promise<RentedList> {
   const machines = studioMachines(libraryRoot);
-  const options = rentOptions(libraryRoot);
+  const options = await rentOptions(libraryRoot);
   const now = (options.now ?? Date.now)();
   const found = await leftovers(machines, { ...options, images: join(libraryRoot, IMAGES_RELATIVE) });
   const unsettled = readUnsettled(libraryRoot);
@@ -294,6 +296,12 @@ export interface StopDone {
   cost?: number;
   leaseRemoved?: true;
   alreadyStopped?: true;
+  /** For a lease closed: that its provider said its machine is gone. */
+  seenGone?: string;
+  /** Or that it was not asked, or did not say: that the machine may still run, and where it is then stopped. */
+  notAsked?: string;
+  /** For a lease closed that names no process, or one of another computer: that a run may still use its machine. */
+  mayBeUsed?: string;
   /** How its cost was settled against the reservations its lease named. */
   budget: LeftoverSettlement;
 }
@@ -307,7 +315,7 @@ export interface StopDone {
  * stopped here.
  */
 export async function stopLease(libraryRoot: string, id: string): Promise<StopDone> {
-  const options = rentOptions(libraryRoot);
+  const options = await rentOptions(libraryRoot);
   const leases = readLibraryLeases(libraryRoot);
   const lease = leases.found.find((l) => l.id === id);
   if (!lease) {
@@ -324,6 +332,93 @@ export async function stopLease(libraryRoot: string, id: string): Promise<StopDo
   const machines = studioMachines(libraryRoot);
   const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options));
   return { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds) || 0, cost: round(budget.cost ?? report.cost), leaseRemoved: true, budget };
+}
+
+// --- gone -----------------------------------------------------------------
+
+/** What an amount billed has to be, for a message. */
+export const BILLED_AMOUNT = "what the provider billed in dollars, 0 or more and with 6 decimals at most";
+
+/** Whether a number is an amount the ledger holds whole: 0 or more, and no finer than it counts. */
+export const isBilledAmount = (usd: number): boolean => Number.isFinite(usd) && usd >= 0 && Number.isSafeInteger(toMicros(usd)) && toMicros(usd) / 1e6 === usd;
+
+/** Errors that mean the provider was asked nothing. */
+const NOT_ASKED = new Set(["host-refused", "refused-argument", "unknown-provider", "bad-machines-file", "no-machine", "not-rented"]);
+
+/**
+ * Whether a lease's machine is still there, as its provider says it now: or
+ * that it may not be asked (its lease's address is not one a credential goes
+ * to, ADR-0114), or that no answer says it.
+ */
+async function stillThere(libraryRoot: string, lease: Lease): Promise<boolean | "not-asked" | "not-said"> {
+  try {
+    return await rentedExists(studioMachines(libraryRoot), lease, await rentOptions(libraryRoot));
+  } catch (e) {
+    return e instanceof MachineError && NOT_ASKED.has(e.code) ? "not-asked" : "not-said";
+  }
+}
+
+/**
+ * Closes the lease `id` of a machine the operator saw gone in its provider's
+ * console, where no stop can be asked (another account, an address that is not
+ * the provider's). Where the provider can be asked, it is, and a machine it
+ * still has is refused; else the operator's word is taken. The
+ * reservations the lease names are settled at the lease's price for the time
+ * until now, held to the reservation as a stop's is (ADR-0115), and refused
+ * where that is more than was reserved. `costUsd`, what the provider billed as
+ * the console says it, is counted as the operator says it, whatever the other
+ * comes to: both are written. Whoever calls this has checked that they are the
+ * operator (cli/machines.ts). The lease goes
+ * once every reservation it names holds what the machine cost: settled here, or
+ * settled earlier for this very machine. Where one does not (a ledger that
+ * cannot be written, a reservation of another machine, one released), the lease
+ * stays: it is then all that says there was a machine.
+ * Refused while a run holds it, or the process that rented it still runs: a
+ * run's own settlement comes second, and a reservation is closed once.
+ */
+export async function closeGone(libraryRoot: string, id: string, costUsd?: number): Promise<StopDone> {
+  const options = await rentOptions(libraryRoot);
+  const now = options.now ?? Date.now;
+  if (costUsd !== undefined && !isBilledAmount(costUsd)) throw new Error(`the amount is ${BILLED_AMOUNT}, not ${costUsd}`);
+  const leases = readLibraryLeases(libraryRoot);
+  const lease = leases.found.find((l) => l.id === id);
+  if (!lease) {
+    throw new Error(`no lease ${id} in ${options.stateDir}: sergio machines lists those there are` +
+      (leases.problems.length > 0 ? `. It may be in one that cannot be read: ${leases.problems.join("; ")}. ${UNREAD_WAY_OUT}` : ""));
+  }
+  const holder = leaseHolder(lease, now());
+  if (holder.state === "held" || holder.live) {
+    throw new Error(`${id} is ${holder.live ? "not known to be left" : "held"}: ${holder.why}: nothing was settled. Its run stops its machine and settles what it cost; ` +
+      `if no run uses it, close that studio process first, which stops the machines it rented, or run sergio machines stop ${shellQuote(id)}`);
+  }
+  const still = await stillThere(libraryRoot, lease);
+  if (still === true) throw new Error(`${lease.provider} still has ${id}: nothing was settled. Stop it with sergio machines stop ${shellQuote(id)}, which settles what it cost`);
+  // a time it does not say is no number, which the reservation then bounds
+  const seconds = (now() - Date.parse(lease.started)) / 1000;
+  const report = { seconds, cost: 0 };
+  const say = `Look at what ${lease.provider} billed for it in its console, then say it: sergio machines gone ${shellQuote(id)} --cost-usd=<what it billed, in dollars>`;
+  const above = costUsd === undefined ? await aboveReserved(libraryRoot, lease, report) : null;
+  if (above) {
+    throw new Error(`${id} would be settled at $${round(above.share)} for ${above.unit}, its price until now, and $${round(above.reserved)} is reserved for it: nothing was settled. ${say}`);
+  }
+  let budget = await settleLeftover(libraryRoot, lease, report, { ...(costUsd !== undefined ? { billed: costUsd } : {}) });
+  if (!budget.settled && !budget.before) {
+    const then = budget.retry ? "Close it again once that is mended"
+      : budget.unpriced ? say
+      : `Look in ${lease.provider}'s console whether it still runs and what it cost, see that the budget counts it, then remove ${lease.file}`;
+    throw new Error(`${id} is not settled everywhere, so its lease stays: ${budget.reason}. What was settled is not settled again. ${then}`);
+  }
+  if (budget.before && costUsd !== undefined) budget = { ...budget, reason: `${budget.reason}; $${costUsd} was typed and is not added to it` };
+  // a stop that ended half way left a record of its own: what it says is left to settle is settled
+  forgetUnsettled(libraryRoot, lease.id);
+  forgetLease(lease);
+  return {
+    stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(seconds) || 0, cost: round(budget.cost ?? costUsd ?? 0), leaseRemoved: true, budget,
+    ...(holder.state === "unknown" ? { mayBeUsed: `Whether a run still uses it cannot be told from here (${holder.why}): one that does settles nothing more when it ends.` } : {}),
+    ...(still === false ? { seenGone: `${lease.provider} says ${id} is gone.` } : {
+      notAsked: `${lease.provider} ${still === "not-asked" ? "was not asked" : "did not say"} whether ${id} is gone: if it still runs, it still bills, and sergio machines stop can no longer stop it. Look in ${lease.provider}'s own console, and stop it there.`,
+    }),
+  };
 }
 
 // --- prepared images --------------------------------------------------------
@@ -417,10 +512,10 @@ export interface RetiredDeleted {
  */
 export async function deleteRetired(libraryRoot: string, machine: string, options: { includeKept?: boolean } = {}): Promise<RetiredDeleted> {
   const machines = studioMachines(libraryRoot);
-  const rent = machineDeps().rent;
+  const rent = await rentDeps();
   const done = await deleteRetiredImages({
     machines, machine, record: join(libraryRoot, IMAGES_RELATIVE),
-    ...(rent?.deps ? { deps: rent.deps } : {}), ...(rent?.now ? { now: rent.now } : {}), ...(options.includeKept ? { includeKept: true } : {}),
+    deps: rent.deps, ...(rent.now ? { now: rent.now } : {}), ...(options.includeKept ? { includeKept: true } : {}),
   });
   const provider = machines.machines.find((m) => m.name === machine)!.provision!.provider;
   return { machine, provider, deleted: done.deleted, kept: done.kept.map((r) => retiredLine(r, machines)) };

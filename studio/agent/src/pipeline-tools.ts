@@ -7,7 +7,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { resolveConfig } from "../src/config.js";
+import { gatewayOf, resolveConfig } from "../src/config.js";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 import { gatewayRefusal } from "./gateway-refusal.js";
 
@@ -40,7 +40,8 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
   async function getClient(): Promise<GatewayClient> {
     if (!gwClient) {
       const config = await resolveConfig();
-      gwClient = createClient(config.gatewayUrl, config.gatewayToken);
+      const gateway = gatewayOf(config);
+      gwClient = createClient(gateway.url, gateway.token);
     }
     return gwClient;
   }

@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { codeDenials, recordDenials } from "./code-denials.mjs";
 import { engineRoot } from "./engine.mjs";
 
@@ -267,7 +268,7 @@ const codex = {
   name: "codex",
   label: "Codex",
   start: "codex",
-  enable(studio, root) {
+  enable(studio, root, ownRuntime) {
     const listed = run("codex", ["plugin", "marketplace", "list"], studio);
     if (listed.missing) return { skipped: "codex was not found on PATH" };
     // Checked before anything changes, so a refusal leaves Codex as it was.
@@ -295,11 +296,12 @@ const codex = {
     const userConfig = join(codexHome(), "config.toml");
     writeFileSync(userConfig, pluginOffEverywhere(existsSync(userConfig) ? readFileSync(userConfig, "utf-8") : ""));
     mkdirSync(dirname(projectConfig), { recursive: true });
+    const server = ownRuntime([join(root, "bin", "sergio"), "mcp"]);
     const block = [
       'plugins."sergio@sergio".enabled = true',
       // Declared here rather than in the plugin: Codex names no project folder to a plugin's server.
-      `mcp_servers.pva.command = ${tomlString(process.execPath)}`,
-      `mcp_servers.pva.args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
+      `mcp_servers.pva.command = ${tomlString(server.command)}`,
+      `mcp_servers.pva.args = [${server.args.map(tomlString).join(", ")}]`,
       `mcp_servers.pva.cwd = ${tomlString(realpathOr(studio))}`,
     ].join("\n");
     writeFileSync(projectConfig, withBlock(existing, block));
@@ -406,6 +408,10 @@ export async function init(args, out = process.stdout) {
     // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
     `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
   ];
+  // Asked for here, so that the version and the usage are said also where the engine is not whole.
+  const { folderWarning } = await import(pathToFileURL(join(root, "packages", "start-environment", "src", "index.mjs")).href);
+  const warning = folderWarning(studio);
+  if (warning) lines.push(`  Warning: ${warning}`);
   if (inside(realpathOr(library), root)) {
     lines.push(
       "  Note: this library lives inside Sergio's code. An agent started there (the gateway starts",
@@ -414,9 +420,10 @@ export async function init(args, out = process.stdout) {
     );
   }
   const started = [];
+  const { ownRuntime } = await import(pathToFileURL(join(root, "packages", "start-environment", "src", "runtime.mjs")).href);
   for (const harness of HARNESSES) {
     if (options.only && !options.only.includes(harness.name)) continue;
-    const result = harness.enable(studio, root);
+    const result = harness.enable(studio, root, ownRuntime);
     if (result.done) {
       lines.push(`  ${harness.label}: ${result.done}`);
       started.push(harness.start);

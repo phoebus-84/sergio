@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { channelPath, episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { readSource } from "@studio/episode";
-import { resolveConfig } from "../src/config.js";
+import { gatewayOf, resolveConfig } from "../src/config.js";
 import type { SkillCatalog } from "../src/skills.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -91,7 +91,8 @@ export async function gatherContext(
   skillCatalog?: SkillCatalog,
 ): Promise<ContextInjection> {
   const config = await resolveConfig();
-  const client = createClient(config.gatewayUrl, config.gatewayToken);
+  const gateway = gatewayOf(config);
+  const client = createClient(gateway.url, gateway.token);
   const slug = `${channel}/${series}/${episode}`;
   const now = new Date().toISOString();
 

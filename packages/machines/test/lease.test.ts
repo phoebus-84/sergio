@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
+  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, rentedExists, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
@@ -469,4 +469,66 @@ test("leases that are there and cannot be read are said, never none", async () =
   writeFileSync(file, "");
   assert.throws(() => readLeases(file), { code: "bad-leases" });
   assert.match((await leftovers(MACHINES, { ...t.options, stateDir: file })).problems.join(), /a-file cannot be read/);
+});
+
+test("whether a leased machine still exists is asked and nothing is deleted: a pod and an instance that run, and that are gone", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const instance = await startRented(MACHINES, "cloud-cpu", t.options);
+  assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [true, true]);
+  assert.ok(!t.rp.requests.some((r) => r.method === "DELETE"));
+  assert.ok(!t.ec2.calls.some((c) => c.includes("terminate-instances")));
+  // one stopped still bills its disk: it is not gone
+  t.ec2.instances.get(instance.lease.id)!.state = "stopped";
+  assert.equal(await rentedExists(MACHINES, instance.lease, t.options), true);
+  t.rp.pods.get(pod.lease.id)!.deleted = true;
+  t.ec2.instances.get(instance.lease.id)!.state = "terminated";
+  assert.deepEqual([await rentedExists(MACHINES, pod.lease, t.options), await rentedExists(MACHINES, instance.lease, t.options)], [false, false]);
+  // one RunPod still shows as ended
+  t.rp.terminatedVisible.add(pod.lease.id);
+  assert.equal(await rentedExists(MACHINES, pod.lease, t.options), false);
+  // one AWS no longer knows
+  t.ec2.instances.delete(instance.lease.id);
+  assert.equal(await rentedExists(MACHINES, instance.lease, t.options), false);
+  assert.equal(leaseFiles(t.stateDir).length, 2);
+});
+
+test("whether a leased machine still exists is not said by another address, another account or a list that cannot be read", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const instance = await startRented(MACHINES, "cloud-cpu", t.options);
+  const before = t.rp.requests.length;
+  await assert.rejects(rentedExists(MACHINES, { ...pod.lease, endpoint: "https://elsewhere.example/v2" }, t.options));
+  assert.equal(t.rp.requests.length, before);
+  t.rp.accounts.set("rp_OTHER_ACCOUNT", "user_two");
+  const other = { ...t.options, deps: { ...t.options.deps, env: { Runpod_Api_Key: "rp_OTHER_ACCOUNT" } } };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, other), (e: Error & { code?: string }) => e.code === "wrong-account");
+  await assert.rejects(rentedExists(MACHINES, { ...instance.lease, id: "i-0gone", account: "999999999999" }, t.options));
+  const lost = { ...t.options, deps: { ...t.options.deps, fetch: async () => ({ status: 500, text: async () => "" }) } };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, lost));
+});
+
+test("a pod that answers 404 and that RunPod still lists exists", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const fetch: typeof t.rp.fetch = async (url, init) =>
+    init.method === "GET" && url.endsWith(`/pods/${pod.lease.id}`) ? { status: 404, text: async () => "" } : t.rp.fetch(url, init);
+  assert.equal(await rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch } }), true);
+});
+
+test("a list of pods that is no list does not say that a pod is gone: whether it exists is not told", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  t.rp.pods.get(pod.lease.id)!.deleted = true;
+  for (const body of ['{"message":"hello"}', "<html>sign in</html>", "", "null", '{"pods":null}', '"pods"']) {
+    const fetch: typeof t.rp.fetch = async (url, init) =>
+      new URL(url).pathname.endsWith("/pods") ? { status: 200, text: async () => body } : t.rp.fetch(url, init);
+    await assert.rejects(rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch } }), (e: Error & { code?: string }) => e.code === "stop-unverified", body);
+  }
+  // and nor does a later page that is none
+  let pages = 0;
+  const paged: typeof t.rp.fetch = async (url, init) => !new URL(url).pathname.endsWith("/pods") ? t.rp.fetch(url, init)
+    : { status: 200, text: async () => (pages++ === 0 ? '{"pods":[],"pagination":{"nextCursor":"2"}}' : "{}") };
+  await assert.rejects(rentedExists(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, fetch: paged } }));
+  assert.equal(await rentedExists(MACHINES, pod.lease, t.options), false);
 });

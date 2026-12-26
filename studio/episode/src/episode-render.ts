@@ -377,6 +377,8 @@ export interface EpisodeRenderOptions extends BuildOptions {
    */
   sheetApproval?: "review" | "pipeline-gate";
   onProgress?: (progress: number) => void;
+  /** Where the render's settings are read (AVG_RENDER_CONCURRENCY and its like); the process's environment by default. */
+  env?: Record<string, string | undefined>;
   /**
    * The caller asked whether a person sent the spec back (ADR-0107) when the
    * work this render is part of started: on a rented machine, before it did.
@@ -465,10 +467,11 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   const parsed = EditTimelineSchema.parse(current.timeline);
   const expectation = auditExpectation(parsed);
 
+  const env = options.env ?? process.env;
   // As many Chrome tabs as this machine's memory and cores allow now: a starved render crashes its browser (avg-dcf.8).
-  const concurrency = defaultRenderConcurrency();
+  const concurrency = defaultRenderConcurrency(env);
   // Shorter cached segments let more browsers draw at once (AVG_RENDER_SEGMENT_SECONDS).
-  const segmentFrames = renderSegmentFrames({ fps: parsed.fps, env: process.env });
+  const segmentFrames = renderSegmentFrames({ fps: parsed.fps, env });
   return withStaging(episodeDir, async (staging) => {
     const madePath = join(staging, `${renderId}.mp4`);
     let result: RenderResult = await (options.render ?? renderTimeline)({
@@ -478,7 +481,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
         kits: libraryKitsOf(episodeDir, options),
         cacheDir: join(episodeDir, ".cache", "remotion"),
         concurrency,
-        browsers: renderBrowsers({ concurrency, env: process.env }),
+        browsers: renderBrowsers({ concurrency, env }),
         ...(segmentFrames !== undefined ? { segmentFrames } : {}),
         outputPath: madePath,
         ...(options.onProgress ? { onProgress: options.onProgress } : {}),

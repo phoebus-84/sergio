@@ -67,11 +67,11 @@ import {
   formatMoney, LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, toMicros, withSpend,
   type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
-import { machineDeps, studioMachines } from "./machines.js";
+import { rentDeps, studioMachines } from "./machines.js";
 import { leastCap, RENTED_HOLD_WAIT_SECONDS, rentedCeiling, rentedTimeLimit, requireApproval, termsOf } from "./rented-approval.js";
 import { estimateLine, recordSpeed, type RentedEstimate } from "./rented-estimates.js";
 import { inFlight, RENTED_LEAVE_WAIT_MS, RENTED_SETTLE_WAIT_MS, rentedClosing, type InFlightRun } from "./rented-exit.js";
-import { ledgerRelative, leaseSpends, nothingMade, readUnsettled, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
+import { goneCommand, ledgerRelative, leaseSpends, nothingMade, readUnsettled, stopCommand, thisProcess, type LeaseSpend } from "./rented-ledger.js";
 import { LEASES_RELATIVE, readLibraryLeases, UNREAD_WAY_OUT } from "./rented-records.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { withStagingTaken } from "./paid-work.js";
@@ -162,8 +162,8 @@ export interface RentedOutcome<T> {
 }
 
 /** The rent options the tools use; tests replace the provider and SSH through setMachineDeps({ rent }). */
-function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> {
-  return { stateDir: join(libraryRoot, LEASES_RELATIVE), ...(machineDeps().rent ?? {}) };
+async function rentOptions(libraryRoot: string): Promise<Omit<WithRentedOptions, "onStopped">> {
+  return { stateDir: join(libraryRoot, LEASES_RELATIVE), closeIt: goneCommand, ...(await rentDeps()) };
 }
 
 /** Throws when something kept of the library's rented machines is there and cannot be read: what runs, or what is owed, is then not known, and no other machine starts on it (ADR-0115). */
@@ -225,7 +225,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
 
   // cancelled before anything was reserved: nothing to start, nothing to settle
   run.signal?.throwIfAborted();
-  const options = rentOptions(run.libraryRoot);
+  const options = await rentOptions(run.libraryRoot);
   const clock = options.now ?? Date.now;
   let stopped: (StopReport & { lease: Lease }) | null = null;
   /** The lease as soon as the provider made the machine, before it answers: a start that fails after it was billed from then. */

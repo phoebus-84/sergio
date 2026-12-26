@@ -15,18 +15,20 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
-import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
+import { MachineError, readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { readBudget, releaseSpend, settleSpend, toMicros } from "@studio/contracts/src/budget.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
-import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
+import { machinesCapabilities, machinesReport, setMachineDeps, studioMachines } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
 import { estimateRented, leastCap, leaseSpend, leaseSpends, recordSpeed, RENTED_FLOOR_SECONDS, RENTED_MAX_SECONDS, RENTED_STOP_SECONDS, RentedApprovalNeeded, suggestedCap, suggestedCapSeconds, rentedTimeLimit, runRented } from "../src/rented.js";
+import { nothingMade } from "../src/rented-ledger.js";
 import { answeringFor } from "../src/paid-work.js";
 import { putInUnit } from "../src/unit-writes.js";
 import { placeBlender, rentedBlenderEstimate, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
 // imported here, not in a test: its first load takes seconds
-import { listRented, stopLease } from "../src/rented-admin.js";
+import { closeGone, listRented, stopLease } from "../src/rented-admin.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerStageShotTools } from "../src/stage-shot-tools.js";
 import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
@@ -325,6 +327,114 @@ describe("every rented run goes through one door: budget before, real cost after
     expect((await ledger(OTHER)).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { share: 0.25, batchCost: 0.02, stoppedAfterRun: true } });
   });
 
+  it("a batch's machine seen gone is settled when each payer's own share is under what is reserved for it, and not when one is over", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    const started = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started);
+    // $0.39 is reserved by share: $0.2925 and $0.0975. At $0.42 three quarters are $0.315
+    clock = started + 2_100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    await expect(closeGone(root, pod)).rejects.toThrow(/would be settled at \$0\.315 for chan\/ser\/ep1, .*\$0\.29\d* is reserved for it: nothing was settled.*--cost-usd=/);
+    expect([(await ledger()).counts.open, (await ledger(OTHER)).counts.open]).toEqual([1, 1]);
+    // $0.20 is more than one payer's reservation, and no payer's share of it is
+    clock = started + 1_000_000;
+    expect((await closeGone(root, pod)).budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([150_000, 50_000]);
+  });
+
+  it("a batch's machine seen gone is settled at each payer's share of what the operator says was billed", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 1_000_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    expect((await closeGone(root, pod, 0.04)).budget).toMatchObject({ settled: true, cost: 0.04 });
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([30_000, 10_000]);
+  });
+
+  it("a batch's machine seen gone keeps its lease until each payer is settled, and none is settled twice", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    // a file where the locks' folder of ep2's ledger goes
+    const locks = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), ".locks");
+    rmSync(locks, { recursive: true, force: true });
+    writeFileSync(locks, "");
+    clock = Date.parse(readLeases(join(root, ".render", "leases"))[0]!.started) + 100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    await expect(closeGone(root, pod)).rejects.toThrow(/its lease stays: chan\/ser\/ep2: .*Close it again once that is mended/);
+    expect(leaseFiles()).toHaveLength(1);
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).counts.open]).toEqual([15_000, 1]);
+    rmSync(locks);
+    clock += 100_000;
+    // ep1 was settled at three quarters of $0.02, ep2 is now at a quarter of $0.04
+    expect((await closeGone(root, pod)).budget).toMatchObject({ before: true, reason: expect.stringContaining("was settled earlier for this machine, at $0.015") });
+    expect(leaseFiles()).toEqual([]);
+    expect([(await ledger()).spentMicros, (await ledger(OTHER)).spentMicros]).toEqual([15_000, 10_000]);
+  });
+
+  it.each(["released", "unreadable"] as const)("a batch's machine seen gone keeps its lease where one payer was settled earlier and the other's reservation is %s", async (other) => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const dirOf = (unit: typeof UNIT) => episodePath(root, unit.channel, unit.series, unit.episode);
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.39,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    clock += 100_000;
+    rp.undying.delete(pod);
+    rp.pods.get(pod)!.deleted = true;
+    const settled = await settleSpend(dirOf(UNIT), {
+      episode: UNIT, reserveId: (await ledger()).open[0]!.reserveId, cost: { currency: "USD", micros: 15_000 }, basis: "provider", detail: { lease: pod },
+    });
+    expect(settled.ok).toBe(true);
+    if (other === "released") {
+      const released = await releaseSpend(dirOf(OTHER), { episode: OTHER, reserveId: (await ledger(OTHER)).open[0]!.reserveId, reason: "nothing was started" });
+      expect(released.ok).toBe(true);
+    } else {
+      const journal = join(dirOf(OTHER), JOURNAL_RELATIVE_PATH);
+      writeFileSync(journal, `${readFileSync(journal, "utf-8")}{ cut short\n`);
+    }
+    for (const usd of [undefined, 0.04]) {
+      await expect(closeGone(root, pod, usd)).rejects.toThrow(other === "released" ? /its lease stays: .*was released/ : /its lease stays: .*its ledger cannot be read/);
+      expect(leaseFiles()).toHaveLength(1);
+      expect((await ledger()).spentMicros).toBe(15_000);
+    }
+  });
+
   it("a stopped machine's payer whose settlement fails is kept to settle: listed, and settled by stopping it again, the others never twice", async () => {
     const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
     const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
@@ -420,6 +530,27 @@ describe("every rented run goes through one door: budget before, real cost after
     const budget = await ledger();
     expect(budget.spentMicros).toBe(0);
     expect(budget.counts.released).toBe(1);
+  });
+
+  it("a refusal says nothing was made only while no lease was written", () => {
+    for (const code of ["host-refused", "refused-argument"]) {
+      expect(nothingMade(new MachineError(code, "refused"), false), code).toBe(true);
+      expect(nothingMade(new MachineError(code, "refused"), true), code).toBe(false);
+    }
+  });
+
+  it("a machine whose provider the machines file names at another host is not started, and its reservation is released", async () => {
+    const file = join(root, ".render", "machines.json");
+    const gpu = MACHINES.machines["cloud-gpu"];
+    writeFileSync(file, JSON.stringify({ machines: { "cloud-gpu": { ...gpu, provision: { ...gpu.provision, api: "https://elsewhere.example/v2" } } } }));
+    const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 60, secondsPerUnit: 1 });
+    const run = runRented({ libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.1, work: async () => 1 });
+    await expect(run).rejects.toThrow(file);
+    await expect(run).rejects.toThrow("RUNPOD_API_BASE_URL");
+    expect(rp.requests).toEqual([]);
+    const budget = await ledger();
+    expect(budget.spentMicros).toBe(0);
+    expect(budget.counts).toMatchObject({ released: 1, open: 0, settled: 0 });
   });
 });
 

@@ -14,7 +14,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
 import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
-import { DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { closeIt, DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
 
@@ -59,6 +59,8 @@ export interface LeaseOptions {
   deps?: ProvisionerDeps;
   providers?: Providers;
   now?: () => number;
+  /** How the caller lets a person close the lease of a machine they saw gone (a command), said where no stop can be made; default: its file deleted. */
+  closeIt?: (lease: Lease) => string;
 }
 
 export interface RentOptions extends LeaseOptions {
@@ -180,7 +182,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
   const machine = rentedMachine(machines, name);
   const maxSeconds = timeLimit(options.maxSeconds);
   const spec = machine.provision!;
-  const provisioner = provisionerFor(spec, options.deps, options.providers);
+  const provisioner = provisionerFor(spec, depsOf(machines, options), options.providers);
   const now = options.now ?? Date.now;
   const publicKey = options.publicKey ?? defaultPublicKey();
   const records = options.images ? readImages(options.images.file) : [];
@@ -222,7 +224,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
     const left = lease as Lease | null;
     if (left) {
       try {
-        await provisioner.stop(stopTarget(left), spec);
+        await provisioner.stop(stopTarget(left, options.closeIt), spec);
         rmSync(left.file, { force: true });
       } catch (stopError) {
         throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`, { cause: e });
@@ -254,31 +256,49 @@ export async function startRented(machines: Machines, name: string, options: Ren
 /** Deletes a leased machine, waits until the provider says it is gone, removes its lease, and says what it cost. */
 export async function stopRented(machines: Machines, lease: Lease, options: LeaseOptions): Promise<StopReport> {
   const machine = rentedMachine(machines, lease.machine);
-  const provisioner = provisionerFor(machine.provision!, options.deps, options.providers);
+  const provisioner = provisionerFor(machine.provision!, depsOf(machines, options), options.providers);
   try {
-    await provisioner.stop(stopTarget(lease), machine.provision!);
+    await provisioner.stop(stopTarget(lease, options.closeIt), machine.provision!);
   } catch (e) {
     if (e instanceof MachineError && e.code === "wrong-account") {
-      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, delete that file)`, { cause: e });
+      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, ${closeIt(stopTarget(lease, options.closeIt))})`, { cause: e });
     }
     throw e;
   }
-  rmSync(lease.file, { force: true });
-  rmSync(knownHostsFile(lease), { force: true });
+  forgetLease(lease);
   const seconds = Math.max(0, ((options.now ?? Date.now)() - Date.parse(lease.started)) / 1000);
   return { seconds, cost: (seconds * lease.pricePerHour) / 3600 };
 }
 
+/** Whether a leased machine still exists, as its provider says it now: nothing is deleted, and the lease stays. Throws where that cannot be told. */
+export async function rentedExists(machines: Machines, lease: Lease, options: LeaseOptions): Promise<boolean> {
+  const machine = rentedMachine(machines, lease.machine);
+  const provisioner = provisionerFor(machine.provision!, depsOf(machines, options), options.providers);
+  if (!provisioner.exists) throw new MachineError("stop-unverified", `${provisioner.provider} cannot say whether ${lease.id} still exists`);
+  return provisioner.exists(stopTarget(lease, options.closeIt), machine.provision!);
+}
+
+/** What a provider is made with: the caller's, and the file the machines are from. */
+const depsOf = (machines: Machines, options: LeaseOptions): ProvisionerDeps => ({ ...options.deps, ...(machines.file ? { machinesFile: machines.file } : {}) });
+
 /** What a provider needs to stop a leased machine. */
-function stopTarget(lease: Lease): StopTarget {
+function stopTarget(lease: Lease, close?: (lease: Lease) => string): StopTarget {
   return {
     id: lease.id,
+    file: lease.file,
+    ...(close ? { close: close(lease) } : {}),
     ...(lease.region ? { region: lease.region } : {}),
     ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
     ...(lease.started ? { started: lease.started } : {}),
     ...(lease.account ? { account: lease.account } : {}),
     ...(lease.credential ? { credential: lease.credential } : {}),
   };
+}
+
+/** Takes a lease away, with the known-hosts file of its machine: once the machine is seen gone. */
+export function forgetLease(lease: Lease): void {
+  rmSync(lease.file, { force: true });
+  rmSync(knownHostsFile(lease), { force: true });
 }
 
 /** The known-hosts file a lease's ssh uses: a new machine, a new file. */
@@ -316,12 +336,12 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
   const asked = new Set<string>();
   for (const machine of machines.machines) {
     if (!machine.provision) continue;
-    // one listing per provider and place: two machines of one account in one region list the same instances
-    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null]);
+    // one listing per provider, place and address: two machines of one account in one region list the same instances
+    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null, machine.provision.api ?? null]);
     if (asked.has(key)) continue;
     asked.add(key);
     try {
-      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
       for (const i of await provisioner.list(machine.provision)) {
         if (instances.some((x) => x.provider === machine.provision!.provider && x.id === i.id)) continue;
         instances.push({ ...i, provider: machine.provision.provider, leased: leases.some((l) => l.provider === machine.provision!.provider && l.id === i.id) });
@@ -338,7 +358,7 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
     if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
     const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
     if (!accounts.has(key)) {
-      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      const provisioner = provisionerFor(machine.provision, depsOf(machines, options), options.providers);
       accounts.set(key, provisioner.account ? provisioner.account(machine.provision, lease.credential).catch(() => undefined) : Promise.resolve(undefined));
     }
     const now = await accounts.get(key)!;

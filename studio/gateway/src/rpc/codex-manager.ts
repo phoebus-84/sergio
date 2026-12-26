@@ -25,16 +25,19 @@
 // `costKnown: false` and its tokens.
 // ---------------------------------------------------------------------------
 
+import { GatewayError } from "../errors/index.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { ownRuntime } from "@av/start-environment/runtime";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber } from "../events/bus.js";
 import type { ComponentHealth } from "../health/index.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
-import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
+import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentCommandLine, type AgentVersionProbe } from "./agent-choice.js";
 import { INHERITED_SESSION_ENV, resolveRepoRoot, reviewTurn } from "./claude-manager.js";
+import { holdStartFolder } from "./start-folder.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import { chooseCodex, codexCandidates } from "./codex-choice.js";
 import { CodexClient, CodexRequestError, type CodexExit, type CodexServerRequest } from "./codex-client.js";
@@ -117,9 +120,14 @@ const NOT_SENT = "Not sent: the turn was stopped before Codex could take this me
  */
 export const PVA_TOOL_TIMEOUT_SEC = 2 * 86_400;
 
-/** The pva server's command, as the Claude backend gives it: this Node, `bin/sergio mcp`. */
+/**
+ * The pva server's command, as the Claude backend gives it: this runtime,
+ * `bin/sergio mcp`. The agent starts it, in the library, and may start it again
+ * in the middle of a session: the command itself says that no settings and no
+ * environment of a folder are read (ADR-0114).
+ */
 export function pvaServer(repoRoot: string): { command: string; args: string[] } {
-  return { command: process.execPath, args: [join(repoRoot, "bin", "sergio"), "mcp"] };
+  return ownRuntime([join(repoRoot, "bin", "sergio"), "mcp"]);
 }
 
 /**
@@ -970,14 +978,8 @@ export class CodexSessionManager implements AgentSessionManager {
     const choice = await this.choosing();
     const codex = choice.chosen;
     if (!codex) return { reason: choice.unavailable ?? "No Codex can be driven." };
-    const env = this.spawnEnv();
-    const client = new CodexClient({
-      command: codex.command,
-      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
-      cwd: this.options.libraryRoot,
-      env,
-      defaultTimeoutMs: START_TIMEOUT_MS,
-    });
+    // What it throws is said as it is: nothing was started to say anything else.
+    const client = this.asker(codex, this.spawnEnv());
     try {
       await client.connect();
       await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
@@ -990,6 +992,17 @@ export class CodexSessionManager implements AgentSessionManager {
     } finally {
       await client.shutdown().catch(() => {});
     }
+  }
+
+  /** A Codex started only to be asked, in the library, as a session's is. Throws when the server of Sergio's tools could not be started (pvaServer). */
+  private asker(codex: AgentCommandLine, env: Record<string, string>): CodexClient {
+    return new CodexClient({
+      command: codex.command,
+      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
+      cwd: this.options.libraryRoot,
+      env,
+      defaultTimeoutMs: START_TIMEOUT_MS,
+    });
   }
 
   private get repoRoot(): string {
@@ -1033,28 +1046,24 @@ export class CodexSessionManager implements AgentSessionManager {
     const codex = this.chosen?.chosen;
     if (!codex) return Promise.resolve();
     this.loginAsked = Date.now();
-    const env = this.spawnEnv();
-    const client = new CodexClient({
-      command: codex.command,
-      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
-      cwd: this.options.libraryRoot,
-      env,
-      defaultTimeoutMs: START_TIMEOUT_MS,
-    });
     this.asking = (async () => {
+      let client: CodexClient | null = null;
       try {
+        const env = this.spawnEnv();
+        client = this.asker(codex, env);
         await client.connect();
         await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
         client.notify("initialized");
         this.login = this.loginOf(await client.request("account/read", {}));
         this.configured = pvaConfigProblems(await client.request("config/read", { cwd: this.options.libraryRoot, includeLayers: false }), this.pvaGiven(env));
       } catch (error) {
-        const said = client.lastStderr;
+        const said = client?.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
         const named = this.given ? ", named by AVG_CODEX_COMMAND" : "";
-        this.login = { state: "failed", words: `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
+        // refused before it was started: in the gateway's own words, and it is not about the login
+        this.login = { state: "failed", words: client === null || error instanceof GatewayError ? reason : `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
-        await client.shutdown().catch(() => {});
+        await client?.shutdown().catch(() => {});
         this.asking = null;
       }
     })();
@@ -1162,13 +1171,25 @@ export class CodexSessionManager implements AgentSessionManager {
     const choice = await this.choosing();
     const codex = choice.chosen;
     if (!codex) throw new Error(choice.unavailable ?? "No Codex can be driven.");
-    if (existing) await this.shutdownSession(episodeSlug);
-    if (this.sessions.size >= this.maxProcesses) await this.evictOne();
-
     const [channel, series, episode] = episodeSlug.split("/");
     const folder = resolve(channel && series && episode
       ? episodePath(this.options.libraryRoot, channel, series, episode)
       : join(this.options.libraryRoot, episodeSlug));
+    // Both folders, before anything is made or ended for the session, so that
+    // the person is told which file it is and no other unit's session makes room
+    // for one that does not start: the library, where Codex starts the server of
+    // Sergio's tools, and the unit's own, where Codex is started. What holds the
+    // server for as long as the session lives is its command (pvaServer).
+    try {
+      for (const one of [this.options.libraryRoot, folder]) holdStartFolder("Codex", one);
+      pvaServer(this.repoRoot); // throws where that command cannot be made
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
+    if (existing) await this.shutdownSession(episodeSlug);
+    if (this.sessions.size >= this.maxProcesses) await this.evictOne();
+
     const stateDir = mkdtempSync(join(tmpdir(), "pva-codex-"));
     const env = this.spawnEnv(stateDir);
     const client = new CodexClient({
@@ -1222,6 +1243,11 @@ export class CodexSessionManager implements AgentSessionManager {
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
       rmSync(stateDir, { recursive: true, force: true });
+      // Refused before it was started, in the gateway's own words.
+      if (error instanceof GatewayError) {
+        this.startFailure = reason;
+        throw error;
+      }
       // Why, said once: the client's own failure to start already says "Codex did not start".
       const why = reason.replace(/^Codex did not start: /, "");
       this.startFailure = `${why}${said && !why.includes(said) ? `; Codex said last on stderr: ${said}` : ""}`;

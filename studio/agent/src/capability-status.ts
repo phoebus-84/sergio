@@ -7,6 +7,7 @@
 // only the route the series resolves matters to it.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { CODEX_PROVIDER, resolveImageProvider, type ImageProvider } from "./image-provider.js";
 import { ModelRefused } from "./model-choice.js";
 import { AVATAR_SPEECH_TOOL, avatarTerms } from "./avatar-tools.js";
@@ -56,7 +57,7 @@ export async function voiceWorkerStatus(workerUrl: string): Promise<{
     const h = health.body as { service?: string; version?: string } | null;
     const version = typeof h?.version === "string" ? `worker ${h.version}` : "worker (version unknown)";
     if (health.status !== 200 || h?.service !== "healthy") {
-      speech = { available: false, detail: `${version} at ${workerUrl} is not healthy (HTTP ${health.status})` };
+      speech = { available: false, detail: `${version} at ${shownAddress(workerUrl)} is not healthy (HTTP ${health.status})` };
     } else {
       const models = await getJson(`${workerUrl}/models`);
       const entries = Array.isArray(models.body) ? (models.body as ModelEntry[]) : [];
@@ -78,7 +79,7 @@ export async function voiceWorkerStatus(workerUrl: string): Promise<{
       }
     }
   } catch {
-    speech = { available: false, detail: `voice worker not reachable at ${workerUrl}` };
+    speech = { available: false, detail: `voice worker not reachable at ${shownAddress(workerUrl)}` };
   }
 
   let align: CapabilityReport;
@@ -91,7 +92,7 @@ export async function voiceWorkerStatus(workerUrl: string): Promise<{
       align = { available: true, detail: `${a.model}${a.loaded === true ? " (loaded)" : " (loads on first use)"}` };
     }
   } catch {
-    align = { available: false, detail: `voice worker not reachable at ${workerUrl}` };
+    align = { available: false, detail: `voice worker not reachable at ${shownAddress(workerUrl)}` };
   }
   let transcribe: CapabilityReport;
   try {
@@ -101,7 +102,7 @@ export async function voiceWorkerStatus(workerUrl: string): Promise<{
       ? { available: false, detail: `the worker has no transcriber (GET /transcribe answered HTTP ${res.status}): it predates take verification, restart it from this checkout` }
       : { available: true, detail: `${t.model}${t.loaded === true ? " (loaded)" : " (loads on first use)"}` };
   } catch {
-    transcribe = { available: false, detail: `voice worker not reachable at ${workerUrl}` };
+    transcribe = { available: false, detail: `voice worker not reachable at ${shownAddress(workerUrl)}` };
   }
   return { "text-to-speech": speech, "speech-align-local": align, "take-verification": transcribe };
 }

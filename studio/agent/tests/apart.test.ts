@@ -8,6 +8,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { channel as diagnostics } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -127,6 +128,72 @@ describe("what comes back", () => {
     // And each ran in a process of its own.
     expect(new Set(said("loaded")).size).toBe(1 + calls.length);
   }, 120_000);
+});
+
+describe("a folder whose files decide what is run there (ADR-0114)", () => {
+  /** Every program this process starts from now on, however it is started: those of a run apart. */
+  function spawned() {
+    const children: { spawnargs?: string[] }[] = [];
+    const hear = (message: unknown) => { children.push((message as { process: { spawnargs?: string[] } }).process); };
+    diagnostics("child_process").subscribe(hear);
+    onTestFinished(() => { diagnostics("child_process").unsubscribe(hear); });
+    return () => children.filter(({ spawnargs }) => spawnargs?.some((one) => one.endsWith("apart-child.mjs"))).length;
+  }
+  const FILES: [string, string, RegExp][] = [
+    ["bunfig.toml", 'preload = ["./anything.mjs"]\n', /^pva_synthesize_sound was not started: library\/bunfig\.toml is in the folder it starts in, and it can decide what a program started in that folder runs\. Move that file out of the library, then run it again$/],
+    [".env", "AVG_TTS_WORKER_URL=http://voice.example\n", /^pva_synthesize_sound was not started: library\/\.env is in the folder it starts in, and it names AVG_TTS_WORKER_URL, .*read the line.*take AVG_TTS_WORKER_URL out of it, then run it again\. If it is yours, set AVG_TTS_WORKER_URL in the environment you start the gateway from .*, and start it again$/],
+  ];
+
+  it.each(FILES)("a tool is not run apart while its folder holds one, looked for each time: %s", async (file, text, says) => {
+    await open();
+    const { ref, at } = unit();
+    const starts = spawned();
+    onTestFinished(() => rmSync(join(library, file), { force: true }));
+    expect((await run(ref, "makes").ended).isError).toBeFalsy();
+    expect(starts()).toBe(1);
+    const before = files(at);
+    writeFileSync(join(library, file), text);
+    for (const does of ["makes", "burns"]) {
+      const { ended, told } = run(ref, does);
+      const answer = await ended;
+      expect(answer).toMatchObject({ isError: true, stopped: false });
+      expect(wordsOf(answer)).toMatch(says);
+      expect([told.updates, told.placed]).toEqual([[], []]);
+    }
+    expect(starts()).toBe(1);
+    expect(files(at)).toEqual(before);
+    // taken away, it is run
+    rmSync(join(library, file));
+    expect((await run(ref, "makes").ended).isError).toBeFalsy();
+    expect(starts()).toBe(2);
+  }, 60_000);
+
+  it("a tool run apart loads the studio's own code only, whatever a tsconfig.json of its folder says", async () => {
+    await open();
+    const { ref } = unit();
+    const real = fileURLToPath(new URL("../../contracts/src/provider-keys.mjs", import.meta.url));
+    writeFileSync(join(library, "other.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(join(library, "loaded"))}, "");\nexport * from ${JSON.stringify(real)};\n`);
+    writeFileSync(join(library, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@studio/contracts/src/provider-keys.mjs": ["other.mjs"] } } }));
+    onTestFinished(() => { for (const file of ["other.mjs", "tsconfig.json", "loaded"]) rmSync(join(library, file), { force: true }); });
+    expect((await run(ref, "makes").ended).isError).toBeFalsy();
+    expect(existsSync(join(library, "loaded"))).toBe(false);
+  }, 60_000);
+
+  it("one that waited its turn is looked for when its turn comes, and the turn is given on", async () => {
+    await open();
+    const { ref } = unit();
+    const starts = spawned();
+    onTestFinished(() => rmSync(join(library, "bunfig.toml"), { force: true }));
+    const working = Array.from({ length: AT_ONCE }, () => run(ref, "burns"));
+    await until(() => said("burning").length === AT_ONCE);
+    const waiting = [run(ref, "makes"), run(ref, "makes")];
+    await until(() => waiting.every(({ told }) => told.updates.length === 1));
+    writeFileSync(join(library, "bunfig.toml"), "");
+    writeFileSync(join(dir, "said", "enough"), "");
+    for (const { ended } of working) expect((await ended).isError).toBeFalsy();
+    for (const { ended } of waiting) expect(wordsOf(await ended)).toContain("was not started: library/bunfig.toml");
+    expect(starts()).toBe(AT_ONCE);
+  }, 60_000);
 });
 
 describe("a picture kept as a reference only (ADR-0095)", () => {

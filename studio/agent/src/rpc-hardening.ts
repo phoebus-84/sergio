@@ -5,12 +5,14 @@
 // processes gateway events for production state changes.
 // ---------------------------------------------------------------------------
 
+import { ownAddress } from "@av/start-environment";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { WebSocket } from "ws";
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { studioEnvironment } from "./config.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -159,8 +161,9 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
    * what produced an endless connect/disconnect loop. Failing to resolve a
    * token is now reported instead of disguised.
    */
-  function resolveToken(): string | null {
-    if (process.env.AVG_GATEWAY_TOKEN) return process.env.AVG_GATEWAY_TOKEN;
+  async function resolveToken(): Promise<string | null> {
+    const own = (await studioEnvironment()).AVG_GATEWAY_TOKEN;
+    if (own) return own;
 
     // src/ → studio/agent/ → studio/ → <repo root>
     const repoRoot = resolvePath(fileURLToPath(import.meta.url), "..", "..", "..", "..");
@@ -182,8 +185,16 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     return null;
   }
 
-  const gatewayUrl = process.env.AVG_GATEWAY_URL ?? "ws://127.0.0.1:5198/ws";
-  const gatewayToken = resolveToken();
+  let gatewayUrl = "ws://127.0.0.1:5198/ws";
+  /** Why the gateway is not connected to, when its address is not the person's. */
+  let gatewayRefused: string | null = null;
+  try {
+    gatewayUrl = ownAddress("AVG_GATEWAY_URL") ?? gatewayUrl;
+  } catch (e) {
+    gatewayRefused = e instanceof Error ? e.message : String(e);
+  }
+  /** Resolved as a session starts. */
+  let gatewayToken: string | null = null;
 
   /**
    * Act on a gateway update. Nothing goes to stderr: Pi draws its TUI on the
@@ -238,6 +249,12 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
     if (gatewayGaveUp) return;
 
+    if (gatewayRefused) {
+      gatewayGaveUp = true;
+      notify({ type: "gateway:unconfigured", message: `The event stream is disabled: ${gatewayRefused}` });
+      return;
+    }
+
     if (!gatewayToken) {
       gatewayGaveUp = true;
       notify({
@@ -269,7 +286,7 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
           subMsg.episodeSlug = currentEpisodeSlug;
         }
         ws?.send(JSON.stringify(subMsg));
-        notify({ type: "gateway:connected", message: `Connected to ${url}` });
+        notify({ type: "gateway:connected", message: "Connected to the gateway" });
       });
 
       ws.on("message", (data: Buffer) => {
@@ -372,12 +389,13 @@ export function registerRpcHardening(pi: ExtensionAPI): void {
     }
   }
 
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     monitor.markConnected();
     ui = ctx.ui;
     setLinkStatus("gateway: connecting");
     // ── Connect to gateway WebSocket ─────────────────────────────────
-    connectWs();
+    gatewayToken = await resolveToken();
+    if (ui) connectWs(); // the session may have ended meanwhile
   });
 
   pi.on("session_shutdown", (_event, ctx) => {

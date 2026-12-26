@@ -33,6 +33,7 @@
   "license": "Apache-2.0",
   "private": true,
   "dependencies": {
+    "@av/start-environment": "workspace:*",
     "@av/public-fetch": "workspace:*"
   }
 }

@@ -18,6 +18,7 @@
     "contract:generate": "tsx src/contract/generate.ts"
   },
   "dependencies": {
+    "@av/start-environment": "workspace:*",
     "@anthropic-ai/claude-agent-sdk": "^0.3.300",
     "@av/audio-edit": "workspace:*",
     "@av/media-index": "workspace:*",

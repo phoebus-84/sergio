@@ -8,6 +8,7 @@
 // never opens a tunnel, copies code or runs a script on a machine by hand.
 // ---------------------------------------------------------------------------
 
+import { shownAddress } from "@av/start-environment";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { blenderVersionSupport } from "@av/blender";
@@ -16,6 +17,7 @@ import {
   candidates, gpuLockOf, isRented, leftovers, placeName, probeMachine, readMachines, ROLES, sshExec, tunnels,
   type Exec, type Leftovers, type Machine, type MachineProbe, type Machines, type Role, type SpawnTunnel, type TunnelPool, type WithRentedOptions,
 } from "@av/machines";
+import { studioEnvironment } from "./config.js";
 
 export const MACHINES_ENV = "AVG_MACHINES";
 export const MACHINES_RELATIVE = join(".render", "machines.json");
@@ -45,6 +47,11 @@ export function machineDeps(): MachineDeps {
 /** Replaces what the tools reach machines with, for tests; no argument restores SSH. */
 export function setMachineDeps(next?: Partial<MachineDeps>): void {
   deps = next ? { ...defaults(), ...next } : defaults();
+}
+
+/** How a provider's machine is rented and asked about: its key where the studio reads every key, unless a test says otherwise. */
+export async function rentDeps(): Promise<NonNullable<MachineDeps["rent"]> & { deps: NonNullable<NonNullable<MachineDeps["rent"]>["deps"]> }> {
+  return { ...deps.rent, deps: { env: await studioEnvironment(), ...deps.rent?.deps } };
 }
 
 /** The machines file: AVG_MACHINES (which must exist), else the library's. */
@@ -176,7 +183,7 @@ export async function machinesReport(libraryRoot: string, env: NodeJS.ProcessEnv
   let left: LeftoverReport | undefined;
   if (rented || existsSync(leasesDir(libraryRoot))) {
     try {
-      left = leftoverReport(await leftovers(machines, { stateDir: leasesDir(libraryRoot), ...(deps.rent?.deps ? { deps: deps.rent.deps } : {}) }), (deps.rent?.now ?? Date.now)());
+      left = leftoverReport(await leftovers(machines, { stateDir: leasesDir(libraryRoot), deps: (await rentDeps()).deps }), (deps.rent?.now ?? Date.now)());
     } catch (e) {
       left = { machines: [], problems: [e instanceof Error ? e.message : String(e)] };
     }
@@ -221,7 +228,7 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
       }
       if (role === "comfyui") {
         const s = settings as { url?: string; host?: string; port?: number };
-        facts.push(s.url ? s.url : `tunnel to ${s.host ?? "127.0.0.1"}:${s.port ?? 8188}`);
+        facts.push(s.url ? shownAddress(s.url) : `tunnel to ${s.host ?? "127.0.0.1"}:${s.port ?? 8188}`);
       }
       const lock = (settings as { gpuLock?: string }).gpuLock;
       if (lock) facts.push(`GPU lock ${lock}`);

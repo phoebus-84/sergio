@@ -53,11 +53,15 @@ const USAGE = `Usage:
 const AGENT = join(engineRoot(), "studio", "agent");
 
 /** Move into the studio folder the harness named, when it named one that exists. */
-function enterStudio(env = process.env) {
+async function enterStudio(env = process.env) {
+  // Before the folder is left: what the files of the one this was started in name is found now (ADR-0114).
+  // Asked for here, so that the version and the usage are said also where the engine is not whole.
+  const { alsoStartsIn } = await import(pathToFileURL(join(engineRoot(), "packages", "start-environment", "src", "index.mjs")).href);
   for (const candidate of [env.SERGIO_STUDIO_DIR, env.CLAUDE_PROJECT_DIR]) {
     // A harness that does not expand ${…} passes the placeholder itself.
     if (!candidate || candidate.includes("${")) continue;
     if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      alsoStartsIn(candidate);
       process.chdir(candidate);
       return;
     }
@@ -68,12 +72,14 @@ function enterStudio(env = process.env) {
 
 /** Load TypeScript the way the repository's own scripts do. */
 async function typescript() {
+  if (process.versions.bun) return; // bun reads TypeScript by itself, and finds each module from where it is
   const { register } = await import("tsx/esm/api");
-  register();
+  // no tsconfig.json of the folder it starts in: that one could say where our own imports are found (ADR-0114)
+  register({ tsconfig: false });
 }
 
 async function mcp() {
-  enterStudio();
+  await enterStudio();
   await typescript();
   const server = await import(pathToFileURL(join(AGENT, "mcp", "server.ts")).href);
   await server.main();
@@ -81,7 +87,7 @@ async function mcp() {
 
 /** `sergio machines …`: run in the studio folder, on its library, as the tools would. */
 async function machines(args) {
-  enterStudio();
+  await enterStudio();
   await typescript();
   const command = await import(pathToFileURL(join(AGENT, "cli", "machines.ts")).href);
   const code = await command.machinesCommand(args);
@@ -159,8 +165,8 @@ async function gateway(args) {
 }
 
 async function hook(name) {
-  enterStudio();
   try {
+    await enterStudio();
     if (name === "inbox") {
       const inbox = await import(pathToFileURL(join(AGENT, "claude", "inbox-hook.mjs")).href);
       inbox.main();
