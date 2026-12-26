@@ -57,8 +57,12 @@ is said, by its name, and nothing paid starts on it.
   What a file says of its length and what is in it can differ, and two programs
   may read it differently, so measuring it is not enough. The engine decodes the
   sound into a copy of its own, and that copy is what is measured, priced and
-  sent. A take to be aligned is sent as 24 kHz mono and is at most two hours; a
-  recording for a speaking picture as 48 kHz stereo.
+  sent. It loses nothing: PCM in a WAV, at the file's own rate and channels (two at
+  most), 16 bits, or 24 where the file has more. A WAV is as large as it was; an
+  MP3 or an M4A some ten times larger. It is held in memory, and no file is made of
+  it. A take to be aligned is an hour at most: a longer one is refused before
+  anything is reserved. A request is still known by the file, so the same take asked
+  again is the same request (ADR-0103).
 - **Atlas.** A price in the file raises a published one and never lowers it; 0 is a
   price not known. With the file unreadable, or a price in it that is none, no paid
   step begins; a job already sent is still collected.
@@ -67,9 +71,11 @@ is said, by its name, and nothing paid starts on it.
   (`.render/approvals/<machine>.json`). A run of that machine is held to it: with
   the block changed since, nothing starts and it is asked again
   (`price-changed`). So is a run whose file changed between its estimate and its
-  start. Another machine's change is no change of it. The engine keeps what was
-  asked, and not what was answered: that a person approved is still the word of
-  whoever calls, and a machine nobody was asked about is not refused for it.
+  start. Another machine's change is no change of it. The engine cannot know what a
+  person was told, nor what they answered: `approvedUsd` is the agent's word. It is
+  checked against the terms that were asked where there are any, and a machine
+  nobody was asked about is not refused for it. What holds is that the file is a
+  person's, and that the reservation is within the budget.
 - **A machine stopped after its run** is settled against its reservation. It must
   be a reservation made for that machine of that provider; the share is the
   reservation's; a price that is not above 0 and within the cap the reservation
@@ -92,8 +98,10 @@ a line) decides its price as before: that is the request, not a record of it.
   rate card's price where `worldlabs-atlas.json` had a 0; mend or take away a lease
   or an unsettled stop that cannot be read, once its machine is looked for in the
   provider's console.
-- An agent that kept a budget in a unit's settings asks the person for it. No tool of
-  the engine wrote one.
+- **For a client.** Sergio can no longer set, raise or remove a budget: a person does,
+  by hand or in the application, where a write of theirs is as before. The agent's
+  credential is answered `403 operator` for it, and nothing of that write is made.
+  No tool of the engine wrote one (`studio/agent/tests/settings-writers.test.ts`).
 - An account that pays less than a published price has the published one set aside,
   and settled, as Atlas does not say what it charged.
 - The first approval of a machine after it is asked about holds for its later runs
