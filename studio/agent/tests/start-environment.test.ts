@@ -52,6 +52,15 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** Does `act` for each of a list, two at a time: each starts a runtime that loads the engine, and the files that run beside this one need the processors too. */
+async function twoAtATime<T>(list: readonly T[], act: (one: T) => Promise<unknown>): Promise<void> {
+  const left = [...list];
+  const work = async () => {
+    for (let one = left.shift(); one !== undefined; one = left.shift()) await act(one);
+  };
+  await Promise.all([work(), work()]);
+}
+
 let folders = 0;
 /** What the engine's calls came to, by `runtime`, started in a folder with this .env, and how many reached this machine's server. */
 async function ask(runtime: "bun" | "node", dotenv: string | ((file: string) => void) | null, env: Record<string, string | undefined> = {}, file = ".env", strangers: string[] = []) {
@@ -108,7 +117,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
   }, LONG);
 
   run("follows none a .env of its folder names, each alone: nothing is asked and no program run", async () => {
-    await Promise.all(PLANTED.map(async ([name, value]) => {
+    await twoAtATime(PLANTED, async ([name, value]) => {
       const got = await ask(runtime, `FAL_KEY=made-up\n${name}=${value()}\n`);
       for (const call of EVERY) {
         expect(got.said[call], `${name}: ${call}`).toContain(got.file);
@@ -116,7 +125,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
         expect(got.said[call]).not.toContain(String(port));
       }
       expect([got.elsewhere, got.ran], name).toEqual([[], []]);
-    }));
+    });
   }, LONG);
 
   run("hears nothing of all of them together", async () => {
@@ -126,7 +135,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
 
   run("is held by any name but a key's or a listed setting's, and works as ever beside a file of keys alone", async () => {
     const before = came;
-    await Promise.all([`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "AVG_TTS_WORKER_URL=http://voice.example", "GIT_SSH_COMMAND=./ssh", "PEXELS_API_KEY=$Runpod_Api_Key", "AVG_GATEWAY_TOKEN='${WLT_API_KEY}'", "PIXABAY_API_KEY=`x`", "A_NAME_NOBODY_THOUGHT_OF=1"].map(async (line) => {
+    await twoAtATime([`HTTPS_PROXY=http://127.0.0.1:${port}`, "NODE_TLS_REJECT_UNAUTHORIZED=0", "AVG_LIBRARY_ROOT=./library", "AVG_TTS_WORKER_URL=http://voice.example", "GIT_SSH_COMMAND=./ssh", "PEXELS_API_KEY=$Runpod_Api_Key", "AVG_GATEWAY_TOKEN='${WLT_API_KEY}'", "PIXABAY_API_KEY=`x`", "A_NAME_NOBODY_THOUGHT_OF=1"], async (line) => {
       const whole = line.startsWith("A_NAME");
       const got = await ask(runtime, `FAL_KEY=made-up\n${line}\n`, whole ? { TEST_SERGIO: "1" } : {});
       expect([got.elsewhere, got.ran], line).toEqual([[], []]);
@@ -135,7 +144,7 @@ describe.each(["bun", "node"] as const)("%s", (runtime) => {
       // Sergio as a harness loads it: its tools are held, and those that only read are not
       expect(got.said["a tool of Sergio's"]).toContain(got.file);
       expect(got.said["a tool that reads"]).toBe("answered");
-    }));
+    });
     expect(came).toBe(before);
     const got = await ask(runtime, "FAL_KEY=made-up:key=\nFREESOUND_API_KEY='made-up'\n# AVG_LIBRARY_ROOT=./library\n", { TEST_SERGIO: "1" });
     expect(got.came).toBeGreaterThan(0);
@@ -166,7 +175,7 @@ describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => 
     const own = { TEST_SESSION: "1", AVG_GATEWAY_TOKEN: "own-token", AVG_GATEWAY_URL: here, Runpod_Api_Key: "made-up-runpod", NO_PROXY: "", no_proxy: "", TEST_OWN_GATEWAY: here };
     const { AVG_GATEWAY_TOKEN: _token, ...noToken } = own;
     try {
-      await Promise.all(([
+      await twoAtATime([
         [`AVG_GATEWAY_TOKEN=$Runpod_Api_Key\nHTTP_PROXY=${here}\n`, noToken],
         [`HTTP_PROXY=${here}\n`, own],
         ["AVG_GATEWAY_TOKEN=$Runpod_Api_Key\n", noToken],
@@ -174,16 +183,16 @@ describe.each(["bun", "node"] as const)("%s, as a session starts", (runtime) => 
         // a comment to one reader, a part of the value to another
         [`AVG_GATEWAY_TOKEN='"'"\n#$Runpod_Api_Key'\n`, noToken],
         // what is no plain file: a pipe nobody writes to does not hold the start either
-        [(at: string) => symlinkSync("/proc/self/cwd/notes.txt", at), own],
-        [(at: string) => void execFileSync("mkfifo", [at]), own],
+        [(at: string): void => symlinkSync("/proc/self/cwd/notes.txt", at), own],
+        [(at: string): void => void execFileSync("mkfifo", [at]), own],
         [`JAMENDO_CLIENT_ID='"'"\n#$Runpod_Api_Key'\n`, own],
-      ] as const).map(async ([dotenv, env]) => {
+      ] as const, async ([dotenv, env]) => {
         const got = await ask(runtime, dotenv, { ...env, AVG_GATEWAY_TOKEN: "AVG_GATEWAY_TOKEN" in env ? env.AVG_GATEWAY_TOKEN : undefined } as Record<string, string>);
         expect(heard, String(dotenv)).toEqual([]);
         expect(got.said["a session's start"], String(dotenv)).toBe("answered");
         for (const name of ["pva_channels", "pva_journal"]) expect(got.said[name], String(dotenv)).toContain(got.file);
         expect(JSON.stringify(got.said)).not.toContain("made-up-runpod");
-      }));
+      });
       const got = await ask(runtime, "FAL_KEY=made-up\n", own);
       expect(got.said["a session's start"]).toBe("answered");
       expect(heard.filter((one) => one.startsWith("/api/channels")).length).toBeGreaterThan(0);
@@ -205,10 +214,10 @@ describe("with bun, whose own loading of these files puts them in the environmen
   }, LONG);
 
   run("holds every file it loads", async () => {
-    await Promise.all(ENV_FILES.map(async (file) => {
+    await twoAtATime(ENV_FILES, async (file) => {
       const got = await ask("bun", `FAL_BASE_URL=http://127.0.0.1:${port}\n`, { NODE_ENV: /production|test/.exec(file)?.[0] ?? "development" }, file);
       expect(got.said.fal, file).toContain(got.file);
-    }));
+    });
   }, LONG);
 });
 
