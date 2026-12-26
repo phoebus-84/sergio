@@ -45,7 +45,10 @@ is said, by its name, and nothing paid starts on it.
   for what sets `agent.mode` and, at every level, `budget`: neither made, changed,
   removed nor left unreadable. That is so of every file of the name in a channel or
   a film, also in a folder that is no level: one set aside is a level again when a
-  person renames it, and is then held to no budget the agent wrote. By the tools' own writers a unit's settings are a
+  person renames it, and is then held to no budget the agent wrote. One rule says it
+  (`budgetChange`) to the routes and to every tool, a job's results among them;
+  a settings file that a program would write itself is refused before it runs, as
+  what it would say cannot be told. By the tools' own writers a unit's settings are a
   person's, as a series' and a channel's are. Settings that cannot be read, or
   whose budget has no limit that is a whole number, stop a paid call, and not a
   call that costs nothing.
@@ -125,9 +128,9 @@ is said, by its name, and nothing paid starts on it.
   - **AWS**: an answer is lost where the launch timed out in any of its tries, where
     the command's end is not one of its refusals, or where what it says names no
     machine.
-  - **RunPod**: where the connection was cut or timed out, where the answer names no
-    pod, or where it is a server's error (5xx) that does not say there is no
-    instance available. The pod is looked for in RunPod's list by the mark it
+  - **RunPod**: where the connection was cut or timed out, and where its answer is
+    neither a pod nor one of the refusals known: a 400, a 429, a refused key, or
+    its own sentence that there are no instances available. The pod is looked for in RunPod's list by the mark it
     carries, and where it is there the run goes on with it.
 
 What a call itself asks for (a clip's seconds, its resolution, the characters of
@@ -186,8 +189,9 @@ a line) decides its price as before: that is the request, not a record of it.
   gives it another name, and it is an episode again, with its journal, its budget
   and what was spent. Sergio is refused that rename where a budget or a journal is
   in it, and asks for it.
-- **Left.** What RunPod really answers where it has none to give is known from our
-  fake alone: one real call before a release tells. Said otherwise than there, a
+- **Left.** What RunPod says where it has none to give is known from our fake and
+  from what its users quote, not from a call of ours: one real call before a
+  release tells. Said otherwise, a
   type out of stock is settled as if it may have made a pod, and nothing else is
   tried.
 - **Left.** Some readers pass over a name that begins with `.` and not one that
