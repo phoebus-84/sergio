@@ -27,11 +27,11 @@ async function library(pipeline: string) {
   await writeFile(path.join(root, "tides", "pipeline.yaml"), pipeline);
   return { root, episode };
 }
-function resolve(root: string): { version: number; providerBindings: ProviderBinding[] } {
+function resolve(root: string, cwd?: string): { version: number; providerBindings: ProviderBinding[] } {
   const env: NodeJS.ProcessEnv = { ...process.env, AVG_OPERATOR_KEY_FILE: path.join(tmpdir(), "vpr-cli-no-operator-key") };
   delete env.AVG_BUILTIN_PIPELINES;
   delete env.AVG_LIBRARY_ROOT;
-  const { status, stdout, stderr } = spawnSync("node", [cliPath, "resolve", "tides/basics/one", "--library", root, "--json"], { encoding: "utf-8", env });
+  const { status, stdout, stderr } = spawnSync("node", [cliPath, "resolve", "tides/basics/one", "--library", root, "--json"], { encoding: "utf-8", env, ...(cwd ? { cwd } : {}) });
   expect(status, stderr).toBe(0);
   return JSON.parse(stdout) as ReturnType<typeof resolve>;
 }
@@ -58,6 +58,17 @@ describe("the models of a run, in its record", () => {
     expect(providerBindings.map((b) => b.refused?.code)).toEqual(["unreadable", "unreadable", "unreadable", "unreadable"]);
     expect(providerBindings[0]!.refused!.reason).toContain("tides/pipeline.yaml is there and cannot be read: it is a link to nothing");
     expect(JSON.stringify(providerBindings)).not.toMatch(/ENOENT|(?:^|[\s"'(:])\/[\w.-]+\//);
+  }, 60_000);
+
+  it("are found by the engine's own code, whatever a tsconfig.json of the folder vpr is started in says", async () => {
+    const { root } = await library("");
+    const folder = path.join(root, "elsewhere");
+    await mkdir(folder);
+    const real = fileURLToPath(new URL("../../../contracts/src/model-choice.mjs", import.meta.url));
+    await writeFile(path.join(folder, "other.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(path.join(folder, "loaded"))}, "");\nexport * from ${JSON.stringify(real)};\n`);
+    await writeFile(path.join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@studio/contracts/src/model-choice.mjs": ["other.mjs"] } } }));
+    expect(said(resolve(root, folder).providerBindings).length).toBeGreaterThan(0);
+    await expect(readFile(path.join(folder, "loaded"))).rejects.toThrow(/ENOENT/);
   }, 60_000);
 
   it("and a record made before there were any is still read: the next one follows it", async () => {
