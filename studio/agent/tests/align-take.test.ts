@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { specEpisode } from "@studio/episode/testing";
@@ -78,5 +79,29 @@ describe("pva_align_take", () => {
   it("never reaches ElevenLabs without its key", async () => {
     const result = await tool({ take: "light", language: "en", provider: "elevenlabs" });
     expect(result.content[0].text).toMatch(/^❌ no-key: ElevenLabs needs its API key \(ELEVENLABS_API_KEY\)/);
+  });
+
+  it("says when only what the file's header declares of its sound was sent and paid", async () => {
+    const list = join(dir(), "artifacts/narration/takes.json");
+    const doc = JSON.parse(readFileSync(list, "utf-8"));
+    const take = doc.takes.find((t: { id: string }) => t.id === "light");
+    mkdirSync(join(dir(), "artifacts/narration"), { recursive: true });
+    const file = join(dir(), "artifacts/narration/half.wav");
+    audio(file, "light", 6);
+    const bytes = readFileSync(file);
+    bytes.writeUInt32LE(bytes.readUInt32LE(28) * 3, bytes.indexOf("data") + 4);
+    writeFileSync(file, bytes);
+    take.audio = { ...take.audio, path: "artifacts/narration/half.wav", hash: `sha256:${createHash("sha256").update(bytes).digest("hex")}`, durationSeconds: 3 };
+    writeFileSync(list, JSON.stringify(doc));
+    process.env.ELEVENLABS_API_KEY = "sk_test";
+    const words = String(take.text).split(/\s+/).map((text, i) => ({ text, start: i * 0.4, end: (i + 1) * 0.4 }));
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ words }), { status: 200, headers: { "content-type": "application/json" } }));
+    try {
+      const result = await tool({ take: "light", language: "en", provider: "elevenlabs" });
+      expect(result.isError, result.content[0].text).toBeFalsy();
+      expect(result.content[0].text).toMatch(/⚠️ the sound was cut to what it declares: the file's header says 3\.0 s/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

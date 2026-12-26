@@ -2451,6 +2451,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const lines = [
           `✅ ${params.take}: ${timing.words.length} words, ${provider} (${(timing.alignment as { model: string }).model}) → ${result.path}`,
           ...(result.pauses.length > 0 ? [`pauses over 0.35 s inside the speech: ${result.pauses.map((p) => `${p.toFixed(2)}s`).join(", ")}`] : []),
+          ...(result.sound ?? []).map((note) => `⚠️ ${note}`),
           ...(result.unmapped.length > 0 ? [`⚠️ not placed by the aligner (given the gap around them): ${result.unmapped.join(" ")}`] : []),
         ];
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown> };

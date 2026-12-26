@@ -11,6 +11,10 @@
 
 import { fileInput } from "@av/media-input";
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { mkdtemp, open, rm, type FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -252,60 +256,152 @@ export interface OwnSound {
   wav: Buffer<ArrayBuffer>;
   /** Its length, counted in the samples that are in it. */
   seconds: number;
+  /** What of the file's sound is not in it as it was, each in a sentence for whoever asked; none for most. */
+  notes: string[];
 }
 
 /** How long decoding one sound may take: some minutes for an hour of it on a slow machine. */
 const DECODE_MS = 10 * 60_000;
+/**
+ * The most a sound may be, as a file and decoded, in bytes: 256 MiB, which is
+ * the largest take that is read (take-register.ts), so that no WAV that is a
+ * take is refused for it. Decoded it is held in memory, and once more by the
+ * request that sends it. It is 93 minutes of a voice at 24 kHz, 46 of one at
+ * 48 kHz, 23 in stereo; an MP3, some ten times smaller, could else ask for
+ * gigabytes.
+ */
+export const MOST_SOUND_BYTES = 256 * 1024 * 1024;
 const within = (value: number, least: number, most: number, otherwise: number) => (Number.isInteger(value) && value > 0 ? Math.min(most, Math.max(least, value)) : otherwise);
+
+/** The bytes of a WAV after the sound its header declares that are no chunk of it: sound it holds and does not declare. 0 for any other file. */
+async function undeclared(wav: FileHandle): Promise<number> {
+  const { size } = await wav.stat();
+  const head = Buffer.alloc(12);
+  const next = async (at: number, bytes: number) => (await wav.read(head, 0, bytes, at)).bytesRead === bytes;
+  if (!(await next(0, 12)) || head.toString("latin1", 0, 4) !== "RIFF" || head.toString("latin1", 8, 12) !== "WAVE") return 0;
+  let isPast = false;
+  for (let at = 12; at + 8 <= size;) {
+    if (!(await next(at, 8))) return 0;
+    const id = head.toString("latin1", 0, 4);
+    const length = head.readUInt32LE(4);
+    const end = at + 8 + length + (length % 2);
+    if (isPast && (!/^[ -~]{4}$/.test(id) || end > size + 1)) return size - at;
+    if (id === "data") {
+      // A length it does not know, as a recorder that was streaming writes it: FFmpeg reads to the end.
+      if (length === 0 || length === 0xffffffff) return 0;
+      isPast = true;
+    }
+    at = end;
+  }
+  return 0;
+}
 
 /**
  * A file's sound, decoded into a copy of the engine's own, for a call that is
  * paid by the second (ADR-0115). What a file says of its own length may not be
  * what is in it, and two programs may read it differently; so the copy is what
- * is measured, what is priced and what is sent, and they are one length. It is
- * held in memory alone, and no file is made of it.
+ * is measured, what is priced and what is sent, and they are one length.
  *
- * It loses nothing: the file's own rate (from 8 to 192 kHz) and channels (two
- * at most), 16 bits, or 24 where the file has more than 16. A WAV is as large
- * as it was; an MP3 or an M4A comes out some ten times larger. No more than
- * `mostSeconds` and a second is decoded: a longer sound comes back longer than
- * that, for its caller to refuse.
+ * The file is opened once, and only if it is a regular one: what is read by
+ * that is put in a folder of the system's temporary ones, which FFmpeg reads and
+ * which is gone when this returns, so the file may change meanwhile.
+ *
+ * A WAV of 16 or 24 bits in one or two channels keeps every sample; an MP3 or
+ * an M4A is decoded at its own rate and channels to 16 bits, some ten times
+ * larger. What is converted, `notes` says: more than two channels are mixed into
+ * two, floating point and more than 24 bits become 24, and a rate outside 8 to
+ * 192 kHz the nearer of them. So it does of a WAV that holds more than its
+ * header declares, of which only that is read.
+ *
+ * No more than `mostSeconds` and a second is decoded: a longer sound comes back
+ * longer than that, for its caller to refuse. One larger than `mostBytes`, as a
+ * file or decoded, is refused here (`too-long`).
  */
-export async function ownSound(audioPath: string, { mostSeconds, signal }: { mostSeconds: number; signal?: AbortSignal }): Promise<OwnSound> {
+export async function ownSound(audioPath: string, { mostSeconds, mostBytes = MOST_SOUND_BYTES, signal }: { mostSeconds: number; mostBytes?: number; signal?: AbortSignal }): Promise<OwnSound> {
   const stops = { timeout: DECODE_MS, ...(signal ? { signal } : {}) };
-  let pcm: Buffer;
-  let rate: number;
-  let channels: number;
-  let bytes: number;
+  const tooLarge = (what: string) => new AlignError("too-long", `${audioPath} is ${what} more than ${Math.floor(mostBytes / 1024 / 1024)} MB, the most that is taken of one sound: cut it at a pause, or make it mono. Nothing was reserved or sent`);
+  const folder = await mkdtemp(join(tmpdir(), "pva-sound-"));
+  const extension = extname(audioPath);
+  const copy = join(folder, `sound${/^\.\w{1,8}$/.test(extension) ? extension : ""}`);
+  const decoded = join(folder, "decoded");
   try {
-    const { stdout } = await exec("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels,bits_per_sample,bits_per_raw_sample", "-of", "json", ...fileInput(audioPath)], stops);
+    // Not waited on: a pipe opens at once, and is refused.
+    const from = await open(audioPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    let held: number;
+    try {
+      if (!(await from.stat()).isFile()) throw new Error("it is not a file: a folder, a pipe or a device is not read");
+      const to = await open(copy, "wx+");
+      try {
+        const chunk = Buffer.alloc(1024 * 1024);
+        for (let at = 0; ;) {
+          signal?.throwIfAborted();
+          const { bytesRead } = await from.read(chunk, 0, chunk.length, at);
+          if (bytesRead === 0) break;
+          at += bytesRead;
+          if (at > mostBytes) throw tooLarge("a file of");
+          await to.write(chunk, 0, bytesRead);
+        }
+        held = await undeclared(to);
+      } finally {
+        await to.close();
+      }
+    } finally {
+      await from.close();
+    }
+    const { stdout } = await exec("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels,bits_per_sample,bits_per_raw_sample", "-of", "json", ...fileInput(copy)], stops);
     const said = ((JSON.parse(stdout) as { streams?: Record<string, unknown>[] }).streams ?? [])[0];
     if (!said) throw new Error("there is no sound in it");
-    rate = within(Number(said.sample_rate), 8_000, 192_000, 48_000);
-    channels = within(Number(said.channels), 1, 2, 2);
-    bytes = Math.max(Number(said.bits_per_sample) || 0, Number(said.bits_per_raw_sample) || 0) > 16 ? 3 : 2;
-    ({ stdout: pcm } = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(audioPath), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate), "-f", bytes === 3 ? "s24le" : "s16le", "-"],
-      { encoding: "buffer", maxBuffer: Math.ceil((mostSeconds + 2) * rate * channels * bytes), ...stops }));
+    const bits = Math.max(Number(said.bits_per_sample) || 0, Number(said.bits_per_raw_sample) || 0);
+    const rate = within(Number(said.sample_rate), 8_000, 192_000, 48_000);
+    const channels = within(Number(said.channels), 1, 2, 2);
+    const bytes = bits > 16 ? 3 : 2;
+    await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...fileInput(copy), "-map", "0:a:0", "-t", String(mostSeconds + 1), "-ac", String(channels), "-ar", String(rate),
+      "-fs", String(mostBytes + 1), "-f", bytes === 3 ? "s24le" : "s16le", decoded], stops);
+    const pcm = await open(decoded, "r");
+    let wav: Buffer<ArrayBuffer>;
+    try {
+      const { size } = await pcm.stat();
+      if (size > mostBytes) throw tooLarge("decoded");
+      if (size === 0) throw new Error("there is no sound in it");
+      wav = Buffer.alloc(44 + size);
+      for (let at = 0; at < size;) {
+        const { bytesRead } = await pcm.read(wav, 44 + at, size - at, at);
+        if (bytesRead === 0) throw new Error("what was decoded of it could not be read back");
+        at += bytesRead;
+      }
+    } finally {
+      await pcm.close();
+    }
+    const perSecond = rate * channels * bytes;
+    const length = wav.length - 44;
+    wav.write("RIFF", 0, "latin1");
+    wav.writeUInt32LE(36 + length, 4);
+    wav.write("WAVEfmt ", 8, "latin1");
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(channels, 22);
+    wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(perSecond, 28);
+    wav.writeUInt16LE(channels * bytes, 32);
+    wav.writeUInt16LE(bytes * 8, 34);
+    wav.write("data", 36, "latin1");
+    wav.writeUInt32LE(length, 40);
+    const seconds = length / perSecond;
+    const isFloat = /^pcm_f/.test(String(said.codec_name));
+    const notes = [
+      ...(held >= perSecond / 20 ? [`the sound was cut to what it declares: the file's header says ${seconds.toFixed(1)} s, and it holds more after them, which was neither sent nor paid`] : []),
+      ...(Number(said.channels) > channels ? [`its ${said.channels} channels were mixed into ${channels}`] : []),
+      ...(isFloat || bits > 24 ? [`its samples, ${isFloat ? "floating point" : `${bits} bits`}, were sent as 24 bits`] : []),
+      ...(Number(said.sample_rate) !== rate ? [`it was sent at ${rate} Hz, not at its own ${said.sample_rate}`] : []),
+    ];
+    return { wav, seconds, notes };
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
-    throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message}`);
+    if (error instanceof AlignError) throw error;
+    throw new AlignError("bad-audio", `ffmpeg could not read ${audioPath}: ${(error as Error).message.replaceAll(copy, audioPath)}`);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
-  if (pcm.length === 0) throw new AlignError("bad-audio", `${audioPath} has no sound in it`);
-  const perSecond = rate * channels * bytes;
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0, "latin1");
-  header.writeUInt32LE(36 + pcm.length, 4);
-  header.write("WAVEfmt ", 8, "latin1");
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(channels, 22);
-  header.writeUInt32LE(rate, 24);
-  header.writeUInt32LE(perSecond, 28);
-  header.writeUInt16LE(channels * bytes, 32);
-  header.writeUInt16LE(bytes * 8, 34);
-  header.write("data", 36, "latin1");
-  header.writeUInt32LE(pcm.length, 40);
-  return { wav: Buffer.concat([header, pcm]), seconds: pcm.length / perSecond };
 }
 
 /** Samples per second of a take's energy envelope. */

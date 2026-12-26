@@ -115,6 +115,8 @@ export interface AlignedTake {
   unmapped: string[];
   /** Pauses inside the speech longer than REPORTED_PAUSE_SECONDS, in seconds. */
   pauses: number[];
+  /** What of the take's sound was not sent as it was (OwnSound), when any was. */
+  sound?: string[];
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -181,13 +183,13 @@ async function synthesisWords(episodeDir: string, hash: string, takeId: string):
   return { words, model: found.record.model ?? "unknown", provider: found.record.provider };
 }
 
-/** The longest take sent to be aligned: an hour, some 170 MB of a voice made here, 690 of a stereo recording at 48 kHz. */
+/** The longest take sent to be aligned: an hour, where it is no larger than MOST_SOUND_BYTES. */
 export const MOST_ALIGNED_SECONDS = 3600;
 
-async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string): Promise<{ words: RawWord[]; model: string }> {
+async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audioPath: string, text: string): Promise<{ words: RawWord[]; model: string; sound: string[] }> {
   if (!options?.apiKey) throw new AlignError("no-key", "ElevenLabs needs its API key (ELEVENLABS_API_KEY)");
   // Paid by the minute of what is sent, which is the engine's own copy (ADR-0115): takes.json and the file only say how long they are.
-  const { wav, seconds } = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
+  const { wav, seconds, notes } = await ownSound(audioPath, { mostSeconds: MOST_ALIGNED_SECONDS });
   if (seconds > MOST_ALIGNED_SECONDS) throw new AlignError("too-long", `the take is longer than the ${MOST_ALIGNED_SECONDS / 60} minutes that are sent to be aligned: nothing was reserved or sent`);
   const audio = { bytes: wav, name: `${basename(audioPath, extname(audioPath))}.wav` };
   const call = async () => {
@@ -199,7 +201,7 @@ async function alignWithElevenLabs(options: AlignTakeOptions["elevenlabs"], audi
     }
   };
   const result = options.pay ? await options.pay(seconds / 60, call) : await call();
-  return { words: result.words, model: "forced-alignment" };
+  return { words: result.words, model: "forced-alignment", sound: notes };
 }
 
 /**
@@ -249,6 +251,7 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
     : provider === "elevenlabs"
     ? await alignWithElevenLabs(options.elevenlabs, audioPath, take.text)
     : await alignLocally(options.workerUrl, audioPath, take.text, language));
+  const sound = "sound" in aligned ? (aligned.sound as string[]) : [];
   const { words, unmapped } = mapToText(take.text, aligned.words);
   const measured = await measureSilences(audioPath);
   const timed = snapToSilences(words, measured.silences, measured.durationSeconds);
@@ -291,5 +294,5 @@ export async function alignTake(episodeDir: string, options: AlignTakeOptions): 
   const pauses = measured.silences
     .filter(([s, e]) => s > 0 && e < measured.durationSeconds && e - s > REPORTED_PAUSE_SECONDS)
     .map(([s, e]) => Math.round((e - s) * 1000) / 1000);
-  return { timing, path, unmapped: unmapped.map((i) => words[i]!.text), pauses };
+  return { timing, path, unmapped: unmapped.map((i) => words[i]!.text), pauses, ...(sound.length > 0 ? { sound } : {}) };
 }

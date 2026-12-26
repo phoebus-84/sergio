@@ -28,6 +28,7 @@ import {
   avatarRequestBody,
   avatarTerms,
   registerAvatarTools,
+  measure,
 } from "../src/avatar-tools.js";
 import { videoGenerationStatus } from "../src/capability-status.js";
 
@@ -312,9 +313,9 @@ describe("pva_generate_avatar_speech", () => {
   it("prices and sends the same sound, whatever the file says of its own length", async () => {
     budget(100_000_000);
     const file = join(dir, "artifacts", "narration", "line.wav");
-    const bytes = readFileSync(file);
-    // It says that it goes on for longer than it does.
-    bytes.writeUInt32LE(0x7fffff00, bytes.indexOf("data") + 4);
+    const bytes = readFileSync(join(fixtures, "long.wav"));
+    // It says that it holds less than it does.
+    bytes.writeUInt32LE(bytes.readUInt32LE(28) * OK_SECONDS, bytes.indexOf("data") + 4);
     writeFileSync(file, bytes);
     const done = await generate({ seed: 5 });
     const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
@@ -324,9 +325,27 @@ describe("pva_generate_avatar_speech", () => {
     const sha = (what: Buffer | string) => createHash("sha256").update(what).digest("hex");
     expect(audioSha256).toBe(sha(bytes));
     expect(idempotencyKey).toBe(`${CHANNEL}-${SERIES}-${EPISODE}-shot-1-${sha(JSON.stringify({ resolution: defaultResolution, seed: 5, imageSha256, audioSha256 })).slice(0, 20)}`);
-    expect(done).toBeTruthy();
+    expect(done.content[0]!.text).toMatch(/cut to what it declares/);
     expect(sent).toBeCloseTo(OK_SECONDS, 1);
     expect(reserved).toBe(toMicros(h3MaxLipSyncPriceUsd(defaultResolution, sent)));
+  });
+
+  it("is priced by what is decoded of an MP3, not by the count of frames its header gives", async () => {
+    budget(100_000_000);
+    const file = join(dir, "artifacts", "narration", "line.mp3");
+    ffmpeg(["-i", join(fixtures, "long.wav"), "-c:a", "libmp3lame", file]);
+    const bytes = readFileSync(file);
+    const count = Math.max(bytes.indexOf("Xing"), bytes.indexOf("Info")) + 8;
+    expect(count).toBeGreaterThan(8);
+    bytes.writeUInt32BE(2, count);
+    writeFileSync(file, bytes);
+    expect((await measure(file)).durationSeconds).toBeLessThan(1);
+    const done = await generate({ audioPath: "artifacts/narration/line.mp3" });
+    const reserved = (journal()[0]!.data as { estimate: { micros: number } }).estimate.micros;
+    const expected = toMicros(h3MaxLipSyncPriceUsd(defaultResolution, LONG_SECONDS));
+    expect(Math.abs(reserved - expected)).toBeLessThan(expected * 0.02);
+    expect((uploads[1]!.bytes - 44) / 16_000).toBeGreaterThan(LONG_SECONDS - 0.5);
+    expect(done.content[0]!.text).not.toMatch(/⚠️/);
   });
 
   it("reserves the long-video price for audio past the profile's threshold", async () => {

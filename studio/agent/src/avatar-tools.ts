@@ -435,7 +435,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         content: [{
           type: "text" as const,
           text: `✅ assets/video/${params.shotId}.mp4 — ${(data.length / 1024 / 1024).toFixed(1)}MB, ${audioSeconds.toFixed(1)} s at ${resolution}, seed ${seed}, ` +
-            `${result.cost ? `$${result.cost.amount}` : `~${usd(priceUsd)}`} (${result.profileId})`,
+            `${result.cost ? `$${result.cost.amount}` : `~${usd(priceUsd)}`} (${result.profileId})` + sound.notes.map((note) => `\n⚠️ ${note}`).join(""),
         }],
         details: {
           outputPath,
@@ -446,6 +446,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
           seed,
           resolution,
           audioDurationSeconds: audioSeconds,
+          ...(sound.notes.length > 0 ? { sound: sound.notes } : {}),
           cost: result.cost,
           estimatedCostUsd: priceUsd,
         },
