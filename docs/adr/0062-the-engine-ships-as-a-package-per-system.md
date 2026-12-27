@@ -126,9 +126,9 @@ is.**
   type checker: `tsx`, which `sergio mcp` loads at every start, is declared a
   development dependency, as is Pi, so an install without development dependencies does
   not run. Making the package smaller starts with declaring what running needs. It is
-  installed with the Bun `package.json` names, 1.2.0, which keeps 140 MB of the
-  dependencies in the workspaces' own `node_modules`; the newest Bun (1.4) puts them
-  in one place and made the folder 76 MB smaller. The other systems are within 15 % of
+  installed with the Bun `package.json` names, which was 1.2.0 when this was measured
+  and kept 140 MB of the dependencies in the workspaces' own `node_modules`; Bun 1.4
+  puts them in one place and made the folder 76 MB smaller. The other systems are within 15 % of
   it:
 
   | System | Packed | Unpacked | First render from it |

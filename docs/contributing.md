@@ -231,6 +231,18 @@ from disk, so neither needs registering by hand.
 A decision that constrains future work gets an ADR in `docs/adr/`. Number it
 sequentially and say what it supersedes, if anything.
 
+## Moving Bun
+
+`packageManager` in `package.json` names the one Bun, and
+`tools/test/bun-version.test.mjs` fails while another place names a different
+one: `mise.toml`, `packages/render-worker/engine.env`,
+`.github/workflows/engine-package.yml`, `install.sh` and
+[install](install.md). `engine.env` also holds the SHA-256 of two archives,
+`bun-linux-x64-baseline.zip` and `bun-windows-x64-baseline.zip`: take them from
+the release's own `SHASUMS256.txt`, and compare with the archives downloaded.
+Run `bun install` with the new one, commit `bun.lock` if it changes, and say in
+[install](install.md#when-the-bun-version-moves) who has to act.
+
 ## Releases
 
 One number for the whole repository, in the root `package.json`, tagged on
