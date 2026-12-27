@@ -241,7 +241,9 @@ function storeCut(
   const stored = readCut(root, ref);
   if (stored.exists && stored.hash === null) throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${stored.problems[0]!.message}. Take away what is in its place first`, "invalid-cut", stored.problems);
   refuseHeld(ref, stored, by);
-  if (by === "agent") refuseLockedToAgent(stored.cut, cut);
+  // One that cannot be read says nothing of what was locked: the record does, and it is held to that.
+  const unread = stored.exists && !stored.cut && stored.outside?.mode === "guarded" ? readCutRecord(root, ref) : null;
+  if (by === "agent") refuseLockedToAgent(unread && !unread.takenAway ? unread.cut : stored.cut, cut);
   refuseReferences(root, ref, stored.cut, cut);
   if (!way) refuseEngineFiles(ref, stored.cut, cut);
   // One that is gone goes on from what was recorded of it; to whoever finds none, it is at 0, as a unit's first is.

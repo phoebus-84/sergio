@@ -293,6 +293,21 @@ describe.each(UNITS)("the file of a cut, of $what", (unit) => {
     }
   });
 
+  it("written over with what is no cut keeps what a person locked: the agent writes none in its place, and a person does", async () => {
+    const s = await locked();
+    for (const content of ["{", "null", "[]", '{"tracks": 1}', '{"tracks": []}', '{"kind": "CutTimeline"}']) {
+      const over = await s.ask("agent", "PUT", `${level}/files`, { path: CUT, content });
+      expect(over.status).toBe(200);
+      for (const body of [anew, { expectedRevision: 0, cut: { ...JSON.parse(s.file("artifacts/cut-record.json")).cut, tracks: [{ id: "v1", kind: "video", clips: [] }] } }]) {
+        const got = await s.ask("agent", "PUT", cut, body);
+        expect(got.status, `${content} ${JSON.stringify(got.body)}`).toBeGreaterThanOrEqual(400);
+      }
+      expect([s.text(), JSON.parse(s.file("artifacts/cut-record.json")).cut.tracks[0].clips.length], content).toEqual([content, 2]);
+    }
+    const kept = JSON.parse(s.file("artifacts/cut-record.json")).cut;
+    expect((await s.ask("person", "PUT", cut, { expectedRevision: 0, cut: kept })).status).toBe(200);
+  });
+
   it("gone by nobody known, with what a person locked, is held: none is made in its place until a person says so", async () => {
     const s = await locked();
     const kept = s.text();
