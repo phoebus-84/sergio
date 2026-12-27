@@ -79,12 +79,15 @@ const keyOf = (channelDir: string, file: string) => relative(channelDir, file).s
 const sameEntry = (a: MediaEntry, b: MediaEntry) =>
   "link" in a ? "link" in b && a.link === b.link : "hash" in b && a.hash === b.hash && a.size === b.size;
 
-/** Every heavy media file of the channel, by its key, outside the local folders. Symlinks are not followed. */
+/** Every heavy media file of the channel, by its key, outside the local folders. Symlinks are not followed. Throws, as nothing is written yet, where a name is no text: the lock could not name it. */
 function mediaFiles(channelDir: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const file = join(dir, entry.name);
+      if (entry.name.includes("\uFFFD") && (entry.isDirectory() || isMedia(entry.name)) && !readdirSync(dir, { encoding: "buffer" }).some((name) => name.equals(Buffer.from(entry.name)))) {
+        throw new Error(`${relative(channelDir, dir).split(sep).join("/") || "The channel's folder"} holds ${entry.isDirectory() ? "a folder" : "a file"} whose name is no text (UTF-8), which reads as ${JSON.stringify(entry.name)}. Nothing was written. Give it another name, and run this again`);
+      }
       if (entry.isDirectory()) {
         if (!LOCAL_DIRS.has(entry.name)) walk(file);
       } else if ((entry.isFile() || entry.isSymbolicLink()) && isMedia(entry.name)) {
@@ -270,6 +273,7 @@ export function initChannelRepo(
   if (!existsSync(channelDir) || !statSync(channelDir).isDirectory()) throw new Error(`${channelDir} is not a channel folder`);
   const git = libraryGit(channelDir);
   placesOf(channelDir, [GITIGNORE_AT, GITATTRIBUTES_AT, HASHES, MEDIA_LOCK]);
+  mediaFiles(channelDir);
   const created: string[] = [];
   const kept: string[] = [];
   if (existsSync(join(channelDir, ".git"))) kept.push(".git");

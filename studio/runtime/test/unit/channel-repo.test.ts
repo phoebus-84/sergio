@@ -133,7 +133,7 @@ describe("initChannelRepo", () => {
   });
 
   /** Names git could read as a rule, an option or a pattern, or would write in quotes. */
-  const ODD = [":x.png", ":(take 2) sea.png", ":!no.png", "-n.png", "--stdin.png", "a\nb.png", '"q".png', "b\\c.png", "*.png", "[a].png", "!x.png", "#x.png", " lead.png", "tab\t.png", "é.png", "e\u0301e.png"];
+  const ODD = [":x.png", ":(take 2) sea.png", ":!no.png", "-n.png", "--stdin.png", "a\nb.png", '"q".png', "b\\c.png", "*.png", "[a].png", "!x.png", "#x.png", " lead.png", "tab\t.png", "é.png", "e\u0301e.png", "\uFFFD.png"];
 
   it.each([["with its own .gitignore", null], ["with one that leaves out no media", "my-notes/\n"]])("takes media of any name, %s", (_, ignore) => {
     if (ignore) put(".gitignore", ignore);
@@ -171,6 +171,17 @@ describe("initChannelRepo", () => {
     const { warnings } = initChannelRepo(channel(), { commit: true, author: AUTHOR });
     expect(warnings).toEqual([expect.stringMatching(/^4 media files are not in this commit, because/), staged]);
     expect(warnings[0]).not.toContain("sea.png");
+  });
+
+  it("knows a staged media file whatever way its name is spelled, in a later commit", () => {
+    initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    put("e\u0301.png", "x");
+    git("add", "-f", "e\u0301.png");
+    expect(initChannelRepo(channel(), { commit: true, author: AUTHOR }).warnings).toEqual([expect.stringMatching(/^1 media file you staged is not in this commit/)]);
+    git("commit", "-qm", "theirs");
+    put("sky.png", "a sky");
+    const later = initChannelRepo(channel(), { commit: true, author: AUTHOR });
+    expect([later.commit === null, later.warnings]).toEqual([false, []]);
   });
 
   it("knows each of many media files that is in the last commit", () => {

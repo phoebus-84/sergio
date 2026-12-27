@@ -92,6 +92,17 @@ describe("a channel's own files are never links", () => {
     expect(all(root)).toEqual(before);
   });
 
+  it.each([["a media file", ".png", false], ["a folder", "", true]])("a name that is no text, of %s, is refused in words and nothing is written", (_, end, folder) => {
+    writeMediaLock(channel()); // for the check, which asks for one
+    const path = Buffer.concat([Buffer.from(join(channel(), "assets", "sea-")), Buffer.from([0xff]), Buffer.from(end)]);
+    if (folder) mkdirSync(path); else writeFileSync(path, "x");
+    const names = () => [channel(), join(channel(), "assets")].map((dir) => readdirSync(dir, { encoding: "latin1" }).sort());
+    const before = names();
+    for (const call of [...Object.values(CALLS), () => checkMedia(channel())]) expect(call).toThrow(/^assets holds (a file|a folder) whose name is no text \(UTF-8\).*sea-\uFFFD/);
+    expect(CALLS["vpr channel init"]!).toThrow(/Nothing was written/);
+    expect(names()).toEqual(before);
+  });
+
   it("a lock that is a link is not read either; hashes that are one are made again", () => {
     writeMediaLock(channel());
     put(join(outside(), "hashes"), "{}");
