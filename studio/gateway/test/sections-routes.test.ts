@@ -4,11 +4,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { EPISODE_SECTIONS_ROUTES, validateEpisodeSections } from "@studio/contracts/src/episode-sections.mjs";
+import { SECTIONS_HELD, sectionsHold } from "@studio/contracts/src/engine-records.mjs";
+import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateGatewayEvent } from "@studio/contracts/src/gateway-events.mjs";
 import { writeEditTimeline } from "@studio/episode";
@@ -157,6 +159,21 @@ describe("sections.changed", () => {
     rmSync(join(dir(), "output", "sections", "poem.mp4"));
     changed(of("output/sections/poem.mp4"));
     expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "missing", rendering: false }] });
+  });
+
+  it("says that one is being made, and that it is no more, though where it stands is as it was", async () => {
+    put("output/sections/poem.mp4", "a file");
+    changed(of("output/sections/poem.mp4"));
+    expect(await heard(1)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "stale", rendering: false }] });
+    const attempt = ".cut/sections/poem~attempt.json";
+    await withNameHeld(root, sectionsHold(realpathSync(dir())), async () => {
+      put(attempt, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionAttempt", section: "poem", startedAt: new Date().toISOString(), by: { origin: "agent", run: "r" }, pid: process.pid, host: "here", makes: "sha256:0", failed: null }));
+      changed(of(attempt));
+      expect(await heard(2)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "stale", rendering: true }] });
+    }, () => new Error("held"), SECTIONS_HELD);
+    rmSync(join(dir(), attempt));
+    changed(of(attempt));
+    expect(await heard(3)).toEqual({ unit: "sample/poetry/morning", sections: [{ id: "poem", state: "stale", rendering: false }] });
   });
 
   it("names the one that changed, and not the others", async () => {

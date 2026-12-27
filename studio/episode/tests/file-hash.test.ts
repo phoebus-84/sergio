@@ -20,6 +20,14 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** What a disk whose clock is coarse says of a file, when it is given: the same after a second change within a tick. */
+let coarse: { size: bigint; mtimeNs: bigint; ctimeNs: bigint } | null = null;
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, statSync: ((file: string, options?: { bigint?: boolean }) => (coarse && options?.bigint ? { dev: 1n, ino: 1n, ...coarse } : actual.statSync(file, options as never))) as typeof actual.statSync };
+});
+afterEach(() => { coarse = null; });
+
 /** Another file of the same name, size and date in the place of `file`. */
 function swap(file: string): string {
   const { size, atime, mtime } = statSync(file);
@@ -37,6 +45,24 @@ it("a file replaced by another of its name, size and date is read again", async 
   expect([hashOfFile(file), await hashAsItReads(file)]).toEqual([sha256("a picture"), sha256("a picture")]);
   const after = swap(file);
   expect([hashOfFile(file), await hashAsItReads(file)]).toEqual([after, after]);
+});
+
+it("a file changed in the last seconds is read every time: a clock that is coarse would say nothing of a second change", async () => {
+  const file = join(root, "a.png");
+  const now = BigInt(Date.now()) * 1_000_000n;
+  const reads = async (age: bigint, which: "mtimeNs" | "ctimeNs") => {
+    const old = now - 3_600_000_000_000n;
+    writeFileSync(file, "one");
+    coarse = { size: 3n, mtimeNs: old + age, ctimeNs: old + age, [which]: now - age };
+    const first = [hashOfFile(file), await hashAsItReads(file)];
+    writeFileSync(file, "two");
+    return [first, [hashOfFile(file), await hashAsItReads(file)]];
+  };
+  const [one, two] = ["one", "two"].map(sha256);
+  // By either time: written, or put in place, just now.
+  for (const which of ["mtimeNs", "ctimeNs"] as const) expect(await reads(1_000_000_000n, which), which).toEqual([[one, one], [two, two]]);
+  // Settled, it is taken at the disk's word: not read again.
+  expect(await reads(60_000_000_000n, "mtimeNs")).toEqual([[one, one], [one, one]]);
 });
 
 it("so an episode compiled in a process that is up for long is compiled from the pictures that are there", () => {

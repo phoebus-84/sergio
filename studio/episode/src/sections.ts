@@ -41,7 +41,7 @@ import { renderCacheOf } from "./render-cache.js";
 import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { isSpecDriven, loadEpisode, sharedRootsOf } from "./series-compile.js";
 import { openStretchDrawer, wrongPicture, type DrawOptions } from "./section-draw.js";
-import { madeFrom, ownSound, partsOf, whyStale, type MadeFrom, type MadeUnder, type Part, type PartInputs, type SectionReason } from "./section-parts.js";
+import { madeFrom, MOST_NAME, ownSound, partsOf, whyStale, type MadeFrom, type MadeUnder, type Part, type PartInputs, type SectionReason } from "./section-parts.js";
 
 export { partsOf, type Part, type SectionReason, type SectionReasonCode } from "./section-parts.js";
 
@@ -177,6 +177,8 @@ interface Found {
   otherRecord: boolean;
   attempt: Attempt | null;
 }
+
+const NOTHING: Found = { file: null, record: null, otherRecord: false, attempt: null };
 
 async function look(folder: string | null, records: string | null, id: string): Promise<Found> {
   const attempt = records === null ? null : asAttempt(readDoc(join(records, attemptName(id))), id);
@@ -329,9 +331,11 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   const { timeline, parts, inputs, under } = now;
   const sections: SectionStatus[] = [];
   for (const part of parts) {
-    const place = { id: part.id, title: part.title, from: part.from, duration: part.duration, rendering: false, file: null, ownSound: [] };
+    const place = { id: part.id, title: part.title, from: part.from, duration: part.duration };
     if (part.refused) {
-      sections.push({ ...place, state: "missing", reasons: [{ code: "name", message: part.refused }] });
+      // What is at its name is said: a file may be there from before the two had one name.
+      const { state, file, rendering } = statusOf(part.id, part.id.length > MOST_NAME ? NOTHING : await lookAt(part.id), held, null);
+      sections.push({ ...place, state, file, rendering, ownSound: [], reasons: [{ code: "name", message: part.refused }] });
       continue;
     }
     let from: MadeFrom;
@@ -350,10 +354,6 @@ export async function readSections(dir: string, options: Pick<BuildOptions, "epi
   };
 }
 
-// ── Making them ─────────────────────────────────────────────────────────────
-
-/** Another process makes sections of the same episode: nothing was begun. */
-export class SectionsBusy extends FilesBusyError {
 /** What `of` answers, or null where it is refused: what is not to be read is as if it were not there. */
 function readable<T>(of: () => T): T | null {
   try {
@@ -363,6 +363,10 @@ function readable<T>(of: () => T): T | null {
   }
 }
 
+// ── Making them ─────────────────────────────────────────────────────────────
+
+/** Another process makes sections of the same episode: nothing was begun. */
+export class SectionsBusy extends FilesBusyError {
   constructor(unit: string) {
     super(`sections of ${unit} are being rendered already: nothing was started. Ask again once that has ended`);
     this.name = "SectionsBusy";

@@ -32,7 +32,7 @@ function encode(shown: { level: number; mark: number }[], file: string, fps: num
     "-c:v", "libx264", "-preset", "medium", "-crf", "10", "-g", String(shown.length), "-sc_threshold", "0", "-video_track_timescale", String(timescale), file], { input: frames });
 }
 
-export interface Drawn { segmentFrames: number; from: number; frames: number; kits: unknown }
+export interface Drawn { segmentFrames: number; from: number; frames: number; kits: unknown; cacheDir: string }
 
 /** A drawer for `renderSections`' `open`, and what it was asked for; `before` is done before each draw, and may throw. */
 export function fakeSegments(before: (drawn: Drawn) => unknown = () => undefined): { open: typeof openSegmentDrawer; drawn: Drawn[]; opened: () => number } {
@@ -50,7 +50,7 @@ export function fakeSegments(before: (drawn: Drawn) => unknown = () => undefined
         for (const index of segments) {
           const from = index * segmentFrames;
           const shown = Array.from({ length: Math.min(segmentFrames, timeline.durationInFrames - from) }, (_, i) => shownAt(timeline, from + i));
-          const one = { segmentFrames, from, frames: shown.length, kits: options.kits };
+          const one = { segmentFrames, from, frames: shown.length, kits: options.kits, cacheDir: options.cacheDir };
           await before(one);
           drawn.push(one);
           const file = join(dir, `segment-${index}.mp4`);

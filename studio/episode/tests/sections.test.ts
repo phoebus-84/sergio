@@ -520,6 +520,18 @@ describe("a section no file can be named after", () => {
     expect(gap!.reasons[0]!.message).toMatch(/^the frames before the section "cat" and the section "before-cat" would have one file/);
     expect(await render()).toMatchObject({ rendered: [{ id: "cup" }], kept: ["cat"], failed: [{ id: "before-cat" }, { id: "before-cat" }] });
   });
+
+  it("because it became another's, says the file that is there from before", async () => {
+    await withSections((sections) => { sections[0]!.id = "Cat"; });
+    expect(await render({ sections: ["opening"] }).then(() => null, (error: Error) => error)).toBeInstanceOf(NoSuchSection);
+    const [upper, , lower] = await read();
+    // The cat's file is there, and is said; none was rendered as "Cat", but where a disk takes the two for one.
+    const folds = existsSync(file("CAT"));
+    expect(upper).toMatchObject({ id: "Cat", state: folds ? "stale" : "missing", reasons: [{ code: "name" }] });
+    expect(lower).toMatchObject({ id: "cat", state: "stale", reasons: [{ code: "name" }], file: { path: "output/sections/cat.mp4", bytes: statSync(file("cat")).size, by: "agent" } });
+    const { leftOver } = await readSections(dir(), opts);
+    expect(leftOver).toEqual([{ path: "output/sections/opening.mp4", bytes: statSync(file("opening")).size }]);
+  });
 });
 
 it("draws nothing into a cache that is a link, wherever it leads", async () => {
@@ -548,6 +560,17 @@ it("draws nothing into a cache that is a link, wherever it leads", async () => {
   }
 });
 
+it("keeps what it draws in a cache of the sections' own, and nothing in the render's", async () => {
+  put(at(".cache", "remotion", "segments", `${"a".repeat(64)}.mp4`), "the render's");
+  const before = filesBelow(at(".cache", "remotion"));
+  const fake = fakeSegments();
+  await render({ force: true }, fake);
+  // Whole segments and ends alike.
+  expect(fake.drawn.length).toBeGreaterThan(6);
+  expect([...new Set(fake.drawn.map(({ cacheDir }) => cacheDir))]).toEqual([at(".cache", "remotion-sections")]);
+  expect(filesBelow(at(".cache", "remotion"))).toEqual(before);
+});
+
 describe("what holds a render of the episode holds this one", () => {
   it("a spec sent back", async () => {
     decideSpec(dir(), REF, "rejected", "another ending");
@@ -560,17 +583,6 @@ describe("what holds a render of the episode holds this one", () => {
     expect(await render()).toMatchObject({ rendered: [], kept: ["opening", "cup", "cat"] });
   });
   it("and another process at work on its sections", async () => {
-it("keeps what it draws in a cache of the sections' own, and nothing in the render's", async () => {
-  put(at(".cache", "remotion", "segments", `${"a".repeat(64)}.mp4`), "the render's");
-  const before = filesBelow(at(".cache", "remotion"));
-  const fake = fakeSegments();
-  await render({ force: true }, fake);
-  // Whole segments and ends alike.
-  expect(fake.drawn.length).toBeGreaterThan(6);
-  expect([...new Set(fake.drawn.map(({ cacheDir }) => cacheDir))]).toEqual([at(".cache", "remotion-sections")]);
-  expect(filesBelow(at(".cache", "remotion"))).toEqual(before);
-});
-
     const before = all();
     const { realpathSync } = await import("node:fs");
     await withNameHeld(root, `sections of ${realpathSync(dir())}`, async () => {
