@@ -12,6 +12,7 @@ on:
     paths:
       - install.sh
       - .github/workflows/install-systems.yml
+      - .github/apt-install.sh
   workflow_dispatch:
 
 concurrency:

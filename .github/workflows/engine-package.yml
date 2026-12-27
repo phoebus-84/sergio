@@ -33,6 +33,7 @@ on:
     paths:
       - tools/package-engine.mjs
       - .github/workflows/engine-package.yml
+      - .github/apt-install.sh
       - studio/agent/cli/engine.mjs
       - studio/agent/cli/main.mjs
       - studio/agent/cli/update.mjs

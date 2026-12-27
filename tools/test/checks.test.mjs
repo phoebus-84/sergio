@@ -51,8 +51,20 @@ for (const runner of ["npm", "bun"]) {
 
 // ── A package that could not be installed is the step that fails ────────────
 
-test("no workflow calls apt-get itself", () => {
-  for (const { name, text } of workflows) assert.doesNotMatch(text, /apt-get/, `${name} installs with .github/apt-install.sh`);
+test("no workflow calls apt-get itself, and one that starts on some paths starts on the script's", () => {
+  for (const { name, text } of workflows) {
+    assert.doesNotMatch(text, /apt-get/, `${name} installs with .github/apt-install.sh`);
+    if (/apt-install\.sh \w/.test(text) && /^\s+paths:$/m.test(text)) assert.match(text, /^\s+- \.github\/apt-install\.sh$/m, name);
+  }
+});
+
+test("apt-install.sh without a package says how it is used, and asks for nothing", { skip: process.platform === "win32" ? "apt is Linux's" : false }, (t) => {
+  const dir = scratch(t);
+  writeFileSync(join(dir, "sudo"), "#!/bin/sh\necho sudo ran\n");
+  chmodSync(join(dir, "sudo"), 0o755);
+  const run = spawnSync("sh", [".github/apt-install.sh"], { cwd: ROOT, encoding: "utf-8", env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}` } });
+  assert.deepEqual([run.status, run.stdout], [2, ""]);
+  assert.match(run.stderr, /^usage: /);
 });
 
 for (const [what, refresh, install, status] of [
