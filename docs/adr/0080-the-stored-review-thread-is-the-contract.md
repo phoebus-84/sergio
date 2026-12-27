@@ -127,7 +127,10 @@ What reads which, at #187:
   the unit's `attempts/`: it stays there, is no thread, and is put nowhere; where
   such a take is the stage's, the thread answered since reads as a file of it that
   changed, until the stage is made again or another take is chosen. A take that
-  has a file of a golden render's name, with other bytes, still replaces it.
+  has a file of a golden render's name, with other bytes, still replaces it; and
+  where the take a person chose has no such render and one stands from an older
+  take, a stage made again that writes that name writes over it: its bytes stay,
+  and are said to be left as they are.
 - Not done: identity's `rth_` prefix (`identity.schema.json`) and the
   capability binding's `approvalRef` that uses it still name review threads
   by ids no thread has; the bodies of the review routes are held by the

@@ -16,17 +16,18 @@ import { createGateway, type GatewayInstance } from "../src/server.js";
 
 const savedRoot = process.env.AVG_LIBRARY_ROOT;
 const REF = { channel: "harbour", series: "boats", episode: "one" };
-const UNIT = "/api/channels/harbour/series/boats/episodes/one";
+/** The episode that a test is of. */
+let episode = REF.episode;
 const STAGE = "brief";
 const BY_HAND = "a short key";
 let gateway: GatewayInstance;
 let root: string;
 let keys: string;
 const tokens = { agent: "", person: BY_HAND };
-const at = (...parts: string[]) => join(root, "harbour/series/boats/episodes/one", ...parts);
+const at = (...parts: string[]) => join(root, "harbour/series/boats/episodes", episode, ...parts);
 const put = (file: string, text: string) => { mkdirSync(dirname(at(file)), { recursive: true }); writeFileSync(at(file), text); };
 const ask = async (who: keyof typeof tokens, method: "GET" | "POST", path: string, payload?: object) => {
-  const res = await gateway.app.inject({ method, url: `${UNIT}${path}`, headers: { authorization: `Bearer ${tokens[who]}` }, ...(payload ? { payload } : {}) });
+  const res = await gateway.app.inject({ method, url: `/api/channels/harbour/series/boats/episodes/${episode}${path}`, headers: { authorization: `Bearer ${tokens[who]}` }, ...(payload ? { payload } : {}) });
   return { status: res.statusCode, body: res.json(), text: res.body };
 };
 
@@ -35,8 +36,10 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "gw-outputs-"));
   keys = mkdtempSync(join(tmpdir(), "gw-outputs-keys-"));
   writeFileSync(join(keys, "operator-key"), `${BY_HAND}\n`, { mode: 0o600 });
-  put("episode.json", "{}");
-  put("pipeline.yaml", "pipeline:\n  extends: narrated-illustrated-video\n");
+  for (episode of ["two", "one"]) {
+    put("episode.json", "{}");
+    put("pipeline.yaml", "pipeline:\n  extends: narrated-illustrated-video\n");
+  }
   const config = loadConfig();
   config.token.file = join(keys, "token");
   config.operatorKey.file = join(keys, "operator-key");
@@ -106,5 +109,26 @@ describe("a thread and the takes of a stage", () => {
     expect(chosen.every(({ data }) => data.origin === "human" && /^[0-9a-f]{64}$/.test(data.signature ?? ""))).toBe(true);
     const takes = (await ask("person", "GET", "/takes")).body;
     expect(JSON.stringify(takes)).toContain('"locked":true');
+  });
+});
+
+describe("a render that a golden reference names", () => {
+  it("is put back with the take a person chose, over what the agent's completion wrote again", async () => {
+    episode = "two";
+    const files = ["artifacts/brief.md", "output/gold.mp4"];
+    const write = (n: number) => files.forEach((file) => put(file, `${file}, ${n}`));
+    const there = () => files.map((file) => readFileSync(at(file), "utf-8"));
+    put("../../templates/look/references/r.json", JSON.stringify({ episodeRef: { episode: "two" }, render: { path: files[1] } }));
+    write(1);
+    const first = await complete("person", files);
+    expect(first.body.outcome.attemptNumber, first.text).toBe(1);
+    const chosen = await ask("person", "POST", `/stages/${STAGE}/select`, { attempt: 1 });
+    expect(chosen.body.outcome, chosen.text).toMatchObject({ status: "selected", outputs: files });
+
+    write(2);
+    const again = await complete("agent", files);
+    expect(there()).toEqual(files.map((file) => `${file}, 1`));
+    expect(again.body.outcome.reason, again.text).toContain("the operator's take, attempt 1, stays selected");
+    expect(again.body.outcome.reason).not.toContain(files[1]);
   });
 });
