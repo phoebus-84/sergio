@@ -37,7 +37,7 @@ export declare const looks: { most: number };
 /** Do `work`, which writes at once, by a look taken for it; the library is looked at again while something was moved meanwhile and nothing is written yet. */
 export declare function inOneGo<T>(root: string, work: () => T): Promise<T>;
 /** The engine's records that are a folder it keeps for itself, and no person's: what `enginesOwn` may write. */
-export type OwnStore = Extract<EngineRecord, "media-copies" | "cut-history">;
+export type OwnStore = Extract<EngineRecord, "media-copies" | "cut-history" | "sections">;
 /** Throw (DoorRefused) when `file`, which is at `real`, is not in the store that the engine's own work (`enginesOwn`) writes; nothing for any other work. */
 export declare function askWhereFrom(file: string, real: string): void;
 /** Do `work` in one go for the engine itself, by a look taken for it, whatever request it is part of: it writes in `store`, a folder of the record `own` said by where it is on the disk, and is refused (DoorRefused) anywhere else, and through any link; what it moves there comes from there. In the agent's own process it is the agent's all the same. */

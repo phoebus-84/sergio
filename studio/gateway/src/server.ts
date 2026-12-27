@@ -36,6 +36,7 @@ import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { registerSectionRoutes } from "./routes/sections.js";
 import { registerSpaceRoutes } from "./routes/space.js";
 import { LOCK_TTL_MS } from "@studio/contracts/src/lock-file.mjs";
 import { sayLeftFreeing } from "@studio/contracts/src/unit-space.mjs";
@@ -590,6 +591,7 @@ export async function createGateway(
   // How a unit's assets were made, each time, whoever asked (ADR-0105).
   registerGenerationRoutes(app, { root: libraryRoot, reader: journals, hashOf: (file) => measures.hashOf(file), live: (run) => toolRuns.assetsOf(run) });
   // What a unit takes on disk, and freeing it (ADR-0094).
+  registerSectionRoutes(app, { root: libraryRoot });
   const space = registerSpaceRoutes(app, { root: libraryRoot });
   // The models the studio can reach, whoever runs them (ADR-0091).
   registerModelRoutes(app, { root: libraryRoot });

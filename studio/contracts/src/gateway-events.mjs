@@ -16,6 +16,7 @@ import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" wit
 import identity from "../schemas/v1alpha1/identity.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
+import episodeSections from "../schemas/v1alpha1/episode-sections.schema.json" with { type: "json" };
 import toolRuns from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
 
 /** The envelope's `schema`. */
@@ -42,6 +43,7 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pipeline review.answered": "ReviewAnswered",
   "pipeline review.invalidated": "ReviewInvalidated",
   "pipeline cut.changed": "CutChanged",
+  "pipeline sections.changed": "SectionsChanged",
   "pipeline journal.appended": "JournalAppended",
   "pipeline unit.manifest-changed": "UnitManifestChanged",
   "pipeline unit.control-changed": "UnitControlChanged",
@@ -108,6 +110,7 @@ ajv.addSchema(libraryAnswers);
 ajv.addSchema(journalEvent);
 ajv.addSchema(gatewayError);
 ajv.addSchema(toolRuns);
+ajv.addSchema(episodeSections);
 ajv.addSchema(schema);
 
 /** `/data/unit` as `$.data.unit`. */

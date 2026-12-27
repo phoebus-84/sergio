@@ -22,12 +22,13 @@
 //   records say: each names the run that dropped it.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { NotAnswering } from "./disk-gate.mjs";
 import * as fs from "./disk.mjs";
-import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
-import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR } from "./engine-records.mjs";
-import { FilesBusyError, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
+import { EngineFolderRefused, engineFolder, makeEngineFolder } from "./engine-folder.mjs";
+import { CUT_HISTORY_DIR, LOCKS_DIR, MEDIA_COPIES_DIR, REVISIONS_DIR, SECTIONS_DIR, SECTION_RECORDS_DIR, SECTIONS_HELD, sectionsHold } from "./engine-records.mjs";
+import { FilesBusyError, isNameHeld, withLibraryLocks, withNameHeld } from "./file-locks.mjs";
 import { placeAt, projectKindOf, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
 import { JOURNAL_RELATIVE_PATH, appendJournalEvent, ulid } from "./journal.mjs";
@@ -52,6 +53,9 @@ const MEANING = [".cache", "media-index"];
 const MEASURED = MEDIA_COPIES_DIR.split("/");
 /** Where a unit keeps the cuts its cut replaced (@studio/film's cut-history.ts, ADR-0112). */
 const CUTS = CUT_HISTORY_DIR.split("/");
+/** Where an episode keeps the files of its sections, and the records of what each was made from (@studio/episode's sections.ts, ADR-0117). */
+const SECTIONS = SECTIONS_DIR.split("/");
+const SECTION_RECORDS = SECTION_RECORDS_DIR.split("/");
 const MARKS = [LOCKS_DIR, "space"];
 /** How long the media index waits for a writer at work before it says it is busy (@av/media-index). */
 const INDEX_WAIT_MS = 30_000;
@@ -64,6 +68,7 @@ const AGAIN = Object.freeze({
   previews: { possible: true, how: "The editor draws a frame again when it is looked at: no money, and about a second a frame on this machine" },
   proxies: { possible: true, how: "A proxy is made again the next time it is asked for, when a cut is played or a file opened to scrub: no money and no provider, about a third of the film's length on this machine. Until then the original is played, which may scrub slowly" },
   mediaMeasures: { possible: true, how: "What a file is, its poster, its contact sheet and the drawing of its sound are made again the next time it is shown: no money and no provider, about half a second a file on this machine and two at once, so a grid of many fills slowly the first time" },
+  sections: { possible: true, how: "A section is made again by rendering it (pva_render_sections): no money, and on this machine the time its render takes, which is about its share of the episode's, or seconds while the episode's render cache holds it. Until then a cut that cites one has no picture for it. It is made as the episode is now: one that is stale is not made again as it was, nor one of a section the episode has no more" },
   cutHistory: { possible: false, how: "Each is a cut as it was before an edit, and nothing makes one again: without them no edit of these cuts can be undone. They are never freed here; the oldest go by themselves after 200 steps" },
   mediaIndex: { possible: true, how: "pva_index_media_meaning reads every picture and clip of the channel or the film again: no money, minutes of this machine's processor for some hundreds of clips and hours for thousands. Until then nothing is found by what it shows; the search by words works" },
   turnRecords: { possible: false, how: "Each is the only whole list of the files a turn of the agent touched and could not record, and a line of the journal points at it: they are small, and never freed" },
@@ -77,7 +82,7 @@ const AGAIN = Object.freeze({
 const NOT_MEASURED = Object.freeze({
   cutPieces: { what: "cutPieces", why: "The pieces a cut was rendered from (.cut/pieces/): a render without them draws them again. They can be large. The rest of .cut/ is not theirs: .cut/history/ is what an undo puts back, and is counted as cutHistory" },
   levelFiles: { what: "levelFiles", why: "The earlier versions of the channel's and the series' own files, which are in no unit" },
-  otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), and the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer" },
+  otherCaches: { what: "otherCaches", why: "The rest of .cache/, what a tool at work is making (.making/), the keys of the requests that started work here (.requests/), some hundreds of bytes each beside its answer, and what each section of an episode was made from (.cut/sections/), some kilobytes each" },
 });
 const isOwnLevel = (level) => level === "channel" || level === "series";
 const notMeasured = (level) => [
@@ -242,6 +247,8 @@ const OURS = {
   // What is measured of a file, and what it is drawn small by (the gateway's media-measures.ts).
   mediaMeasures: /^[0-9a-f]{64}\/(?:measure\.json|poster\.jpg|peaks\.json|sheet\.jpg)$/,
   cutHistory: /^(?:index|\d+)\.json$/,
+  // What a section's file was made from, by its hash, and what is said of its last render (@studio/episode's sections.ts).
+  sections: /^[^/~]+~(?:[0-9a-f]{16}|attempt)\.json$/,
 };
 /** What is being made there, or a gateway that was killed left half-made (media-proxies.ts, which removes it at the next start). */
 const HALF_MADE = {
@@ -254,7 +261,7 @@ const AT_WORK = {
   previews: /^$/, mediaIndex: /^(?:writer\.lock.*|stills\/[0-9a-f-]{36}\.part\.jpg)$/,
   // The folder is the measures': what else is in it is theirs, and a proxy being made is its maker's.
   proxies: /^/, mediaMeasures: /^/,
-  cutHistory: /^$/,
+  cutHistory: /^$/, sections: /^$/,
 };
 
 /** The engine's files in one of its folders, and the rest, which are left. `of` says whose folder it is. */
@@ -280,6 +287,68 @@ async function ofUnits(what, { units }, names) {
 }
 const previewsOf = (scope) => ofUnits("previews", scope, PREVIEWS);
 const cutsOf = (scope) => ofUnits("cutHistory", scope, CUTS);
+/**
+ * How many of an episode's sections' files its cut cites: what is told before
+ * they are freed. Null, which is not known, until the engine reads an episode's
+ * cut (ADR-0117): the one place where its citations are to be counted.
+ */
+const citedByCut = async (_files) => null;
+/** What a file is, for one looked at to be the one that goes: another of its name, or one written over, is not. */
+const identityOf = async (file) => {
+  const at = await fs.lstat(file).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return at?.isFile() ? [at.dev, at.ino, at.size, at.mtimeMs, at.ctimeMs].join(":") : null;
+};
+/**
+ * Whether one of `records` is of the section `id`, and of these very bytes. A
+ * file of a size none says is not read. What cannot be read names nothing: a
+ * disk that does not answer ends the whole of it all the same (disk.mjs).
+ */
+async function isRendered({ file, bytes }, id, records) {
+  const named = new Set();
+  for (const record of records.filter((one) => path.basename(one.file).startsWith(`${id}~`))) {
+    const said = await fs.readFile(record.file, "utf-8").then(JSON.parse).catch(() => null);
+    if (said?.kind === "SectionRender" && said.section === id && said.file?.bytes === bytes) named.add(said.file.hash);
+  }
+  if (named.size === 0) return false;
+  // A piece at a time: a section of an hour is larger than what is read at once.
+  const hash = createHash("sha256");
+  try {
+    for await (const piece of fs.createReadStream(file, { highWaterMark: 1 << 20 })) hash.update(piece);
+  } catch {
+    return false;
+  }
+  return named.has(`sha256:${hash.digest("hex")}`);
+}
+const strayOf = (unit, file) => ({ what: "sections", of: unit.key, path: path.relative(unit.dir, file).split(path.sep).join("/") });
+/**
+ * The files the episodes' sections were rendered to: those whose bytes a
+ * record names. Any other there, one written over since it was rendered
+ * included, is someone's: it is left, and named. A folder that is a link is
+ * none the engine writes in: nothing in it is counted, or goes. The records
+ * stay: by them a file that was freed is said to have been.
+ */
+const sectionsOf = async (scope) => {
+  const all = { files: [], strays: [] };
+  for (const unit of scope.units) {
+    const records = await split("sections", unit.key, unit.dir, SECTION_RECORDS);
+    const there = await filesUnder(unit.dir, ...SECTIONS).catch((error) => {
+      if (error instanceof EngineFolderRefused) return [];
+      throw error;
+    });
+    all.strays.push(...records.strays);
+    for (const one of there.filter(({ file }) => !isWriteTemporary(file))) {
+      const id = path.basename(one.file, ".mp4");
+      const isOne = path.dirname(one.file) === path.join(unit.dir, ...SECTIONS) && one.file.endsWith(".mp4");
+      const identity = isOne ? await identityOf(one.file) : null;
+      if (identity !== null && await isRendered(one, id, records.files)) all.files.push({ ...one, dir: unit.dir, identity });
+      else all.strays.push(strayOf(unit, one.file));
+    }
+  }
+  return all;
+};
 const indexOf = ({ key, project }) => split("mediaIndex", key.split("/")[0], project, MEANING);
 /** The proxies of the channel's or the film's files: kept by a file's bytes, so one for every unit that holds them. */
 const proxiesOf = ({ key, project }) => split("proxies", key.split("/")[0], project, MEASURED);
@@ -301,6 +370,7 @@ async function measure(root, scope) {
   const halfMade = await halfMadeOf("proxies", scope);
   const measures = await measuresOf(scope);
   const cuts = await cutsOf(scope);
+  const sections = await sectionsOf(scope);
   for (const file of stored.files) {
     const versions = await keptOf(file.place.store);
     if (versions.length > 0) kept.push({ ...asFile(file, versions), ...(isHistoryRecord(file.path) ? { why: "history" } : {}) });
@@ -321,10 +391,11 @@ async function measure(root, scope) {
     proxies: { of: scope.key.split("/")[0], ...measured(proxies.files), halfMade, again: AGAIN.proxies },
     mediaMeasures: { of: scope.key.split("/")[0], ...measured(measures.files), halfMade: await halfMadeOf("mediaMeasures", scope), again: AGAIN.mediaMeasures },
     cutHistory: { ...measured(cuts.files), again: AGAIN.cutHistory },
+    sections: { ...measured(sections.files), citedByCut: await citedByCut(sections.files), again: AGAIN.sections },
     turnRecords: { ...measured(turns), oldest: turns.length > 0 ? iso(Math.min(...turns.map((one) => one.at))) : null, again: AGAIN.turnRecords },
     recovered: { ...recovered, again: AGAIN.recovered },
   };
-  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays], notMeasured: notMeasured(scope.level) };
+  return { ...answer, bytes: sum([answer.keptVersions, answer.previews, answer.mediaIndex, answer.proxies, answer.proxies.halfMade, answer.mediaMeasures, answer.mediaMeasures.halfMade, answer.cutHistory, answer.sections, answer.turnRecords, answer.recovered], (one) => one.bytes), strays: [...stored.strays, ...previews.strays, ...index.strays, ...cuts.strays, ...sections.strays], notMeasured: notMeasured(scope.level) };
 }
 
 /**
@@ -466,7 +537,7 @@ export class FreeingUnderWay extends FilesBusyError {
  */
 export async function freeSpace(root, ref, {
   dryRun, olderThanDays = FREE_SPACE_DEFAULTS.olderThanDays, keepLast = FREE_SPACE_DEFAULTS.keepLast,
-  keptVersions = true, previews = false, mediaIndex = false, proxies = false, mediaMeasures = false,
+  keptVersions = true, previews = false, mediaIndex = false, proxies = false, mediaMeasures = false, sections = false,
 }, { as, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn, now = Date.now } = {}) {
   if (typeof dryRun !== "boolean") throw new TypeError("say whether it is a dry run");
   if (!isWhole(olderThanDays, 1) || !isWhole(keepLast, 1)) throw new RangeError("olderThanDays and keepLast are whole numbers from 1");
@@ -481,7 +552,7 @@ export async function freeSpace(root, ref, {
     const scope = freeable(found);
     const at = now();
     return free({
-      root, ref, scope, rule: { olderThanDays, keepLast, keptVersions, previews, mediaIndex, proxies, mediaMeasures }, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn,
+      root, ref, scope, rule: { olderThanDays, keepLast, keptVersions, previews, mediaIndex, proxies, mediaMeasures, sections }, at, origin, correlationId, parseYaml, removeMediaIndex, signal, answerMs, warn,
       cutoff: at - olderThanDays * DAY_MS,
     });
   };
@@ -497,7 +568,7 @@ export async function freeSpace(root, ref, {
 /** Drop what the rule says, or, with no `id`, say what it would. Ended by a disk that does not answer (`fs.failed()`), what went until then. */
 async function drop(run, id) {
   const { scope } = run;
-  const result = { files: [], stays: [], skipped: scope.left.map((unit) => ({ what: "unit", unit, why: "elsewhere" })), strays: [], previews: null, mediaIndex: null, proxies: null, mediaMeasures: null, stopped: false };
+  const result = { files: [], stays: [], skipped: scope.left.map((unit) => ({ what: "unit", unit, why: "elsewhere" })), strays: [], previews: null, mediaIndex: null, proxies: null, mediaMeasures: null, sections: null, stopped: false };
   try {
     await dropInto(result, run, id);
   } catch (error) {
@@ -568,6 +639,33 @@ async function dropInto(result, { root, scope, rule, at, cutoff, parseYaml, remo
     }
   }
 
+  if (rule.sections && !stopped()) {
+    const sections = await sectionsOf(scope);
+    result.sections = { files: 0, bytes: 0, citedByCut: await citedByCut(sections.files) };
+    result.strays.push(...sections.strays);
+    const busy = new Map();
+    for (const one of sections.files) {
+      if (stopped()) break;
+      // One being made is not taken from under who makes it: the episode's are left, and said.
+      if (id && !busy.has(one.dir)) {
+        busy.set(one.dir, await isNameHeld(root, sectionsHold(one.dir), Date.now, SECTIONS_HELD));
+        if (busy.get(one.dir)) leave({ what: "sections", unit: scope.units.find((unit) => unit.dir === one.dir).key }, "busy");
+      }
+      if (busy.get(one.dir)) continue;
+      if (id) {
+        // Written over since its bytes were read: it is someone's now.
+        const is = await identityOf(one.file);
+        if (is !== one.identity) {
+          if (is !== null) result.strays.push(strayOf(scope.units.find((unit) => unit.dir === one.dir), one.file));
+          continue;
+        }
+        await fs.rm(one.file, { force: true });
+      }
+      result.sections.files += 1;
+      result.sections.bytes += one.bytes;
+    }
+  }
+
   for (const [what, of] of Object.entries(COPIES)) {
     if (!rule[what]) continue;
     if (topOf(scope.library, scope.project) === null) {
@@ -629,9 +727,9 @@ function answerOf({ scope, rule }, result, said) {
   const again = (what, key) => what && { ...what, again: AGAIN[key] };
   return {
     unit: scope.key, level: scope.level, dryRun: said === undefined, rule,
-    bytes: kept.bytes + (result.previews?.bytes ?? 0) + (result.mediaIndex?.bytes ?? 0) + (result.proxies?.bytes ?? 0) + (result.mediaMeasures?.bytes ?? 0),
+    bytes: kept.bytes + (result.previews?.bytes ?? 0) + (result.mediaIndex?.bytes ?? 0) + (result.proxies?.bytes ?? 0) + (result.mediaMeasures?.bytes ?? 0) + (result.sections?.bytes ?? 0),
     keptVersions: { ...kept, again: AGAIN.keptVersions }, spared: spared(result.stays), skipped: result.skipped, strays: result.strays,
-    previews: again(result.previews, "previews"), mediaIndex: again(result.mediaIndex, "mediaIndex"), proxies: again(result.proxies, "proxies"), mediaMeasures: again(result.mediaMeasures, "mediaMeasures"),
+    previews: again(result.previews, "previews"), mediaIndex: again(result.mediaIndex, "mediaIndex"), proxies: again(result.proxies, "proxies"), mediaMeasures: again(result.mediaMeasures, "mediaMeasures"), sections: again(result.sections, "sections"),
     note: FREED_FOR_GOOD,
     ...(said === undefined ? {} : { run: said.run, stopped: result.stopped, journaled: said.journaled }),
   };
@@ -642,9 +740,9 @@ function answerOf({ scope, rule }, result, said) {
 const markOf = async (root, run) => path.join(await makeEngineFolder(await fs.realpath(root), ...MARKS), `${run}.json`);
 
 /** Write the line of what a run dropped, unless it dropped nothing. Whether nothing is left to say. */
-async function sayFreed(root, { dir, level }, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex, proxies, mediaMeasures, unconfirmed }, warn) {
-  const bytes = kept.bytes + (previews?.bytes ?? 0) + (mediaIndex?.bytes ?? 0) + (proxies?.bytes ?? 0) + (mediaMeasures?.bytes ?? 0);
-  if (kept.count === 0 && !previews?.files && !mediaIndex?.files && !proxies?.files && !mediaMeasures?.files && !unconfirmed) return { said: true, journaled: false };
+async function sayFreed(root, { dir, level }, ref, { run, origin, correlationId, rule, partial, kept, previews, mediaIndex, proxies, mediaMeasures, sections, unconfirmed }, warn) {
+  const bytes = kept.bytes + (previews?.bytes ?? 0) + (mediaIndex?.bytes ?? 0) + (proxies?.bytes ?? 0) + (mediaMeasures?.bytes ?? 0) + (sections?.bytes ?? 0);
+  if (kept.count === 0 && !previews?.files && !mediaIndex?.files && !proxies?.files && !mediaMeasures?.files && !sections?.files && !unconfirmed) return { said: true, journaled: false };
   const what = `the space-freed line of ${ref.channel}/${ref.series}/${ref.episode}`;
   let written = false;
   try {
@@ -654,7 +752,7 @@ async function sayFreed(root, { dir, level }, ref, { run, origin, correlationId,
       data: {
         origin, run, bytes, note: FREED_FOR_GOOD,
         ...(rule.keptVersions ? { rule: { olderThanDays: rule.olderThanDays, keepLast: rule.keepLast }, keptVersions: kept } : {}),
-        ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(proxies ? { proxies } : {}), ...(mediaMeasures ? { mediaMeasures } : {}), ...(partial ? { partial } : {}), ...(unconfirmed ? { unconfirmed } : {}),
+        ...(previews ? { previews } : {}), ...(mediaIndex ? { mediaIndex } : {}), ...(proxies ? { proxies } : {}), ...(mediaMeasures ? { mediaMeasures } : {}), ...(sections ? { sections: { files: sections.files, bytes: sections.bytes } } : {}), ...(partial ? { partial } : {}), ...(unconfirmed ? { unconfirmed } : {}),
       },
     };
     if ((await fs.stat(dir)).isDirectory()) written = (await (isOwnLevel(level) ? appendLevelEvent(root, event.episode, event) : appendJournalEvent(dir, event))) !== null;
@@ -677,6 +775,7 @@ async function dropAndSay(work) {
     ...(rule.mediaIndex ? { mediaIndex: measured((await indexOf(scope)).files) } : {}),
     ...(rule.proxies ? { proxies: measured((await proxiesOf(scope)).files) } : {}),
     ...(rule.mediaMeasures ? { mediaMeasures: measured((await measuresOf(scope)).files) } : {}),
+    ...(rule.sections ? { sections: measured((await sectionsOf(scope)).files) } : {}),
   };
   await fs.writeFile(temporary, JSON.stringify(noted));
   await fs.rename(temporary, mark);
@@ -694,7 +793,7 @@ async function dropAndSay(work) {
   const unconfirmed = removing && !isWriteTemporary(removing) ? path.relative(scope.library, removing).split(path.sep).join("/") : undefined;
   const say = async () => {
     const { said, journaled } = await sayFreed(root, scope, ref, {
-      run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex, proxies: result.proxies, mediaMeasures: result.mediaMeasures, unconfirmed,
+      run, origin, correlationId, rule, kept: { count, files: result.files.length, bytes }, previews: result.previews, mediaIndex: result.mediaIndex, proxies: result.proxies, mediaMeasures: result.mediaMeasures, sections: result.sections, unconfirmed,
       ...(ended ? { partial: "interrupted" } : result.stopped ? { partial: "stopped" } : {}),
     }, warn);
     if (said) await fs.rm(mark, { force: true });
@@ -703,7 +802,7 @@ async function dropAndSay(work) {
   // The run asks nothing more; its line is asked for anew, and waited for no longer than anything.
   const journaled = ended ? await fs.within({ answerMs: work.answerMs }, () => say().catch(() => false)) : await say();
   if (ended) {
-    const others = (result.previews?.files ?? 0) + (result.mediaIndex?.files ?? 0) + (result.proxies?.files ?? 0) + (result.mediaMeasures?.files ?? 0);
+    const others = (result.previews?.files ?? 0) + (result.mediaIndex?.files ?? 0) + (result.proxies?.files ?? 0) + (result.mediaMeasures?.files ?? 0) + (result.sections?.files ?? 0);
     const after = count + others > 0 || unconfirmed ? { count, others, journaled, ...(unconfirmed ? { removing: unconfirmed } : {}) } : undefined;
     throw new LinkUntold(scope.key, { message: ended.message, link: ended.link, remedy: BACK }, after);
   }
@@ -743,7 +842,7 @@ async function sayAllLeft(root, warn) {
   return left;
 }
 
-async function sayLeft(root, { run, unit, origin, rule, correlationId, previews, mediaIndex, proxies, mediaMeasures }, warn) {
+async function sayLeft(root, { run, unit, origin, rule, correlationId, previews, mediaIndex, proxies, mediaMeasures, sections }, warn) {
   const scope = await scopeOf(root, unit).then((all) => all && freeable(all), () => null);
   if (!scope) return true; // the unit went, and its journal with it
   // What is no journal of a level's own is not read, and takes no line: the note stays until it does.
@@ -764,6 +863,7 @@ async function sayLeft(root, { run, unit, origin, rule, correlationId, previews,
     mediaIndex: mediaIndex && lessNow(mediaIndex, measured((await indexOf(scope)).files)),
     proxies: proxies && lessNow(proxies, measured((await proxiesOf(scope)).files)),
     mediaMeasures: mediaMeasures && lessNow(mediaMeasures, measured((await measuresOf(scope)).files)),
+    sections: sections && lessNow(sections, measured((await sectionsOf(scope)).files)),
   }, warn);
   return said;
 }

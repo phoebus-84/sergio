@@ -18,19 +18,25 @@
 //   <unit>/episode-spec.json      → the same: a spec's change undoes the
 //                                   decision made on it (ADR-0099)
 //   <unit>/source/pins/<id>.json  → the same: the stages that read the source
+//   <episode>/output/sections/…,  → the episode's sections are read again, when
+//   and what they are made from     it has any rendered, and `sections.changed`
+//                                   says those that are not as they were last
+//                                   said (ADR-0117)
 //
 // A cut event this gateway already published for the same revision is not
 // said twice: its routes name the revision they wrote.
 // ---------------------------------------------------------------------------
 
 import { existsSync, readdirSync } from "node:fs";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
   EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, isLevelName, projectKind,
 } from "@studio/contracts/src/layout.mjs";
+import { SECTION_RECORDS_DIR, SECTIONS_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
+import { readSections, type SectionState } from "@studio/episode";
 import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
 import { createEvent, type EventBus, type EventChannel, type EventSubscriber, type GatewayEvent } from "./bus.js";
 import type { EventPublisher } from "./publisher.js";
@@ -39,6 +45,11 @@ import type { EventPublisher } from "./publisher.js";
 const PIN = new RegExp(`/${PINS_DIR}/[^/]+\\.json$`);
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
+
+/** What of an episode its sections are drawn from, or are. */
+const OF_SECTIONS = [`${SECTIONS_DIR}/`, `${SECTION_RECORDS_DIR}/`, "artifacts/", "assets/", `${PINS_DIR}/`, EPISODE_SPEC_PATH];
+/** How long after one is seen being made its episode is read again: whoever makes it may be killed, and no file says so. */
+const STILL_RENDERING_MS = 30_000;
 
 /** The film unit a library-relative folder is, or null when it is not one. */
 function filmUnitAt(parts: string[]): UnitRef | null {
@@ -165,6 +176,11 @@ export class ProductionWatch implements EventSubscriber {
   readonly channels: EventChannel[] = ["workspace", "pipeline"];
   private readonly revisions = new Map<string, number>();
   private alive = true;
+  /** The sections of each episode as they were last said. */
+  private readonly sections = new Map<string, Map<string, { state: SectionState; rendering: boolean }>>();
+  /** The episodes whose sections are being read, and whether they are to be read again after. */
+  private readonly reading = new Map<string, boolean>();
+  private readonly later = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly options: ProductionWatchOptions) {}
 
@@ -176,6 +192,8 @@ export class ProductionWatch implements EventSubscriber {
 
   close(): void {
     this.alive = false;
+    for (const timer of this.later.values()) clearTimeout(timer);
+    this.later.clear();
     this.options.bus.unsubscribe(this);
   }
 
@@ -193,6 +211,7 @@ export class ProductionWatch implements EventSubscriber {
     }
     if (event.type !== "file-changed" || typeof event.data.path !== "string") return;
     const path = posix(event.data.path);
+    this.sectionsMoved(path);
     if (path.endsWith(`/${CUT_TIMELINE_PATH}`)) this.cutChanged(path.slice(0, -CUT_TIMELINE_PATH.length - 1));
     else if (path.endsWith(`/${posix(JOURNAL_RELATIVE_PATH)}`)) this.stagesMoved(path.slice(0, -posix(JOURNAL_RELATIVE_PATH).length - 1), JOURNAL_RELATIVE_PATH);
     else if (path.endsWith(`/${EPISODE_SPEC_PATH}`)) this.stagesMoved(path.slice(0, -EPISODE_SPEC_PATH.length - 1));
@@ -217,6 +236,56 @@ export class ProductionWatch implements EventSubscriber {
         unit: key, revision, ...(previous !== undefined ? { previousRevision: previous } : {}), by: "file",
       }, key));
     } catch { /* a cut that cannot be read says nothing; the editor shows why when it is opened */ }
+  }
+
+  /** Read an episode's sections again when `path` is one's, or what one is made from, and say those that changed. */
+  private sectionsMoved(path: string): void {
+    const { root } = this.options;
+    let ref: UnitRef | null = null;
+    let dir: string;
+    try {
+      ref = unitContaining(root, path);
+      if (!ref || projectKind(root, ref.channel) === "film") return;
+      dir = episodePath(root, ref.channel, ref.series, ref.episode);
+    } catch {
+      return;
+    }
+    const own = posix(relative(root, dir));
+    if (!path.startsWith(`${own}/`) || !OF_SECTIONS.some((of) => path.slice(own.length + 1).startsWith(of))) return;
+    this.readSectionsOf(ref, dir);
+  }
+
+  private readSectionsOf(ref: UnitRef, dir: string): void {
+    const unit = unitKey(ref);
+    // An episode none of whose sections was ever rendered has nothing to say, and is not compiled for it.
+    if (!this.alive || (!this.sections.has(unit) && ![SECTIONS_DIR, SECTION_RECORDS_DIR].some((own) => existsSync(join(dir, ...own.split("/")))))) return;
+    if (this.reading.has(unit)) {
+      this.reading.set(unit, true);
+      return;
+    }
+    this.reading.set(unit, false);
+    void readSections(dir, { episodeRef: ref }).then((read) => {
+      if (!this.alive) return;
+      const before = this.sections.get(unit) ?? new Map<string, { state: SectionState; rendering: boolean }>();
+      const now = new Map(read.sections.map(({ id, state, rendering }) => [id, { state, rendering }]));
+      const changed = [
+        ...[...now].filter(([id, { state, rendering }]) => before.get(id)?.state !== state || before.get(id)?.rendering !== rendering).map(([id, said]) => ({ id, ...said })),
+        ...[...before.keys()].filter((id) => !now.has(id)).map((id) => ({ id, state: null, rendering: false })),
+      ];
+      this.sections.set(unit, now);
+      if (changed.length > 0) this.options.bus.publish(createEvent("pipeline", "sections.changed", { unit, sections: changed }, unit));
+      clearTimeout(this.later.get(unit));
+      this.later.delete(unit);
+      if ([...now.values()].some(({ rendering }) => rendering)) {
+        const timer = setTimeout(() => this.readSectionsOf(ref, dir), STILL_RENDERING_MS);
+        timer.unref();
+        this.later.set(unit, timer);
+      }
+    }).catch(() => { /* an episode that cannot be read says nothing; the route says why when it is asked */ }).finally(() => {
+      const again = this.reading.get(unit);
+      this.reading.delete(unit);
+      if (again) this.readSectionsOf(ref, dir);
+    });
   }
 
   /** Read the stages of the unit at `folder` again; with `needs`, only while that file of it is there. */

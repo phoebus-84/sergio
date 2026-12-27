@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
 import { readFileSync, readdir as list } from "node:fs";
-import fsp, { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fsp, { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { AT_ONCE } from "../src/disk-gate.mjs";
 import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
-import { withLibraryLocks } from "../src/file-locks.mjs";
+import { sectionsHold } from "../src/engine-records.mjs";
+import { withLibraryLocks, withNameHeld } from "../src/file-locks.mjs";
 import { listRevisions, noLongerKept } from "../src/file-revisions.mjs";
 import { appendJournalEvent, parseJournal } from "../src/journal.mjs";
 import { isJournalEvent } from "../src/journal-answers.mjs";
@@ -123,6 +124,112 @@ test("a film's space is its own with its scenes' and its shots'; a shot's is its
   assert.equal(await unitSpace(at.root, { ...SHOT, episode: "none" }), null);
   await mkdir(path.join(at.root, "lessons/sources/harbour"), { recursive: true });
   held("UnitSpace", await sourceSpace(at.root, "lessons", "harbour"));
+});
+
+/** A section's file, and the record that names its bytes, as the engine writes one. */
+async function rendered(at, id, bytes, { named = bytes, section = id } = {}) {
+  await at.put(EPISODE, `output/sections/${id}.mp4`, bytes);
+  const hash = createHash("sha256").update(named).digest("hex");
+  await at.put(EPISODE, `.cut/sections/${id}~${hash.slice(0, 16)}.json`, JSON.stringify({ apiVersion: "studio.video/v1alpha1", kind: "SectionRender", section, file: { path: `output/sections/${id}.mp4`, bytes: named.length, hash: `sha256:${hash}` } }));
+}
+
+test("the files of an episode's sections are counted, can be made again, and go when a person asks", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  await at.put(EPISODE, ".cut/sections/opening~attempt.json", "{}");
+  await rendered(at, "gone", "xxxx"); // of a section the episode has no more
+  await at.put(EPISODE, "output/sections/by-hand.mp4", "someone's own");
+  await at.put(EPISODE, "output/sections/notes.txt", "mine");
+  await at.put(EPISODE, "output/render-1.mp4", "the episode's");
+  const space = await unitSpace(at.root, EPISODE);
+  held("UnitSpace", space);
+  assert.deepEqual([space.sections.files, space.sections.bytes, space.sections.citedByCut, space.sections.again.possible], [2, 12, null, true]);
+  assert.match(space.sections.again.how, /no money.*the time its render takes/);
+  assert.deepEqual(space.strays.map(({ what, of, path: name }) => [what, of, name]).sort(), ["by-hand.mp4", "notes.txt"].map((name) => ["sections", "lessons/physics/tides", `output/sections/${name}`]));
+  const before = await everything(at.root);
+  const planned = await at.plan(EPISODE, { sections: true });
+  held("SpaceFreed", planned);
+  assert.deepEqual([planned.sections.files, planned.sections.bytes, planned.bytes], [2, 12, 12]);
+  assert.deepEqual(await everything(at.root), before);
+  assert.equal((await at.free(EPISODE, {})).sections, null, "not asked, they stay");
+  // One being made is not taken from under who makes it.
+  await withNameHeld(at.root, sectionsHold(await realpath(at.dirOf(EPISODE))), async () => {
+    const left = await at.free(EPISODE, { sections: true });
+    held("SpaceFreed", left);
+    assert.deepEqual([left.sections.files, left.skipped], [0, [{ what: "sections", unit: planned.unit, why: "busy" }]]);
+  }, () => new Error("held"));
+  const freed = await at.free(EPISODE, { sections: true });
+  held("SpaceFreed", freed);
+  assert.deepEqual(freed.sections, planned.sections);
+  assert.deepEqual(Object.keys(await everything(path.join(at.dirOf(EPISODE), "output"))).map((file) => path.basename(file)).sort(), ["by-hand.mp4", "notes.txt", "render-1.mp4"]);
+  assert.deepEqual((await at.lines(EPISODE)).map(({ data }) => data.sections), [{ files: 2, bytes: 12 }]);
+  assert.equal((await readdir(path.join(at.dirOf(EPISODE), ".cut/sections"))).length, 3, "the records stay, and say what was freed");
+});
+
+test("a file at a section's name whose bytes no record names is a person's: it is named, never counted, and never goes", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  await rendered(at, "cup", "a person's cut of it", { named: "what was rendered" }); // written over since
+  await rendered(at, "cat", "same size", { named: "same_size" });
+  await rendered(at, "dog", "the opening's", { section: "opening" }); // a record of another section
+  await at.put(EPISODE, "output/sections/half.mp4", "half");
+  await at.put(EPISODE, `.cut/sections/half~${createHash("sha256").update("half").digest("hex").slice(0, 16)}.json`, "{");
+  const strays = ["cat", "cup", "dog", "half"].map((id) => `output/sections/${id}.mp4`);
+  const namedIn = (answer) => answer.strays.map((stray) => stray.path).sort();
+  const space = await unitSpace(at.root, EPISODE);
+  assert.deepEqual([space.sections.files, space.sections.bytes, namedIn(space)], [1, 8, strays]);
+  const planned = await at.plan(EPISODE, { sections: true });
+  assert.deepEqual([planned.sections.files, planned.sections.bytes, namedIn(planned)], [1, 8, strays]);
+  const freed = await at.free(EPISODE, { sections: true });
+  assert.deepEqual([freed.sections.files, freed.sections.bytes, namedIn(freed)], [1, 8, strays]);
+  assert.deepEqual((await readdir(path.join(at.dirOf(EPISODE), "output/sections"))).sort(), ["cat.mp4", "cup.mp4", "dog.mp4", "half.mp4"]);
+  assert.equal(await readFile(path.join(at.dirOf(EPISODE), "output/sections/cup.mp4"), "utf-8"), "a person's cut of it");
+});
+
+test("a file written over between the count and the drop stays, and the drop's answer names it", async (t) => {
+  const at = await library(t);
+  await rendered(at, "cat", "the cat's");
+  await rendered(at, "cup", "the cup's");
+  const own = (id) => path.join(at.dirOf(EPISODE), `output/sections/${id}.mp4`);
+  const { rm: real } = fsp;
+  t.after(() => { fsp.rm = real; syncBuiltinESMExports(); });
+  // As the first goes, a person puts theirs at the name of the second.
+  fsp.rm = async (file, ...rest) => {
+    if (String(file).endsWith("cat.mp4")) await writeFile(own("cup"), "a person's");
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  const freed = await at.free(EPISODE, { sections: true });
+  held("SpaceFreed", freed);
+  assert.deepEqual([freed.sections.files, freed.sections.bytes], [1, 9]);
+  assert.deepEqual(freed.strays, [{ what: "sections", of: "lessons/physics/tides", path: "output/sections/cup.mp4" }]);
+  assert.deepEqual(await readdir(path.dirname(own("cup"))), ["cup.mp4"]);
+  assert.equal(await readFile(own("cup"), "utf-8"), "a person's");
+});
+
+test("a file of a section too large to be read at once is read all the same, and freed as any", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  const { readFile: real } = fsp;
+  t.after(() => { fsp.readFile = real; syncBuiltinESMExports(); });
+  // What Node answers of a file over 2 GiB.
+  fsp.readFile = async (file, ...rest) => {
+    if (String(file).endsWith(".mp4")) throw Object.assign(new RangeError("File size is greater than 2 GiB"), { code: "ERR_FS_FILE_TOO_LARGE" });
+    return real(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  assert.deepEqual([(await unitSpace(at.root, EPISODE)).sections.files, (await at.free(EPISODE, { sections: true })).sections.files], [1, 1]);
+});
+
+test("a folder of sections, or of renders, that is a link is none of the engine's: it is not counted, and nothing in it goes", async (t) => {
+  const at = await library(t);
+  await rendered(at, "opening", "xxxxxxxx");
+  const dir = at.dirOf(EPISODE);
+  await fsp.rename(path.join(dir, "output"), path.join(dir, "elsewhere"));
+  await symlink(path.join(dir, "elsewhere"), path.join(dir, "output"), "junction");
+  assert.equal((await unitSpace(at.root, EPISODE)).sections.files, 0);
+  assert.equal((await at.free(EPISODE, { sections: true })).sections.files, 0);
+  assert.equal(await readFile(path.join(dir, "elsewhere/sections/opening.mp4"), "utf-8"), "xxxxxxxx");
 });
 
 for (const [name, unit] of EVERY) {

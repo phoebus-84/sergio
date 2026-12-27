@@ -48,6 +48,7 @@ import { registerModelProfileTools } from "../src/model-profile-tools.js";
 import { registerRigTools } from "../src/rig-tools.js";
 import { registerRigSheetTools } from "../src/rig-sheet-tools.js";
 import { registerMotionTools } from "../src/motion-tools.js";
+import { registerSectionTools } from "../src/section-tools.js";
 import { registerKeptTools } from "../src/kept-tools.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerReleaseTools } from "../src/release-tools.js";
@@ -367,6 +368,7 @@ export default function (api: ExtensionAPI): void {
   registerAvatarTools(studio);
   registerBlenderTools(studio);
   registerJobTools(studio);
+  registerSectionTools(studio);
   registerRentedRenderTools(studio);
   registerArchiveTools(studio);
   registerMapillaryTools(studio);

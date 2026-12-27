@@ -3,6 +3,7 @@
   {"name": "a unit that says nothing of its proxies", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies"}]},
   {"name": "a unit that says nothing of its cut's history", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/cutHistory"}]},
   {"name": "a unit that says nothing of what is measured of its files", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/mediaMeasures"}]},
+  {"name": "a unit that says nothing of its sections' files", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/sections"}]},
   {"name": "proxies that say nothing of those half-made", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies/halfMade"}]},
   {"name": "what was freed that says not whether the proxies went", "definition": "SpaceFreed", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/proxies"}]},
   {"name": "a unit with no index said", "definition": "UnitSpace", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/mediaIndex"}]},
