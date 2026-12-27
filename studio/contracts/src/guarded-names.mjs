@@ -430,10 +430,10 @@ async function walked(base, project, disk) {
     // A unit's own say one thing that is a person's, its budget (ADR-0115); those of what it is in are looked at above.
     if (isUnit(level)) await look("settings", [SETTINGS]);
     for (const [record, parts] of RECORDS) await look(record, parts);
-    // A render's cache is listed first, when there is one: what it has of each kind is then told by that, and only a link is asked more of.
-    for (const parts of CACHES) {
-      const cache = there.has(parts[0]) ? await disk.resolve(real, parts) : null;
-      if (cache?.kind === "folder") await disk.list([cache.real]);
+    // A folder that several of these are in is listed first, when there is one: what it has of each is then told by that, and only a link is asked more of.
+    for (const parts of [["journal"], [".cache"], [".cut"], ...CACHES]) {
+      const folder = there.has(parts[0]) ? await disk.resolve(real, parts) : null;
+      if (folder?.kind === "folder") await disk.list([folder.real]);
     }
     for (const [record, parts] of FOLDERS) await look(record, parts, { folder: true });
     await lookIn("reference-picture", [REFERENCES_DIR], (each) => guardedName(each).endsWith(REFERENCE_SUFFIX));
