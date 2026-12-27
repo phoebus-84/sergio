@@ -35,8 +35,8 @@ its render as the episode's deliverable.
    `artifacts/cut.json`, its record `artifacts/cut-record.json`, its history
    `.cut/history/`, in the episode's folder, as a shot's are in the shot's.
    `@studio/film` reads, writes, steps, checks and renders both; nothing is
-   written twice. A film's cut is as it was: its addresses, bodies, answers,
-   events and files do not change.
+   written twice. A film's addresses, bodies and events are as they were;
+   what its answers and files have anew is under *What changes for a film*.
 
 2. **Its level is `episode`.** It is cut from files. It has no units below
    it: a clip whose source is a `unit` is a problem of the cut, as in a shot.
@@ -141,6 +141,47 @@ its render as the episode's deliverable.
     (`cutHistory`). The pieces of its renders are named among what is not
     counted, once it has any.
 
+## What changes for a film
+
+Of a film's units, at the same addresses, since 0.11.0:
+
+- **A cut that is gone.** One that was recorded and whose file is not there is
+  answered with `exists: false` as before, and now with `outside`: `hash` null,
+  the recorded revision and, when a person took it away, `takenAway`. The
+  status's `reason` says it, and its `state` is `blocked` while it is held for
+  what was locked in it. The next cut goes on from the recorded revision, by
+  `expectedRevision` 0 or that revision, and has the one before as a step back;
+  it began at 1. While it is held the agent's write is 409 `outside-change`. `POST
+  …/cut/accept` of one keeps it gone, and journals an `accept` with no clips.
+  A render of one is 409 `no-cut`, as before.
+- **Taking a cut away.** To the agent, a delete or a move of a cut that has a
+  record or a history is 403 `operator`.
+- **The record's name.** To the agent, a write of `artifacts/cut-record.json` in a
+  folder of a project that is no unit is 403 `operator` too.
+- **A unit brought back.** A cut that was changed against a lock while its unit, or
+  its `artifacts` folder, was set aside is held, `blocked`, when a person brings
+  the folder back, until they keep it. It was accepted as theirs.
+- **A cut that cannot be read.** In guarded mode the agent's whole cut written over
+  one is 400 `bad-edit` when it does not keep what was locked; it was 200. A
+  document with tracks that are not a cut's is read `invalid-cut`, and refused as
+  one to write, 422 `invalid-cut`, or 400 `bad-edit` by an operation; it was 500.
+- **What is kept of a cut at work.** `artifacts/cut.json.lock`,
+  `.cut/render.lease.json` and anything in `.cut/journal/` are 403
+  `ENGINE_RECORD`, `cut-work`, to either credential; and so are a delete and a
+  move of `artifacts` or of `.cut` alone while one is there.
+- **The lock.** One that no writer made is not waited for: the write is made, where
+  it was refused 409 `cut-busy` after ten seconds. The gateway answers others while
+  a write waits.
+- **A file named `artifacts`** where a cut would be written is 409 `blocked`; it
+  was 500.
+- **Words.** A render's warning `journal-not-written` says that its line is kept, and
+  no longer names a file in `output/`. A file that cannot be read is named by its
+  path in the unit or the film. A look's file whose path climbs out of its unit and
+  of the film is `outside the film`, there or not; it could say `outside the shot`.
+- **A client on contracts 0.39.0**, whose schemas are closed, refuses a film's whole
+  tree when a recorded cut in it is gone (`outside.hash` null, `takenAway`), and an
+  `EngineRecordRefusal` whose record is `cut-work`.
+
 ## Consequences
 
 - An episode can have a cut and a compiled timeline at once, and nothing ties
@@ -165,10 +206,12 @@ its render as the episode's deliverable.
   after a change reads the file whole.
 - **Limits.** An episode, or a film's unit, renamed while it renders loses the
   render. What a render killed at work leaves in `.cut/scratch/` stays there: it
-  can be deleted. A look's file that is not there passes the check. Where a disk has no hard links, a lock can be seen half made and be
-  taken: its writer is then refused, and nothing is lost. A line that an earlier
-  version left in `output/` for the journal is not read: the log names it, and
-  the render's report has what it says.
+  can be deleted. A look's file that is not there passes the check.
+  Where a disk has no hard links, a lock can be seen half made and be taken: its
+  writer is then refused, and nothing is lost.
+- A file `output/<render>.journal-pending.json` that an earlier engine left is
+  not read. The log names it at each render of its unit, the render's report has
+  what it says, and an operator can remove it.
 - An episode that another pins whole is changed, to that pin, by an edit of its
   cut, as by any file of it.
 - A reader of the contracts before 0.40.0 knows no `level: "episode"` in a

@@ -1116,10 +1116,10 @@ do by hand at any point:
   step back. One that is gone and that nobody took away by the studio, with
   something you locked in it, is held like a change against a lock.
 - **A render's line in the journal** that could not be written waits in the
-  unit's `.cut/journal/` for the next render. An earlier version kept it in
-  `output/<render>.journal-pending.json`: such a file is not read any more, the
-  log names it, and the render's report beside it says what it would have. Look
-  at it, and remove it.
+  unit's `.cut/journal/`, and the next render writes it. If the log names an
+  `output/<render>.journal-pending.json`, an earlier engine left it: it is not
+  read, `output/<render>.report.json` says which render it was, and you can
+  remove it.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is

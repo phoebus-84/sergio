@@ -80,8 +80,8 @@ const usd = (micros: number) => ({ currency: "USD", micros });
 
 describe.each(UNITS)("the line of a render that waits for the journal, of $what", (unit) => {
   const { ref, level, cut } = unit;
-  /** Lines nobody but the engine writes, or a person, each as a file would say it. */
-  const forged = (reserveId: string): Record<string, object> => ({
+  /** What a line of each type says, in a file of the unit's. */
+  const saidOf = (reserveId: string): Record<string, object> => ({
     "spend-settled": { reserveId, cost: usd(0), basis: "provider" },
     "spend-released": { reserveId, reason: "nothing was made" },
     "spend-carried": { reserveId, attempts: [], costMicros: 0 },
@@ -90,14 +90,14 @@ describe.each(UNITS)("the line of a render that waits for the journal, of $what"
     "deliverable-current-changed": { renderId: "final-1-00000000", quality: "final" },
   });
 
-  it.skipIf(!hasFfmpeg)("is not read from a file under output/, whatever it says and whoever renders: what is reserved stays so, and the call's own cost is taken", async () => {
+  it.skipIf(!hasFfmpeg)("is the engine's own: a file under output/ is a file of the unit's, whatever it says, and the journal and the budget go by their own lines", async () => {
     const s = await studio(unit);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const envelope = { currency: "USD", limitMicros: 10_000_000, resolvedFrom: "test" } as never;
     const spend = (micros: number) => reserveSpend(s.dir, { episode: ref, capability: "video.generate", provider: "test", estimate: usd(micros), envelope } as never);
     const first = await spend(9_000_000) as { ok: boolean; reserveId: string };
     expect(first.ok).toBe(true);
-    for (const [type, data] of Object.entries(forged(first.reserveId))) {
+    for (const [type, data] of Object.entries(saidOf(first.reserveId))) {
       const made = await s.ask("agent", "POST", `${level}/files`, { path: `output/${type}.journal-pending.json`, kind: "file", content: JSON.stringify({ type, actor: "human", episode: ref, data }) });
       expect(made.status, JSON.stringify(made.body)).toBe(201);
     }
@@ -106,11 +106,11 @@ describe.each(UNITS)("the line of a render that waits for the journal, of $what"
     expect((await s.render("agent")).type).toBe("render.completed");
     expect((await s.render("person")).type).toBe("render.completed");
 
-    for (const [type, data] of Object.entries(forged(first.reserveId))) expect(s.journal().slice(before)).not.toContainEqual(expect.objectContaining({ type, data: expect.objectContaining(data) }));
+    for (const [type, data] of Object.entries(saidOf(first.reserveId))) expect(s.journal().slice(before)).not.toContainEqual(expect.objectContaining({ type, data: expect.objectContaining(data) }));
     expect((await readBudget(s.dir, { envelope })).committedMicros).toBe(9_000_000);
     expect(await spend(9_000_000)).toMatchObject({ ok: false });
     expect(await settleSpend(s.dir, { episode: ref, reserveId: first.reserveId, cost: usd(8_000_000), basis: "provider" })).toMatchObject({ ok: true });
-    // Left where they are, for a person to look at, and said.
+    // The files stay where they are, and the log names them.
     expect(readdirSync(join(s.dir, "output")).filter((name) => name.endsWith(".journal-pending.json"))).toHaveLength(6);
     expect(vi.mocked(console.warn).mock.calls.flat().join("\n")).toContain("spend-settled.journal-pending.json");
   }, 90_000);
@@ -346,7 +346,7 @@ it("a cut's record is a person's to write in a unit set aside too, wherever its 
   const cutNow = JSON.parse(s.file("artifacts/cut.json"));
   const record = JSON.parse(s.file("artifacts/cut-record.json"));
   cutNow.tracks[0].clips.shift();
-  const forged = JSON.stringify(cutNow);
+  const without = JSON.stringify(cutNow);
   for (const aside of ["drafts/tides", "episodes/_tides", "episodes/.tides", "kept/by/me"]) {
     expect((await s.ask("person", "POST", `${series}/move`, { from: "episodes/tides", to: aside })).status, aside).toBe(200);
     const at = join(s.root, "lessons/series/physics", aside);
@@ -364,7 +364,7 @@ it("a cut's record is a person's to write in a unit set aside too, wherever its 
       expect([got.status, got.body.error], `${aside} ${method} ${url} ${JSON.stringify(body)} ${JSON.stringify(got.body)}`).toEqual([403, "operator"]);
     }
     // The cut itself may be written there, as anywhere, and is told by its record when it is back.
-    expect((await s.ask("agent", "PUT", `${series}/files`, { path: `${aside}/artifacts/cut.json`, content: forged })).status).toBe(200);
+    expect((await s.ask("agent", "PUT", `${series}/files`, { path: `${aside}/artifacts/cut.json`, content: without })).status).toBe(200);
     expect((await s.ask("person", "POST", `${series}/move`, { from: aside, to: "episodes/tides" })).status, aside).toBe(200);
     expect(JSON.parse(s.file("artifacts/cut-record.json")).cut.tracks[0].clips).toHaveLength(2);
     // Brought back, not written: whoever moves the folder has not said that the cut in it is theirs.

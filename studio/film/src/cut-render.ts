@@ -737,13 +737,12 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
 // the film's, the scene's or the shot's. The line is made from it here, of this
 // unit and of this type. Whatever else is there is dropped, and said to the log.
 //
-// An earlier version kept the line itself, whole, in output/, where anyone
-// writes. No file there is read as one, not its own either: nothing tells them
-// apart. It stays where it is and the log says so; the render's own report has
-// what the line would have said.
+// output/ holds the unit's files, and none of them is read as a line. One that
+// an earlier engine left there stays where it is, and the log names it: the
+// render's own report has what it says, and a person can remove it.
 
 const WAITING_LINES = CUT_JOURNAL_DIR.split("/");
-/** How an earlier version ended the name of a line it kept in output/. */
+/** How the name of a line that an earlier engine left in output/ ends. */
 const EARLIER_LINE = ".journal-pending.json";
 
 /** What the journal's line of a render is made from. */
@@ -796,7 +795,7 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
   const { root, unit } = whereUnitIs(unitDirectory);
   const say = (what: string): void => console.warn(`[render] ${unit ? unitLabel(unit) : basename(unitDirectory)}: ${what}`);
   const earlier = namesIn(unitDirectory, join(unitDirectory, "output")).filter((name) => name.endsWith(EARLIER_LINE));
-  if (earlier.length > 0) say(`${earlier.map((name) => `output/${name}`).join(", ")} ${earlier.length > 1 ? "are" : "is"} not read: a render's journal line is not kept there any more, and what one says cannot be known to be a render's. The render's report has what it would say; the file can be removed`);
+  if (earlier.length > 0) say(`${earlier.map((name) => `output/${name}`).join(", ")} ${earlier.length > 1 ? "are" : "is"} from an earlier engine, and ${earlier.length > 1 ? "are" : "is"} not read: the render's report beside it has what it says. It can be removed`);
 
   const settled: string[] = [];
   const folder = join(unitDirectory, ...WAITING_LINES);
