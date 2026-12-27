@@ -337,6 +337,30 @@ describe.skipIf(!usable)("where a batch runs", () => {
     expect(readdirSync(marks)).toEqual([]);
   });
 
+  it("a final step that calls FFmpeg is given the one the engine starts, and nothing is rented where it does not run", async () => {
+    write("chan/kits/talk/jobs/film.job.yaml", JOB.replace("name: shout", "name: film")
+      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', "command: |\n    ffmpeg -i part.bin made\n    ffprobe made > {{final}}\n    sh -c 'echo \"$FFMPEG_PATH\"' >> {{final}}"));
+    const programs = join(root, "its programs");
+    mkdirSync(programs);
+    for (const name of ["my-ffmpeg", "my-ffprobe"]) writeFileSync(join(programs, name), `#!/bin/sh\n[ "$1" = -version ] && exit 0\nfor last; do :; done\n[ ${name} = my-ffmpeg ] && echo joined > "$last" || echo "${name} $last"\n`, { mode: 0o755 });
+    try {
+      vi.stubEnv("FFMPEG_PATH", join(programs, "my-ffmpeg"));
+      vi.stubEnv("FFPROBE_PATH", join(programs, "my-ffprobe"));
+      const answer = await tools().execute("1", { job: "film", units: units(1), executor: "local", wait: true, ...HERE });
+      expect(readFileSync(answer.details.outcome.units[0].final.file, "utf-8")).toBe(`my-ffprobe made\n${join(programs, "my-ffmpeg")}\n`);
+      for (const [name, program] of [["FFMPEG_PATH", join(root, "gone")], ["FFPROBE_PATH", join(root, "gone")], ["FFMPEG_PATH", "./my-ffmpeg"]] as const) {
+        vi.stubEnv("FFMPEG_PATH", join(programs, "my-ffmpeg"));
+        vi.stubEnv("FFPROBE_PATH", join(programs, "my-ffprobe"));
+        vi.stubEnv(name, program);
+        await expect(tools().execute("2", { job: "film", units: units(1), executor: "cloud-box", ...UNIT, wait: true, ...HERE, ...PAID })).rejects.toThrow(new RegExp(`${name}.*Nothing was reserved or spent`));
+        expect(leaseFiles()).toEqual([]);
+        expect((await readBudget(episodePath(root, "chan", "ser", "ep1"))).rentedMachines).toEqual([]);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("a cancel during the final step is reported as cancelled, not done", async () => {
     write("chan/kits/talk/jobs/finale.job.yaml", JOB.replace("name: shout", "name: finale")
       .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', 'command: "touch ../final-started; sleep 5; cat part.bin > {{final}}"'));

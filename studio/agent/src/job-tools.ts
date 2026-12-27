@@ -59,6 +59,8 @@ import { copyFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FFMPEG_VARIABLES, FFPROBE_VARIABLES, ffmpegOf, ffprobeOf } from "@av/media-input/programs";
+import { needsFfmpeg } from "./media-programs.js";
 import { writePlaceSync } from "./trust-guards.js";
 import { load as loadYaml } from "js-yaml";
 import {
@@ -66,7 +68,7 @@ import {
   type BatchUnit, type JobDeclaration, type JobRunResult, type JobTarget, type PreparedBatch, type UnitResult,
 } from "@av/jobs";
 import {
-  findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement,
+  shellQuote, findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement,
   type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
 import { inOneGo, isRefusal } from "@studio/contracts/src/doors.mjs";
@@ -418,6 +420,20 @@ export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefi
   }
 }
 
+const MEDIA_PROGRAMS = [{ name: "ffmpeg", variable: FFMPEG_VARIABLES[0]!, of: ffmpegOf }, { name: "ffprobe", variable: FFPROBE_VARIABLES[0]!, of: ffprobeOf }];
+/** Those of the two that a final step calls, by its own words. */
+const mediaProgramsIn = (command: string) => MEDIA_PROGRAMS.filter(({ name, variable }) => new RegExp(`\\b(?:${name}|${variable})\\b`).test(command));
+
+/**
+ * The FFmpeg and the FFprobe the engine starts, for a final step that calls
+ * them: `ffmpeg` and `ffprobe` are those in its script, and a program of the
+ * kit's finds them in FFMPEG_PATH and FFPROBE_PATH.
+ */
+const namedPrograms = (command: string): string => mediaProgramsIn(command).map(({ name, variable, of }) => {
+  const program = shellQuote(posix(of()));
+  return `export ${variable}=${program}\n${name}() { command ${program} "$@"; }\n`;
+}).join("");
+
 /**
  * Runs the job's final step here for one unit: in its staging folder, its
  * results' folder and the final file named. Its script is made as a unit's
@@ -435,7 +451,7 @@ async function finalStep(libraryRoot: string, job: JobDeclaration, unit: Prepare
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
-  const r = await localExec()("local", script, signal ? { signal } : {});
+  const r = await localExec()("local", `${namedPrograms(final.command)}${script}`, signal ? { signal } : {});
   if (r.code !== 0) return { ok: false, error: `the final step failed (exit ${r.code}): ${r.stderr.split("\n").filter((l) => l.trim()).slice(-5).join(" | ")}` };
   return existsSync(file) ? { ok: true, file } : { ok: true };
 }
@@ -499,6 +515,9 @@ export async function runJobBatch(options: {
     runId, staging, place, onLog: log, ...(options.signal ? { signal: options.signal } : {}),
     ...(jobDeps.pollSeconds !== undefined ? { pollSeconds: jobDeps.pollSeconds } : {}),
   };
+  // The final step runs here, once the executor's work is done and paid for.
+  const uses = mediaProgramsIn(job.final?.command ?? "").map(({ name }) => name);
+  if (uses.length > 0) await needsFfmpeg(`the final step of ${job.name} is made`, { mpeg: uses.includes(MEDIA_PROGRAMS[0]!.name), probe: uses.includes(MEDIA_PROGRAMS[1]!.name) });
   let result: JobRunResult;
   let rented: JobOutcome["rented"];
   if (executor.kind === "rented") {

@@ -632,6 +632,10 @@ final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the uni
   is removed; on a rented machine `runRented` deletes it. Commands are POSIX
   shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
   or `AVG_JOB_SHELL`).
+- **FFmpeg in a final step** is the one the engine starts
+  ([which](install.md#which-ffmpeg)): `ffmpeg` and `ffprobe` in the command, and
+  `$FFMPEG_PATH` and `$FFPROBE_PATH` for a program of the kit's. A job that calls
+  one is refused before anything is rented where it does not run.
 - **What runs here.** With `local`, all of the job; with any executor, its final
   step. For a library job (a kit's or a channel's) that is its own bash with the
   operator's rights and no sandbox: the tool first answers what would run here,
