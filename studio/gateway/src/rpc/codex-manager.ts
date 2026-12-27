@@ -943,6 +943,8 @@ export class CodexSessionManager implements AgentSessionManager {
   private asking: Promise<void> | null = null;
   /** Why the last session did not start, until one does (after "did not start: "). */
   private startFailure: string | null = null;
+  /** When it was refused before it was started, for what is in a folder or the engine's own file: the same question, which throws while it is so. */
+  private startRefused: (() => void) | null = null;
   private evictionTimer: ReturnType<typeof setInterval> | null = null;
   private reviewSubscriber: EventSubscriber | null = null;
   private readonly idleTimeoutMs: number;
@@ -1120,6 +1122,8 @@ export class CodexSessionManager implements AgentSessionManager {
     if (this.login.state === "unknown") return { status: "unknown", detail: `Asking ${which} whether it is logged in.` };
     if (this.login.state === "out" || this.login.state === "failed") return { status: "down", detail: this.login.words };
     if (this.configured) return { status: "down", detail: this.configured };
+    // What refused the last start may be gone, or be another file by now: asked again, as it costs a look.
+    if (this.startRefused) this.holds(this.startRefused);
     if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
     return { status: "ready", detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
@@ -1181,13 +1185,12 @@ export class CodexSessionManager implements AgentSessionManager {
     // for one that does not start: the library, where Codex starts the server of
     // Sergio's tools, and the unit's own, where Codex is started. What holds the
     // server for as long as the session lives is its command (pvaServer).
-    try {
+    const refuse = () => {
       for (const one of [this.options.libraryRoot, folder]) holdStartFolder("Codex", one);
       pvaServer(this.repoRoot); // throws where that command cannot be made
-    } catch (error) {
-      this.startFailure = error instanceof Error ? error.message : String(error);
-      throw error;
-    }
+    };
+    const refused = this.holds(refuse);
+    if (refused) throw refused.error;
     if (existing) await this.shutdownSession(episodeSlug);
     if (this.sessions.size >= this.maxProcesses) await this.evictOne();
 
@@ -1244,9 +1247,11 @@ export class CodexSessionManager implements AgentSessionManager {
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
       rmSync(stateDir, { recursive: true, force: true });
+      this.startRefused = null;
       // Refused before it was started, in the gateway's own words.
       if (error instanceof GatewayError) {
         this.startFailure = reason;
+        this.startRefused = refuse;
         throw error;
       }
       // Why, said once: the client's own failure to start already says "Codex did not start".
@@ -1258,6 +1263,20 @@ export class CodexSessionManager implements AgentSessionManager {
     this.sessions.set(episodeSlug, session);
     publish("session-created", { sessionId: session.identity.sessionId, pid: session.identity.pid });
     return this.handle(session);
+  }
+
+  /** Asks what refuses a start: kept, with its words, while it does, and forgotten once it does not. */
+  private holds(refuse: () => void): { error: unknown } | null {
+    try {
+      refuse();
+    } catch (error) {
+      this.startFailure = error instanceof Error ? error.message : String(error);
+      this.startRefused = refuse;
+      return { error };
+    }
+    if (this.startRefused) this.startFailure = null;
+    this.startRefused = null;
+    return null;
   }
 
   /** The unit's thread: the one it had, resumed, or a new one. */

@@ -2,7 +2,7 @@
  * The extension served over MCP: what a client such as Claude Code sees.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,8 @@ import { createToolHost } from "../mcp/host.js";
 
 const FIXTURE = new URL("./fixtures/mcp-extension.ts", import.meta.url).href;
 const EXTENSION = new URL("../extensions/index.ts", import.meta.url).href;
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import(EXTENSION); }, 60_000);
 
 let dir: string;
 

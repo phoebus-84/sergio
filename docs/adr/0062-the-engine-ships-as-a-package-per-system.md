@@ -82,7 +82,7 @@ is.**
   With `--render` it also makes the first render, as the installer is measured.
 - **They are attached to a release by hand, for now.** Started with the tag of a
   published release (`vX.Y.Z`), `.github/workflows/engine-package.yml` builds that
-  tag's five packages and `studio-contracts-<version>.tgz` (what `npm pack` makes of
+  tag's packages, one for each system in its matrix, and `studio-contracts-<version>.tgz` (what `npm pack` makes of
   `studio/contracts`), each with a `.sha256`, and uploads them to that release. All
   of them or none: the upload waits for every system and the contracts, and counts
   the set before it attaches anything. Nothing retries by itself: a system that fails
@@ -171,7 +171,7 @@ is.**
   like the rest.
 - **A release is complete when someone attaches its packages.** The tag and the notes
   are there at once; the packages follow when the workflow is started for the tag and
-  the five systems have built and passed. A person's install is not affected: it takes
+  every system in it has built and passed. A person's install is not affected: it takes
   a checkout of the tag.
 
 ## Not chosen

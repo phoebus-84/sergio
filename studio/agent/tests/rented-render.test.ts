@@ -12,7 +12,7 @@
 // the operator's word (with a reboot). Machine names are made up.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +27,9 @@ import { decideSpec } from "@studio/episode/testing";
 import { setMachineDeps } from "../src/machines.js";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
+
+// Loaded here, not in the first test, whose time it would take.
+beforeAll(async () => { await import("../src/rented-render-tools.js"); await import("../src/capability-tools.js"); }, 60_000);
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
