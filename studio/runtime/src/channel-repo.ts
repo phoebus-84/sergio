@@ -247,7 +247,7 @@ export interface ChannelRepo {
   media: { files: number; bytes: number; absent: number; pruned: number };
   /** Media on this machine that git would commit: a .gitignore kept from before does not leave them out. */
   notIgnored: string[];
-  /** What the kept .gitattributes lacks for merging by union. */
+  /** What to tell the person: what the kept .gitattributes lacks for merging by union, and the media their .gitignore does not leave out. */
   warnings: string[];
   /** Of the engine's own files, those the last commit does not have as they are. */
   uncommitted: string[];
@@ -302,6 +302,17 @@ export function initChannelRepo(
     const before = git.committed(OWN.map(([path]) => path));
     const mine = OWN.filter(([path, content]) => created.includes(path) || (!before.has(path) && ownText(channelDir, path) === content)).map(([path]) => path);
     commit = git.commit(`The ${name} channel as a repository: its media named in ${MEDIA_LOCK}`, [...mine, MEDIA_LOCK], { author: options.author, leaving: notIgnored, own: [...OWN.map(([path]) => path), MEDIA_LOCK] });
+  }
+  // a few hundred names at a time: a command line has an end
+  const inGit = new Set<string>();
+  for (let i = 0; i < notIgnored.length; i += 200) for (const path of git.committed(notIgnored.slice(i, i + 200)).keys()) inGit.add(path);
+  const out = notIgnored.filter((path) => !inGit.has(path));
+  if (out.length > 0) {
+    const many = `${out.length} media file${out.length > 1 ? "s" : ""}`;
+    const names = `${out.slice(0, 5).join(", ")}${out.length > 5 ? ` and ${out.length - 5} more` : ""}`;
+    warnings.push(commit
+      ? `${many} ${out.length > 1 ? "are" : "is"} not in this commit, because heavy media stay out of git and your .gitignore does not leave them out: ${names}. ${MEDIA_LOCK} names them; add them to .gitignore, or a later git add -A takes them in`
+      : `your .gitignore leaves ${many} to git: ${names}. Add them to .gitignore before you commit`);
   }
   const committed = git.committed([...OWN.map(([path]) => path), MEDIA_LOCK]);
   const lock = git.ask(["hash-object", "--no-filters", "--stdin"], { input: ownText(channelDir, MEDIA_LOCK) ?? "" }).trim();

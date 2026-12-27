@@ -1171,7 +1171,6 @@ async function cmdChannel(ctx: CliContext, args: string[]): Promise<number> {
       const made = initChannelRepo(dir, { commit });
       const warnings = [
         ...made.warnings,
-        ...(made.notIgnored.length ? [`the kept .gitignore leaves ${made.notIgnored.length} media files to git (${made.notIgnored.slice(0, 3).join(", ")}${made.notIgnored.length > 3 ? ", …" : ""}): ignore them before you commit them`] : []),
         ...(made.uncommitted.length ? [`not in the last commit as ${made.uncommitted.length > 1 ? "they are" : "it is"}: ${made.uncommitted.join(", ")}. Whoever takes this repository goes without: commit ${made.uncommitted.length > 1 ? "them" : "it"}`] : []),
       ];
       emit(ctx, {

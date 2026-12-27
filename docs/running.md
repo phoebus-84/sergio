@@ -1918,8 +1918,8 @@ runs nothing the channel's own repository names: no hook, no filter, no signing.
 Your own filters (git-lfs, line endings) and your signing do not run in its one
 commit either: each file is in it as it is on the disk. Sign or amend it yourself if
 you want them. The first commit of a repository holds everything: what you have
-staged, as you staged it, and every file git does not ignore, but the media your own
-`.gitignore` leaves to git. A later one holds only the files Sergio keeps there
+staged, as you staged it, and every file git does not ignore. Heavy media stay out of it
+even where your own `.gitignore` does not name them, and the run says which. A later one holds only the files Sergio keeps there
 (`.gitignore`, `.gitattributes`, `media.lock.jsonl`), and what you have staged stays
 staged. Each run says which of those files the last commit lacks. A channel is
 refused, before anything is written and with what to do, when its repository is not
